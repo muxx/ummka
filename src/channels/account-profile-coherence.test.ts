@@ -802,7 +802,11 @@ test("an exact success delivered late returns the newer signed revision already 
   }
 });
 
-test.each(["refusal first", "old batch first"] as const)(
+test.each([
+  "refusal first",
+  "old batch first",
+  "old batch already published",
+] as const)(
   "the restored profile rejects a pre-refusal commit with %s",
   async (order) => {
     const { open, exact, holdPublication } = nativeBoundary(true);
@@ -841,6 +845,14 @@ test.each(["refusal first", "old batch first"] as const)(
     let refusal: Promise<ChannelProfile | null> | undefined;
     try {
       await batchCommitted.promise;
+      if (order === "old batch already published") {
+        deliverBatch.resolve();
+        await batch;
+        expect(card.getSnapshot().value).toMatchObject(channelProfile(before));
+        expect(companion.getSnapshot().value).toMatchObject(
+          channelProfile(before),
+        );
+      }
       exact.mockRejectedValueOnce(
         new ResponseError(new Response(null, { status: 403 })),
       );
@@ -852,13 +864,20 @@ test.each(["refusal first", "old batch first"] as const)(
       await refusalCommitted.promise;
       expect((await account.readSavedProfiles(requested)).profiles).toEqual({});
       exact.mockResolvedValueOnce(wire(after));
-      await expect(account.refreshVisiblePerson(bot.id)).resolves.toMatchObject(
-        channelProfile(after),
-      );
+      const restored = await account.refreshVisiblePerson(bot.id);
+      const saved = (await account.readSavedProfiles(requested)).profiles[
+        bot.id
+      ];
+      expect(saved).toMatchObject(channelProfile(after));
+      expect(saved?.botDescription).toBeUndefined();
+      expect(restored?.botDescription).toBeUndefined();
+      expect(restored).toMatchObject(channelProfile(after));
       expect(card.getSnapshot()).toMatchObject({
         status: "ready",
         value: channelProfile(after),
       });
+      expect(card.getSnapshot().value?.botDescription).toBeUndefined();
+      expect(companion.getSnapshot().value?.botDescription).toBeUndefined();
       pane.rerender(otherAccount);
       if (order === "refusal first") {
         deliverRefusal.resolve();

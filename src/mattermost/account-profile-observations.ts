@@ -214,8 +214,8 @@ export function createWarmAuthorProfiles() {
           >();
           let replaced = false;
           for (const id of observed) {
-            const prior = rows.get(id);
-            if (source === "saved" && prior === null) continue;
+            const previous = rows.get(id);
+            if (source === "saved" && previous === null) continue;
             const candidate = profile(id);
             const denial = pending.deniedThrough.get(id);
             const committedGrant = granted.get(id);
@@ -226,10 +226,20 @@ export function createWarmAuthorProfiles() {
               denial !== undefined &&
               !candidate &&
               (source === "exact" || committedGrant !== undefined) &&
-              prior &&
-              prior.grantedThrough > denial
+              previous &&
+              previous.grantedThrough > denial
             )
               continue;
+            // A restored grant can arrive before the refusal's reply. Compare
+            // revisions only within the newly confirmed visibility interval.
+            const restored =
+              candidate !== undefined &&
+              committedGrant !== undefined &&
+              denial !== undefined &&
+              previous != null &&
+              previous.grantedThrough <= denial &&
+              pending.visible.has(id);
+            const prior = restored ? undefined : previous;
             // A calling pane can attach its receipt to the result that the
             // account has already published, without publishing it again.
             if (receipt && candidate && prior?.profile === candidate)
@@ -262,7 +272,7 @@ export function createWarmAuthorProfiles() {
               pending.visible.has(id) &&
               strictlyNewer(candidate, prior.profile);
             if (
-              (!pending[lane].has(id) && !newerSignedRevision) ||
+              (!pending[lane].has(id) && !newerSignedRevision && !restored) ||
               (source === "saved" &&
                 !canReplaceWithSaved(prior, candidate, pending.saved.get(id)))
             ) {
@@ -312,11 +322,12 @@ export function createWarmAuthorProfiles() {
             } else if (lane === "server") next = null;
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
-            if (lane !== "saved" && next !== undefined && next !== prior) {
+            if (lane !== "saved" && next !== undefined && next !== previous) {
               for (const observer of profileObservers)
                 observer.changed(id, next?.profile ?? null);
             }
-            replaced ||= (next?.profile ?? next) !== (prior?.profile ?? prior);
+            replaced ||=
+              (next?.profile ?? next) !== (previous?.profile ?? previous);
             applied.set(id, { found: candidate !== undefined, lane });
           }
           // Positive observations leave earlier reads eligible to supply a
