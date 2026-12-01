@@ -1,0 +1,6 @@
+CREATE TABLE pending_recent_schedule (
+    owner INTEGER PRIMARY KEY CHECK (owner = 1) REFERENCES history_owner(slot) ON DELETE CASCADE,
+    scheduled_at INTEGER NOT NULL CHECK (scheduled_at BETWEEN 1 AND 9007199254740991),
+    updated_at INTEGER NOT NULL CHECK (updated_at BETWEEN 1 AND 9007199254740991),
+    phase INTEGER NOT NULL CHECK (phase BETWEEN 0 AND 2)
+) STRICT;

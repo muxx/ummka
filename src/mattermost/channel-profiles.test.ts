@@ -92,6 +92,25 @@ test("projects only the public identity fields used by Channels", () => {
   }
 });
 
+test("projects a signed bot description verbatim and treats an empty full field as absent", () => {
+  const description = "Сборка и проверка\n**Запуск** на следующей строке.";
+  const profile = (fields: Record<string, unknown>) =>
+    channelProfile(UserFromJSON({ id: a, username: "build", ...fields }));
+  expect(
+    profile({ is_bot: true, bot_description: description }),
+  ).toHaveProperty("botDescription", description);
+  expect(profile({ is_bot: true, bot_description: "" })).not.toHaveProperty(
+    "botDescription",
+  );
+  expect(profile({ is_bot: true })).not.toHaveProperty("botDescription");
+  expect(
+    profile({ is_bot: false, bot_description: description }),
+  ).not.toHaveProperty("botDescription");
+  expect(() => profile({ is_bot: true, bot_description: {} })).toThrow(
+    TypeError,
+  );
+});
+
 test("applies the server lock only when the setting and license both enable it", () => {
   for (const locked of ["false", "true"]) {
     for (const licensed of ["false", "true"]) {

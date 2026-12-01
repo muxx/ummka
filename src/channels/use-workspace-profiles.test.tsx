@@ -138,7 +138,7 @@ test("returns to a known author before the next SQLite read completes", async ()
   expect(view.result.current.profiles[oldAuthor.id]).toBe(changed);
 });
 
-test("a partial server result hides only the unreturned author's stale SQLite row", async () => {
+test("an ID batch can update one author while retaining the omitted cached author", async () => {
   const connection = account();
   const { ids } = initial;
   const renamed = { ...peer, firstName: "New", isBot: true };
@@ -158,17 +158,19 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
     { initialProps: { query: { ids, usernames: [] }, online: true } },
   );
   await waitFor(() =>
-    expect(view.result.current.profiles).toEqual({ [peer.id]: renamed }),
+    expect(view.result.current.profiles).toEqual(saved.profiles),
   );
-  expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
-  expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  await waitFor(() => {
+    expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  });
   await act(async () => reread.resolve(saved));
   view.rerender({ query: { ids: [], usernames: [] }, online: false });
   await act(async () => {});
   view.rerender({ query: { ids, usernames: [] }, online: false });
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   await act(async () => {});
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(1);
 });
 
@@ -268,11 +270,11 @@ test("publishes a rename to an overlapping view before releasing the older read"
   expect(second.result.current.profiles).toEqual({ [oldAuthor.id]: newer });
 });
 
-test("uses the latest server fields at equal versions across an offline cycle", async () => {
+test("reads the newest complete snapshot across online and offline cycles", async () => {
   const connection = account();
   const row = { ...oldAuthor, firstName: "Stored", updateAt: 100 };
-  const hidden = { ...row, firstName: "" };
-  const allowed = { ...row, firstName: "Allowed again" };
+  const hidden = { ...row, firstName: "", nameObservation: "1" };
+  const allowed = { ...row, firstName: "Allowed again", nameObservation: "2" };
   const savedRows = (row: typeof oldAuthor) => ({
     profiles: { [row.id]: row },
     usernames: {},
@@ -298,7 +300,12 @@ test("uses the latest server fields at equal versions across an offline cycle", 
     expect(view.result.current.profiles[row.id]).toBe(allowed),
   );
   expect(connection.refreshSavedProfiles).toHaveBeenCalledTimes(2);
-  const later = { ...row, firstName: "New SQLite version", updateAt: 101 };
+  const later = {
+    ...row,
+    firstName: "New SQLite snapshot",
+    updateAt: 99,
+    nameObservation: "3",
+  };
   connection.readSavedProfiles.mockResolvedValue(savedRows(later));
   view.rerender(false);
   await waitFor(() => expect(view.result.current.profiles[row.id]).toBe(later));

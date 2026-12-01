@@ -49,6 +49,7 @@ export async function readPostAnchor(
     throw new TypeError("Invalid Mattermost post anchor.");
   const change = channelPostChange(response.channelId, postId, response, {
     acknowledgementCoverage: "complete",
+    reminderCoverage: "complete",
   });
   if (change.kind === "remove")
     return {

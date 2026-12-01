@@ -1,5 +1,8 @@
 use super::response::{self, ResponseBody, ResponseHead};
-use crate::rest::{RestConnection, TransportError};
+use crate::{
+    rest::{RestConnection, TransportError},
+    sessions::AccountSessions,
+};
 use reqwest::{
     Method, Request, Url,
     header::{HeaderName, HeaderValue},
@@ -23,6 +26,7 @@ pub(crate) enum ExchangeError {
     InvalidExchangeState,
     EventStreamFailed,
     Cancelled,
+    SupersededPreference,
     #[serde(untagged)]
     Transport(TransportError),
 }
@@ -36,6 +40,7 @@ struct Exchange {
     // A guard held across the await represents the sending or reading stage.
     phase: AsyncMutex<Phase>,
     cancel: CancellationToken,
+    composer_preference_reservation: Option<ResourceId>,
 }
 impl Resource for Exchange {}
 
@@ -121,11 +126,15 @@ impl Session {
         Ok(id)
     }
 
-    pub(super) fn prepare(&self) -> Result<ResourceId, ExchangeError> {
+    pub(super) fn prepare(
+        &self,
+        composer_preference_reservation: Option<ResourceId>,
+    ) -> Result<ResourceId, ExchangeError> {
         let mut active = self.open_resources()?;
         Ok(active.add(Exchange {
             phase: AsyncMutex::new(Phase::Prepared),
             cancel: self.lifetime.child_token(),
+            composer_preference_reservation,
         }))
     }
 
@@ -167,7 +176,7 @@ impl Session {
         &self,
         id: ResourceId,
         exchange: &Arc<Exchange>,
-        result: Result<T, TransportError>,
+        result: Result<T, ExchangeError>,
         terminal: bool,
     ) -> Result<T, ExchangeError> {
         let mut active = self.resources.lock().unwrap();
@@ -186,7 +195,7 @@ impl Session {
                 .cancel
                 .cancel();
         }
-        result.map_err(ExchangeError::Transport)
+        result
     }
 
     pub(super) async fn send(
@@ -196,6 +205,7 @@ impl Session {
         url: &str,
         headers: Vec<(String, String)>,
         body: Option<String>,
+        sessions: &AccountSessions,
     ) -> Result<ResponseHead, ExchangeError> {
         let exchange = self.exchange(id)?;
         let mut phase = exchange
@@ -206,9 +216,23 @@ impl Session {
             return Err(ExchangeError::InvalidExchangeState);
         }
         let request = async {
+            let request = request(method, url, headers, body).map_err(ExchangeError::Transport)?;
+            if let Some(reservation) = exchange.composer_preference_reservation {
+                self.http
+                    .check_request(&request)
+                    .map_err(ExchangeError::Transport)?;
+                self.authorize_recent_schedule_send(
+                    sessions,
+                    reservation,
+                    &request,
+                    &exchange.cancel,
+                )
+                .await?;
+            }
             self.http
-                .exchange(request(method, url, headers, body)?, response::split)
+                .exchange(request, response::split)
                 .await
+                .map_err(ExchangeError::Transport)
         };
         let result = tokio::select! {
             biased;
@@ -238,7 +262,7 @@ impl Session {
             result = response.next() => result,
         };
         let eof = result.as_ref().is_ok_and(Vec::is_empty);
-        self.complete(id, &exchange, result, eof)
+        self.complete(id, &exchange, result.map_err(ExchangeError::Transport), eof)
     }
 }
 
@@ -294,7 +318,7 @@ mod tests {
         let session = Arc::new(Session::new(
             RestConnection::new("https://chat.example.test").unwrap(),
         ));
-        let id = session.prepare().unwrap();
+        let id = session.prepare(None).unwrap();
         let held = session.exchange(id).unwrap();
         let (ready, started) = oneshot::channel();
         let (release, wait) = oneshot::channel();
@@ -308,14 +332,14 @@ mod tests {
         session.clone().close();
         release.send(()).unwrap();
         assert_eq!(late.await.unwrap(), Err(ExchangeError::Cancelled));
-        assert_eq!(session.prepare(), Err(ExchangeError::UnknownConnection));
+        assert_eq!(session.prepare(None), Err(ExchangeError::UnknownConnection));
         assert_eq!(session.resources.lock().unwrap().names().count(), 0);
     }
 
     #[test]
     fn a_terminal_result_invalidates_handles_already_looked_up_by_another_caller() {
         let owner = Session::new(RestConnection::new("https://chat.example.test").unwrap());
-        let id = owner.prepare().unwrap();
+        let id = owner.prepare(None).unwrap();
         let held = owner.exchange(id).unwrap();
         owner.complete(id, &held, Ok(()), true).unwrap();
         assert!(held.cancel.is_cancelled());

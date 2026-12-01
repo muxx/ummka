@@ -1,4 +1,5 @@
-import { Lexer, Tokenizer, type Tokens } from "marked";
+import { Lexer, type Token, Tokenizer, type Tokens } from "marked";
+import { notificationBlockRules } from "../../vendor/mattermost-marked/block-rules.ts";
 
 // Mattermost preserves authored cells beyond the header. Marked's default table
 // tokenizer discards those cells before exposing tokens to the application.
@@ -30,13 +31,304 @@ function alignment(delimiter: string): Tokens.TableCell["align"] {
   return delimiter.endsWith(":") ? "right" : null;
 }
 
+type TableBoundary = "line" | "line-or-end";
+type PostMarkdownProjection = "channels" | "notification";
+
+// The supported Mattermost clients share two table opening forms. Check each
+// line separately so a long pipe-heavy heading cannot backtrack across lines.
+function tableHeader(source: string, boundary: TableBoundary) {
+  const headingEnd = source.indexOf("\n");
+  if (headingEnd < 0) return;
+  const heading = source.slice(0, headingEnd).replace(/^ */u, "");
+  if (!heading.includes("|")) return;
+  const delimiterEnd = source.indexOf("\n", headingEnd + 1);
+  if (delimiterEnd < 0 && boundary === "line") return;
+  const delimiter = source
+    .slice(headingEnd + 1, delimiterEnd < 0 ? undefined : delimiterEnd)
+    .replace(/^ */u, "");
+  const leading = delimiter.startsWith("|");
+  const valid = leading
+    ? heading.startsWith("|") &&
+      heading.length > 1 &&
+      /^\| *[-:][-| :]*$/u.test(delimiter)
+    : /^\S/u.test(heading) &&
+      heading.includes("|", 1) &&
+      /^[-:]+ *\|[-| :]*$/u.test(delimiter);
+  if (valid)
+    return {
+      heading,
+      delimiter,
+      leading,
+      end: delimiterEnd < 0 ? source.length : delimiterEnd + 1,
+    };
+}
+
+const webAppListBullet = /^( *)(?:[*+-]|\d+\.) +/u;
+const webAppQuoteLine = /^ *>[^\n]+/u;
+const webAppDefinitionLabel = /^ *\[/u;
+const webAppDefinitionDestination =
+  /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
+// The pinned WebApps recognize numbered list boundaries from any value.
+const paragraph = Lexer.rules.block.normal.paragraph;
+function listContentIndent(item: RegExpExecArray) {
+  const marker = item[1].length;
+  const body = item[2];
+  if (!body?.trim()) return marker + 1;
+  let spaces = 0;
+  for (const character of body) {
+    if (character === " ") spaces++;
+    else if (character === "\t") spaces += 4 - ((marker + spaces) % 4);
+    else break;
+  }
+  return marker + (spaces > 4 ? 1 : spaces);
+}
+
 class PostTokenizer extends Tokenizer {
+  private inList = false;
+  private readonly projection: PostMarkdownProjection;
+
+  constructor(projection: PostMarkdownProjection) {
+    super();
+    this.projection = projection;
+  }
+
+  override blockquote(
+    source: string,
+    belongsToList = this.inList,
+  ): Tokens.Blockquote | undefined {
+    if (this.projection === "channels") return super.blockquote(source);
+    const opening = webAppQuoteLine.exec(source);
+    if (!opening) return;
+    // The pinned WebApps keep every contiguous line in the quote, including
+    // lazy list lines, until an unmarked blank line or link definition.
+    let end = opening[0].length;
+    let labelEnd = -1;
+    let validDestination = false;
+    while (
+      source[end] === "\n" &&
+      source[end + 1] &&
+      source[end + 1] !== "\n"
+    ) {
+      const next = end + 1;
+      const newline = source.indexOf("\n", next);
+      const lineEnd = newline < 0 ? source.length : newline;
+      const label = webAppDefinitionLabel.exec(source.slice(next, lineEnd));
+      if (label) {
+        const start = next + label[0].length;
+        // A label can wrap. Reuse its first closing bracket for later candidates.
+        if (labelEnd < start) {
+          const closing = source.indexOf("]", start);
+          labelEnd = closing < 0 ? source.length : closing;
+          validDestination =
+            closing >= 0 &&
+            webAppDefinitionDestination.test(source.slice(closing));
+        }
+        if (validDestination && labelEnd > start) break;
+      }
+      end = lineEnd;
+    }
+    while (source[end] === "\n") end++;
+    const raw = source.slice(0, end);
+    const text = raw.replace(/^ *> ?/gmu, "");
+    const { state } = this.lexer;
+    const { inBlockquote, top } = state;
+    const inList = this.inList;
+    this.inList = belongsToList;
+    state.inBlockquote = true;
+    try {
+      return {
+        type: "blockquote",
+        raw,
+        text,
+        tokens: this.lexer.blockTokens(text),
+      };
+    } finally {
+      state.top = top;
+      state.inBlockquote = inBlockquote;
+      this.inList = inList;
+    }
+  }
+
+  override paragraph(source: string): Tokens.Paragraph | undefined {
+    if (this.projection === "channels") return super.paragraph(source);
+    // Leave trailing blank lines for the next block's boundary check.
+    const text = notificationBlockRules.paragraph
+      .exec(source)?.[1]
+      ?.replace(/\n+$/u, "");
+    if (text)
+      return {
+        type: "paragraph",
+        raw: text,
+        text,
+        tokens: this.lexer.inline(text),
+      };
+  }
+
+  override def(source: string): Tokens.Def | undefined {
+    if (this.projection === "notification") return;
+    return super.def(source);
+  }
+
+  override list(source: string): Tokens.List | undefined {
+    if (this.projection === "notification" && !webAppListBullet.test(source))
+      return;
+    const firstItem = this.rules.block.list.exec(source);
+    if (!firstItem) return;
+    const previous = this.inList;
+    if (!previous) source = this.beforeFollowingTable(source, firstItem);
+    // A quote can start its own block pass inside a list item.
+    this.inList = true;
+    try {
+      return super.list(source);
+    } finally {
+      this.inList = previous;
+    }
+  }
+
+  private beforeFollowingTable(source: string, firstItem: RegExpExecArray) {
+    const marker = firstItem[1].trim();
+    const sameList = this.rules.other.listItemRegex(
+      marker.length > 1 ? `\\d{1,9}\\${marker.at(-1)}` : `\\${marker}`,
+    );
+    const rules = this.rules.other;
+    let indent = listContentIndent(firstItem);
+    let oneLine = true;
+    let emptyLines = 0;
+    let newline = source.indexOf("\n");
+    while (newline !== -1) {
+      const offset = newline + 1;
+      if (offset >= source.length) break;
+      const rest = source.slice(offset);
+      if (this.projection === "notification") {
+        if (rest[0] === "\n") {
+          emptyLines++;
+          newline = offset;
+          continue;
+        }
+        if (emptyLines >= 2) return source.slice(0, offset);
+        emptyLines = 0;
+      }
+      // Match the current Marked list's boundaries before looking for a lazy tail.
+      if (
+        rules.hrRegex(indent).test(rest) ||
+        rules.fencesBeginRegex(indent).test(rest) ||
+        rules.headingBeginRegex(indent).test(rest) ||
+        rules.htmlBeginRegex(indent).test(rest) ||
+        rules.blockquoteBeginRegex(indent).test(rest)
+      )
+        break;
+      if (rules.nextBulletRegex(indent).test(rest)) {
+        const item = sameList.exec(rest);
+        if (!item) break;
+        indent = listContentIndent(item);
+        oneLine = true;
+      } else if (rest[0] === " " || rest[0] === "\t") {
+        oneLine = false;
+      } else if (rest[0] !== "\n") {
+        if (oneLine && tableHeader(rest, "line-or-end"))
+          return source.slice(0, offset);
+        break;
+      }
+      newline = source.indexOf("\n", offset);
+    }
+    return source;
+  }
+
+  notificationBlock(
+    source: string,
+    tokens: Token[],
+  ):
+    | Tokens.Table
+    | Tokens.Blockquote
+    | Tokens.Def
+    | Tokens.Paragraph
+    | undefined {
+    const html = notificationBlockRules.html.exec(source);
+    if (html && !this.rules.block.code.test(source)) {
+      const raw = html[0];
+      return {
+        type: "paragraph",
+        raw,
+        text: raw,
+        tokens: this.lexer.inline(raw),
+      };
+    }
+    if (this.inList) return;
+    if (!this.lexer.state.inBlockquote && !this.rules.block.code.test(source)) {
+      const match = notificationBlockRules.def.exec(source);
+      if (match) {
+        const [raw, label, href, title] = match;
+        const tag = label.toLowerCase();
+        this.lexer.tokens.links[tag] = { href, title };
+        return { type: "def", raw, tag, href, title };
+      }
+    }
+    const last = tokens.at(-1);
+    const gap = last?.type === "space" ? last : undefined;
+    const previous = gap ? tokens.at(-2) : last;
+    const blankLine = gap?.raw.includes("\n\n");
+    const followsList =
+      previous?.type === "list" && !gap?.raw.includes("\n\n\n");
+    const { blockquote, code, fences, heading } = this.rules.block;
+    if (followsList) {
+      const item = previous.items.at(-1)?.text;
+      const continued =
+        item === "" || item?.includes("\n") || gap?.raw.includes(" ");
+      if (source.startsWith(" ") || (!blankLine && continued)) {
+        // Marked can close its list before the legacy continuation. A quote
+        // still belongs to that list and inherits its table and link rules.
+        if (webAppQuoteLine.test(source) && !code.test(source))
+          return this.blockquote(source, true);
+        return;
+      }
+    }
+    // The WebApp list lexer appends a newline when handing its lazy tail back.
+    const header = tableHeader(
+      source,
+      last?.type === "list" ? "line-or-end" : "line",
+    );
+    if (!header) return;
+    if (followsList) {
+      // The WebApp keeps different bullet styles in one list.
+      const bullet = webAppListBullet.exec(source);
+      const previousBullet = webAppListBullet.exec(previous.raw);
+      if (
+        bullet &&
+        previousBullet &&
+        bullet[1].length >= previousBullet[1].length
+      )
+        return;
+    }
+    // Quote reparsing can revisit a table-shaped lazy paragraph continuation.
+    // A real list or quote marker can interrupt the paragraph in the WebApp.
+    if (
+      previous?.type === "paragraph" &&
+      !blankLine &&
+      !webAppListBullet.test(source) &&
+      !/^ *#{1,6}/u.test(source) &&
+      !blockquote.test(source)
+    )
+      return;
+    if (code.test(source) || fences.test(source) || heading.test(source))
+      return;
+    return this.readTable(source, header);
+  }
+
   override table(source: string): Tokens.Table | undefined {
-    const header = this.rules.other.tableHeader.exec(source);
-    if (!header || !this.rules.other.tableDelimiter.test(header[2])) return;
-    const match = this.rules.block.table.exec(source);
-    if (!match) return;
-    const align = cells(header[2]).map(alignment);
+    if (
+      this.projection === "notification" ||
+      this.lexer.state.lastToken?.type === "paragraph"
+    )
+      return;
+    const header = tableHeader(source, "line-or-end");
+    if (header) return this.readTable(source, header);
+  }
+
+  private readTable(
+    source: string,
+    header: NonNullable<ReturnType<typeof tableHeader>>,
+  ): Tokens.Table {
+    const align = cells(header.delimiter).map(alignment);
     const tokenizeRow = (line: string, header: boolean) =>
       cells(line).map((text, index) => ({
         text,
@@ -44,21 +336,69 @@ class PostTokenizer extends Tokenizer {
         header,
         align: align[index] ?? null,
       }));
-    let end = match[0].length;
-    while (end > 0 && match[0][end - 1] === "\n") end--;
-    const body = match[3]?.replace(this.rules.other.tableRowBlankLine, "");
+    // Both WebApps keep matching lines in the active table, even when a line
+    // starts with another Markdown block marker.
+    const rowPattern = header.leading ? /^ *\|/u : /\|/u;
+    const rows: Tokens.TableCell[][] = [];
+    let end = header.end;
+    while (end < source.length) {
+      const newline = source.indexOf("\n", end);
+      const lineEnd = newline === -1 ? source.length : newline;
+      const line = source.slice(end, lineEnd);
+      if (!rowPattern.test(line)) break;
+      rows.push(tokenizeRow(line, false));
+      end = newline === -1 ? lineEnd : lineEnd + 1;
+    }
+    if (source[end - 1] === "\n") end--;
     return {
       type: "table",
-      raw: match[0].slice(0, end),
+      raw: source.slice(0, end),
       align,
-      header: tokenizeRow(header[1], true),
-      rows: body?.trim()
-        ? body.split("\n").map((line) => tokenizeRow(line, false))
-        : [],
+      header: tokenizeRow(header.heading, true),
+      rows,
     };
   }
 }
 
-export function lexPostMarkdown(message: string) {
-  return Lexer.lex(message, { gfm: true, tokenizer: new PostTokenizer() });
+export function lexPostMarkdown(
+  message: string,
+  projection: PostMarkdownProjection = "channels",
+) {
+  const tokenizer = new PostTokenizer(projection);
+  const lexer = new Lexer({
+    gfm: true,
+    tokenizer,
+    ...(projection === "notification" && {
+      extensions: {
+        block: [
+          (source, tokens) => tokenizer.notificationBlock(source, tokens),
+        ],
+        renderers: {},
+        childTokens: {},
+      },
+    }),
+  });
+  // Mattermost does not start a table inside an already open paragraph.
+  tokenizer.rules = {
+    ...tokenizer.rules,
+    block: {
+      ...tokenizer.rules.block,
+      ...(projection === "notification" && {
+        heading: notificationBlockRules.heading,
+      }),
+      paragraph:
+        projection === "notification"
+          ? notificationBlockRules.paragraph
+          : paragraph,
+    },
+  };
+  // The pinned WebApp lexers normalize these three characters before parsing.
+  const source =
+    projection === "notification"
+      ? message
+          .replaceAll("\t", "    ")
+          .replaceAll("\u00a0", " ")
+          .replaceAll("\u2424", "\n")
+      : message;
+  return lexer.lex(source);
 }

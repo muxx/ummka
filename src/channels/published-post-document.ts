@@ -33,7 +33,7 @@ export type PublishedBlock =
       kind: "list";
       start: number | null;
       loose: boolean;
-      items: { checked: boolean | null; blocks: PublishedBlock[] }[];
+      items: { taskMarker: string | null; blocks: PublishedBlock[] }[];
     };
 
 // WebApp 12 applies ASCII word boundaries to each Markdown text token.
@@ -123,7 +123,7 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
         });
         break;
       case "checkbox":
-        // Its list item already owns the checked state.
+        // Its list item already owns the task marker.
         break;
       default:
         // HTML and future lexer extensions are always author text.
@@ -131,6 +131,12 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
     }
   }
   return nodes;
+}
+
+function taskMarker(item: Tokens.ListItem): string | null {
+  const first = item.tokens[0] as MarkedToken | undefined;
+  const marker = first?.type === "paragraph" ? first.tokens[0] : first;
+  return marker?.type === "checkbox" ? marker.raw.trim() : null;
 }
 
 function blocks(tokens: Token[]): PublishedBlock[] {
@@ -181,7 +187,7 @@ function blocks(tokens: Token[]): PublishedBlock[] {
           start: token.ordered ? Number(token.start) : null,
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
-            checked: item.checked ?? null,
+            taskMarker: taskMarker(item),
             blocks: blocks(item.tokens),
           })),
         });
@@ -198,10 +204,9 @@ function blocks(tokens: Token[]): PublishedBlock[] {
 }
 
 /** Takes the displayed text of a published post, including an intentionally empty body. */
-export function publishedPostDocument({
-  message,
-}: {
-  message: string;
-}): PublishedBlock[] {
-  return blocks(lexPostMarkdown(message));
+export function publishedPostDocument(
+  { message }: { message: string },
+  projection?: Parameters<typeof lexPostMarkdown>[1],
+): PublishedBlock[] {
+  return blocks(lexPostMarkdown(message, projection));
 }

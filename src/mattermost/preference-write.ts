@@ -3,17 +3,25 @@ import {
   type Preference,
   PreferencesApi,
 } from "../../vendor/mattermost/index.js";
+import type { NativeRequestInit } from "./native-fetch.ts";
 
 export async function writeOwnPreferences(
   config: Configuration,
   preference: Preference[],
   signal?: AbortSignal,
+  composerPreferenceReservation?: number,
 ) {
   signal?.throwIfAborted();
+  const options: NativeRequestInit = {
+    signal,
+    ...(composerPreferenceReservation === undefined
+      ? {}
+      : { composerPreferenceReservation }),
+  };
   try {
     const response = await new PreferencesApi(config).updatePreferencesRaw(
       { userId: "me", preference },
-      { signal },
+      options,
     );
     if (response.raw.status !== 200) {
       void response.raw.body?.cancel().catch(() => {});
