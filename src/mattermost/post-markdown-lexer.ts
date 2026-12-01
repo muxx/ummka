@@ -96,8 +96,8 @@ class NotificationPostTokenizer extends PostTokenizer {
     return undefined;
   }
 
-  override def(): undefined {
-    return undefined;
+  override def(source: string): Tokens.Def | undefined {
+    if (this.lexer.state.inBlockquote) return super.def(source);
   }
 
   private withParagraph(raw: string): Tokens.Paragraph {
@@ -110,6 +110,8 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override blockquote(source: string): Tokens.Blockquote | undefined {
+    // Inside the quote, keep the same nested blocks and lazy lines as publishing.
+    if (this.lexer.state.inBlockquote) return super.blockquote(source);
     const legacy = notificationBlockRules.blockquote.exec(source)?.[0];
     const span = legacy ?? this.rules.block.blockquote.exec(source)?.[0];
     if (!span) return;
@@ -122,18 +124,11 @@ class NotificationPostTokenizer extends PostTokenizer {
         lastBlock((published as Tokens.Blockquote).tokens)?.type === "code")
         ? published.raw
         : legacy;
-    if (!raw) return;
-    // Lex the complete quote body as one block, as both pinned WebApps do.
-    const text = raw.replace(/^ *> ?/gmu, "");
-    const { top, inBlockquote } = this.lexer.state;
-    this.lexer.state.inBlockquote = true;
-    const tokens = this.lexer.blockTokens(text);
-    this.lexer.state.top = top;
-    this.lexer.state.inBlockquote = inBlockquote;
-    return { type: "blockquote", raw, text, tokens };
+    if (raw) return super.blockquote(raw);
   }
 
   override paragraph(source: string): Tokens.Paragraph | undefined {
+    if (this.lexer.state.inBlockquote) return super.paragraph(source);
     const text = notificationBlockRules.paragraph.exec(source)?.[1];
     if (!text) return;
     const boundary = this.rules.block.paragraph.exec(source)?.[1];
@@ -153,9 +148,19 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   override list(source: string): Tokens.List | undefined {
+    if (this.lexer.state.inBlockquote) return super.list(source);
     if (!this.rules.block.list.test(source)) return;
-    const raw = notificationBlockRules.listSpan.exec(source)?.[0];
+    let raw = notificationBlockRules.listSpan.exec(source)?.[0];
     if (!raw) return;
+    if (raw.length < source.length && raw.endsWith("\n\n")) {
+      // The legacy list boundary can fall on a blank line inside a fence.
+      const last = lastBlock(lexPostMarkdown(raw.trimEnd()));
+      if (last?.type === "code" && !(last as Tokens.Code).codeBlockStyle) {
+        const [published] = lexPostMarkdown(source);
+        if (published?.type === "list" && published.raw.length > raw.length)
+          raw = published.raw;
+      }
+    }
     for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
       const end = index + newlines.length;
       const line = source.slice(end).split("\n", 1)[0];
@@ -196,11 +201,11 @@ class NotificationPostTokenizer extends PostTokenizer {
   }
 
   private notificationDefinition(source: string): Tokens.Def | undefined {
+    if (this.lexer.state.inBlockquote) return;
     const legacy = notificationBlockRules.def.exec(source);
     // The pinned one-line definition keeps unmatched URL punctuation and
     // leaves a quoted title on the following line in visible prose.
     if (legacy) {
-      if (this.lexer.state.inBlockquote) return;
       const [raw, label, href, title] = legacy;
       return {
         type: "def",
@@ -231,6 +236,7 @@ class NotificationPostTokenizer extends PostTokenizer {
 
   notificationBlock(source: string) {
     const code = this.code(source);
+    if (code && this.lexer.state.inBlockquote) return;
     // Let the shared lexer merge an indented continuation of a list's text.
     // Keep code ahead of the pinned HTML and definition rules.
     if (code && this.lexer.state.lastToken?.type !== "text") return code;

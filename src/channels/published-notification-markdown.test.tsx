@@ -62,6 +62,31 @@ test.each([
   ],
   ["code inside a quote", "> ```text\n> @me", true],
   ["prose outside a quote", "> ```text\n> sample\n@me", false],
+  [
+    "two blank lines inside a tilde fence",
+    "- Example\n  ~~~text\n  sample\n\n\n  @me\n  ~~~",
+    true,
+  ],
+  [
+    "prose after a backtick fence containing two blank lines",
+    "- Example\n  ```text\n  sample\n\n\n  other\n  ```\n\nAsk @me",
+    false,
+  ],
+  [
+    "an address displayed in a lazy quote continuation",
+    "> [r]:\n  https://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "reference syntax displayed after a nested quote",
+    "> > Intro\n> [r]: https://example.test/@me\n\n[Read][r]",
+    false,
+  ],
+  [
+    "reference syntax displayed in a table nested in a quoted list",
+    "> - Status | Owner\n>   --- | ---\n>   Ready | First\n>   [r]: /jobs/@me",
+    false,
+  ],
 ])("matches the published boundary in %s", (_name, message, isCode) => {
   const field = { value: message, short: false };
   const card = { fields: [field] };
@@ -91,17 +116,20 @@ test.each([
   ).toBe(!isCode);
 });
 
-test.each([false, true])(
-  "a standalone multiline reference in quote=%s checks the label in both surfaces",
-  (quote) => {
+test.each(["multiline", "quoted multiline", "quoted one line"])(
+  "a %s reference checks the label in both surfaces",
+  (kind) => {
     const destination = "https://example.test/@me";
     const definition = `[r]:\n  ${destination}\n\n[Read][r]`;
-    const message = quote
-      ? definition
-          .split("\n")
-          .map((line) => `> ${line}`)
-          .join("\n")
-      : definition;
+    const message =
+      kind === "quoted one line"
+        ? `> [r]: ${destination}\n>\n> [Read][r]`
+        : kind === "quoted multiline"
+          ? definition
+              .split("\n")
+              .map((line) => `> ${line}`)
+              .join("\n")
+          : definition;
     const card = { fields: [{ value: message, short: false }] };
     const { container } = render(
       <PublishedLinkNavigation
