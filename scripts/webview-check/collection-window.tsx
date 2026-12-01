@@ -249,12 +249,12 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const actionSize = compact ? 44 : 32;
     if (
       Math.abs(action.left - card.right - 6) > 1 ||
-      action.width !== actionSize ||
-      action.height !== actionSize ||
+      Math.abs(action.width - actionSize) > 0.01 ||
+      Math.abs(action.height - actionSize) > 0.01 ||
       getComputedStyle(item).borderBlockEndWidth !== "0px"
     )
       throw Error(
-        "Saved message hover and removal must have separate surfaces",
+        `Saved message hover and removal must have separate surfaces: gap=${action.left - card.right}, action=${action.width}x${action.height} (expected ${actionSize}), border=${getComputedStyle(item).borderBlockEndWidth}, frame=${frame.clientWidth}, scale=${window.devicePixelRatio}`,
       );
     click(row);
     const thread = await findPane("Thread");

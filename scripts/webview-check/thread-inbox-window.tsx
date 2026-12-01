@@ -83,8 +83,11 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
   try {
     pane.style.inlineSize = "min(320px, 100%)";
     html.style.fontSize = "250%";
-    if (avatar.getBoundingClientRect().width !== 18)
-      throw Error("The mention count check requires the compact Threads row");
+    const avatarWidth = getComputedStyle(avatar).width;
+    if (avatarWidth !== "18px")
+      throw Error(
+        `The compact Threads row requires an 18px avatar, got ${avatarWidth} at pane width ${pane.clientWidth}`,
+      );
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
     const marker = badge.getBoundingClientRect();
