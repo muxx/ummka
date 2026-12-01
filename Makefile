@@ -47,9 +47,10 @@ check-android-package:
 	cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk artifacts/ummka-android-arm64-debug.apk
 	"$(ANDROID_HOME)/build-tools/36.0.0/apksigner" verify artifacts/ummka-android-arm64-debug.apk
 	"$(ANDROID_HOME)/build-tools/36.0.0/aapt" dump badging artifacts/ummka-android-arm64-debug.apk | awk '\
+		/^package:/ { id = / name=\047muxx\.ummka\047 / } \
 		/^application-label:/ { app = $$0 == "application-label:\047Ummka\047" } \
 		/^launchable-activity:/ { launcher = / label=\047Ummka\047 / } \
-		END { if (!(app && launcher)) { print "Expected Ummka application and launcher labels." > "/dev/stderr"; exit 1 } }'
+		END { if (!(id && app && launcher)) { print "Expected application ID muxx.ummka and Ummka labels." > "/dev/stderr"; exit 1 } }'
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-http:

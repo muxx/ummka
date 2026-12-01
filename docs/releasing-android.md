@@ -34,4 +34,4 @@ git tag -a v0.1.0 -m 'Ummka v0.1.0'
 git push origin refs/tags/v0.1.0
 ```
 
-After CI passes, confirm that `ummka-android-arm64.apk` appears on the release page and install it on an ARM64 Android device. If a debug build is already installed, its signing key differs. Back up any data you need before uninstalling it to install the release APK.
+After CI passes, confirm that `ummka-android-arm64.apk` appears on the release page and install it on an ARM64 Android device. The release uses application ID `muxx.ummka`. Earlier `.dev` builds install separately. If you have a debug build of `muxx.ummka`, back up any data you need before uninstalling it to install the release APK signed with your release key.

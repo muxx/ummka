@@ -39,7 +39,7 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
 }
 
 static void fail(JNIEnv *env, const char *reason) {
-    jclass error = (*env)->FindClass(env, "io/github/muxx/ummka/dev/PdfFailure");
+    jclass error = (*env)->FindClass(env, "muxx/ummka/PdfFailure");
     if (error != NULL) {
         (*env)->ThrowNew(env, error, reason);
     }
@@ -78,7 +78,7 @@ static void release(OpenPdf *pdf) {
     free(pdf);
 }
 
-JNIEXPORT jlong JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_open(
+JNIEXPORT jlong JNICALL Java_muxx_ummka_IsolatedPdf_open(
     JNIEnv *env, jclass type, jint fd, jintArray page_count) {
     (void)type;
     struct stat info;
@@ -171,7 +171,7 @@ static jstring page_text(JNIEnv *env, FPDF_TEXTPAGE page) {
     return text;
 }
 
-JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
+JNIEXPORT jstring JNICALL Java_muxx_ummka_IsolatedPdf_read(
     JNIEnv *env, jclass type, jlong handle, jint number, jfloatArray dimensions, jboolean include_text) {
     (void)type;
     OpenPdf *pdf = (OpenPdf *)(intptr_t)handle;
@@ -207,7 +207,7 @@ JNIEXPORT jstring JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_read(
     return result;
 }
 
-JNIEXPORT void JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_render(
+JNIEXPORT void JNICALL Java_muxx_ummka_IsolatedPdf_render(
     JNIEnv *env, jclass type, jlong handle, jint number, jint page_width, jint x, jint y,
     jint width, jint height, jint fd) {
     (void)type;
@@ -246,7 +246,7 @@ JNIEXPORT void JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_render(
     if (error) fail(env, error);
 }
 
-JNIEXPORT void JNICALL Java_io_github_muxx_ummka_dev_IsolatedPdf_close(
+JNIEXPORT void JNICALL Java_muxx_ummka_IsolatedPdf_close(
     JNIEnv *env, jclass type, jlong handle) {
     (void)env;
     (void)type;

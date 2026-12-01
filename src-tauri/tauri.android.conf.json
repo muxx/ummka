@@ -1,4 +1,5 @@
 {
+  "identifier": "muxx.ummka",
   "app": {
     "security": {
       "csp": "default-src 'self'; img-src 'self' blob:; connect-src 'self' http://ipc.localhost; object-src 'none'; base-uri 'none'",
