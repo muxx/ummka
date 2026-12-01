@@ -138,6 +138,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private readonly postTouch = createTimelinePostTouch();
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
+  private observedContent = new Set<Element>();
   private clearArrival?: () => void;
   cancelArrival() {
     this.clearArrival?.();
@@ -173,6 +174,8 @@ class TimelineScroller extends Component<ScrollProps> {
   private hiddenPlace: TimelinePlace | null | undefined = null;
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
+  private fittedViewport?: { width: number; height: number };
+  private readingPlace?: { top: number; place: TimelinePlace | null };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -182,28 +185,92 @@ class TimelineScroller extends Component<ScrollProps> {
     const size = frame.getBoundingClientRect();
     this.fitPane(pane, size);
     if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
+    this.rememberReading(pane);
     this.observeUnread();
-    this.resize = new ResizeObserver(([entry]) => {
-      if (!this.pane.current || !entry) return;
-      this.fitPane(pane, entry.contentRect);
+    this.resize = new ResizeObserver((entries) => {
+      if (!this.pane.current) return;
+      const view = entries.find((entry) => entry.target === frame);
+      if (view) this.fitPane(pane, view.contentRect);
+      else if (
+        entries.some((entry) => entry.target === document.documentElement)
+      )
+        this.fitPane(pane, frame.getBoundingClientRect());
+      this.rememberReading(pane);
       this.observeUnread();
     });
     this.resize.observe(frame);
+    this.resize.observe(document.documentElement);
+    this.watchContent(pane);
   }
 
-  // Keep the old line wrapping until the reading position has been measured.
-  // The outer frame gets its bounds from layout; only its observer sizes the scroller.
+  private watchContent(pane: HTMLElement) {
+    const resize = this.resize;
+    if (!resize) return;
+    // A row can change height while the viewport and day group stay the same size.
+    const content = new Set<Element>([
+      ...pane.children,
+      ...pane.querySelectorAll(":scope > .timeline-day-group > article"),
+    ]);
+    for (const old of this.observedContent)
+      if (!content.has(old)) resize.unobserve(old);
+    for (const item of content)
+      if (!this.observedContent.has(item)) resize.observe(item);
+    this.observedContent = content;
+  }
+
+  private viewportChanged() {
+    return (
+      this.fittedViewport?.width !== window.innerWidth ||
+      this.fittedViewport.height !== window.innerHeight
+    );
+  }
+
+  private rememberReading(pane: HTMLElement) {
+    if (!pane.clientHeight || this.viewportChanged()) return;
+    this.readingPlace = {
+      top: pane.scrollTop,
+      place: this.place(
+        pane,
+        this.props.historical || edgeLoading(this.props.edgeReads),
+      ),
+    };
+  }
+
+  private beforeLayout(pane: HTMLElement, historical: boolean) {
+    const saved = this.readingPlace;
+    // Responsive rows can already have reflowed at the old pane width.
+    if (saved && this.viewportChanged()) {
+      const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
+      if (
+        (!historical || saved.place) &&
+        (pane.scrollTop === saved.top ||
+          pane.scrollTop === Math.min(saved.top, limit))
+      )
+        return saved.place;
+    }
+    return this.place(pane, historical);
+  }
+
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
     if (!width || !height) return;
     const inline = `${width}px`;
     const block = `${height}px`;
-    if (pane.style.width === inline && pane.style.height === block) return;
-    const place = this.place(
+    if (
+      pane.style.width === inline &&
+      pane.style.height === block &&
+      !this.viewportChanged()
+    )
+      return;
+    const place = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
     );
     pane.style.width = inline;
     pane.style.height = block;
+    this.fittedViewport = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
     this.restore(pane, place);
   }
 
@@ -213,7 +280,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (this.props.viewport) this.props.viewport.current = null;
   }
 
-  // Measure the previous DOM immediately before React replaces it. Scrolling itself needs no listener.
+  // Measure the previous DOM immediately before React replaces it.
   getSnapshotBeforeUpdate(previous: ScrollProps): ScrollSnapshot | "hidden" {
     const pane = this.pane.current;
     if (!pane || previous.channelId !== this.props.channelId)
@@ -225,7 +292,7 @@ class TimelineScroller extends Component<ScrollProps> {
         ? focused.dataset.channelEdge
         : undefined;
     return {
-      place: this.place(
+      place: this.beforeLayout(
         pane,
         previous.historical ||
           edgeLoading(previous.edgeReads) ||
@@ -257,11 +324,14 @@ class TimelineScroller extends Component<ScrollProps> {
     snapshot: ScrollSnapshot | "hidden",
   ) {
     const pane = this.pane.current;
+    if (previous.channelId !== this.props.channelId)
+      this.readingPlace = undefined;
     if (previous.viewport !== this.props.viewport) {
       if (previous.viewport) previous.viewport.current = null;
       if (this.props.viewport) this.props.viewport.current = pane;
     }
     if (!pane) return;
+    this.watchContent(pane);
     if (!pane.clientHeight) {
       // The compact frame hides the channel while its thread or navigation is visible.
       if (snapshot !== "hidden") this.hiddenPlace = snapshot.place;
@@ -269,9 +339,14 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     const place = snapshot === "hidden" ? this.hiddenPlace : snapshot.place;
     this.hiddenPlace = undefined;
-    if (place !== undefined) this.restore(pane, place);
+    if (place !== undefined) {
+      this.restore(pane, place);
+      if (this.viewportChanged())
+        this.readingPlace = { top: pane.scrollTop, place };
+    }
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
+    this.rememberReading(pane);
     this.observeUnread();
   }
 
@@ -370,7 +445,13 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onScroll={this.observeUnread}
+          onScroll={() => {
+            const pane = this.pane.current;
+            if (!pane) return;
+            if (this.readingPlace?.top !== pane.scrollTop)
+              this.rememberReading(pane);
+            this.observeUnread();
+          }}
           aria-label={this.props.label}
         >
           {this.props.children}

@@ -43,6 +43,8 @@ fn main() {
     }
 
     let manifest = tauri_build::AppManifest::new().commands(&[
+        #[cfg(target_os = "macos")]
+        "read_desktop_window_chrome",
         "open_external_post_link",
         "pending_channels_link",
         "acknowledge_channels_link",

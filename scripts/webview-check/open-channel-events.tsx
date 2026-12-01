@@ -17,6 +17,9 @@ import {
 } from "../../src/mattermost/installation-registry.ts";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
+import { fixtureStep } from "./fixture-step.ts";
+import { checkFullscreenChrome } from "./fullscreen-chrome.ts";
+import type { FullscreenPointer } from "./macos-fullscreen.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { withVisibleTestWindow } from "./visible-window.ts";
 
@@ -69,13 +72,16 @@ function inspectThreadPane(pane: Element | null) {
 export async function checkOpenChannelEvents(
   base: string,
   observe: (step: string, name: string) => Promise<void>,
+  fullscreen = false,
 ) {
   const control = (step: string) => observe(`event-window-${step}`, "");
   const previous = await readInstallationSelection();
   await connectInstallation(base);
   try {
     await withVisibleTestWindow(async () => {
-      for (const mode of ["begin", "unread", "flat", "emoji"]) {
+      for (const mode of fullscreen
+        ? ["unread"]
+        : ["begin", "unread", "flat", "emoji"]) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -287,8 +293,13 @@ export async function checkOpenChannelEvents(
             fireEvent.input(draft, {
               target: { value: "Keep this channel draft" },
             });
-            await checkLiveUnread(host, draft, control);
-            await control("complete");
+            await checkLiveUnread(
+              host,
+              draft,
+              control,
+              fullscreen ? (step) => observe(step, "") : undefined,
+            );
+            if (!fullscreen) await control("complete");
             continue;
           }
           fireEvent.input(draft, {
@@ -605,6 +616,7 @@ async function checkLiveUnread(
   host: HTMLElement,
   draft: HTMLTextAreaElement,
   control: (step: string) => Promise<void>,
+  pointer?: FullscreenPointer,
 ) {
   const room = within(host);
   const options = { container: host, timeout: 5000, interval: 15 };
@@ -629,6 +641,12 @@ async function checkLiveUnread(
     );
   };
   pane.scrollTop += offset() + 3;
+  if (import.meta.env.UMMKA_PHYSICAL_FULLSCREEN && pointer) {
+    await fixtureStep("macos-fullscreen-chrome", () =>
+      checkFullscreenChrome(host, pane, offset, pointer),
+    );
+    return;
+  }
   pane.focus();
   const initial = offset();
   if (

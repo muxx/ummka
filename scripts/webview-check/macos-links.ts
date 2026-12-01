@@ -46,13 +46,19 @@ export async function macWebviewExecutable(bundle: string) {
   return join(bundle, "Contents", "MacOS", stdout.trim());
 }
 
-async function stopLinkCheck(bin: string, acknowledgedPid?: number) {
+export async function runningMacFixturePids(bin: string) {
   const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,comm="]);
-  const pids = new Set<number>();
-  for (const line of stdout.split("\n")) {
+  return stdout.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(.*)$/u.exec(line);
-    if (match?.[2] === bin) pids.add(Number(match[1]));
-  }
+    return match?.[2] === bin ? [Number(match[1])] : [];
+  });
+}
+
+export async function stopMacFixtureBundle(
+  bin: string,
+  acknowledgedPid?: number,
+) {
+  const pids = new Set(await runningMacFixturePids(bin));
   for (const pid of pids) {
     try {
       process.kill(pid, "SIGTERM");
@@ -260,7 +266,7 @@ export async function checkMacSystemLinks(
       releaseKeyDriver?.();
     } finally {
       try {
-        await stopLinkCheck(bin, pid);
+        await stopMacFixtureBundle(bin, pid);
       } finally {
         process.off("SIGTERM", interrupt);
         process.off("SIGINT", interrupt);
