@@ -3,7 +3,7 @@ import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import {
   type CompactPostText,
-  emojiAtCompactBoundary,
+  inlineTokenAtCompactBoundary,
 } from "./published-post-excerpt.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { positiveSearchWords } from "./search-conditions.ts";
@@ -39,15 +39,12 @@ export function searchPostFragment(
   pattern: RegExp | null,
   language: EntryLanguage,
 ) {
-  const content = publishedPostPreview({
-    message: typeof row.message === "string" ? row.message : undefined,
-    cards: row.cards,
-  });
+  const content = publishedPostPreview(row);
   const text = content?.text ?? attachmentExcerpt(row.attachments, language);
   const first = pattern ? text.search(pattern) : -1;
   const from = first < 40 ? 0 : first - 30;
-  const { start, end, aroundEmoji } = searchWindow(text, from, content);
-  const parts = markedText(text, pattern, start, end, aroundEmoji);
+  const { start, end, aroundToken } = searchWindow(text, from, content);
+  const parts = markedText(text, pattern, start, end, aroundToken);
   if (start)
     parts.unshift({ text: "…", start: -1, match: false, ellipsis: true });
   if (end < text.length)
@@ -56,13 +53,14 @@ export function searchPostFragment(
 }
 
 function searchWindow(text: string, from: number, content?: CompactPostText) {
-  const aroundEmoji =
-    content && ((index: number) => emojiAtCompactBoundary(content, index));
+  const aroundToken =
+    content &&
+    ((index: number) => inlineTokenAtCompactBoundary(content, index));
   const boundary = (index: number) =>
-    aroundEmoji?.(index)?.start ?? codePointBoundary(text, index);
+    aroundToken?.(index)?.start ?? codePointBoundary(text, index);
   const start = boundary(from);
   const end = boundary(Math.min(text.length, start + 180));
-  return { start, end, aroundEmoji };
+  return { start, end, aroundToken };
 }
 
 // A compact excerpt can cut between characters. Keep surrogate pairs intact.
@@ -76,7 +74,7 @@ export function markedText(
   pattern: RegExp | null,
   start = 0,
   end = text.length,
-  aroundEmoji?: (index: number) => { start: number; text: string } | undefined,
+  aroundToken?: (index: number) => { start: number; text: string } | undefined,
 ) {
   const parts: {
     text: string;
@@ -89,13 +87,13 @@ export function markedText(
     for (const hit of text.matchAll(pattern)) {
       if (hit.index >= end) break;
       const hitEnd = hit.index + hit[0].length;
-      const lastEmoji = aroundEmoji?.(hitEnd);
+      const lastToken = aroundToken?.(hitEnd);
       const left = Math.max(
-        aroundEmoji?.(hit.index)?.start ?? hit.index,
+        aroundToken?.(hit.index)?.start ?? hit.index,
         start,
       );
       const right = Math.min(
-        lastEmoji ? lastEmoji.start + lastEmoji.text.length : hitEnd,
+        lastToken ? lastToken.start + lastToken.text.length : hitEnd,
         end,
       );
       if (right <= at) continue;

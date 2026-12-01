@@ -90,7 +90,7 @@ export function accountMentionGroups(
   return {
     searchMentionGroups(q: string, signal?: AbortSignal) {
       return whileOpen(async () => {
-        if (!q) throw new TypeError("Missing group search term.");
+        if (!q) return readGroups(groups, { page: 0, perPage: 0 }, signal);
         return readGroupPages(groups, q, signal);
       });
     },

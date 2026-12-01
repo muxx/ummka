@@ -19,7 +19,7 @@ import {
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
-import "./workspace-dom.test-utils.ts";
+import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
 
 type Account = Awaited<ReturnType<typeof openAccountRestConnection>>;
 const id = (key: string) => key.repeat(26);
@@ -223,6 +223,7 @@ export function fixture({
   const readPreferences = vi
     .fn<Account["readSavedPostPreferences"]>()
     .mockResolvedValue({ ids: new Set([root.id, reply.id]), upperBound: 2 });
+  const profileRefresh = mockedProfileRefresh();
   const account = {
     getSavedPostPresentation: savedPosts.getPresentation,
     getSavedPostState: savedPosts.get,
@@ -347,9 +348,7 @@ export function fixture({
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),
-    refreshSavedProfiles: vi
-      .fn<Account["refreshSavedProfiles"]>()
-      .mockResolvedValue([]),
+    refreshSavedProfiles: profileRefresh.read,
     saveDraft: vi.fn<Account["saveDraft"]>(async (draft) => {
       drafts.set(draft.rootId ?? draft.channelId, draft.message);
       return {
@@ -548,9 +547,15 @@ export function fixture({
     account as unknown as Account,
   );
   const view = render(<App language="en" />);
-  return { account, targetInfo, view, publishWorkspacePreferences };
+  return {
+    account,
+    profileReads: profileRefresh.mock,
+    targetInfo,
+    view,
+    publishWorkspacePreferences,
+  };
 }
-export async function search(allTeams = false) {
+export async function search(allTeams = false, terms = "window") {
   const trigger = await screen.findByRole("button", { name: "Search" });
   fireEvent.click(trigger);
   const form = within(await screen.findByRole("dialog"));
@@ -561,7 +566,7 @@ export async function search(allTeams = false) {
     fireEvent.click(within(list).getByRole("option", { name: "All teams" }));
   }
   fireEvent.change(form.getByRole("searchbox"), {
-    target: { value: "window" },
+    target: { value: terms },
   });
   fireEvent.click(form.getByRole("button", { name: "Search" }));
   return within(

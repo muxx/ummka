@@ -6,6 +6,7 @@ import { AccountTeamWindow } from "../../src/entry/AccountTeamWindow.tsx";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 export async function checkRecipientWindow(port: string, controlPort: string) {
   const serverUrl = `https://127.0.0.1:${port}/recipient-window`;
@@ -152,9 +153,10 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         throw Error("Recipient window lost the original draft");
     });
     openChannelNavigation(host, "Channels");
-    await ui.findByRole("button", { name: "fixture-author" });
+    const navigation = within(ui.getByRole("navigation", { name: "Channels" }));
+    await navigation.findByRole("button", { name: "fixture-author" });
     await verifyGroup();
-    await verifyParticipantBack();
+    await withVisibleTestWindow(verifyParticipantBack);
     await press("recipient-picker-complete");
 
     async function verifyParticipantBack() {
@@ -224,6 +226,36 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         name: "Profile",
       });
       await within(card).findByText("@north", { exact: true });
+      await within(card).findByText("Away", { exact: true });
+      const inset = window.innerWidth <= 740 ? 16 : 20;
+      const body = card
+        .querySelector(".profile-card-body")
+        ?.getBoundingClientRect();
+      const avatar = card
+        .querySelector(".profile-card-avatar")
+        ?.getBoundingClientRect();
+      const name = within(card)
+        .getByRole("heading", { level: 3 })
+        .getBoundingClientRect();
+      const action = within(card)
+        .getByRole("button", { name: "Send message" })
+        .getBoundingClientRect();
+      if (
+        !body ||
+        !avatar ||
+        [
+          avatar.top - body.top - inset,
+          avatar.left - body.left - inset,
+          body.right - action.right - inset,
+          body.bottom - action.bottom - inset,
+          avatar.top - name.top,
+          avatar.width - 54,
+          avatar.height - 54,
+        ].some((difference) => Math.abs(difference) > 1)
+      )
+        throw Error(
+          "The participant card lost its uniform insets or top-aligned avatar",
+        );
       await press("reaction-profile-back-list");
       await waitFor(() => {
         if (

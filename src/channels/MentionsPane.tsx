@@ -78,7 +78,11 @@ const MentionExcerpt = memo(function MentionExcerpt({
   cards?: readonly IntegrationCard[];
 }) {
   const body = publishedPostPreview({ message, cards });
-  return <small>{body && <PublishedCompactText content={body} />}</small>;
+  return (
+    <small>
+      {body && <PublishedCompactText content={body} resolveMentions />}
+    </small>
+  );
 });
 
 export function MentionsPane({

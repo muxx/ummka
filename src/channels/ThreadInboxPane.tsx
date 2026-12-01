@@ -188,7 +188,7 @@ const Summary = memo(function Summary({
   return (
     <span className="inbox-excerpt panel-text--body">
       {value?.text ? (
-        <PublishedCompactText content={value} />
+        <PublishedCompactText content={value} resolveMentions />
       ) : (
         (value === undefined && attachmentExcerpt(post.attachments, locale)) ||
         threadInboxCopy[locale].post

@@ -58,13 +58,25 @@
 }
 .window-dialog[data-presentation="task"][data-platform="ios"]
   > .window-dialog__heading {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 8px 18px;
 }
 .window-dialog[data-presentation="task"][data-platform="ios"]
   > .window-dialog__heading
+  > h2 {
+  flex: 1;
+  text-align: start;
+}
+.window-dialog[data-presentation="task"][data-platform="ios"]
+  > .window-dialog__heading[data-confirmation-toolbar] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding-inline: 12px;
+}
+.window-dialog[data-presentation="task"][data-platform="ios"]
+  > .window-dialog__heading[data-confirmation-toolbar]
   > h2 {
   grid-area: 1 / 2;
   text-align: center;
@@ -79,7 +91,7 @@
   padding-block: 12px 16px;
 }
 .window-dialog[data-presentation="task"][data-platform="ios"]
-  > .window-dialog__heading
+  > .window-dialog__heading[data-confirmation-toolbar]
   > button {
   grid-row: 1;
   border: 1px solid var(--strong-divider);
@@ -92,13 +104,14 @@
   font-weight: 600;
 }
 .window-dialog[data-presentation="task"][data-platform="ios"]
-  > .window-dialog__heading
+  > .window-dialog__heading[data-confirmation-toolbar]
   > button:first-child {
   grid-column: 1;
 }
 .window-dialog[data-presentation="task"][data-platform="ios"]
-  > .window-dialog__heading
-  > button:last-child {
+  > .window-dialog__heading[data-confirmation-toolbar]
+  > h2
+  + button {
   grid-column: 3;
   border: 0;
   border-radius: 7px;

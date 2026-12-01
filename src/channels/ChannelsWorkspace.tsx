@@ -109,6 +109,7 @@ import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
   AttachmentWindow,
   useAttachmentWindow,
@@ -116,6 +117,10 @@ import {
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { PublishedEmojiAccount } from "./PublishedCustomEmoji.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import {
   PublishedReaderWindow,
@@ -129,6 +134,10 @@ import {
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
+import {
+  unclaimedGroupMentions,
+  visibleMentionNames,
+} from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
@@ -167,6 +176,10 @@ import {
   OwnPublishedPost,
   useOwnPublishedPost,
 } from "./use-own-published-post.ts";
+import {
+  type PublishedGroupScope,
+  usePublishedMentionGroups,
+} from "./use-published-mention-groups.ts";
 import {
   PublishedReactions,
   usePublishedReactions,
@@ -1158,6 +1171,21 @@ export function ChannelsWorkspace({
   const visibleDraftRows = draftVisible
     ? workingDraftsView.state.value?.drafts
     : undefined;
+  const mentions = useMemo(
+    () =>
+      !directoryDenied &&
+      current?.selectedChannel === chosen &&
+      !["forbidden", "unauthorized", "session"].includes(timeline.status)
+        ? visibleMentionNames(timeline.page?.posts ?? [])
+        : { usernames: [], handles: [] },
+    [
+      chosen,
+      current?.selectedChannel,
+      directoryDenied,
+      timeline.page,
+      timeline.status,
+    ],
+  );
   const profileQuery = useMemo(() => {
     const visibleRooms = new Set(resultChannelIds);
     for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
@@ -1183,9 +1211,14 @@ export function ChannelsWorkspace({
       visibleRooms,
     );
     const ids = new Set(query.ids);
+    const previewPosts: object[] = [
+      ...(resultItems ?? []),
+      ...(collections.state?.value?.items ?? []),
+    ];
     if (inbox.visible) {
       for (const row of inbox.state?.page.rows ?? []) {
         if (!row.post) continue;
+        previewPosts.push(row.post);
         ids.add(row.post.userId);
         for (const person of row.participantIds.slice(0, 3)) ids.add(person);
       }
@@ -1207,7 +1240,16 @@ export function ChannelsWorkspace({
     }
     for (const post of resultItems ?? [])
       if (isMattermostId(post.userId)) ids.add(post.userId);
-    return { ids: [...ids], usernames: [...usernames] };
+    return {
+      ids: [...ids],
+      usernames: [...usernames],
+      mentions: [
+        ...new Set([
+          ...mentions.usernames,
+          ...visibleMentionNames(previewPosts).usernames,
+        ]),
+      ],
+    };
   }, [
     userId,
     current,
@@ -1224,6 +1266,7 @@ export function ChannelsWorkspace({
     visibleDraftRows,
     draftAddress,
     openedDraft,
+    mentions,
   ]);
   const saved = useWorkspaceProfiles(
     connection,
@@ -3416,6 +3459,62 @@ export function ChannelsWorkspace({
     if (id === channel?.id) return channel;
     return id === inboxRoom?.id ? inboxRoom : undefined;
   }
+  const profileDestination: MentionProfiles["destination"] = {
+    format: settings?.nameFormat ?? "username",
+    directory: directory.state,
+    refresh: directory.retry,
+    choose: (room, origin) => chooseKnownConversation(room.id, origin, room),
+    sessionIssue,
+  };
+  function groupScope(channelId: string): PublishedGroupScope | null {
+    const room = ownPostRoom(channelId);
+    const { ldapGroups, customGroups } = policy.server.value?.mentions ?? {};
+    if (
+      !room ||
+      (!ldapGroups && !customGroups) ||
+      permission(room, "use_group_mentions") !== "allowed"
+    )
+      return null;
+    const personal = room.kind === "D" || room.kind === "G";
+    return {
+      channel: { id: room.id, groupConstrained: room.groupConstrained },
+      team: personal
+        ? null
+        : { id: team.id, groupConstrained: team.groupConstrained },
+      policy: {
+        canMentionGroups: true,
+        ldapGroups: Boolean(ldapGroups),
+        customGroups: Boolean(customGroups),
+      },
+    };
+  }
+  const groupRequests = unclaimedGroupMentions(
+    mentions.handles,
+    (name) => saved.unmatchedMentions?.has(name) === true,
+  );
+  const groups = usePublishedMentionGroups(
+    connection,
+    chosen ? groupScope(chosen) : null,
+    groupRequests,
+  );
+  const [mentionDialog, setMentionDialog] = useState<HTMLDialogElement | null>(
+    null,
+  );
+  const mentionProfiles: MentionProfiles = {
+    account: connection,
+    route: presentationScope,
+    userId,
+    online,
+    names: new Set(profileQuery.mentions),
+    unmatched: (name) => saved.unmatchedMentions?.has(name) === true,
+    groupsRequested: new Set(groupRequests),
+    groupChannel: chosen ?? undefined,
+    groupScope,
+    person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
+    group: (name) => groups.get(name),
+    destination: profileDestination,
+    dialog: setMentionDialog,
+  };
   const publishedReactions = usePublishedReactions({
     account: connection,
     userId,
@@ -3443,12 +3542,7 @@ export function ChannelsWorkspace({
         ? { name, username: profile.username, profile }
         : undefined;
     },
-    profileDestination: {
-      format: settings?.nameFormat ?? "username",
-      directory: directory.state,
-      refresh: directory.retry,
-      choose: (room, origin) => chooseKnownConversation(room.id, origin, room),
-    },
+    profileDestination,
     sessionIssue,
   });
   const ownPublished = useOwnPublishedPost({
@@ -3564,6 +3658,7 @@ export function ChannelsWorkspace({
     Boolean(reader.opening) ||
     Boolean(actions.anchor) ||
     composerEmoji !== null ||
+    mentionDialog !== null ||
     Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
@@ -5457,7 +5552,13 @@ export function ChannelsWorkspace({
                       <CardImageConnection value={cardImages}>
                         <PostActionScope value={actions}>
                           <ProfileAvatars account={connection} online={online}>
-                            {content}
+                            <ProfileCardSettings
+                              value={{ workspace, readerZone: own?.timeZone }}
+                            >
+                              <PublishedMentionProfiles value={mentionProfiles}>
+                                {content}
+                              </PublishedMentionProfiles>
+                            </ProfileCardSettings>
                           </ProfileAvatars>
                         </PostActionScope>
                       </CardImageConnection>

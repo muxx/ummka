@@ -95,7 +95,10 @@ export function PromptDialog({
           );
       }}
     >
-      <header className="window-dialog__heading">
+      <header
+        className="window-dialog__heading"
+        data-confirmation-toolbar={toolbar || undefined}
+      >
         {toolbar ? cancel : null}
         {heading}
         {toolbar ? action : close}

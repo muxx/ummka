@@ -39,6 +39,7 @@ import {
 } from "./standard-emoji-lookup.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
+import { authorsFor } from "./warm-author-profiles.ts";
 import "./published-post-reactions.css";
 
 type Reactions = NonNullable<ContextType<typeof PublishedReactions>>;
@@ -821,11 +822,13 @@ function ReactionPeople({
   const rows = (post.reactions ?? empty).filter(
     (row) => row.emojiName === name,
   );
-  const known = rows
-    .flatMap((row) => {
-      const person = scope.participant(row.userId);
-      return person ? [{ id: row.userId, ...person }] : [];
-    })
+  const authors = authorsFor(scope.account);
+  const participants = rows
+    .map(({ userId: id }) => ({
+      id,
+      person: authors.isDenied(id) ? null : scope.participant(id),
+    }))
+    .filter(({ person }) => person !== undefined)
     .sort(
       (a, b) => Number(b.id === scope.userId) - Number(a.id === scope.userId),
     );
@@ -901,8 +904,7 @@ function ReactionPeople({
     returnTo.current = undefined;
     if (visit && name === visit.name) {
       const rows = Array.from(
-        dialog.current?.querySelectorAll<HTMLButtonElement>("[data-reactor]") ??
-          [],
+        dialog.current?.querySelectorAll<HTMLElement>("[data-reactor]") ?? [],
       );
       const target =
         rows.find((row) => row.dataset.reactor === visit.id) ??
@@ -928,6 +930,7 @@ function ReactionPeople({
     else setProfile(undefined);
   }
   function showProfile(id: string, index: number) {
+    if (authors.isDenied(id)) return;
     returnTo.current = {
       id,
       index,
@@ -974,7 +977,11 @@ function ReactionPeople({
         back();
       }}
     >
-      <header className={profile ? undefined : "post-reaction-people-heading"}>
+      <header
+        className={
+          profile ? "window-dialog__heading" : "post-reaction-people-heading"
+        }
+      >
         {profile && (
           <button
             type="button"
@@ -1074,27 +1081,42 @@ function ReactionPeople({
           >
             <p className="post-reaction-current-name">:{name}:</p>
             <ul>
-              {known.map(({ id, name, username, initial, profile }, index) => (
-                <li key={id}>
-                  <button
-                    type="button"
-                    data-reactor={id}
-                    aria-label={username ? `${name} @${username}` : name}
-                    onClick={() => showProfile(id, index)}
-                  >
-                    <span className="timeline-avatar" aria-hidden="true">
-                      <ProfileAvatar profile={profile}>
-                        {firstGrapheme(initial ?? name)}
-                      </ProfileAvatar>
-                    </span>
-                    <span>
-                      <strong>{name}</strong>
-                      {username && <small>@{username}</small>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-              {rows.length > known.length && (
+              {participants.map(({ id, person }, index) => {
+                if (!person)
+                  return (
+                    <li
+                      key={id}
+                      className="post-reaction-person-unavailable"
+                      data-reactor={id}
+                      tabIndex={-1}
+                    >
+                      <span className="timeline-avatar" aria-hidden="true" />
+                      <strong>{scope.text.unavailableProfile}</strong>
+                    </li>
+                  );
+                const { name, username, initial, profile } = person;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      data-reactor={id}
+                      aria-label={username ? `${name} @${username}` : name}
+                      onClick={() => showProfile(id, index)}
+                    >
+                      <span className="timeline-avatar" aria-hidden="true">
+                        <ProfileAvatar profile={profile}>
+                          {firstGrapheme(initial ?? name)}
+                        </ProfileAvatar>
+                      </span>
+                      <span>
+                        <strong>{name}</strong>
+                        {username && <small>@{username}</small>}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+              {rows.length > participants.length && (
                 <li>
                   <svg
                     aria-hidden="true"
@@ -1109,7 +1131,7 @@ function ReactionPeople({
                   </svg>
                   <span>
                     <strong>
-                      {scope.text.others(rows.length - known.length)}
+                      {scope.text.others(rows.length - participants.length)}
                     </strong>
                     <small>{scope.text.unknownProfiles}</small>
                   </span>

@@ -4229,3 +4229,60 @@ test("publishes a complete profile batch against the requested ID scope, indepen
     readNames.mockRestore();
   }
 });
+
+test("only a committed signed username or an exact omission reaches the alias observer", async () => {
+  const accountId = "a".repeat(26);
+  const person = { id: "p".repeat(26), username: "previous", updateAt: 4 };
+  const next = {
+    ...channelProfile({ ...person, username: "current", updateAt: 5 }),
+    nameObservation: "12",
+  };
+  const afterCancellation = {
+    ...channelProfile(person),
+    nameObservation: "13",
+  };
+  const lookup = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
+  const observe = vi.fn();
+  const controller = new AbortController();
+  const query = { ids: [], usernames: ["previous", "absent"] };
+  const retired = new Error("switched account");
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    accountId,
+  );
+  lookup.mockImplementation(async () => ({
+    raw: new Response(),
+    value: async () => [person],
+  }));
+  try {
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      profiles: [next],
+      visibility: { [next.id]: { grantedThrough: "12", deniedThrough: "0" } },
+    });
+    await expect(
+      account.refreshSavedProfiles(query, controller.signal, observe),
+    ).resolves.toEqual([next]);
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      new Map([["absent", null]]),
+    );
+    observe.mockClear();
+    ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
+      controller.abort(retired);
+      return {
+        profiles: [afterCancellation],
+        visibility: {
+          [person.id]: { grantedThrough: "13", deniedThrough: "0" },
+        },
+      };
+    });
+    await expect(
+      account.refreshSavedProfiles(query, controller.signal, observe),
+    ).rejects.toBe(retired);
+    expect(observe).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});

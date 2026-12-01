@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import {
@@ -20,6 +21,12 @@ import {
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
+import {
+  type MentionProfiles,
+  PublishedMention,
+  PublishedMentionActions,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import {
   PublishedLinkNavigation,
   PublishedPostLink,
@@ -39,7 +46,7 @@ import {
   hasVisibleParagraph,
   integrationCardBody,
   integrationCardFields,
-  integrationCardTitle,
+  integrationCardHeading,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
 import {
@@ -129,6 +136,12 @@ function inlineNode(
   switch (node.kind) {
     case "text":
       return bodyText(node.text, clipText);
+    case "mention":
+      return clipText ? (
+        bodyText(node.text, true)
+      ) : (
+        <PublishedMention node={node} locale={locale} />
+      );
     case "emoji":
       return <PublishedInlineEmoji name={node.name} literal={node.text} />;
     case "code":
@@ -227,8 +240,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
   const origin = useContext(PostReaderOrigin);
   if (!controls || !origin)
     throw new Error("A mobile table requires its workspace and post");
-  const { limit, open } = controls;
+  const { limit, open, table: viewport } = controls;
   const preview = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const target = viewport?.button === opener.current ? viewport : undefined;
+  // A removed post must close its reader, even if the workspace route stays open.
+  useLayoutEffect(() => target?.dismiss, [target]);
   const rows = table.rows.length + 1;
   const columns = useMemo(
     () =>
@@ -265,15 +282,18 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     <div className="post-table post-table-preview" ref={preview}>
       <div className="post-table-preview-grid">
         <PublishedLinkNavigation.Provider value={null}>
-          <TableGrid
-            table={table}
-            locale={locale}
-            limit={limit}
-            clipText={clipText}
-          />
+          <PublishedMentionActions value={false}>
+            <TableGrid
+              table={table}
+              locale={locale}
+              limit={limit}
+              clipText={clipText}
+            />
+          </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
       </div>
       <button
+        ref={opener}
         className="post-table-open"
         type="button"
         aria-label={tableOpenLabel(locale, rows, columns)}
@@ -285,7 +305,6 @@ function TablePreview({ table, locale, clipText }: TableProps) {
             ...origin,
             button,
             locale,
-            content: <TableGrid table={table} locale={locale} />,
           });
         }}
       >
@@ -303,6 +322,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
           <path d="M14 5h5v5m0-5-6 6m-3 8H5v-5m0 5 6-6" />
         </svg>
       </button>
+      {/* The expanded cells keep the context of their originating message. */}
+      {target &&
+        createPortal(
+          <TableGrid table={table} locale={locale} />,
+          target.element,
+        )}
     </div>
   );
 }
@@ -467,13 +492,13 @@ function PublishedIntegrationCard({
       block.kind !== "paragraph" || hasVisibleParagraph(block.children),
   );
   const author = card.authorName?.trim();
-  const title = integrationCardTitle(card);
+  const heading = integrationCardHeading(card);
   const body = integrationCardBody(card);
   const footer = card.footer?.trim();
   const fields = integrationCardFields(card);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
-  const label = title || cardLabel[locale](index, count);
+  const label = heading.text || cardLabel[locale](index, count);
   function slot(role: "image" | "thumbnail" | "authorIcon" | "footerIcon") {
     const resource = card[role];
     return (
@@ -497,7 +522,7 @@ function PublishedIntegrationCard({
   const image = slot("image");
   const framed = Boolean(
     author ||
-      title ||
+      heading.text ||
       body.visible ||
       fields.length ||
       footer ||
@@ -515,6 +540,7 @@ function PublishedIntegrationCard({
         if (node)
           registerPublishedCard(node, {
             card,
+            heading: heading.nodes,
             introduction: hasIntroduction ? pretext : [],
             body: body.visible ? body.blocks : [],
             fields,
@@ -558,17 +584,12 @@ function PublishedIntegrationCard({
             locale={locale}
             label={label}
             heading={
-              title && (
+              heading.text && (
                 <h3
                   className="published-integration-card-title"
                   data-published-card-part="title"
                 >
-                  <PublishedPostLink
-                    target={publishedLinkTarget(card.titleLink ?? "")}
-                    label={title}
-                  >
-                    {title}
-                  </PublishedPostLink>
+                  {inlines(heading.nodes, locale)}
                 </h3>
               )
             }
@@ -607,25 +628,29 @@ export const PublishedPostCards = memo(function PublishedPostCards({
   const images = useVisibleCardImages(host, post, cards);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post published-post-cards" ref={host}>
-        {cards.map((card, index) => (
-          <PublishedIntegrationCard
-            // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
-            key={index}
-            card={card}
-            index={index}
-            count={cards.length}
-            locale={locale}
-            images={images}
-          />
-        ))}
-      </div>
+      <PublishedMentionProfiles value={null}>
+        <div className="published-post published-post-cards" ref={host}>
+          {cards.map((card, index) => (
+            <PublishedIntegrationCard
+              // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
+              key={index}
+              card={card}
+              index={index}
+              count={cards.length}
+              locale={locale}
+              images={images}
+            />
+          ))}
+        </div>
+      </PublishedMentionProfiles>
     </PostReaderOrigin>
   );
 });
 
 export const PublishedPostBody = memo(function PublishedPostBody({
   message,
+  source,
+  mentionProfiles,
   highlight,
   locale,
   authorName,
@@ -633,11 +658,22 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   inlineBlocks,
 }: {
   message: string;
+  source?: { message: string };
+  mentionProfiles?: MentionProfiles | null;
   highlight?: RegExp | null;
   locale: Locale;
   inlineBlocks?: boolean;
 } & ReaderOrigin) {
-  const document = useMemo(() => publishedPostDocument({ message }), [message]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends only on its text.
+  const document = useMemo(
+    () =>
+      publishedPostDocument(
+        message.includes("@") && source?.message === message
+          ? source
+          : { message },
+      ),
+    [message],
+  );
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (
@@ -675,11 +711,21 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     };
   }, [document, highlight]);
   if (!document.length) return null;
+  const contents = (
+    <div className="published-post" ref={body}>
+      {blocks(document, locale, { inlineBlocks })}
+    </div>
+  );
+  const profiles = source ? mentionProfiles : null;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <div className="published-post" ref={body}>
-        {blocks(document, locale, { inlineBlocks })}
-      </div>
+      {profiles === undefined ? (
+        contents
+      ) : (
+        <PublishedMentionProfiles value={profiles}>
+          {contents}
+        </PublishedMentionProfiles>
+      )}
     </PostReaderOrigin>
   );
 });

@@ -2,7 +2,11 @@ import type {
   CardExcerptSource,
   IntegrationCard,
 } from "../mattermost/integration-cards.ts";
+import { publishedLinkTarget } from "./published-link-target.ts";
 import {
+  hasPublishedMessage,
+  type PublishedInline,
+  publishedHeadingDocument,
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
@@ -65,8 +69,21 @@ export function integrationCardFields(card: IntegrationCard) {
   return fields;
 }
 
-export function integrationCardTitle(card: CardExcerptSource) {
-  return card.title?.trim() ?? "";
+export function integrationCardHeading(card: CardExcerptSource) {
+  const source = card.title?.trim() ?? "";
+  const target = publishedLinkTarget(card.titleLink ?? "");
+  const nodes: PublishedInline[] = !source
+    ? []
+    : target
+      ? [
+          {
+            kind: "linkLabel",
+            target,
+            children: [{ kind: "text", text: source }],
+          },
+        ]
+      : publishedHeadingDocument(source);
+  return { nodes, text: publishedInlineText(nodes).trim() };
 }
 
 export function integrationCardBody(card: CardExcerptSource) {
@@ -83,28 +100,25 @@ export function integrationCardBody(card: CardExcerptSource) {
   return body;
 }
 
-export function publishedPostPreview({
-  message,
-  cards,
-}: {
+export function publishedPostPreview(post: {
   message?: string;
   cards?: readonly CardExcerptSource[];
 }) {
-  if (message?.trim()) {
-    const blocks = publishedPostDocument({ message });
+  if (hasPublishedMessage(post) && post.message.trim()) {
+    const blocks = publishedPostDocument(post);
     // A visible structure can take precedence without having a text excerpt.
     if (blocks.length) return compactPostText(blocks);
   }
   const blocks: Document = [];
-  for (const card of cards ?? []) {
-    const title = integrationCardTitle(card);
+  for (const card of post.cards ?? []) {
+    const title = integrationCardHeading(card).text;
     if (title) blocks.push({ kind: "literal", text: title });
     else {
       const body = integrationCardBody(card);
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks);
+  const preview = compactPostText(blocks, { mentions: "literal" });
   return preview.text ? preview : undefined;
 }
 

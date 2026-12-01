@@ -68,9 +68,11 @@ test("account patch sends only changed fields through the normal signed connecti
       account.patchOwnProfileFields({ ...change, position: undefined }),
     ).resolves.toMatchObject({
       id: userId,
-      ...change,
-      lastName: "Северова",
-      position: "Инженер",
+      values: {
+        ...change,
+        lastName: "Северова",
+        position: "Инженер",
+      },
     });
   } finally {
     await account.close();

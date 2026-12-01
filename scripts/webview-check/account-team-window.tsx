@@ -19,6 +19,7 @@ import {
 import { readRestoredOutgoing } from "./composer-drafts.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
+import { omittedProfileSample } from "./profile-batch-sample.ts";
 import { checkRowPermalink } from "./published-post-actions.ts";
 
 export function openChannelNavigation(element: HTMLElement, label: string) {
@@ -350,6 +351,21 @@ export async function checkSavedTeamWindow(
         });
       },
     );
+    await waitFor(() => {
+      const post = savedRow(timeline());
+      const labels = post?.querySelectorAll(
+        ".published-mention[data-kind=person]",
+      );
+      if (
+        labels?.length !== 1 ||
+        labels[0].tagName !== "SPAN" ||
+        !labels[0].querySelector('[data-mention-literal="@fixture"]') ||
+        !post?.textContent?.includes(`@${omittedProfileSample.username}`)
+      )
+        throw Error(
+          "Cold channel did not preserve the confirmed mention and show the displaced name literally",
+        );
+    }, nativeWait);
     if (!outgoing.textContent?.includes("Доставка не подтверждена"))
       throw Error(
         "Offline startup lost the saved outgoing row or suggested an active send",
