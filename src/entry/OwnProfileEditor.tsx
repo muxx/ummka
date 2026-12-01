@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import type { OwnProfileEditReceipt } from "../mattermost/account-profile-observations.ts";
 import { mutationFailure } from "../mattermost/mutation-error.ts";
 import type { EntryLanguage } from "./language.ts";
 import { OwnProfileHeading } from "./OwnProfileHeading.tsx";
@@ -46,6 +47,7 @@ export function OwnProfileEditor({
   retry,
   sessionIssue,
   publish,
+  beginSave,
   saved,
   close,
 }: {
@@ -58,7 +60,12 @@ export function OwnProfileEditor({
   retry: () => void;
   sessionIssue: (problem: "session" | "unauthorized") => void;
   publish: (profile: OwnProfile) => void;
-  saved: (profile: ConfirmedOwnProfile, patch: ProfilePatch) => void;
+  beginSave: () => OwnProfileEditReceipt;
+  saved: (
+    profile: ConfirmedOwnProfile,
+    patch: ProfilePatch,
+    receipt: OwnProfileEditReceipt,
+  ) => void;
   close: () => void;
 }) {
   const copy = ownProfileCopy[language];
@@ -184,7 +191,11 @@ export function OwnProfileEditor({
     const issue = workspaceFailure(cause, "network");
     if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
   }
-  async function inspect(started: Attempt, signal: AbortSignal) {
+  async function inspect(
+    started: Attempt,
+    signal: AbortSignal,
+    receipt: OwnProfileEditReceipt,
+  ) {
     try {
       const current = await account.readOwnProfileEditability(signal);
       if (signal.aborted) return;
@@ -199,7 +210,7 @@ export function OwnProfileEditor({
       if (
         sent.every((field) => current.values[field] === started.patch[field])
       ) {
-        saved(current, started.patch);
+        saved(current, started.patch, receipt);
         return;
       }
       const unchanged = sent.every(
@@ -285,6 +296,7 @@ export function OwnProfileEditor({
       attempt.current = { patch, before: profile.values };
     const started = attempt.current;
     if (!started) return;
+    const receipt = beginSave();
     writing.current = true;
     setError("");
     setStatus("");
@@ -293,17 +305,18 @@ export function OwnProfileEditor({
     saveButton.current?.focus({ preventScroll: true });
     try {
       if (checking) {
-        await inspect(started, signal);
+        await inspect(started, signal, receipt);
         return;
       }
       const confirmed = await account.patchOwnProfileFields(
         started.patch,
         signal,
       );
-      if (!signal.aborted) saved(confirmed, started.patch);
+      if (!signal.aborted) saved(confirmed, started.patch, receipt);
     } catch (cause) {
       if (!signal.aborted) await rejected(cause, started, signal);
     } finally {
+      receipt.stop();
       writing.current = false;
     }
   }

@@ -27,13 +27,22 @@ type OwnProfileEdits = Map<
   { value: string; updateAt: number; order: number }
 >;
 
-export function confirmOwnProfileEdit(
-  lifetime: AbortSignal,
-  id: string,
-  edit: OwnProfileEdit,
-) {
-  if (!lifetime.aborted) accountProfilesFor(lifetime).confirmOwnEdit(id, edit);
+export function beginOwnProfileEdit(lifetime: AbortSignal, id: string) {
+  const account = accountProfilesFor(lifetime);
+  const denial = account.deniedThrough(id);
+  const read = account.begin([id]);
+  return {
+    confirm(edit: OwnProfileEdit) {
+      try {
+        return read.confirmEdit(id, denial, edit);
+      } finally {
+        read.stop();
+      }
+    },
+    stop: read.stop,
+  };
 }
+export type OwnProfileEditReceipt = ReturnType<typeof beginOwnProfileEdit>;
 
 // Two 60-post channel pages and two retained 120-reply thread windows.
 const retainedProfiles = 384;
@@ -73,6 +82,17 @@ function withOwnEdits(profile: ChannelProfile, edits: OwnProfileEdits) {
     }
   }
   return edited;
+}
+
+function mergeOwnEdits(
+  previous: OwnProfileEdits | undefined,
+  additions: OwnProfileEdits,
+) {
+  const merged = new Map(previous);
+  for (const [field, edit] of additions) {
+    if ((merged.get(field)?.order ?? 0) <= edit.order) merged.set(field, edit);
+  }
+  return merged;
 }
 
 function ownEditsAfter(edits: OwnProfileEdits | undefined, order: number) {
@@ -156,6 +176,44 @@ export function createWarmAuthorProfiles() {
       : null;
   }
 
+  function applyOwnEdit(
+    id: string,
+    { updateAt, values }: OwnProfileEdit,
+    order: number,
+  ) {
+    const prior = rows.get(id);
+    if (
+      closed ||
+      prior?.profile === null ||
+      prior?.profile.deleteAt ||
+      !isMattermostTime(updateAt, 1) ||
+      Object.values(values).every((value) => value === null)
+    )
+      return;
+    // A receipt confirms the edited fields, leaving pending visibility checks live.
+    const newEdits: OwnProfileEdits = new Map();
+    for (const field of Object.keys(values) as (keyof PatchUserRequest)[]) {
+      const value = values[field];
+      if (value !== null) newEdits.set(field, { value, updateAt, order });
+    }
+    if (!prior?.profile || observed(id)?.updateAt == null) {
+      // A PATCH cannot confirm a profile. Its fields can join an eligible signed read in flight.
+      for (const pending of reads) {
+        if (!pending.server.has(id) || pending.deniedThrough.get(id)) continue;
+        pending.ownEdits ??= new Map();
+        const buffered = pending.ownEdits;
+        buffered.set(id, mergeOwnEdits(buffered.get(id), newEdits));
+      }
+      return;
+    }
+    const ownEdits = mergeOwnEdits(prior.ownEdits, newEdits);
+    rows.set(id, {
+      ...prior,
+      ownEdits,
+      profile: withOwnEdits(prior.profile, ownEdits),
+    });
+    changed();
+  }
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
@@ -209,42 +267,6 @@ export function createWarmAuthorProfiles() {
       const entry = rows.get(id);
       return !!entry?.profile && entry.verifiedBy.has(receipt);
     },
-    confirmOwnEdit(id: string, { updateAt, values }: OwnProfileEdit) {
-      const prior = rows.get(id);
-      if (
-        closed ||
-        prior?.profile === null ||
-        prior?.profile.deleteAt ||
-        !isMattermostTime(updateAt, 1) ||
-        Object.values(values).every((value) => value === null)
-      )
-        return;
-      // A receipt confirms the edited fields, leaving pending visibility checks live.
-      const order = ++observationOrder;
-      const newEdits: OwnProfileEdits = new Map();
-      for (const field of Object.keys(values) as (keyof PatchUserRequest)[]) {
-        const value = values[field];
-        if (value !== null) newEdits.set(field, { value, updateAt, order });
-      }
-      if (!prior?.profile || observed(id)?.updateAt == null) {
-        // A PATCH cannot confirm a profile. Its fields can join an eligible signed read in flight.
-        for (const pending of reads) {
-          if (!pending.server.has(id) || pending.deniedThrough.get(id))
-            continue;
-          pending.ownEdits ??= new Map();
-          const buffered = pending.ownEdits;
-          buffered.set(id, new Map([...(buffered.get(id) ?? []), ...newEdits]));
-        }
-        return;
-      }
-      const ownEdits = new Map([...(prior.ownEdits ?? []), ...newEdits]);
-      rows.set(id, {
-        ...prior,
-        ownEdits,
-        profile: withOwnEdits(prior.profile, ownEdits),
-      });
-      changed();
-    },
     begin(ids: readonly string[] | null) {
       const readOrder = ++observationOrder;
       const pending = {
@@ -259,6 +281,17 @@ export function createWarmAuthorProfiles() {
       const receipts = new Map<string, ProfileVisibility>();
       if (!closed) reads.add(pending);
       return {
+        confirmEdit(id: string, priorDenial: bigint, edit: OwnProfileEdit) {
+          if (
+            !reads.has(pending) ||
+            !pending.server.has(id) ||
+            rows.get(id)?.profile === null ||
+            (pending.deniedThrough.get(id) ?? 0n) > priorDenial
+          )
+            return false;
+          applyOwnEdit(id, edit, readOrder);
+          return true;
+        },
         canReadSaved(profile: ChannelProfile) {
           const denied = pending.deniedThrough.get(profile.id) ?? 0n;
           const granted = pending.confirmedDuringRead.get(profile.id) ?? 0n;

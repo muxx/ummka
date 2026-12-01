@@ -3,7 +3,10 @@ import { ProfileCard } from "../channels/ProfileCard.tsx";
 import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
-import { confirmOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
+import {
+  accountProfilesFor,
+  beginOwnProfileEdit,
+} from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { EntryLanguage } from "./language.ts";
@@ -150,19 +153,27 @@ export function OwnProfileWindow({
           if (policyReady) setObservation({ attempt, server, profile: next });
           setLatest(next);
         }}
-        saved={(next, patch) => {
+        beginSave={() => beginOwnProfileEdit(connection.lifetime, userId)}
+        saved={(next, patch, receipt) => {
           const values = { ...known.values };
           const editedValues = { ...next.values };
           for (const field of profileFields) {
             values[field] = next.values[field] ?? values[field];
             if (patch[field] === undefined) editedValues[field] = null;
           }
-          setLatest({ username: next.username ?? known.username, values });
-          setConfirmed(true);
-          confirmOwnProfileEdit(connection.lifetime, userId, {
+          const accepted = receipt.confirm({
             updateAt: next.updateAt,
             values: editedValues,
           });
+          const current = accountProfilesFor(connection.lifetime).confirmed(
+            userId,
+          );
+          setLatest(
+            current || !accepted
+              ? cachedProfile(current ?? undefined, userId)
+              : { username: next.username ?? known.username, values },
+          );
+          setConfirmed(accepted);
           returnToProfile();
         }}
         close={returnToProfile}

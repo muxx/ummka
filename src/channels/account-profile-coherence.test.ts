@@ -6,7 +6,7 @@ import {
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { confirmOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
+import { beginOwnProfileEdit } from "../mattermost/account-profile-observations.ts";
 import {
   type ChannelProfile,
   channelProfile,
@@ -641,7 +641,7 @@ test("a committed exact refusal takes precedence over a later own edit receipt",
   const pending = account.refreshVisiblePerson(bot.id);
   try {
     await started.promise;
-    confirmOwnProfileEdit(account.lifetime, bot.id, {
+    beginOwnProfileEdit(account.lifetime, bot.id).confirm({
       updateAt: 200,
       values: {
         firstName: "Taylor",

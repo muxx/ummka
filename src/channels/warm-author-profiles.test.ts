@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
   accountProfilesFor,
-  confirmOwnProfileEdit,
+  beginOwnProfileEdit,
 } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { createWarmAuthorProfiles } from "./warm-author-profiles.ts";
@@ -160,6 +160,70 @@ test("uses the device's profile observation order across crossed reads at the sa
   });
 });
 
+test("a later signed read supersedes an in-flight own-profile patch", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const patch = beginOwnProfileEdit(signal, a.id);
+  const read = store.begin([a.id]);
+  const newer = {
+    ...a,
+    firstName: "Later read",
+    updateAt: 12,
+    nameObservation: "2",
+  };
+  read.publish([a.id], () => newer, "exact");
+  read.stop();
+  expect(
+    patch.confirm({
+      updateAt: 13,
+      values: {
+        firstName: "Earlier edit",
+        lastName: null,
+        nickname: null,
+        position: null,
+      },
+    }),
+  ).toBe(false);
+  expect(store.confirmed(a.id)).toBe(newer);
+});
+
+test("crossed profile PATCH receipts preserve the last edit to each field", () => {
+  const { signal } = new AbortController();
+  const store = accountProfilesFor(signal);
+  const read = store.begin([a.id]);
+  read.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 10, nameObservation: "1" }),
+    "exact",
+  );
+  read.stop();
+  const earlier = beginOwnProfileEdit(signal, a.id);
+  const later = beginOwnProfileEdit(signal, a.id);
+  later.confirm({
+    updateAt: 12,
+    values: {
+      firstName: "Later",
+      lastName: null,
+      position: null,
+      nickname: null,
+    },
+  });
+  earlier.confirm({
+    updateAt: 11,
+    values: {
+      firstName: "Earlier",
+      lastName: "Smith",
+      position: null,
+      nickname: null,
+    },
+  });
+  expect(store.confirmed(a.id)).toMatchObject({
+    firstName: "Later",
+    lastName: "Smith",
+    updateAt: 12,
+  });
+});
+
 test("a confirmed own edit preserves unrelated fields and orders crossed profile reads", () => {
   const { signal } = new AbortController();
   const store = accountProfilesFor(signal);
@@ -185,7 +249,7 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
     nickname: "",
     position: null,
   };
-  confirmOwnProfileEdit(signal, a.id, { updateAt: 200, values });
+  beginOwnProfileEdit(signal, a.id).confirm({ updateAt: 200, values });
   const current = store.select([a.id]);
   expect(current().get(a.id)).toEqual({
     ...known,
@@ -243,8 +307,8 @@ test("a confirmed own edit preserves unrelated fields and orders crossed profile
   expect(current().get(a.id)).toBe(newer);
 
   // A later successful PATCH may be served by a host with an earlier revision.
-  confirmOwnProfileEdit(signal, a.id, { updateAt: 125, values });
-  confirmOwnProfileEdit(signal, a.id, {
+  beginOwnProfileEdit(signal, a.id).confirm({ updateAt: 125, values });
+  beginOwnProfileEdit(signal, a.id).confirm({
     values: { ...values, firstName: "No confirmed revision" },
   });
   expect(current().get(a.id)).toMatchObject({
@@ -261,7 +325,7 @@ test("a complete signed read clears only edits that preceded that read", () => {
   const initial = store.begin([a.id]);
   initial.publish([a.id], () => ({ ...a, updateAt: 100 }), "exact");
   initial.stop();
-  confirmOwnProfileEdit(signal, a.id, {
+  beginOwnProfileEdit(signal, a.id).confirm({
     updateAt: 200,
     values: {
       firstName: "Earlier edit",
@@ -271,7 +335,7 @@ test("a complete signed read clears only edits that preceded that read", () => {
     },
   });
   const between = store.begin([a.id]);
-  confirmOwnProfileEdit(signal, a.id, {
+  beginOwnProfileEdit(signal, a.id).confirm({
     updateAt: 180,
     values: {
       firstName: null,
@@ -309,14 +373,14 @@ test("a confirmed own edit cannot restore a denied or retired profile", () => {
       position: null,
     },
   };
-  confirmOwnProfileEdit(first.signal, a.id, edit);
+  beginOwnProfileEdit(first.signal, a.id).confirm(edit);
   expect(retired.select([a.id])().get(a.id)).toBeNull();
   first.abort();
   const active = accountProfilesFor(second.signal);
   const newVisit = active.begin([a.id]);
   newVisit.publish([a.id], () => a, "exact");
   newVisit.stop();
-  confirmOwnProfileEdit(first.signal, a.id, edit);
+  beginOwnProfileEdit(first.signal, a.id).confirm(edit);
   expect(retired.select([a.id])().get(a.id)).toBeNull();
   expect(active.select([a.id])().get(a.id)).toBe(a);
 });
@@ -342,7 +406,7 @@ test.each(["partial", "refused", "superseded", "stopped", "closed"])(
     if (outcome === "partial")
       pending.publish([a.id], () => ({ ...a, firstName: "Partial" }), "server");
 
-    confirmOwnProfileEdit(scope.signal, a.id, { updateAt: 20, values });
+    beginOwnProfileEdit(scope.signal, a.id).confirm({ updateAt: 20, values });
     expect(store.confirmed(a.id)).toBeNull();
 
     if (outcome === "refused") {
