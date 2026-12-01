@@ -1790,18 +1790,28 @@ export function ChannelsWorkspace({
     )
       policy.retry();
   }
-  const error = (kind: string) =>
-    kind === "forbidden"
-      ? text.forbidden
-      : kind === "storage"
-        ? text.storage
-        : kind === "network" || kind === "unconfirmed"
-          ? text.network
-          : null;
-  const directoryIssue = error(status);
+  const errorKind = (kind: string) =>
+    kind === "unconfirmed"
+      ? "network"
+      : kind === "forbidden" || kind === "storage" || kind === "network"
+        ? kind
+        : null;
+  const error = (kind: string) => {
+    const reason = errorKind(kind);
+    return reason ? text[reason] : null;
+  };
+  const directoryProblem = errorKind(status);
+  const directoryIssue = directoryProblem && text[directoryProblem];
   const policyStatus = policy.server.status;
-  const policyIssue =
-    error(policyStatus) || (policy.userReadFailed ? text.storage : null);
+  const policyProblem =
+    errorKind(policyStatus) ?? (policy.userReadFailed ? "storage" : null);
+  const policyIssue = policyProblem && text[policyProblem];
+  const retryBoth =
+    directoryProblem !== null && directoryProblem === policyProblem;
+  function retryDirectory() {
+    directory.retry();
+    if (retryBoth) policy.retry();
+  }
   const missingPolicy =
     policyStatus === "ready" || policyStatus === "offline"
       ? text.noPolicy
@@ -2225,13 +2235,14 @@ export function ChannelsWorkspace({
           <span className="panel-navigation__label">{directoryTitle}</span>
         </button>
       </div>
-      {directoryIssue && notice(directoryIssue, directory.retry, true)}
+      {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&
         (status === "loading" || status === "refreshing") &&
         notice(text.loading)}
       {snapshot && !snapshot.data.channels.length && notice(text.empty)}
-      {snapshot &&
+      {!retryBoth &&
+        snapshot &&
         snapshot.data.channels.length > 0 &&
         policyFeedback &&
         notice(

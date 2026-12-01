@@ -1670,6 +1670,40 @@ test("an offline policy retry keeps the cached channel open after a local reread
   expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
 });
 
+test("one sidebar retry rechecks the failed directory and signed policy without moving the open channel", async () => {
+  const { connection } = offlineWorkspace();
+  render(<App language="en" />);
+  const message = await screen.findByText("Saved in General");
+  const draft = await screen.findByDisplayValue("Text saved on this device");
+  connection.refreshTeamSidebar.mockRejectedValueOnce(new TypeError("network"));
+  connection.refreshWorkspaceServerPolicy
+    .mockRejectedValueOnce(new TypeError("network"))
+    .mockRejectedValueOnce(new TypeError("network"));
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledOnce();
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledOnce();
+  });
+  const explanation = "Couldn’t update from Mattermost.";
+  await screen.findByText(explanation);
+  expect(screen.getAllByText(explanation)).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(2);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    expect(connection.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+    expect(connection.refreshWorkspaceServerPolicy).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+  expect(screen.getByText("Saved in General")).toBe(message);
+  expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+});
+
 test.each(["cold", "reconnect"] as const)(
   "a local recovery keeps the signed policy retry available at %s",
   async (start) => {

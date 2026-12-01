@@ -151,7 +151,7 @@ export function useAccountPolicy(
     let issued = 0;
     let localRead: "pending" | "ready" | "storage" = "pending";
     let observedRead: number | undefined;
-    let signedConfirmed = false;
+    let confirmedThrough: number | undefined;
     let observationStatus: WorkspaceRead<AccountSettings>["status"] = "loading";
     let sessionLoss: "session" | "unauthorized" | undefined;
     let accepted: {
@@ -182,17 +182,17 @@ export function useAccountPolicy(
       if (sessionLoss) return sessionLoss;
       if (policyDenied(observationStatus)) return observationStatus;
       if (accepted.denial) return accepted.denial;
-      if (observationStatus === "ready" && !signedConfirmed)
-        return "unconfirmed";
+      // Only a snapshot read after the signed result can confirm this policy.
+      // A newer read can report a storage issue while that snapshot stays usable.
+      if (confirmedThrough !== undefined && accepted.ticket > confirmedThrough)
+        return "ready";
+      if (observationStatus === "ready") return "unconfirmed";
       if (observationStatus === "storage") {
         // A new local attempt owns the read error. A failed signed refresh
         // has no local read ticket and still requires its own retry.
         if (observedRead !== undefined && observedRead < issued) {
           if (localRead === "pending") return "refreshing";
-          if (localRead === "ready") {
-            if (!online) return "offline";
-            return signedConfirmed ? "ready" : "unconfirmed";
-          }
+          if (localRead === "ready") return online ? "unconfirmed" : "offline";
         }
         if (!online && accepted.value) return "offline";
       }
@@ -260,8 +260,11 @@ export function useAccountPolicy(
       read,
       refresh: async (active) => {
         observedRead = undefined;
-        if (!sessionLoss)
-          signedConfirmed = await account.refreshWorkspaceServerPolicy(active);
+        if (
+          !sessionLoss &&
+          (await account.refreshWorkspaceServerPolicy(active))
+        )
+          confirmedThrough = issued;
       },
       publish: ({ status }) => {
         observationStatus = status;
