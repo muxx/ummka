@@ -68,16 +68,19 @@ async function controlStep(
 async function checkEnlargedMentionCount(row: HTMLElement) {
   const author = await within(row).findByText("alexandria-montgomery");
   const badge = within(row).getByRole("img", { name: "Mentions: 99" });
-  const list = row.closest<HTMLElement>(".inbox-rows");
+  const pane = row.closest<HTMLElement>(".thread-inbox");
+  const avatar = row.querySelector(".inbox-author");
   const date = row.querySelector("time");
-  if (!list || !date || badge.textContent !== "99")
+  if (!pane || !avatar || !date || badge.textContent !== "99")
     throw Error("Missing the two-digit mention row in Threads");
   const html = document.documentElement;
-  const previousWidth = list.style.inlineSize;
+  const previousWidth = pane.style.inlineSize;
   const previousFont = html.style.fontSize;
   try {
-    list.style.inlineSize = "min(320px, 100%)";
+    pane.style.inlineSize = "min(320px, 100%)";
     html.style.fontSize = "250%";
+    if (avatar.getBoundingClientRect().width !== 18)
+      throw Error("The mention count check requires the compact Threads row");
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
     const marker = badge.getBoundingClientRect();
@@ -98,7 +101,7 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
         `Enlarged mention count must fit inside the badge and between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
       );
   } finally {
-    list.style.inlineSize = previousWidth;
+    pane.style.inlineSize = previousWidth;
     html.style.fontSize = previousFont;
   }
 }
