@@ -6,6 +6,7 @@ import {
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
+import * as workspace from "./workspace-server.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -44,9 +45,11 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     }
     if (command === "close_channel_observer") stopped.resolve();
     if (command === "acknowledge_channel_notice") applied.resolve();
+    if (command === "send_channel_typing") return true;
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
+  const audienceChanged = vi.fn();
   const apply = async (_notice: ChannelEventNotice, signal: AbortSignal) => {
     attempts.push(signal);
     if (attempts.length === 1) {
@@ -54,8 +57,9 @@ test("offline cancels application and an earlier generation cannot acknowledge t
       await released.promise;
     }
   };
-  const observe = accountChannelEvents(7);
-  const done = observe(apply, owner.signal);
+  const { observeChannelEvents: observe, sendTyping } = accountChannelEvents(7);
+  const socketChanged = vi.fn();
+  const done = observe(apply, owner.signal, socketChanged, audienceChanged);
   const send = await received.promise;
   const packet = {
     kind: "notice",
@@ -63,14 +67,57 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     generation: 0,
     notice: { kind: "reconcile" },
   };
+  const channel = "a".repeat(26),
+    root = "b".repeat(26);
+  expect(await sendTyping(channel)).toBe(false);
+  send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
+  expect(await sendTyping(channel)).toBe(true);
   send(packet);
   await started.promise;
+  const audience = {
+    kind: "audience",
+    generation: 0,
+    socket: "first-physical-socket",
+    revision: 1,
+    change: { kind: "membership", channelId: channel },
+  };
+  send(audience);
+  expect(audienceChanged.mock.calls).toEqual([
+    [{ kind: "membership", channelId: channel }],
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "acknowledge_channel_notice",
+    expect.anything(),
+  );
   online.mockReturnValue(false);
   window.dispatchEvent(new Event("offline"));
+  expect(await sendTyping(channel, root)).toBe(false);
   expect(attempts[0].aborted).toBe(true);
   online.mockReturnValue(true);
   window.dispatchEvent(new Event("online"));
+  send({ kind: "socket", generation: 0, socket: "late-old-socket" });
+  expect(await sendTyping(channel, root)).toBe(false);
+  send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
+  expect(await sendTyping(channel, root)).toBe(true);
   send(packet);
+  send(audience);
+  send({ ...audience, generation: 2 });
+  expect(audienceChanged).toHaveBeenCalledTimes(1);
+  send({
+    ...audience,
+    generation: 2,
+    socket: "second-physical-socket",
+    change: { kind: "membership", channelId: channel, own: "left" },
+  });
+  expect(audienceChanged).toHaveBeenLastCalledWith({
+    kind: "membership",
+    channelId: channel,
+    own: "left",
+  });
+  send({ ...audience, generation: 2, socket: "second-physical-socket" });
+  expect(audienceChanged).toHaveBeenCalledTimes(2);
+  const direct = "d".repeat(26);
+  expect(await sendTyping(direct, root, null)).toBe(true);
   send({ ...packet, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
   released.resolve();
@@ -89,6 +136,52 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   ]);
   owner.abort();
   await done;
+  expect(socketChanged.mock.calls).toEqual([
+    ["first-physical-socket"],
+    [null],
+    ["second-physical-socket"],
+    [null],
+  ]);
+  expect(await sendTyping(channel, root)).toBe(false);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "send_channel_typing"),
+  ).toEqual([
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "first-physical-socket",
+        revision: 0,
+        channelId: channel,
+        teamId: null,
+        rootId: null,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        revision: 0,
+        channelId: channel,
+        teamId: null,
+        rootId: root,
+      },
+    ],
+    [
+      "send_channel_typing",
+      {
+        rid: 7,
+        socket: "second-physical-socket",
+        revision: 1,
+        channelId: direct,
+        teamId: null,
+        rootId: root,
+      },
+    ],
+  ]);
   expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
     rid: 7,
     observer: "observer",
@@ -111,7 +204,7 @@ test("remount waits for a cancelled native preparation to release its subscripti
   });
   const first = new AbortController(),
     second = new AbortController();
-  const observe = accountChannelEvents(8);
+  const { observeChannelEvents: observe } = accountChannelEvents(8);
   const a = observe(async () => undefined, first.signal);
   first.abort();
   const b = observe(async () => undefined, second.signal);
@@ -134,6 +227,131 @@ test("remount waits for a cancelled native preparation to release its subscripti
   ]);
 });
 
+test("ordered subscribers receive the same receipts with or without early audience observation", async () => {
+  const receivers = new Map<number, (packet: unknown) => void>();
+  const streams = new Map<number, ReturnType<typeof deferred<void>>>();
+  const acknowledged = new Map<number, ReturnType<typeof deferred<void>>>();
+  for (const rid of [7, 8]) {
+    streams.set(rid, deferred());
+    acknowledged.set(rid, deferred());
+  }
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const { rid, events } = args as {
+      rid: number;
+      events?: { onmessage: (packet: unknown) => void };
+    };
+    if (command === "prepare_channel_observer") return `${rid}`;
+    if (command === "run_channel_observer" && events) {
+      receivers.set(rid, events.onmessage);
+      return streams.get(rid)?.promise;
+    }
+    if (command === "acknowledge_channel_notice")
+      acknowledged.get(rid)?.resolve();
+    if (command === "close_channel_observer") streams.get(rid)?.resolve();
+  });
+  const owner = new AbortController();
+  const onAudience = vi.fn();
+  const held = deferred<void>();
+  const ordinary: ChannelEventNotice[] = [];
+  const withAudience: ChannelEventNotice[] = [];
+  const normal = accountChannelEvents(7).observeChannelEvents(
+    async (notice) => {
+      ordinary.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+  );
+  const optedIn = accountChannelEvents(8).observeChannelEvents(
+    async (notice) => {
+      withAudience.push(notice);
+      await held.promise;
+    },
+    owner.signal,
+    undefined,
+    onAudience,
+  );
+  try {
+    await vi.waitFor(() => expect(receivers.size).toBe(2));
+    const departure = {
+      kind: "teamDeparture",
+      teamId: "t".repeat(26),
+      own: true,
+    };
+    for (const receive of receivers.values()) {
+      receive({
+        kind: "audience",
+        generation: 0,
+        socket: null,
+        revision: 0,
+        change: departure,
+      });
+      receive({
+        kind: "audience",
+        generation: 0,
+        socket: null,
+        revision: 0,
+        change: { kind: "policyChanged" },
+        policyGeneration: 1,
+      });
+      receive({
+        kind: "audience",
+        generation: 1,
+        socket: null,
+        revision: 0,
+        change: departure,
+      });
+    }
+    expect(onAudience.mock.calls).toEqual([
+      [departure],
+      [{ kind: "policyChanged", policyGeneration: 1 }],
+    ]);
+    onAudience.mockClear();
+    const channelId = "a".repeat(26);
+    const posts = { kind: "posts", changes: [] };
+    for (const [rid, receive] of receivers) {
+      receive({ kind: "socket", generation: 0, socket: `${rid}` });
+      receive({
+        kind: "notice",
+        generation: 0,
+        receipt: "post",
+        notice: posts,
+      });
+    }
+    await vi.waitFor(() => {
+      expect(ordinary).toEqual([posts]);
+      expect(withAudience).toEqual([posts]);
+    });
+    const changes = [
+      { kind: "readingPaused" },
+      { kind: "membership", channelId, own: "left" },
+      { kind: "activeMembersChanged" },
+    ];
+    for (const [rid, receive] of receivers)
+      for (const [index, change] of changes.entries())
+        receive({
+          kind: "audience",
+          generation: 0,
+          socket: `${rid}`,
+          revision: index + 1,
+          change,
+        });
+    expect(onAudience.mock.calls).toEqual(changes.map((change) => [change]));
+    expect(invoke).not.toHaveBeenCalledWith(
+      "acknowledge_channel_notice",
+      expect.anything(),
+    );
+    held.resolve();
+    await Promise.all([...acknowledged.values()].map(({ promise }) => promise));
+    expect(ordinary).toEqual([posts]);
+    expect(withAudience).toEqual([posts]);
+    expect(onAudience).toHaveBeenCalledTimes(3);
+  } finally {
+    held.resolve();
+    owner.abort();
+    await Promise.all([normal, optedIn]);
+  }
+});
+
 const ipc = vi.mocked(invoke);
 
 type Notice = Extract<ChannelEventNotice, { kind: "ownPostReminderReceipt" }>;
@@ -145,6 +363,114 @@ const first: Notice = {
   teamName: "",
   targetTime: 1_817_000_123,
 };
+
+test("an obsolete signed policy cannot reopen typing on a new socket or interfere with a new account", async () => {
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      fileUpload: { kind: "disabled" },
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: { enabled: true, intervalMs: "0", maxMembers: "200" },
+  });
+  const receipts = deferred<"sameInstallation">();
+  const heldStore = deferred<void>();
+  const sockets = new Map<number, (packet: unknown) => void>();
+  const streams = new Map<number, () => void>();
+  const sends: number[] = [];
+  const own = "u".repeat(26);
+  let loads = 0;
+  ipc.mockImplementation(async (command, args) => {
+    const request = args as {
+      rid: number;
+      load: number;
+      userId: string;
+      events: { onmessage: (packet: unknown) => void };
+    };
+    switch (command) {
+      case "open_rest_connection":
+        return request.userId === own ? 1 : 2;
+      case "prepare_channel_observer":
+        return String(request.rid);
+      case "run_channel_observer":
+        return new Promise<void>((end) => {
+          streams.set(request.rid, end);
+          sockets.set(request.rid, request.events.onmessage);
+        });
+      case "close_channel_observer":
+        streams.get(request.rid)?.();
+        return;
+      case "close_rest_connection":
+        return;
+      case "begin_workspace_policy_load":
+        return ++loads;
+      case "store_workspace_policy":
+        if (request.load === 2) {
+          heldStore.resolve();
+          return receipts.promise;
+        }
+        return "sameInstallation";
+      case "send_channel_typing":
+        sends.push(request.rid);
+        return true;
+      default:
+        throw Error(`Unexpected IPC command ${command}`);
+    }
+  });
+  const base = "https://chat.example.test/team";
+  const controller = new AbortController();
+  const firstAccount = await openAccountRestConnection(base, own);
+  const secondAccount = await openAccountRestConnection(base, "v".repeat(26));
+  const observe = (account: typeof firstAccount) =>
+    account.observeChannelEvents(async () => {}, controller.signal);
+  const observations = [observe(firstAccount), observe(secondAccount)];
+  const socket = (name: string | null) => ({
+    kind: "socket",
+    generation: 0,
+    socket: name,
+  });
+  const location = { channelId: "c".repeat(26), rootId: "" };
+  try {
+    await vi.waitFor(() => expect(sockets.size).toBe(2));
+    await firstAccount.refreshWorkspaceServerPolicy();
+    const old = firstAccount.refreshWorkspaceServerPolicy();
+    await heldStore.promise;
+    sockets.get(1)?.(socket("one"));
+    sockets.get(1)?.(socket(null));
+    sockets.get(1)?.({ ...socket("replacement"), policyGeneration: 1 });
+    // The earlier condition was decoded during disconnect but only delivered
+    // to JavaScript on the replacement socket.
+    sockets.get(1)?.({
+      ...socket("one"),
+      kind: "audience",
+      revision: 1,
+      change: { kind: "policyChanged" },
+      policyGeneration: 1,
+    });
+    sockets.get(2)?.(socket("two"));
+    await secondAccount.refreshWorkspaceServerPolicy();
+    // The old IPC completed before the event; its reply is only arriving now.
+    receipts.resolve("sameInstallation");
+    await expect(old).resolves.toBe(false);
+    expect(firstAccount.composerTyping.enabled()).toBe(false);
+    await firstAccount.composerTyping.signal(location, 2);
+    await secondAccount.composerTyping.signal(location, 2);
+    expect(sends).toEqual([2]);
+    await firstAccount.refreshWorkspaceServerPolicy();
+    expect(firstAccount.composerTyping.enabled()).toBe(true);
+    await firstAccount.composerTyping.signal(location, 2);
+    expect(sends).toEqual([2, 1]);
+  } finally {
+    receipts.resolve("sameInstallation");
+    controller.abort();
+    await Promise.all(observations);
+    await Promise.all([firstAccount.close(), secondAccount.close()]);
+  }
+});
 
 function fixture() {
   const subscriptions = new Map<
@@ -199,7 +525,7 @@ function fixture() {
 
 test("abandoned applications can replay while a completed reminder is deduplicated per account", async () => {
   const native = fixture();
-  const observe = accountChannelEvents(1);
+  const { observeChannelEvents: observe } = accountChannelEvents(1);
   const cancelled = new AbortController();
   let abandonedSignal: AbortSignal | undefined;
   const applying = observe(async (_, signal) => {
@@ -241,7 +567,10 @@ test("abandoned applications can replay while a completed reminder is deduplicat
 
   const peer = new AbortController();
   const peerApply = vi.fn().mockResolvedValue(undefined);
-  const peerObserved = accountChannelEvents(2)(peerApply, peer.signal);
+  const peerObserved = accountChannelEvents(2).observeChannelEvents(
+    peerApply,
+    peer.signal,
+  );
   try {
     await native.send("3", "peer", first);
     await vi.waitFor(() => expect(peerApply).toHaveBeenCalledOnce());
@@ -261,7 +590,10 @@ test("a reminder packet from a previous foreground generation is discarded", asy
     configurable: true,
     get: () => visibility,
   });
-  const observed = accountChannelEvents(1)(apply, controller.signal);
+  const observed = accountChannelEvents(1).observeChannelEvents(
+    apply,
+    controller.signal,
+  );
   try {
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenCalledWith(
@@ -346,6 +678,21 @@ async function checkRetiredNotice(
   notice: ChannelEventNotice,
   peerNotice: ChannelEventNotice,
 ) {
+  vi.spyOn(workspace, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      fileUpload: { kind: "disabled" },
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: { enabled: true, intervalMs: "0", maxMembers: "200" },
+  });
+  const typingCalls: unknown[] = [];
+  const ownSockets = vi.fn();
+  const ownAudience = vi.fn();
   const nativeClose = deferred<void>();
   const readStarted = deferred<AbortSignal>();
   const releaseRead = deferred<void>();
@@ -368,6 +715,13 @@ async function checkRetiredNotice(
       events: { onmessage: (packet: unknown) => void };
     };
     switch (command) {
+      case "begin_workspace_policy_load":
+        return 1;
+      case "store_workspace_policy":
+        return "sameInstallation";
+      case "send_channel_typing":
+        typingCalls.push(args);
+        return true;
       case "open_rest_connection":
         return request.userId === ownId ? 1 : 2;
       case "prepare_channel_observer":
@@ -401,12 +755,17 @@ async function checkRetiredNotice(
   const peerCaller = new AbortController();
   const publish = vi.fn();
   const deliver = owner
-    .observeChannelEvents(async (_, signal) => {
-      readStarted.resolve(signal);
-      await releaseRead.promise;
-      if (!signal.aborted) publish();
-      readFinished.resolve();
-    }, caller.signal)
+    .observeChannelEvents(
+      async (_, signal) => {
+        readStarted.resolve(signal);
+        await releaseRead.promise;
+        if (!signal.aborted) publish();
+        readFinished.resolve();
+      },
+      caller.signal,
+      ownSockets,
+      ownAudience,
+    )
     .catch((error: unknown) => error);
   const peerApply = vi.fn().mockResolvedValue(undefined);
   const peerDelivery = peer.observeChannelEvents(peerApply, peerCaller.signal);
@@ -414,10 +773,40 @@ async function checkRetiredNotice(
   let closing: Promise<void> | undefined;
   try {
     await vi.waitFor(() => expect(subscriptions.size).toBe(2));
+    await owner.refreshWorkspaceServerPolicy();
+    const channelId = "c".repeat(26);
+    const location = { channelId, rootId: "" };
+    const physicalSocket = {
+      kind: "socket",
+      socket: "active-socket",
+      generation: 0,
+    };
+    subscriptions.get(1)?.send(physicalSocket);
+    const membership = { kind: "membership", channelId };
+    subscriptions.get(1)?.send({
+      ...physicalSocket,
+      kind: "audience",
+      revision: 1,
+      change: membership,
+    });
+    expect(ownAudience).toHaveBeenLastCalledWith(membership);
     subscriptions.get(1)?.send({ ...packet, receipt: "retiring" });
     const signal = await readStarted.promise;
 
+    await owner.composerTyping.signal(location, 1, null);
+    expect(typingCalls).toEqual([
+      expect.objectContaining({
+        rid: 1,
+        socket: "active-socket",
+        revision: 1,
+        channelId,
+      }),
+    ]);
     closing = owner.close();
+    expect(ownSockets.mock.calls).toEqual([["active-socket"], [null]]);
+    expect(owner.composerTyping.enabled()).toBe(false);
+    await owner.composerTyping.signal(location, 1, null);
+    expect(typingCalls).toHaveLength(1);
     expect(owner.lifetime.aborted).toBe(true);
     expect(caller.signal.aborted).toBe(false);
     expect(ipc).toHaveBeenCalledWith("close_rest_connection", { rid: 1 });

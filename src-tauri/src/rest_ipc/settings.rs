@@ -6,7 +6,10 @@ use crate::{
 };
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 
-struct PendingPolicy(ServerPolicyLoad);
+struct PendingPolicy {
+    history: ServerPolicyLoad,
+    generation: u32,
+}
 impl Resource for PendingPolicy {}
 
 #[tauri::command]
@@ -28,13 +31,17 @@ pub(crate) async fn begin_workspace_policy_load<R: Runtime>(
     rid: ResourceId,
 ) -> Result<ResourceId, ExchangeError> {
     let session = session(&webview, rid)?;
-    let load = session
+    let generation = session.events.lock().unwrap().policy_generation();
+    let history = session
         .with_history(
             &webview.state::<AccountSessions>(),
             AccountHistory::begin_server_policy_load,
         )
         .await?;
-    Ok(session.open_resources()?.add(PendingPolicy(load)))
+    Ok(session.open_resources()?.add(PendingPolicy {
+        history,
+        generation,
+    }))
 }
 
 #[tauri::command]
@@ -54,12 +61,18 @@ pub(crate) async fn store_workspace_policy<R: Runtime>(
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             let policy =
                 serde_json::from_value(server).map_err(|_| HistoryError::InvalidDirectory)?;
-            if !view.store_server_policy(ticket.0, &policy)? {
+            if owner.events.lock().unwrap().policy_generation() != ticket.generation
+                || !view.store_server_policy(ticket.history, &policy)?
+            {
                 return Ok(None);
             }
             // Publish the route in the same order as the accepted policy writes.
-            owner.events.lock().unwrap().set_route(&route);
-            Ok(Some(route))
+            Ok(owner
+                .events
+                .lock()
+                .unwrap()
+                .confirm_policy(ticket.generation, &route)
+                .then_some(route))
         })
         .await
 }

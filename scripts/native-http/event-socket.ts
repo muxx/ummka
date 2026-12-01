@@ -24,4 +24,7 @@ export function upgradeEventSocket(req: IncomingMessage, socket: Duplex) {
       "\r\n\r\n",
   );
   socket.on("end", () => socket.end());
+  // This fixture sends raw server frames. Drain client frames so unread bytes
+  // cannot hide EOF when the native observer closes after an application ping.
+  socket.resume();
 }

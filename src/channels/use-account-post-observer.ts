@@ -3,6 +3,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react";
@@ -11,6 +12,7 @@ import type {
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
   reconcileVisibleAvatars,
@@ -37,6 +39,7 @@ export const ChannelEventTargetContext = createContext<{
 export function useAccountPostObserver(
   account: WorkspaceConnection | null,
   sessionIssue: (issue: "session" | "unauthorized") => void,
+  onPolicyChanged?: () => void,
 ) {
   const active = useRef<OpenEventTarget | null>(null);
   const [scheduledPosts] = useState(() =>
@@ -45,10 +48,14 @@ export function useAccountPostObserver(
   const [workingDrafts] = useState(() => createWorkingDraftList(sessionIssue));
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
+  const refreshPolicy = useEffectEvent(() => onPolicyChanged?.());
   useEffect(() => {
     if (!account) return;
     const owner = new AbortController();
     const current = account;
+    const audience = liveChannelAudience(current);
+    let policyQueued = false;
+    let policyGeneration = 0;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
@@ -68,12 +75,13 @@ export function useAccountPostObserver(
         scheduledPosts.invalidate(current);
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
-      if (notice.kind === "ownChannelMembership")
+      if (notice.kind === "ownChannelMembership") {
         workingDrafts.membership(
           current,
           notice.channelId,
           notice.change === "joined",
         );
+      }
       if (
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
@@ -114,13 +122,49 @@ export function useAccountPostObserver(
     }
     function start() {
       resume.current = null;
-      void current.observeChannelEvents(apply, owner.signal).catch((error) => {
-        if (owner.signal.aborted) return;
-        const issue = workspaceFailure(error, "network");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        else resume.current = start;
-      });
+      // Replay invalidations can arrive before the signed writer is available.
+      void current
+        .observeChannelEvents(
+          apply,
+          owner.signal,
+          audience.socketChanged,
+          (change) => {
+            switch (change.kind) {
+              case "membership":
+                audience.membership(change.channelId, change.own);
+                break;
+              case "teamDeparture":
+                audience.teamDeparture(change.teamId, change.own);
+                break;
+              case "activeMembersChanged":
+                audience.activeMembersChanged();
+                break;
+              case "readingPaused":
+                audience.pauseReading();
+                break;
+              case "policyChanged":
+                if (change.policyGeneration <= policyGeneration) break;
+                policyGeneration = change.policyGeneration;
+                if (change.freshQueue) audience.freshQueue();
+                if (!policyQueued) {
+                  policyQueued = true;
+                  queueMicrotask(() => {
+                    policyQueued = false;
+                    if (!owner.signal.aborted && !current.lifetime.aborted)
+                      refreshPolicy();
+                  });
+                }
+                break;
+            }
+          },
+        )
+        .catch((error) => {
+          if (owner.signal.aborted) return;
+          const issue = workspaceFailure(error, "network");
+          if (issue === "session" || issue === "unauthorized")
+            sessionIssue(issue);
+          else resume.current = start;
+        });
     }
     window.addEventListener("online", retry);
     start();

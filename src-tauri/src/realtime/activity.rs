@@ -58,7 +58,7 @@ impl AccountEvents<'_> {
             &mut self.applied,
             activity,
             settings,
-            Each(apply),
+            Each::new(apply),
             wait,
         )
         .await
@@ -70,7 +70,7 @@ pub(crate) async fn run_groups<C: EventConsumer, F: Future<Output = ()>>(
     applied: &mut Option<EventCursor>,
     mut activity: EventAvailability,
     settings: EventSettings<'_>,
-    mut consumer: C,
+    consumer: C,
     mut wait: impl FnMut(Duration) -> F,
 ) -> Result<(), EventConnectionError> {
     let login = account.lifetime();
@@ -78,7 +78,7 @@ pub(crate) async fn run_groups<C: EventConsumer, F: Future<Output = ()>>(
         let mut failures = 0_u32;
         while activity.0.wait_for(|active| *active).await.is_ok() {
             let mut status = Attempt::default();
-            let attempt = consume_groups(account, applied, settings, &mut status, &mut consumer);
+            let attempt = consume_groups(account, applied, settings, &mut status, &consumer);
             let result = tokio::select! {
                 biased;
                 changed = activity.0.changed() => {

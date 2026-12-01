@@ -1,7 +1,9 @@
 //! Decode a Mattermost message against the last event applied by this account.
 
 mod account;
-pub(crate) use account::EventConsumer;
+#[cfg(test)]
+pub(crate) use account::tests::check_blocked_typing;
+pub(crate) use account::{EventConsumer, TypingSlot};
 mod activity;
 pub(crate) use activity::run_groups;
 pub use activity::{EventActivity, EventAvailability};
@@ -80,6 +82,12 @@ pub enum ReplyStatus {
 }
 
 impl ServerEvent {
+    pub(crate) fn workspace_policy_changed(&self) -> Result<bool, StreamError> {
+        Ok(self.name == "config_changed"
+            && self.data.get("config").is_some_and(Value::is_object)
+            && self.installation_broadcast()?)
+    }
+
     fn decode_object<T: DeserializeOwned>(&self, key: &str) -> Result<T, EventConnectionError> {
         let malformed = || EventConnectionError::Protocol(StreamError::InvalidFrame);
         let text = self

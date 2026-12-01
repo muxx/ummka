@@ -61,6 +61,7 @@
     "allow-retry-pending-post",
     "allow-dismiss-pending-post",
     "allow-prepare-channel-observer",
+    "allow-send-channel-typing",
     "allow-read-account-event-connection-id",
     "allow-set-channel-observer-active",
     "allow-run-channel-observer",

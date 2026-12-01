@@ -119,6 +119,7 @@ import {
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
+import { composerTyping } from "./composer-typing.ts";
 import {
   type KnownChannelName,
   resolveConversationIdentifier,
@@ -761,9 +762,12 @@ export async function openAccountRestConnection(
     });
   }
   let latestPolicyRead: symbol | undefined;
+  let policyGeneration = 0;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
+  let liveTyping: ChannelTypingPolicy | null = null;
+  const channelEvents = accountChannelEvents(rid);
   function retainedOwnPostCommit(
     load: number,
     change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
@@ -1062,7 +1066,6 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
-  const observeEvents = accountChannelEvents(rid);
   return {
     ...connection,
     lifetime: accountLifetime.signal,
@@ -1092,10 +1095,35 @@ export async function openAccountRestConnection(
       );
     },
     observeChannelEvents(
-      apply: Parameters<typeof observeEvents>[0],
+      apply: Parameters<typeof channelEvents.observeChannelEvents>[0],
       signal: AbortSignal,
+      onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
+      onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
-      return readWhileOpen(() => observeEvents(apply, accountSignal(signal)));
+      return readWhileOpen(() =>
+        channelEvents.observeChannelEvents(
+          apply,
+          accountSignal(signal),
+          onSocket,
+          (change) => {
+            if (change.kind === "policyChanged") {
+              if (change.policyGeneration < policyGeneration) return;
+              if (change.policyGeneration > policyGeneration) {
+                policyGeneration = change.policyGeneration;
+                liveTyping = null;
+              }
+            }
+            onAudience?.(change);
+          },
+        ),
+      );
+    },
+    composerTyping: {
+      enabled: () => !retired && liveTyping?.enabled === true,
+      signal: composerTyping(
+        () => (retired ? null : liveTyping),
+        channelEvents.sendTyping,
+      ),
     },
     ...syncedDrafts,
     ...scheduledPosts,
@@ -2054,8 +2082,10 @@ export async function openAccountRestConnection(
     ) {
       signal?.throwIfAborted();
       const read = Symbol();
+      const generation = policyGeneration;
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
+      liveTyping = null;
       const published = await readWhileOpen(
         () =>
           refreshNavigation(
@@ -2102,11 +2132,13 @@ export async function openAccountRestConnection(
           ),
         signal,
       );
-      if (!published) return false;
+      if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
+        liveTyping =
+          published.route === "sameInstallation" ? published.typing : null;
         onEventRoute?.(published.route, published.typing);
       }
       return true;
