@@ -5,9 +5,13 @@ import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import {
   publishedLinkHref,
-  type publishedLinkTarget,
+  publishedLinkTarget,
 } from "./published-link-target.ts";
-import type { PublishedBlock } from "./published-post-document.ts";
+import {
+  publishedPostDocument,
+  type PublishedInline,
+  type PublishedBlock,
+} from "./published-post-document.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type { RowOrigin } from "./use-workspace-collections.ts";
@@ -70,45 +74,81 @@ type CardLinkOrigin = {
 type RenderedCard = {
   card: IntegrationCard;
   introduction: PublishedBlock[];
+  body: PublishedBlock[];
+  fields: IntegrationCard["fields"];
+  color?: string;
   serverUrl?: string;
 };
 const renderedCards = new WeakMap<HTMLElement, RenderedCard>();
 const cardOriginSelector = "[data-published-card-origin]";
 
-export function registerPublishedCard(
-  node: HTMLElement,
-  card: IntegrationCard,
-  introduction: PublishedBlock[],
-  serverUrl?: string,
-) {
-  renderedCards.set(node, { card, introduction, serverUrl });
+export function registerPublishedCard(node: HTMLElement, data: RenderedCard) {
+  renderedCards.set(node, data);
 }
 
-function cardSignature({ card, introduction, serverUrl }: RenderedCard) {
+function cardSignature({
+  card,
+  introduction,
+  body,
+  fields,
+  color,
+  serverUrl,
+}: RenderedCard) {
+  const href = (value?: string) =>
+    publishedLinkHref(publishedLinkTarget(value ?? ""), serverUrl);
+  function visibleChildren(
+    nodes: readonly PublishedInline[],
+  ): PublishedInline[] {
+    const visible: PublishedInline[] = [];
+    function append(node: PublishedInline) {
+      if (
+        node.kind === "linkLabel" &&
+        !publishedLinkHref(node.target, serverUrl)
+      ) {
+        node.children.forEach(append);
+        return;
+      }
+      const last = visible.at(-1);
+      if (node.kind === "text" && last?.kind === "text")
+        visible[visible.length - 1] = {
+          kind: "text",
+          text: last.text + node.text,
+        };
+      else visible.push(node);
+    }
+    nodes.forEach(append);
+    return visible;
+  }
   return JSON.stringify(
     [
-      card.title?.trim(),
-      card.authorName?.trim(),
-      card.titleLink,
-      card.authorLink,
-      card.color,
+      card.title?.trim() || null,
+      card.authorName?.trim() || null,
+      card.title?.trim() ? href(card.titleLink) : null,
+      card.authorName?.trim() ? href(card.authorLink) : null,
+      color?.toLowerCase(),
       introduction,
-      card.text,
-      card.fields.map((field) => [field.title, field.value, field.short]),
+      body,
+      fields.map((field) => [
+        field.title ?? "",
+        publishedPostDocument({ message: field.value ?? "" }),
+        !!field.short,
+      ]),
       card.footer?.trim() || null,
       card.image?.url,
       card.thumbnail?.url,
       card.authorIcon?.url,
       card.footerIcon?.url,
     ],
-    (key, value: unknown) =>
-      // Every target in the parsed introduction uses the shared Markdown destination type.
-      key === "target"
-        ? publishedLinkHref(
-            value as ReturnType<typeof publishedLinkTarget>,
-            serverUrl,
-          )
-        : value,
+    (key, value: unknown) => {
+      if (key === "children")
+        return visibleChildren(value as PublishedInline[]);
+      if (key === "target")
+        return publishedLinkHref(
+          value as ReturnType<typeof publishedLinkTarget>,
+          serverUrl,
+        );
+      return value;
+    },
   );
 }
 
