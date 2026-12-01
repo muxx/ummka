@@ -1736,6 +1736,7 @@ test.each(["online", "offline"] as const)(
     );
     expect(screen.getByText("Saved in General")).toBe(message);
     expect(screen.getByDisplayValue("Text saved on this device")).toBe(draft);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 
     await act(async () => recover(saved));
     expect(connection.readWorkspaceSettings).toHaveBeenCalledTimes(
