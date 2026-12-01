@@ -407,7 +407,11 @@ export async function reconcileVisibleAvatars(
   const active = AbortSignal.any([account.lifetime, signal]);
   active.throwIfAborted();
   try {
-    await account.refreshSavedProfiles({ ids, usernames: [] }, active);
+    const query = { ids, usernames: [] };
+    // Another window may have recorded a refusal while this one was offline.
+    await account.readSavedProfiles(query);
+    active.throwIfAborted();
+    await account.refreshSavedProfiles(query, active);
     active.throwIfAborted();
   } catch (error) {
     active.throwIfAborted();
