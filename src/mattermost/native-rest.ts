@@ -55,7 +55,10 @@ import {
   type ProfileImageIdentity,
   readProfileImage,
 } from "./account-profile-image.ts";
-import { accountProfilesFor } from "./account-profile-observations.ts";
+import {
+  accountProfilesFor,
+  type ProfileVisibility,
+} from "./account-profile-observations.ts";
 import {
   canonicalRecentEmoji,
   type RecentEmoji,
@@ -672,7 +675,10 @@ export async function openAccountRestConnection(
     begin: (scope: { exactId: string } | { ids: readonly string[] }) =>
       invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
-      invoke<ChannelProfile[]>("store_channel_profiles", {
+      invoke<{
+        profiles: ChannelProfile[];
+        visibility: Record<string, ProfileVisibility>;
+      }>("store_channel_profiles", {
         rid,
         load,
         profiles,
@@ -695,10 +701,17 @@ export async function openAccountRestConnection(
         () => profileLoad.begin(scope),
         fetchProfiles,
         async (load, profiles) => {
-          const stored = await profileLoad.store(load, profiles);
+          const { profiles: stored, visibility } = await profileLoad.store(
+            load,
+            profiles,
+          );
+          const addressed = Object.keys(visibility);
           if (
-            "exactId" in scope &&
-            (stored.length > 1 || stored.some(({ id }) => id !== scope.exactId))
+            stored.some(({ id }) => !Object.hasOwn(visibility, id)) ||
+            ("exactId" in scope &&
+              (addressed.length !== 1 ||
+                addressed[0] !== scope.exactId ||
+                stored.length > 1))
           )
             throw "invalid_directory";
           const accepted = new Map(
@@ -706,8 +719,9 @@ export async function openAccountRestConnection(
           );
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
+          publication.observeVisibility(visibility);
           publication.publish(
-            ids.length ? ids : accepted.keys(),
+            addressed,
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );

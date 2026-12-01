@@ -1,6 +1,8 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
-    history::{ChannelProfile, HistoryError, ProfileLoad, ProfileLookup, ProfileQuery},
+    history::{
+        ChannelProfile, HistoryError, ProfileCommit, ProfileLoad, ProfileLookup, ProfileQuery,
+    },
     sessions::AccountSessions,
 };
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
@@ -62,7 +64,7 @@ pub(crate) async fn store_channel_profiles<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     profiles: serde_json::Value,
-) -> Result<Vec<ChannelProfile>, ExchangeError> {
+) -> Result<ProfileCommit, ExchangeError> {
     let account = session(&webview, rid)?;
     let pending =
         account.take_pending::<PendingProfiles>(load, ExchangeError::UnknownDirectoryLoad)?;
@@ -72,16 +74,15 @@ pub(crate) async fn store_channel_profiles<R: Runtime>(
                 serde_json::from_value(profiles).map_err(|_| HistoryError::InvalidDirectory)?;
             if let Some(id) = &pending.exact_id {
                 match rows.as_slice() {
-                    [] => return Ok(db.deny_profile(pending.load, id)?.into_iter().collect()),
+                    [] => return db.deny_profile(pending.load, id),
                     [row] if &row.id == id => {}
                     _ => return Err(HistoryError::InvalidDirectory),
                 }
             }
-            if pending.ids.is_empty() {
-                db.store_profiles(pending.load, rows)
-            } else {
-                db.store_profile_batch(pending.load, rows, &pending.ids)
+            if !pending.ids.is_empty() && rows.iter().any(|row| !pending.ids.contains(&row.id)) {
+                return Err(HistoryError::InvalidDirectory);
             }
+            db.store_profiles(pending.load, rows)
         })
         .await
 }

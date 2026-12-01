@@ -74,7 +74,7 @@ test("reconnect drops the previously confirmed mention identity until the curren
   );
 });
 
-test("a renamed user's retained SQLite alias cannot become an interactive mention", async () => {
+test("an omitted alias stays interactive until a confirmed rename or a replacement", async () => {
   const connection = account();
   const pending = deferred<(typeof member)[]>();
   connection.profileReads.mockReturnValue(pending.promise);
@@ -82,7 +82,7 @@ test("a renamed user's retained SQLite alias cannot become an interactive mentio
     profiles: { [member.id]: member },
     usernames: { member: member.id },
   });
-  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const query = { ids: [member.id], usernames: [], mentions: ["member"] };
   const view = renderHook(
     (online: boolean) =>
       useWorkspaceProfiles(connection, query, online, sessionIssue),
@@ -94,14 +94,26 @@ test("a renamed user's retained SQLite alias cannot become an interactive mentio
   view.rerender(true);
   expect(view.result.current.usernames).toEqual({});
   await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
-  // The online lookup omits the old name, while SQLite still has that alias.
   await act(async () => pending.resolve([]));
-  expect(view.result.current.usernames).toEqual({});
+  expect(view.result.current.usernames).toEqual({ member: member.id });
   view.rerender(false);
   await waitFor(() =>
     expect(connection.readSavedProfiles).toHaveBeenCalledTimes(4),
   );
+  expect(view.result.current.usernames).toEqual({ member: member.id });
+
+  const renamed = { ...member, username: "renamed", updateAt: 5 };
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [renamed.id]: renamed },
+    usernames: {},
+  });
+  connection.profileReads.mockResolvedValue([renamed]);
+  view.rerender(true);
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(6),
+  );
   expect(view.result.current.usernames).toEqual({});
+  view.rerender(false);
 
   const replacement = channelProfile({
     id: "r".repeat(26),
@@ -280,7 +292,7 @@ test("returns to a known author before the next SQLite read completes", async ()
   expect(view.result.current.profiles[oldAuthor.id]).toBe(changed);
 });
 
-test("a partial server result hides only the unreturned author's stale SQLite row", async () => {
+test("an ID batch can update one author while retaining the omitted cached author", async () => {
   const connection = account();
   const { ids } = initial;
   const renamed = { ...peer, firstName: "New", isBot: true };
@@ -300,17 +312,19 @@ test("a partial server result hides only the unreturned author's stale SQLite ro
     { initialProps: { query: { ids, usernames: [] }, online: true } },
   );
   await waitFor(() =>
-    expect(view.result.current.profiles).toEqual({ [peer.id]: renamed }),
+    expect(view.result.current.profiles).toEqual(saved.profiles),
   );
-  expect(connection.profileReads).toHaveBeenCalledTimes(1);
-  expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  await waitFor(() => {
+    expect(connection.profileReads).toHaveBeenCalledTimes(1);
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2);
+  });
   await act(async () => reread.resolve(saved));
   view.rerender({ query: { ids: [], usernames: [] }, online: false });
   await act(async () => {});
   view.rerender({ query: { ids, usernames: [] }, online: false });
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   await act(async () => {});
-  expect(view.result.current.profiles).toEqual({ [peer.id]: renamed });
+  expect(view.result.current.profiles).toEqual(saved.profiles);
   expect(connection.profileReads).toHaveBeenCalledTimes(1);
 });
 

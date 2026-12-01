@@ -2079,6 +2079,63 @@ test("a published mention opens only the account confirmed after reconnect", asy
   );
 });
 
+test("an omitted shared-DM profile stays linked in the channel and thread until exact refusal", async () => {
+  const bot = channelProfile({
+    id: "v".repeat(26),
+    username: "fixture-bot",
+    firstName: "Fixture Bot",
+    isBot: true,
+  });
+  const message = "Ask @fixture-bot and @unknown";
+  const account = mount(true, true, {
+    contents: { message },
+    threadRootText: message,
+    additionalProfiles: [bot],
+  });
+  account.refreshSavedProfiles.mockResolvedValue([]);
+  account.refreshVisiblePerson.mockResolvedValue(null);
+  const opener = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  const row = opener.closest("article");
+  if (!row) throw Error("Missing published row");
+  await within(row).findByRole("button", { name: "@fixture-bot" });
+  expect(within(row).queryByRole("button", { name: "@unknown" })).toBeNull();
+  fireEvent.click(opener);
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const mentions = await within(thread).findAllByRole("button", {
+    name: "@fixture-bot",
+  });
+  expect(mentions.length).toBeGreaterThan(1);
+  expect(within(thread).queryByRole("button", { name: "@unknown" })).toBeNull();
+  expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
+  expect(account.searchMentionGroups).not.toHaveBeenCalled();
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([query]) => query.usernames)
+      .filter((names) => names.length),
+  ).toEqual([[bot.username, "unknown"]]);
+
+  fireEvent.click(mentions[0]);
+  await waitFor(() => {
+    expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+      bot.id,
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryAllByRole("button", { name: "@fixture-bot" })).toEqual(
+      [],
+    );
+  });
+  account.unmount();
+  const next = mount(true, true, {
+    contents: { message },
+    viewer: "w".repeat(26),
+  });
+  await screen.findByText(message);
+  expect(screen.queryByRole("button", { name: "@fixture-bot" })).toBeNull();
+  expect(next.refreshVisiblePerson).not.toHaveBeenCalled();
+});
+
 test("a cold direct message keeps its initial empty until the profile is available", async () => {
   const account = mount(true, false, { direct: "D" });
   const sidebar = within(
