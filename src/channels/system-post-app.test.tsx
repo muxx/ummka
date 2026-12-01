@@ -3138,11 +3138,17 @@ test("returning to a link in a pinned post keeps a single action back to its row
   const firstBack = await screen.findByRole("button", {
     name: "Back to pinned messages",
   });
+  const firstBar = firstBack.closest<HTMLElement>(".collection-result-steps");
+  if (!firstBar) throw Error("Missing initial Pins traversal bar");
+  const steps = within(firstBar);
+  expect(steps.getByText("1 of 1", { exact: true })).toBeTruthy();
   expect(
-    firstBack
-      .closest(".collection-result-steps")
-      ?.querySelector("[data-result-step]"),
-  ).not.toBeNull();
+    steps.getByRole("button", { name: "Previous in list" }),
+  ).toHaveProperty("disabled", true);
+  expect(steps.getByRole("button", { name: "Next in list" })).toHaveProperty(
+    "disabled",
+    true,
+  );
   const sourceLink = () => screen.getByRole("link", { name: "Open reply" });
   fireEvent.click(sourceLink());
   await waitForPublishedReceipt(reply.id);
