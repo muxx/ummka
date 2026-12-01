@@ -35,7 +35,6 @@ export function useWorkspaceProfiles(
   const authors = authorsFor(connection);
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
-  useLayoutEffect(() => authors.pin(owner, keys.ids), [authors, owner, keys]);
   const [result, setResult] = useState<{
     connection: ProfileConnection;
     aliases: ChannelProfile[];
@@ -45,9 +44,17 @@ export function useWorkspaceProfiles(
     const names = new Set(keys.usernames);
     return result.aliases.filter(({ username }) => names.has(username));
   }, [connection, keys, result]);
+  const visibleIds = useMemo(
+    () => [...keys.ids, ...aliases.map(({ id }) => id)],
+    [keys, aliases],
+  );
+  useLayoutEffect(
+    () => authors.pin(owner, visibleIds),
+    [authors, owner, visibleIds],
+  );
   const select = useMemo(
-    () => authors.select([...keys.ids, ...aliases.map(({ id }) => id)]),
-    [authors, keys, aliases],
+    () => authors.select(visibleIds),
+    [authors, visibleIds],
   );
   const selected = useSyncExternalStore(authors.subscribe, select);
   const [refusal, setRefusal] = useState<{

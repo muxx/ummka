@@ -24,6 +24,15 @@ export type ProfileVisibility = {
   deniedThrough: string;
 };
 
+type ProfileObserver = {
+  changed: (
+    id: string,
+    profile: ChannelProfile | null,
+    restoredAfter?: bigint,
+  ) => void;
+  close: () => void;
+};
+
 type Entry = {
   profile: ChannelProfile;
   source: Source;
@@ -99,10 +108,7 @@ export function createWarmAuthorProfiles() {
     visible: ReturnType<typeof eligibleProfiles>;
     deniedThrough: Map<string, bigint>;
   }>();
-  const profileObservers = new Set<{
-    changed: (id: string, profile: ChannelProfile | null) => void;
-    close: () => void;
-  }>();
+  const profileObservers = new Set<ProfileObserver>();
   let revision = 0;
   let closed = false;
 
@@ -136,10 +142,7 @@ export function createWarmAuthorProfiles() {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    observeConfirmedProfiles(observer: {
-      changed: (id: string, profile: ChannelProfile | null) => void;
-      close: () => void;
-    }) {
+    observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
       else profileObservers.add(observer);
     },
@@ -236,8 +239,7 @@ export function createWarmAuthorProfiles() {
               candidate !== undefined &&
               committedGrant !== undefined &&
               denial !== undefined &&
-              previous != null &&
-              previous.grantedThrough <= denial &&
+              (previous?.grantedThrough ?? 0n) <= denial &&
               pending.visible.has(id);
             const prior = restored ? undefined : previous;
             // A calling pane can attach its receipt to the result that the
@@ -254,10 +256,7 @@ export function createWarmAuthorProfiles() {
             // complete signed observation cleared the description or access.
             if (
               lane === "partial" &&
-              (prior === null ||
-                (prior &&
-                  prior.source !== "saved" &&
-                  prior.profile.updateAt !== null))
+              (prior === null || (prior && prior.profile.updateAt !== null))
             ) {
               if (receipt && pending.partial.has(id))
                 prior?.verifiedBy.add(receipt);
@@ -323,8 +322,11 @@ export function createWarmAuthorProfiles() {
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
             if (lane !== "saved" && next !== undefined && next !== previous) {
-              for (const observer of profileObservers)
-                observer.changed(id, next?.profile ?? null);
+              for (const observer of profileObservers) {
+                if (restored)
+                  observer.changed(id, next?.profile ?? null, denial);
+                else observer.changed(id, next?.profile ?? null);
+              }
             }
             replaced ||=
               (next?.profile ?? next) !== (previous?.profile ?? previous);

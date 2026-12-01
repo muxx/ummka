@@ -1014,3 +1014,180 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
     await account.close();
   }
 });
+
+test.each([
+  [undefined, true],
+  [-9, true],
+  [0, true],
+  [9, true],
+  [9, false],
+] as const)(
+  "a signed restored profile replaces the prior interval's avatar at revision %s, held reply %s",
+  async (lastPictureUpdate, held) => {
+    const { open, exact, holdPublication } = nativeBoundary(true);
+    const account = await open("a");
+    const avatar = avatarsFor(account);
+    const card = await ready(account);
+    const release = vi.fn();
+    const images = vi
+      .spyOn(account, "readProfileImage")
+      .mockImplementation(
+        async ({ lastPictureUpdate }) =>
+          new Blob([`Fixture portrait ${lastPictureUpdate}`]),
+      );
+    let created = 0;
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => `blob:authority-${++created}`;
+        static revokeObjectURL = release;
+      },
+    );
+    vi.stubGlobal("Image", function syntheticImage() {
+      const image = document.createElement("img");
+      image.decode = async () => {};
+      return image;
+    });
+    const unwatch = avatar.watch(known, vi.fn());
+    avatar.setOnline(true);
+    const refused = deferred();
+    const deliverRefusal = deferred();
+    let denial: Promise<ChannelProfile | null> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(avatar.snapshot(known)).toBe("blob:authority-1"),
+      );
+      if (held)
+        holdPublication(async () => {
+          refused.resolve();
+          await deliverRefusal.promise;
+        });
+      exact.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      denial = account.refreshVisiblePerson(bot.id);
+      await (held ? refused.promise : denial);
+      exact.mockResolvedValueOnce(
+        wire<User>({
+          ...bot,
+          lastPictureUpdate,
+          updateAt: 100,
+        }),
+      );
+      const restored = await account.refreshVisiblePerson(bot.id);
+      if (!restored) throw Error("The new grant did not restore the card");
+      expect(restored.lastPictureUpdate).toBe(lastPictureUpdate ?? null);
+      expect(card.getSnapshot().value).toBe(restored);
+      deliverRefusal.resolve();
+      await denial;
+      expect(release).toHaveBeenCalledWith("blob:authority-1");
+      expect(avatar.snapshot(restored)).not.toBe("blob:authority-1");
+      avatar.project(known);
+      const stopStaleView = avatar.watch(known, vi.fn());
+      stopStaleView();
+      if (lastPictureUpdate !== undefined && lastPictureUpdate > 0) {
+        await vi.waitFor(() =>
+          expect(images.mock.calls.at(-1)?.[0].lastPictureUpdate).toBe(
+            lastPictureUpdate,
+          ),
+        );
+      } else {
+        expect(images).toHaveBeenCalledOnce();
+        expect(avatar.snapshot(restored)).toBeUndefined();
+      }
+    } finally {
+      deliverRefusal.resolve();
+      await Promise.allSettled([denial]);
+      unwatch();
+      card.close();
+      await account.close();
+    }
+  },
+);
+
+test("an active saved username does not reappear after its signed refusal and cache pressure", async () => {
+  const { open, exact } = nativeBoundary(true);
+  const account = await open("a");
+  const names = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([bot]));
+  const rows = new Map(
+    Array.from({ length: 385 }, (_, index) => {
+      const id = `n${index.toString().padStart(25, "0")}`;
+      return [
+        id,
+        { id, username: `neighbor-${index}`, updateAt: index + 10 },
+      ] as const;
+    }),
+  );
+  vi.spyOn(UsersApi.prototype, "getUsersByIdsRaw").mockImplementation(
+    async ({ requestBody }) =>
+      wire(
+        requestBody.map((id) => {
+          const row = rows.get(id);
+          if (!row) throw Error("Unexpected profile ID in fixture batch");
+          return row;
+        }),
+      ),
+  );
+  const query = { ids: [], usernames: [bot.username] };
+  const issues = vi.fn();
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(account, query, true, issues),
+  );
+  try {
+    await vi.waitFor(() => {
+      expect(names).toHaveBeenCalledOnce();
+      expect(pane.result.current.usernames).toEqual({ [bot.username]: bot.id });
+    });
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await act(async () =>
+      expect(await account.refreshVisiblePerson(bot.id)).toBeNull(),
+    );
+    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+    await act(async () => {
+      const refreshed = await account.refreshSavedProfiles({
+        ids: [...rows.keys()],
+        usernames: [],
+      });
+      expect(refreshed).toHaveLength(rows.size);
+    });
+    expect(await account.readSavedProfiles(requested)).toEqual({
+      profiles: {},
+      usernames: {},
+    });
+    expect(pane.result.current).toEqual({ profiles: {}, usernames: {} });
+  } finally {
+    pane.unmount();
+    await account.close();
+  }
+});
+
+test("a partial username response preserves confirmed photo and fields in an open saved card", async () => {
+  const { open } = nativeBoundary(true);
+  const account = await open("a");
+  const card = present(account, false);
+  const usernameBatch = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([{ id: bot.id, username: bot.username }]));
+  try {
+    await vi.waitFor(() =>
+      expect(card.getSnapshot()).toEqual({ status: "offline", value: known }),
+    );
+    const settled = await account.refreshSavedProfiles({
+      ids: [],
+      usernames: [bot.username],
+    });
+    expect(usernameBatch).toHaveBeenCalledOnce();
+    expect(settled).toHaveLength(1);
+    expect(
+      (await account.readSavedProfiles(requested)).profiles[bot.id],
+    ).toEqual(known);
+    expect(card.getSnapshot()).toEqual({ status: "offline", value: known });
+  } finally {
+    card.close();
+    await account.close();
+  }
+});
