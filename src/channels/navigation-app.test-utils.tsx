@@ -330,7 +330,9 @@ export function fixture({
       ),
       preferences,
     }),
-    refreshWorkspaceServerPolicy: vi.fn(),
+    refreshWorkspaceServerPolicy: vi
+      .fn<Account["refreshWorkspaceServerPolicy"]>()
+      .mockResolvedValue(true),
     readSavedTeamRoles: vi.fn().mockResolvedValue({
       systemRoles: "",
       definitions: [

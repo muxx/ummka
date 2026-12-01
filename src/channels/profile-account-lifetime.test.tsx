@@ -353,19 +353,17 @@ test.each([403, 503])(
     });
     const groups = vi
       .spyOn(real, "searchMentionGroups")
-      .mockImplementation(async (name) =>
-        name === "beta" || name === "zulu"
-          ? [
-              {
-                id: "k".repeat(26),
-                name,
-                deleteAt: 0,
-                allowReference: true,
-                source: "custom",
-                remoteId: null,
-              },
-            ]
-          : [],
+      .mockImplementation(async (term) =>
+        ["beta", "zulu"]
+          .filter((name) => name.includes(term))
+          .map((name, index) => ({
+            id: (index ? "j" : "k").repeat(26),
+            name,
+            deleteAt: 0,
+            allowReference: true,
+            source: "custom",
+            remoteId: null,
+          })),
       );
     const excluded = new Set([
       "rid",
@@ -390,10 +388,11 @@ test.each([403, 503])(
         await screen.findByRole("button", { name: "@Amber Signed" }),
       ).toBeTruthy();
       await waitFor(() =>
-        expect(groups).toHaveBeenCalledWith("beta", expect.any(AbortSignal)),
+        expect(groups).toHaveBeenCalledWith("", expect.any(AbortSignal)),
       );
       expect((await screen.findByText("@beta")).dataset.kind).toBe("group");
-      expect(groups.mock.calls.some(([name]) => name === "zulu")).toBe(false);
+      expect(groups).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("@zulu")?.dataset.kind).not.toBe("group");
       expect(screen.queryByRole("button", { name: "@zulu" })).toBeNull();
       expect(sent).toHaveLength(2);
     } finally {

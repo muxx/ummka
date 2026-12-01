@@ -935,57 +935,63 @@ test("an earlier exact success delivered late returns the complete snapshot alre
   }
 });
 
-test("another connection's newer saved snapshot settles an earlier exact reply", async () => {
-  const { open, exact, holdPublication } = nativeBoundary();
-  const account = await open("a");
-  const otherWindow = await open("a");
-  const card = await ready(account);
-  const entered = deferred();
-  const release = deferred();
-  holdPublication(async () => {
-    entered.resolve();
-    await release.promise;
-  });
-  const earlier = account.refreshVisiblePerson(bot.id);
-  const current = {
-    ...bot,
-    username: "current-build",
-    position: "Only from the new response",
-    botDescription: "",
-    lastPictureUpdate: -12,
-    updateAt: bot.updateAt - 1,
-  };
-  try {
-    await entered.promise;
-    exact.mockResolvedValueOnce(wire(current));
-    const stored = await otherWindow.refreshVisiblePerson(bot.id);
-    expect(stored).toEqual(signed(channelProfile(current)));
-    const sessionIssue = vi.fn();
-    const workspace = renderHook(() =>
-      useWorkspaceProfiles(
-        account,
-        { ids: [bot.id], usernames: [bot.username, current.username] },
-        false,
-        sessionIssue,
-      ),
-    );
-    await waitFor(() =>
-      expect(workspace.result.current).toEqual({
-        profiles: { [bot.id]: stored },
-        usernames: { [current.username]: bot.id },
-      }),
-    );
-    expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
-    release.resolve();
-    await expect(earlier).resolves.toEqual(stored);
-    expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
-  } finally {
-    release.resolve();
-    await Promise.allSettled([earlier]);
-    card.close();
-    await Promise.all([account.close(), otherWindow.close()]);
-  }
-});
+test.each([true, false])(
+  "another connection's newer saved snapshot settles an earlier exact reply (explicit ID: %s)",
+  async (includeId) => {
+    const { open, exact, holdPublication } = nativeBoundary();
+    const account = await open("a");
+    const otherWindow = await open("a");
+    const card = await ready(account);
+    const entered = deferred();
+    const release = deferred();
+    holdPublication(async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const earlier = account.refreshVisiblePerson(bot.id);
+    const current = {
+      ...bot,
+      username: "current-build",
+      position: "Only from the new response",
+      botDescription: "",
+      lastPictureUpdate: -12,
+      updateAt: bot.updateAt - 1,
+    };
+    try {
+      await entered.promise;
+      exact.mockResolvedValueOnce(wire(current));
+      const stored = await otherWindow.refreshVisiblePerson(bot.id);
+      expect(stored).toEqual(signed(channelProfile(current)));
+      const sessionIssue = vi.fn();
+      const workspace = renderHook(() =>
+        useWorkspaceProfiles(
+          account,
+          {
+            ids: includeId ? [bot.id] : [],
+            usernames: [bot.username, current.username],
+          },
+          false,
+          sessionIssue,
+        ),
+      );
+      await waitFor(() =>
+        expect(workspace.result.current).toEqual({
+          profiles: { [bot.id]: stored },
+          usernames: { [current.username]: bot.id },
+        }),
+      );
+      expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
+      release.resolve();
+      await expect(earlier).resolves.toEqual(stored);
+      expect(card.getSnapshot()).toEqual({ status: "ready", value: stored });
+    } finally {
+      release.resolve();
+      await Promise.allSettled([earlier]);
+      card.close();
+      await Promise.all([account.close(), otherWindow.close()]);
+    }
+  },
+);
 
 test("a saved refusal from another connection supersedes a held batch receipt", async () => {
   const { open, exact, holdPublication } = nativeBoundary();

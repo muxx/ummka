@@ -127,7 +127,8 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
             };
             assert_eq!(serde_json::to_value(event.channel_post_change(USER)?).unwrap(), serde_json::json!({
                 "kind":"created", "postId":"p".repeat(26), "channelId":"c".repeat(26), "rootId":"r".repeat(26),
-                "audience":{"mentioned":false,"following":false}
+                "audience":{"mentioned":false,"following":false},
+                "notification":{"image":false,"otherFile":false}
             }));
             assert_eq!(after.next_sequence(), 2);
             ready.send(()).unwrap();

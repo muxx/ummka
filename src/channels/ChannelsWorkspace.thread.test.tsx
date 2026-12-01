@@ -5632,6 +5632,7 @@ test("a denied live channel read removes the open messages and the thread compos
           {
             kind: "created",
             audience: { mentioned: false, following: false },
+            notification: { image: false, otherFile: false },
             channelId: general,
             postId: "j".repeat(26),
             rootId: null,
@@ -6249,7 +6250,7 @@ test("a jump from older history lands on the first peer in the revised signed sa
       candidates: expect.arrayContaining([first.id, second.id]),
     }),
   );
-  expect(document.activeElement).toBe(row);
+  await waitFor(() => expect(document.activeElement).toBe(row));
 });
 
 test("a reconnect started during the initial channel read observes a later commit against the painted page", async () => {
@@ -7101,6 +7102,7 @@ test("a first confirmed reply count preserves the visible reply at the top of th
 const liveReply = {
   kind: "created" as const,
   audience: { mentioned: false, following: false },
+  notification: { image: false, otherFile: false },
   channelId: general,
   postId: "j".repeat(26),
   rootId: root.id,

@@ -18,6 +18,7 @@ import {
 } from "../channels/use-workspace-read.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { AccountSessionWindow } from "./AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import type { OwnProfile } from "./own-profile-edit.ts";
@@ -462,6 +463,73 @@ function AccountWithLivePolicy({ current }: { current: TeamWorkspace }) {
     </>
   );
 }
+
+test.each([true, false])(
+  "keeps an open profile editor writable after a preference read (failed: %s)",
+  async (failed) => {
+    const snapshot = {
+      server: {
+        collapsedThreads: "disabled",
+        nameFormat: "username",
+        lockNameFormat: false,
+        separateUnreads: false,
+        userStatusesEnabled: true,
+      },
+      syncedDraftsAllowed: false,
+      preferences: sidebarPreferences(owner, []),
+    };
+    const settings = vi.fn(async () => structuredClone(snapshot));
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockReturnValue(new Promise(() => {}));
+    const write = vi
+      .fn()
+      .mockResolvedValue({ ...identity, lastName: "New name" });
+    const subscribe = vi.fn((_changed: () => void) => () => {});
+    const connection = {
+      rid: 1,
+      readWorkspaceSettings: settings,
+      refreshWorkspaceServerPolicy: vi.fn().mockResolvedValue(true),
+      subscribeToWorkspacePreferences: subscribe,
+      readOwnProfileEditability: read,
+      patchOwnProfileFields: write,
+    } as unknown as Connection;
+    const current = {
+      connection,
+      userId: owner,
+      exit: { cleanup: null },
+      sessionIssue: vi.fn(),
+    } as unknown as TeamWorkspace;
+    render(<AccountWithLivePolicy current={current} />);
+    await screen.findByText("ready");
+    await open();
+    const field = textBox("Last name");
+    input("Last name", "New name");
+    expect(field.readOnly).toBe(false);
+    expect(read).toHaveBeenCalledOnce();
+
+    if (failed) settings.mockRejectedValueOnce("history_storage_unavailable");
+    else snapshot.preferences.collapsedThreads = true;
+    await act(async () => subscribe.mock.calls[0][0]());
+
+    expect(screen.getByTestId("actual-policy-state").textContent).toBe("ready");
+    expect(textBox("Last name")).toBe(field);
+    expect(field.value).toBe("New name");
+    expect(field.readOnly).toBe(false);
+    expect(read).toHaveBeenCalledOnce();
+    click("Save");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      { lastName: "New name" },
+      expect.any(AbortSignal),
+    );
+    const card = within(
+      await screen.findByRole("dialog", { name: "My profile" }),
+    );
+    expect(card.getByText("Irina New name")).toBeTruthy();
+    expect(read).toHaveBeenCalledOnce();
+  },
+);
 
 test.each([
   "before the cached policy read",
