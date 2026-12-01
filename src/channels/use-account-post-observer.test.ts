@@ -53,6 +53,7 @@ test.each<ChannelEventNotice>([
   result.current.active.current = {
     signal: new AbortController().signal,
     apply,
+    suppressDesktopNotification: () => false,
   };
   await receive(ignored, owner);
   expect(apply).not.toHaveBeenCalled();
@@ -77,6 +78,7 @@ test("delivery waits for the first real write and the next batch starts only aft
   result.current.active.current = {
     signal: new AbortController().signal,
     apply: handled,
+    suppressDesktopNotification: () => false,
   };
   let confirmed = 0;
   const delivery = (async () => {
@@ -103,6 +105,7 @@ test("a personal read reaches the active workspace without a post notice", async
   const apply = vi.fn<Listener>().mockResolvedValue();
   result.current.active.current = {
     signal: new AbortController().signal,
+    suppressDesktopNotification: () => false,
     apply,
   };
   const change = {
@@ -125,6 +128,7 @@ test("a navigation cancellation rechecks the new target with a fresh signal with
     current = vi.fn<Listener>().mockResolvedValue();
   result.current.active.current = {
     signal: old.signal,
+    suppressDesktopNotification: () => false,
     apply: async (_, signal) =>
       await new Promise((_resolve, reject) =>
         signal.addEventListener("abort", () => reject(signal.reason), {
@@ -136,6 +140,7 @@ test("a navigation cancellation rechecks the new target with a fresh signal with
   result.current.active.current = {
     signal: new AbortController().signal,
     apply: current,
+    suppressDesktopNotification: () => false,
   };
   old.abort();
   await receipt;
@@ -156,6 +161,7 @@ test("a cancelled attempt rejects instead of acknowledging and account replaceme
   result.current.active.current = {
     signal: new AbortController().signal,
     apply: () => gate.wait,
+    suppressDesktopNotification: () => false,
   };
   const receipt = receive(notice, attempt.signal);
   attempt.abort();
