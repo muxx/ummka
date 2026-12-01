@@ -76,13 +76,17 @@ const emailDomain =
   /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
 const emailLocalPart =
   /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
-const quotedEmailLocalPart = /"(?:\\[^\r\n]|[^"\\\r\n])*"$/u;
+const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
+const possibleEmailQuote = new RegExp(emailQuote, "iu");
+const quotedEmail = new RegExp(
+  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@([a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
+  "giu",
+);
 
 function followsEmailLocalPart(prefix: string, handle: string) {
   if (!emailDomain.test(handle)) return false;
   // An email local part is at most 64 octets.
   const suffix = prefix.slice(-64);
-  if (quotedEmailLocalPart.test(suffix)) return true;
   const localPart = emailLocalPart.exec(suffix)?.[0];
   return localPart !== undefined && /[\p{L}\p{N}]/u.test(localPart);
 }
@@ -110,6 +114,7 @@ function appendAuthoredText(
   source: string,
   insideLink: boolean,
   continues: (end: number) => boolean,
+  inQuotedEmail: (start: number) => boolean,
 ) {
   const append = (text: string) => {
     for (const [index, line] of decodeHTMLStrict(text).split("\n").entries()) {
@@ -126,11 +131,12 @@ function appendAuthoredText(
     const previous = nodes.at(-1);
     const prefix = previous?.kind === "text" ? previous.text : "";
     if (
-      handle &&
-      (insideLink ||
-        adjacentToWord(prefix) ||
-        followsEmailLocalPart(prefix, handle) ||
-        continues(start))
+      inQuotedEmail(index) ||
+      (handle &&
+        (insideLink ||
+          adjacentToWord(prefix) ||
+          followsEmailLocalPart(prefix, handle) ||
+          continues(start)))
     ) {
       append(text);
       continue;
@@ -144,8 +150,52 @@ function appendAuthoredText(
   append(source.slice(start));
 }
 
+function quotedEmailAt(inlines: readonly Token[]) {
+  if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
+  const offsets = new Map<Tokens.Text, number>();
+  const chunks: string[] = [];
+  let length = 0;
+  function collect(tokens: readonly Token[]) {
+    for (const token of tokens as readonly MarkedToken[]) {
+      if (
+        token.type === "strong" ||
+        token.type === "em" ||
+        token.type === "del"
+      ) {
+        collect(token.tokens);
+        continue;
+      }
+      let raw = "\n";
+      if (token.type === "text" && !token.escaped) {
+        offsets.set(token, length);
+        raw = token.raw;
+      } else if (token.type === "escape") {
+        // Keep the escape so a quoted pair cannot end an address early.
+        raw = token.raw;
+      }
+      chunks.push(raw);
+      length += raw.length;
+    }
+  }
+  collect(inlines);
+  const addresses = chunks.join("").matchAll(quotedEmail);
+  let address = addresses.next().value;
+  return (token: Tokens.Text, index: number) => {
+    const offset = offsets.get(token);
+    if (offset === undefined) return false;
+    const start = offset + index;
+    while (address && start >= address.index + address[0].length)
+      address = addresses.next().value;
+    return !!address && start >= address.index && emailDomain.test(address[1]);
+  };
+}
+
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
-function inline(tokens: Token[], insideLink = false): PublishedInline[] {
+function inline(
+  tokens: Token[],
+  insideLink = false,
+  inQuotedEmail = quotedEmailAt(tokens),
+): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
   let rawLink = false;
@@ -156,8 +206,12 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
     if (token.type === "text") {
       if (token.escaped) appendText(nodes, token.raw);
       else
-        appendAuthoredText(nodes, token.raw, linked, (end) =>
-          continuesMention(token.raw, end, inlines, index + 1),
+        appendAuthoredText(
+          nodes,
+          token.raw,
+          linked,
+          (end) => continuesMention(token.raw, end, inlines, index + 1),
+          (index) => inQuotedEmail?.(token, index) ?? false,
         );
       continue;
     }
@@ -181,7 +235,7 @@ function inline(tokens: Token[], insideLink = false): PublishedInline[] {
       case "del": {
         nodes.push({
           kind: emphasisKinds[token.type],
-          children: inline(token.tokens, linked),
+          children: inline(token.tokens, linked, inQuotedEmail),
         });
         break;
       }

@@ -1814,7 +1814,7 @@ test("the selected platform owns Back only while its thread is open", async () =
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =
-    "**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test";
+    '**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test "first :wave: @hidden"@example.test';
   const pendingProfiles = deferred<ReturnType<typeof channelProfile>[]>();
   const account = mount(true, true, {
     contents: { message },
@@ -2697,6 +2697,58 @@ test("a reopened mention uses its signed current owner despite duplicate usernam
       .map(([query]) => query.usernames)
       .filter((names) => names.length),
   ).toEqual([["vera"], ["vera"]]);
+});
+
+test("an omitted username rechecks the signed owner by ID when two saved rows share its name", async () => {
+  const old = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const current = channelProfile({ id: "w".repeat(26), username: "vera" });
+  const omission = deferred<ReturnType<typeof channelProfile>[]>();
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera" },
+    threadRootText: "Ask @vera",
+    additionalProfiles: [old, current],
+  });
+  account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+    profiles: Object.fromEntries(
+      [old, current]
+        .filter(({ id }) => ids.includes(id))
+        .map((profile) => [profile.id, profile]),
+    ),
+    usernames: {},
+  }));
+  const usernameReads = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([{ usernames }]) =>
+      usernames.includes("vera"),
+    );
+  account.refreshSavedProfiles.mockImplementation(({ usernames }) => {
+    if (!usernames.includes("vera")) return Promise.resolve([]);
+    return usernameReads().length === 1
+      ? Promise.resolve([current])
+      : omission.promise;
+  });
+  account.refreshVisiblePerson.mockResolvedValue(current);
+  await screen.findByRole("button", { name: "@vera" });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() => expect(usernameReads()).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+  const preReadCount = account.readSavedProfiles.mock.calls.length;
+  await act(async () => omission.resolve([]));
+  expect(
+    account.readSavedProfiles.mock.calls.slice(preReadCount),
+  ).toContainEqual([
+    expect.objectContaining({ ids: expect.arrayContaining([current.id]) }),
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
+  await screen.findByRole("dialog", { name: "Profile" });
+  expect(account.refreshVisiblePerson).toHaveBeenCalledExactlyOnceWith(
+    current.id,
+    expect.any(AbortSignal),
+  );
+  expect(usernameReads()).toHaveLength(2);
 });
 
 test("a thread's longer mention does not open the already known shorter owner while checking", async () => {

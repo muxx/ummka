@@ -186,6 +186,55 @@ test("quoted email local parts do not look up the address domain as a username",
   );
 });
 
+test.each([
+  ['"first @vera"@example.test', '"first @vera"@example.test'],
+  ['"first :wave: @vera"@example.test', '"first :wave: @vera"@example.test'],
+  [
+    String.raw`"first \"seen\" @vera"@example.test`,
+    '"first "seen" @vera"@example.test',
+  ],
+  ["&quot;first @vera&#34;@example.test", '"first @vera"@example.test'],
+])("keeps the complete quoted address %s literal", (address, literal) => {
+  const post = { message: `${address} @maria` };
+  expect(visibleMentionNames([post])).toEqual({
+    usernames: ["maria"],
+    handles: ["maria"],
+  });
+  expect(publishedPostDocument(post)).toEqual([
+    {
+      kind: "paragraph",
+      children: [
+        { kind: "text", text: `${literal} ` },
+        { kind: "mention", handle: "maria", text: "@maria" },
+      ],
+    },
+  ]);
+});
+
+test("ordinary quoted prose continues to expose authored mentions", () => {
+  const post = { message: 'Say "ask @vera" or "ask @maria"@invalid' };
+  expect(visibleMentionNames([post])).toEqual({
+    usernames: ["invalid", "maria", "vera"],
+    handles: ["invalid", "maria", "vera"],
+  });
+});
+
+test("keeps emphasis and the visible address when Markdown styles its local part", () => {
+  const post = { message: '"first **@vera :wave:**"@example.test @maria' };
+  expect(visibleMentionNames([post]).usernames).toEqual(["maria"]);
+  expect(publishedPostDocument(post)).toEqual([
+    {
+      kind: "paragraph",
+      children: [
+        { kind: "text", text: '"first ' },
+        { kind: "strong", children: [{ kind: "text", text: "@vera :wave:" }] },
+        { kind: "text", text: '"@example.test ' },
+        { kind: "mention", handle: "maria", text: "@maria" },
+      ],
+    },
+  ]);
+});
+
 test("an unresolved exact handle blocks already known shorter people and groups", () => {
   const group = { id: "g".repeat(26), handle: "ops" };
   const profile = channelProfile({ id: "v".repeat(26), username: "vera" });
