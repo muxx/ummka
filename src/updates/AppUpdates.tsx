@@ -112,6 +112,7 @@ export function UpdateEntry({
     <button
       type="button"
       className={account ? "entry-secondary" : "app-update-entry"}
+      data-update-focus-target={!account || undefined}
       onClick={() => {
         onSelect?.();
         update.manual();
@@ -126,6 +127,21 @@ export function useInstallingUpdate() {
 }
 export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
   const update = useContext(Updates);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const stripRef = useCallback((strip: HTMLElement | null) => {
+    if (!strip) return;
+    return () => {
+      const previous = previousFocus.current;
+      previousFocus.current = null;
+      if (!strip.contains(document.activeElement)) return;
+      previous?.focus({ preventScroll: true });
+      if (!previous || document.activeElement !== previous) {
+        strip.parentElement
+          ?.querySelector<HTMLElement>("[data-update-focus-target]")
+          ?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
   const close = useRef<HTMLButtonElement>(null);
   const actionRef = useCallback((button: HTMLButtonElement | null) => {
     if (button)
@@ -138,6 +154,17 @@ export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
   const w = words[update.language];
   return (
     <section
+      ref={stripRef}
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget;
+        if (
+          from instanceof HTMLElement &&
+          from !== document.body &&
+          !event.currentTarget.contains(from)
+        ) {
+          previousFocus.current = from;
+        }
+      }}
       className="app-update-strip"
       data-android={isAndroid || undefined}
       aria-label={w.area}

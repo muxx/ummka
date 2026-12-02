@@ -276,3 +276,23 @@ test("focus moves to Dismiss when a manual retry removes its action", async () =
   await screen.findByText(/Установлена Ummka/);
   expect(document.activeElement).toBe(close);
 });
+
+test("keyboard dismissal restores the editor or the visible manual check control", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  mount();
+  const closeLabel = "Скрыть до следующей проверки";
+  const close = await screen.findByRole("button", { name: closeLabel });
+  const manual = screen.getByRole("button", { name: "Проверить обновления" });
+  close.focus();
+  fireEvent.click(close);
+  expect(document.activeElement).toBe(manual);
+  fireEvent.click(manual);
+  const action = await screen.findByRole("button", { name: "Скачать" });
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  action.focus();
+  const nextClose = screen.getByRole("button", { name: closeLabel });
+  nextClose.focus();
+  fireEvent.click(nextClose);
+  expect(document.activeElement).toBe(editor);
+});
