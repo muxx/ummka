@@ -1,4 +1,4 @@
-# Browser sign-in on a self-hosted Mattermost server
+# Set up a self-hosted Mattermost server
 
 ummka opens GitLab and other configured SSO providers in the system browser. After sign-in, Mattermost returns the session to `io.github.muxx.ummka.auth://callback`. An administrator must allow the ummka scheme on each Mattermost installation where people use browser sign-in.
 
@@ -21,3 +21,9 @@ MM_NATIVEAPPSETTINGS_APPCUSTOMURLSCHEMES: "mmauth:// mmauthbeta:// io.github.mux
 ## Recognize this error
 
 A Mattermost page saying **Invalid custom url scheme has been provided** means the server rejected the return address before opening the SSO provider. In the 10.10.1 System Console the similarly named **Custom URL Schemes** field controls clickable schemes in messages. Browser sign-in uses the separate native-app setting above. [Native defaults](https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/config.go#L306-L308) · [SSO handler](https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/web/oauth.go#L465-L478) · [System Console setting](https://github.com/mattermost/mattermost/blob/v10.10.1/webapp/channels/src/components/admin_console/admin_definition.tsx#L3165-L3172) · [Environment parsing](https://github.com/mattermost/mattermost/blob/v10.10.1/server/config/environment.go#L73-L80)
+
+## Open links in Ummka
+
+To link to a conversation or message from another app or an internal web page, replace `https://` in the Mattermost link with `ummka://`. For example, `https://chat.example.com/mm/team/channels/town-square` becomes `ummka://chat.example.com/mm/team/channels/town-square`. Preserve the installation path and any explicit port. Use links without query parameters or fragments.
+
+The scheme works on macOS and Android and requires no `/.well-known` files or changes to Mattermost's sign-in settings. A custom **Open in Ummka** button can use these links directly.

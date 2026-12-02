@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  asUmmkaLink,
   coldLink,
   postLinks,
   warmLink,
@@ -602,13 +603,16 @@ async function openSystemLink(
   id: number,
   requireShown = false,
 ) {
+  // Custom links must resolve through the manifest even when scoped to the fixture package.
+  const receiver = href.startsWith("ummka:")
+    ? ["-p", app, "-c", "android.intent.category.BROWSABLE"]
+    : ["-n", activity];
   const result = await adb(
     "shell",
     "am",
     "start",
     "-W",
-    "-n",
-    activity,
+    ...receiver,
     "-a",
     "android.intent.action.VIEW",
     "-d",
@@ -800,14 +804,20 @@ export async function checkWebviewProcesses(
   );
   assert.equal(new Set([seeded, removed, confirmed]).size, 3);
   await stop(adb, app);
-  const linkProcess = await openSystemLink(adb, app, activity, coldLink, 1);
+  const linkProcess = await openSystemLink(
+    adb,
+    app,
+    activity,
+    asUmmkaLink(coldLink),
+    1,
+  );
   assert.notEqual(linkProcess, confirmed);
   assert.equal(
-    await openSystemLink(adb, app, activity, warmLink, 2),
+    await openSystemLink(adb, app, activity, asUmmkaLink(warmLink), 2),
     linkProcess,
   );
   console.log(
-    "ACTION_VIEW delivered both HTTPS links to one offline Android WebView process.",
+    "The manifest resolved both ummka:// links to one offline Android WebView process.",
   );
   assert(
     await isOffline(adb),

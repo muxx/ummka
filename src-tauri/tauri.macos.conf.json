@@ -6,6 +6,7 @@
   "bundle": {
     "macOS": {
       "signingIdentity": "-",
+      "infoPlist": "native/ummka-url.plist",
       "files": {
         "XPCServices/Reader.xpc": "target/pdf-reader/Reader.xpc"
       }

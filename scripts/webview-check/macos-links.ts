@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
+  asUmmkaLink,
   coldLink,
   type postLinks,
   type SystemPostWindowMode,
@@ -87,7 +88,7 @@ export async function stopMacFixtureBundle(
   }
 }
 
-/** LaunchServices explicitly addresses this disposable bundle. It registers no protocol handlers. */
+/** Address the disposable bundle explicitly so installed copies cannot intercept the fixture links. */
 export async function checkMacSystemLinks(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -180,7 +181,7 @@ export async function checkMacSystemLinks(
       "--stderr",
       stderr,
       ...extra,
-      (windowMode ? posts?.cold : posts?.group) ?? coldLink,
+      (windowMode ? posts?.cold : posts?.group) ?? asUmmkaLink(coldLink),
     ]);
     pid = await acknowledged(1);
     if (registerKey) {
@@ -245,7 +246,10 @@ export async function checkMacSystemLinks(
             posts.classic,
             posts.request,
           ]
-        : [(windowMode ? posts?.warm : posts?.warmNamedReply) ?? warmLink];
+        : [
+            (windowMode ? posts?.warm : posts?.warmNamedReply) ??
+              asUmmkaLink(warmLink),
+          ];
     for (const [index, href] of following.entries()) {
       await exec("/usr/bin/open", [...background, "-a", bundle, href]);
       assert.equal(await acknowledged(index + 2), pid);
@@ -259,7 +263,7 @@ export async function checkMacSystemLinks(
     console.log(
       posts && !windowMode
         ? "LaunchServices opened the empty channel at cold launch and again in the same WKWebView."
-        : "LaunchServices delivered both HTTPS links to one WKWebView process.",
+        : `LaunchServices delivered both ${posts ? "HTTPS" : "ummka://"} links to one WKWebView process.`,
     );
   } finally {
     try {

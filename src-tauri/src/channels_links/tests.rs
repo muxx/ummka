@@ -13,8 +13,10 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
     use tauri::Listener;
     let app = crate::build(mock_builder(), crate::context()).unwrap();
     let link = Url::parse("https://chat.example.test/prefix/team/channels/town-square").unwrap();
+    let custom_link =
+        Url::parse("ummka://chat.example.test/prefix/team/channels/town-square").unwrap();
     let deliver = |urls| receive(app.handle(), RunEvent::Opened { urls });
-    deliver(vec![link.clone()]);
+    deliver(vec![custom_link.clone()]);
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -53,7 +55,7 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
         Url::parse("https://chat.example.test/oauth?code=private").unwrap(),
     ]);
     assert_eq!(wakeups.load(Ordering::SeqCst), 0);
-    deliver(vec![link.clone(), link]);
+    deliver(vec![link, custom_link]);
     assert_eq!(wakeups.load(Ordering::SeqCst), 1);
     assert_eq!(head(), json!({"id":"1","href":href,"waiting":2}));
     // Reading the snapshot again after reconnect must not consume the head.
@@ -68,7 +70,7 @@ fn platform_delivery_before_and_after_the_main_view_emits_only_a_wakeup() {
 }
 
 #[test]
-fn receives_only_https_paths_and_bounds_pending_memory() {
+fn receives_only_https_destinations_and_bounds_pending_memory() {
     let inbox = ChannelsLinks::default();
     for href in [
         "http://chat.test/team/channels/town-square",
@@ -79,6 +81,18 @@ fn receives_only_https_paths_and_bounds_pending_memory() {
         "https://chat.test/team/%00",
         "file:///tmp/link",
         "mattermost://chat.test/team",
+        "io.github.muxx.ummka.auth://callback?code=private",
+        "ummka:chat.test/team",
+        "ummka:/chat.test/team",
+        "ummka:///chat.test/team",
+        "ummka://chat.test",
+        "ummka://chat.test/",
+        "ummka://user:pass@chat.test/team",
+        "ummka://chat.test/team?",
+        "ummka://chat.test/team#",
+        "ummka://chat.test/team/%00",
+        "ummka://chat.test/team\\channels/town-square",
+        "ummka://chat.test%5cother.test/team",
     ] {
         assert_eq!(inbox.offer(&Url::parse(href).unwrap()), Ok(false));
     }
@@ -99,6 +113,30 @@ fn receives_only_https_paths_and_bounds_pending_memory() {
     assert_eq!(state.links.len(), 32);
     assert_eq!(state.links.front().unwrap().id, "1");
     assert_eq!(state.links.back().unwrap().id, "32");
+}
+
+#[test]
+fn custom_links_canonicalize_to_https_and_preserve_installation_paths() {
+    let inbox = ChannelsLinks::default();
+    for (input, expected) in [
+        (
+            "ummka://Chat.Example.Test:8443/work%20chat/team/pl/c18xpcpusjd88en1g4j7us31ur",
+            "https://chat.example.test:8443/work%20chat/team/pl/c18xpcpusjd88en1g4j7us31ur",
+        ),
+        (
+            "ummka://[::1]:443/work/team/channels/town-square",
+            "https://[::1]/work/team/channels/town-square",
+        ),
+    ] {
+        assert_eq!(inbox.offer(&Url::parse(input).unwrap()), Ok(true));
+        let state = inbox.0.lock().unwrap();
+        assert_eq!(state.links.back().unwrap().href, expected);
+    }
+
+    let prefix = "ummka://[::1]:443/team/";
+    let max = format!("{prefix}{}", "x".repeat(8192 - prefix.len()));
+    assert_eq!(inbox.offer(&Url::parse(&max).unwrap()), Ok(true));
+    assert_eq!(inbox.offer(&Url::parse(&(max + "x")).unwrap()), Ok(false),);
 }
 
 #[test]

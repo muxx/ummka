@@ -32,6 +32,7 @@ check-macos: .check-tools/installed check-macos-fullscreen-pointer
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
+	test "$$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw src-tauri/target/release/bundle/macos/Ummka.app/Contents/Info.plist)" = ummka
 	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/Ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings

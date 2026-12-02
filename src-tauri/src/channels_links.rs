@@ -26,31 +26,51 @@ struct Pending {
 pub(crate) struct ChannelsLinks(Mutex<Pending>);
 
 #[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
+fn canonical_link(url: &tauri::Url) -> Option<String> {
+    const MAX_LINK_BYTES: usize = 8192;
+    let href = url.as_str();
+    if href.len() > MAX_LINK_BYTES || href.contains("%00") {
+        return None;
+    }
+
+    let https;
+    let url = match url.scheme() {
+        "https" => url,
+        "ummka" if url.has_host() && !href.contains('\\') => {
+            // Require an explicit authority before HTTPS parsing, where slashes are normalized.
+            let target = href.strip_prefix("ummka://")?;
+            https = tauri::Url::parse(&format!("https://{target}")).ok()?;
+            &https
+        }
+        _ => return None,
+    };
+    let href = url.as_str();
+    if !url.has_host()
+        || url.path() == "/"
+        || crate::installation_url::has_credentials(url)
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || href.len() > MAX_LINK_BYTES
+    {
+        return None;
+    }
+    Some(href.into())
+}
+
+#[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
 impl ChannelsLinks {
     /// Accept only the address itself. Authentication callbacks with parameters never reach the view.
     fn offer(&self, url: &tauri::Url) -> Result<bool, ()> {
-        let href = url.as_str();
-        if url.scheme() != "https"
-            || !url.has_host()
-            || url.path() == "/"
-            || crate::installation_url::has_credentials(url)
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || href.contains("%00")
-            || href.len() > 8192
-        {
+        let Some(href) = canonical_link(url) else {
             return Ok(false);
-        }
+        };
         let mut state = self.0.lock().expect("link inbox poisoned");
         if state.links.len() == 32 {
             return Err(());
         }
         state.last_id = state.last_id.checked_add(1).ok_or(())?;
         let id = state.last_id.to_string();
-        state.links.push_back(Delivery {
-            id,
-            href: href.into(),
-        });
+        state.links.push_back(Delivery { id, href });
         Ok(true)
     }
 }
