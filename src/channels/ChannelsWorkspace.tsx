@@ -134,10 +134,7 @@ import {
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
-import {
-  unclaimedGroupMentions,
-  visibleMentionNames,
-} from "./published-mentions.ts";
+import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
@@ -184,6 +181,7 @@ import {
   PublishedReactions,
   usePublishedReactions,
 } from "./use-published-reactions.ts";
+import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
@@ -1220,27 +1218,7 @@ export function ChannelsWorkspace({
   const visibleDraftRows = draftVisible
     ? workingDraftsView.state.value?.drafts
     : undefined;
-  const mentions = useMemo(
-    () =>
-      !directoryDenied &&
-      current?.selectedChannel === chosen &&
-      !["forbidden", "unauthorized", "session"].includes(timeline.status)
-        ? visibleMentionNames([
-            ...(timeline.page?.posts ?? []),
-            { message: channel?.header },
-            { message: channel?.purpose },
-          ])
-        : { usernames: [], handles: [] },
-    [
-      chosen,
-      channel?.header,
-      channel?.purpose,
-      current?.selectedChannel,
-      directoryDenied,
-      timeline.page,
-      timeline.status,
-    ],
-  );
+  const mentions = useRenderedMentions(connection.lifetime);
   const profileQuery = useMemo(() => {
     const visibleRooms = new Set(resultChannelIds);
     for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
@@ -1266,14 +1244,9 @@ export function ChannelsWorkspace({
       visibleRooms,
     );
     const ids = new Set(query.ids);
-    const previewPosts: object[] = [
-      ...(resultItems ?? []),
-      ...(collections.state?.value?.items ?? []),
-    ];
     if (inbox.visible) {
       for (const row of inbox.state?.page.rows ?? []) {
         if (!row.post) continue;
-        previewPosts.push(row.post);
         ids.add(row.post.userId);
         for (const person of row.participantIds.slice(0, 3)) ids.add(person);
       }
@@ -1298,12 +1271,7 @@ export function ChannelsWorkspace({
     return {
       ids: [...ids],
       usernames: [...usernames],
-      mentions: [
-        ...new Set([
-          ...mentions.usernames,
-          ...visibleMentionNames(previewPosts).usernames,
-        ]),
-      ],
+      mentions: mentions.usernames,
     };
   }, [
     userId,
@@ -3616,7 +3584,7 @@ export function ChannelsWorkspace({
     };
   }
   const groupRequests = unclaimedGroupMentions(
-    mentions.handles,
+    (chosen && mentions.channels.get(chosen)) || [],
     (name) => saved.unmatchedMentions?.has(name) === true,
   );
   const groups = usePublishedMentionGroups(
@@ -3632,9 +3600,9 @@ export function ChannelsWorkspace({
     route: presentationScope,
     userId,
     online,
-    names: new Set(profileQuery.mentions),
+    register: mentions.register,
+    channelHandles: mentions.channels,
     unmatched: (name) => saved.unmatchedMentions?.has(name) === true,
-    groupsRequested: new Set(groupRequests),
     groupChannel: chosen ?? undefined,
     groupScope,
     person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
@@ -5727,63 +5695,66 @@ export function ChannelsWorkspace({
     </div>
   );
   return (
-    <PublishedLinkNavigation.Provider value={linkNavigation}>
-      <PublishedEmojiAccount value={connection}>
-        <AttachmentWindow value={attachments}>
-          <PublishedReaderWindow value={reader.value}>
-            <SearchPostHighlight value={searchHighlight}>
-              <ComposerEmojiModal value={setComposerEmoji}>
-                <DisplayPreferences value={policy.user?.display}>
-                  <OwnPublishedPost value={ownPublished}>
-                    <PublishedReactions value={publishedReactions}>
-                      <CardImageConnection value={cardImages}>
-                        <PostActionScope value={actions}>
-                          <ProfileAvatars account={connection} online={online}>
-                            <ProfileCardSettings
-                              value={{ workspace, readerZone: own?.timeZone }}
+    <PublishedMentionProfiles value={mentionProfiles}>
+      <PublishedLinkNavigation.Provider value={linkNavigation}>
+        <PublishedEmojiAccount value={connection}>
+          <AttachmentWindow value={attachments}>
+            <PublishedReaderWindow value={reader.value}>
+              <SearchPostHighlight value={searchHighlight}>
+                <ComposerEmojiModal value={setComposerEmoji}>
+                  <DisplayPreferences value={policy.user?.display}>
+                    <OwnPublishedPost value={ownPublished}>
+                      <PublishedReactions value={publishedReactions}>
+                        <CardImageConnection value={cardImages}>
+                          <PostActionScope value={actions}>
+                            <ProfileAvatars
+                              account={connection}
+                              online={online}
                             >
-                              <PublishedMentionProfiles value={mentionProfiles}>
+                              <ProfileCardSettings
+                                value={{ workspace, readerZone: own?.timeZone }}
+                              >
                                 {content}
-                              </PublishedMentionProfiles>
-                            </ProfileCardSettings>
-                          </ProfileAvatars>
-                        </PostActionScope>
-                      </CardImageConnection>
-                      <div role="status">
-                        {publishedReactions.notice && (
-                          <span className="post-action-notice workspace-feedback">
-                            {publishedReactions.notice}
-                          </span>
-                        )}
-                      </div>
-                    </PublishedReactions>
-                    <OwnPostDialogs
-                      language={language}
-                      connection={connection}
-                      hasDraftFiles={(post) =>
-                        composerFiles?.hasDraftFiles({
-                          channelId: post.channelId,
-                          rootId: post.id,
-                        }) ?? false
-                      }
-                    />
-                    <span className="draft-announcement" role="status">
-                      {ownNotice}
-                    </span>
-                  </OwnPublishedPost>
-                </DisplayPreferences>
-              </ComposerEmojiModal>
-            </SearchPostHighlight>
-            {composerFiles && (
-              <span className="draft-announcement" role="status">
-                {fileAnnouncement}
-              </span>
-            )}
-            <PublishedTableScreen reader={reader} />
-            <PublishedCodeReader reader={reader} />
-          </PublishedReaderWindow>
-        </AttachmentWindow>
-      </PublishedEmojiAccount>
-    </PublishedLinkNavigation.Provider>
+                              </ProfileCardSettings>
+                            </ProfileAvatars>
+                          </PostActionScope>
+                        </CardImageConnection>
+                        <div role="status">
+                          {publishedReactions.notice && (
+                            <span className="post-action-notice workspace-feedback">
+                              {publishedReactions.notice}
+                            </span>
+                          )}
+                        </div>
+                      </PublishedReactions>
+                      <OwnPostDialogs
+                        language={language}
+                        connection={connection}
+                        hasDraftFiles={(post) =>
+                          composerFiles?.hasDraftFiles({
+                            channelId: post.channelId,
+                            rootId: post.id,
+                          }) ?? false
+                        }
+                      />
+                      <span className="draft-announcement" role="status">
+                        {ownNotice}
+                      </span>
+                    </OwnPublishedPost>
+                  </DisplayPreferences>
+                </ComposerEmojiModal>
+              </SearchPostHighlight>
+              {composerFiles && (
+                <span className="draft-announcement" role="status">
+                  {fileAnnouncement}
+                </span>
+              )}
+              <PublishedTableScreen reader={reader} />
+              <PublishedCodeReader reader={reader} />
+            </PublishedReaderWindow>
+          </AttachmentWindow>
+        </PublishedEmojiAccount>
+      </PublishedLinkNavigation.Provider>
+    </PublishedMentionProfiles>
   );
 }

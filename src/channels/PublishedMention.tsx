@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   useCallback,
   useContext,
+  useLayoutEffect,
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -19,9 +20,12 @@ import {
 import type { PublishedGroupScope } from "./use-published-mention-groups.ts";
 
 export type MentionProfiles = ProfileTriggerScope & {
-  names: ReadonlySet<string>;
+  register: (
+    handle: string,
+    channel: string | undefined,
+  ) => undefined | (() => void);
+  channelHandles: ReadonlyMap<string, readonly string[]>;
   unmatched: (name: string) => boolean;
-  groupsRequested: ReadonlySet<string>;
   groupChannel: string | undefined;
   groupScope: (channelId: string) => PublishedGroupScope | null;
   person: (name: string) => ChannelProfile | undefined;
@@ -31,6 +35,17 @@ export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
 );
 export const PublishedMentionActions = createContext(true);
+
+function useMentionScope(handle: string, passive = false) {
+  const scope = useContext(PublishedMentionProfiles);
+  const register = scope?.register;
+  const channel = passive ? undefined : scope?.groupChannel;
+  useLayoutEffect(
+    () => register?.(handle, channel),
+    [register, handle, channel],
+  );
+  return scope;
+}
 
 function resolveMention(node: Mention, scope: MentionProfiles | null) {
   if (!scope || scope.account.lifetime.aborted) return;
@@ -84,7 +99,7 @@ function MentionLabel({
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
-  const scope = useContext(PublishedMentionProfiles);
+  const scope = useMentionScope(node.handle, true);
   const label = publishedPersonMentionLabel(node, scope);
   if (!label) return node.text;
   return (
@@ -102,7 +117,7 @@ export function PublishedMention({
   node: Mention;
   locale: EntryLanguage;
 }) {
-  const profiles = useContext(PublishedMentionProfiles);
+  const profiles = useMentionScope(node.handle);
   const interactive = useContext(PublishedMentionActions);
   const mention = resolveMention(node, profiles);
   const person =

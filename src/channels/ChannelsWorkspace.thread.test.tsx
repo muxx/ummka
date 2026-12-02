@@ -1884,6 +1884,32 @@ test("the selected platform owns Back only while its thread is open", async () =
   expect(document.activeElement).toBe(opener);
 });
 
+test("the composer preview batches names that occur only in a local draft", async () => {
+  const people = ["draft-first", "draft-second"].map((username, index) =>
+    channelProfile({ id: String(index + 1).repeat(26), username }),
+  );
+  const account = mount(true, true, { additionalProfiles: people });
+  const input = await screen.findByRole("textbox", { name: /Message #/ });
+  fireEvent.change(input, {
+    target: { value: "@draft-first @draft-second @draft-first `@code`" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  const preview = within(
+    await screen.findByRole("region", { name: "Message preview" }),
+  );
+  expect(
+    await preview.findByRole("button", { name: "@draft-second" }),
+  ).toBeTruthy();
+  expect(preview.getAllByRole("button", { name: "@draft-first" })).toHaveLength(
+    2,
+  );
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([q]) => q.usernames)
+      .filter((q) => q.length),
+  ).toEqual([["draft-first", "draft-second"]]);
+});
+
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =

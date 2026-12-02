@@ -33,10 +33,7 @@ import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { showPostArrival } from "./post-arrival.ts";
-import {
-  unclaimedGroupMentions,
-  visibleMentionNames,
-} from "./published-mentions.ts";
+import { unclaimedGroupMentions } from "./published-mentions.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -621,13 +618,6 @@ function ThreadContent({
       : outgoing.messages;
   const mentionScope = useContext(PublishedMentionProfiles);
   const readMentions = mentionScope !== null && !inaccessible && !deletedRoot;
-  const mentions = useMemo(
-    () =>
-      readMentions
-        ? visibleMentionNames(root ? [root, ...state.replies] : state.replies)
-        : { usernames: [], handles: [] },
-    [readMentions, root, state.replies],
-  );
   const query = {
     ids: [
       ...new Set(
@@ -638,9 +628,6 @@ function ThreadContent({
       ),
     ],
     usernames: [],
-    mentions: mentions.usernames.filter(
-      (name) => !mentionScope?.names.has(name),
-    ),
   };
   const profiles = useWorkspaceProfiles(
     connection,
@@ -661,32 +648,30 @@ function ThreadContent({
     );
   }
   const sharedGroups = mentionScope?.groupChannel === post.channelId;
-  const unmatched = (name: string) =>
-    mentionScope?.names.has(name)
-      ? mentionScope.unmatched(name)
-      : profiles.unmatchedMentions?.has(name) === true;
-  const groupRequests = unclaimedGroupMentions(
-    mentions.handles.filter(
-      (handle) => !sharedGroups || !mentionScope?.groupsRequested.has(handle),
-    ),
-    unmatched,
-  );
+  const groupRequests =
+    readMentions && !sharedGroups
+      ? unclaimedGroupMentions(
+          mentionScope.channelHandles.get(post.channelId) ?? [],
+          mentionScope.unmatched,
+        )
+      : [];
   const groups = usePublishedMentionGroups(
     connection,
-    readMentions ? (mentionScope?.groupScope(post.channelId) ?? null) : null,
+    groupRequests.length
+      ? (mentionScope?.groupScope(post.channelId) ?? null)
+      : null,
     groupRequests,
   );
-  const mentionProfiles = mentionScope && {
-    ...mentionScope,
-    unmatched,
-    person(name: string) {
-      return mentionScope.names.has(name)
-        ? mentionScope.person(name)
-        : profiles.profiles[profiles.mentionUsernames?.[name] ?? ""];
-    },
-    group: (name: string) =>
-      groups.get(name) ?? (sharedGroups ? mentionScope.group(name) : undefined),
-  };
+  const mentionProfiles =
+    readMentions && mentionScope
+      ? {
+          ...mentionScope,
+          groupChannel: post.channelId,
+          group: sharedGroups
+            ? mentionScope.group
+            : (name: string) => groups.get(name),
+        }
+      : null;
   const time = useTimelinePostFormat(locale);
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
@@ -770,7 +755,6 @@ function ThreadContent({
           focusable
           inThread
           threadInbox={Boolean(inboxWindow)}
-          mentionProfiles={mentionProfiles}
           locale={locale}
           time={time.clock}
           menuDate={time}
@@ -784,43 +768,69 @@ function ThreadContent({
     );
   }
   return (
-    <div
-      className="thread-window"
-      ref={contentRef}
-      onFocusCapture={
-        inboxWindow
-          ? ({ target }) => {
-              if (!(target instanceof HTMLElement)) return;
-              const id = target.closest<HTMLElement>(
-                ".thread-reply [data-post-id]",
-              )?.dataset.postId;
-              if (id) focusRef.current = { kind: "reply", id };
-              else if (target instanceof HTMLTextAreaElement)
-                focusRef.current = { kind: "editor" };
-              else if (target.matches(".thread-feed"))
-                focusRef.current = { kind: "feed" };
-            }
-          : undefined
-      }
-    >
-      <ThreadFeed
-        ref={feedRef}
-        focusedId={post.rootId && !returningToLink ? post.id : undefined}
-        arrivalRequest={arrivalRequest}
-        firstUnread={firstUnread}
-        placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
-        liveUnread={liveUnread}
-        retainedPlace={inboxWindow?.retained?.place}
-        replyCount={replyCount}
-        state={state}
-        label={text.replies}
-        hour12={hour12}
+    <PublishedMentionProfiles value={mentionProfiles}>
+      <div
+        className="thread-window"
+        ref={contentRef}
+        onFocusCapture={
+          inboxWindow
+            ? ({ target }) => {
+                if (!(target instanceof HTMLElement)) return;
+                const id = target.closest<HTMLElement>(
+                  ".thread-reply [data-post-id]",
+                )?.dataset.postId;
+                if (id) focusRef.current = { kind: "reply", id };
+                else if (target instanceof HTMLTextAreaElement)
+                  focusRef.current = { kind: "editor" };
+                else if (target.matches(".thread-feed"))
+                  focusRef.current = { kind: "feed" };
+              }
+            : undefined
+        }
       >
-        {deletedRoot && (
-          <div className="thread-root thread-root-deleted">
-            {ownRoot?.kind === "deleted" || ownRoot?.kind === "unavailable" ? (
+        <ThreadFeed
+          ref={feedRef}
+          focusedId={post.rootId && !returningToLink ? post.id : undefined}
+          arrivalRequest={arrivalRequest}
+          firstUnread={firstUnread}
+          placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
+          liveUnread={liveUnread}
+          retainedPlace={inboxWindow?.retained?.place}
+          replyCount={replyCount}
+          state={state}
+          label={text.replies}
+          hour12={hour12}
+        >
+          {deletedRoot && (
+            <div className="thread-root thread-root-deleted">
+              {ownRoot?.kind === "deleted" ||
+              ownRoot?.kind === "unavailable" ? (
+                <TimelinePost
+                  post={ownRoot.post}
+                  inThread
+                  threadInbox={Boolean(inboxWindow)}
+                  locale={locale}
+                  time={time.clock}
+                  menuDate={time}
+                  titleDate={titleDate}
+                  author={resolve}
+                />
+              ) : (
+                <p className="panel-text--secondary" role="status">
+                  {draftCopy[locale].deletedRoot}
+                </p>
+              )}
+            </div>
+          )}
+          {!deletedRoot && !online && (
+            <p className="timeline-status" role="status">
+              {workspace.offlineEmpty}
+            </p>
+          )}
+          {root && (
+            <div className="thread-root">
               <TimelinePost
-                post={ownRoot.post}
+                post={root}
                 inThread
                 threadInbox={Boolean(inboxWindow)}
                 locale={locale}
@@ -829,163 +839,139 @@ function ThreadContent({
                 titleDate={titleDate}
                 author={resolve}
               />
-            ) : (
-              <p className="panel-text--secondary" role="status">
-                {draftCopy[locale].deletedRoot}
-              </p>
-            )}
-          </div>
-        )}
-        {!deletedRoot && !online && (
-          <p className="timeline-status" role="status">
-            {workspace.offlineEmpty}
-          </p>
-        )}
-        {root && (
-          <div className="thread-root">
-            <TimelinePost
-              post={root}
-              inThread
-              mentionProfiles={mentionProfiles}
-              threadInbox={Boolean(inboxWindow)}
-              locale={locale}
-              time={time.clock}
-              menuDate={time}
-              titleDate={titleDate}
-              author={resolve}
-            />
-          </div>
-        )}
-        {!deletedRoot && !root && !online && (
-          <p className="timeline-empty">
-            {localFailure === "storage" ? workspace.storage : text.noRoot}
-          </p>
-        )}
-        {!deletedRoot &&
-          collapsedThreads &&
-          replyCount !== undefined &&
-          replyCount > 0 && (
-            <p className="thread-count">
-              {formatReplyCount(replyCount, locale)}
+            </div>
+          )}
+          {!deletedRoot && !root && !online && (
+            <p className="timeline-empty">
+              {localFailure === "storage" ? workspace.storage : text.noRoot}
             </p>
           )}
-        {waitingForReplies && (
-          <p
-            className="thread-window-loading panel-text--secondary"
-            role="status"
-          >
-            {workspace.loadingHistory}
-          </p>
-        )}
-        {!waitingForReplies && (
-          <ThreadEdge
-            reader={reader}
-            direction="up"
-            edge={state.up}
-            online={online}
-            locale={locale}
-          />
-        )}
-        {outgoing.localNotice}
-        <TimelineDays
-          surface="thread"
-          messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
-          locale={locale}
-          author={resolve}
-          unknownDate={text.unknownDate}
-          boundary={
-            !waitingForReplies && !deletedRoot
-              ? {
-                  index: liveRows.length,
-                  node: (
-                    <ThreadEdge
-                      key="reply-window-boundary"
-                      reader={reader}
-                      direction="down"
-                      edge={state.down}
-                      online={online}
-                      locale={locale}
-                      gap={outgoing.afterGap.length > 0}
-                    />
-                  ),
-                }
-              : undefined
-          }
-        >
-          {renderReply}
-        </TimelineDays>
-        {!deletedRoot &&
-          state.root &&
-          state.up.status === "end" &&
-          state.down.status === "end" &&
-          !outgoing.messages.length && (
-            <p className="timeline-empty">{text.empty}</p>
+          {!deletedRoot &&
+            collapsedThreads &&
+            replyCount !== undefined &&
+            replyCount > 0 && (
+              <p className="thread-count">
+                {formatReplyCount(replyCount, locale)}
+              </p>
+            )}
+          {waitingForReplies && (
+            <p
+              className="thread-window-loading panel-text--secondary"
+              role="status"
+            >
+              {workspace.loadingHistory}
+            </p>
           )}
-      </ThreadFeed>
-      {!deletedRoot && (
-        <LiveUnreadStatus language={locale} count={live.count} thread />
-      )}
-      {!deletedRoot && (readFailed || review) && (
-        <div className="thread-view-status">
-          <span role={review ? "status" : "alert"}>
-            {review
-              ? checking
-                ? text.viewChecking
-                : review.kind === "unconfirmed"
-                  ? text.viewUnconfirmed
-                  : review.mark.unreadReplies > 0
-                    ? text.viewCheckedUnread
-                    : text.viewCheckedRead
-              : threadInboxCopy[locale].readError}
-          </span>
-          <button
-            aria-busy={checking}
-            aria-disabled={checking}
-            ref={readAction}
-            type="button"
-            onClick={() => {
-              if (review) void verifyView();
-              else retryRead.current?.();
-            }}
-          >
-            {review ? text.viewCheck : workspace.retry}
-          </button>
-        </div>
-      )}
-      {canReply && mayOpen && following && controlsHost && (
-        <ThreadFollowButton
-          control={following}
-          host={controlsHost}
-          locale={locale}
-          online={online}
-        />
-      )}
-      {canReply && (
-        <OwnPostDeleteUpdates
-          channelId={post.channelId}
-          rootId={reader.rootId}
-          language={locale}
-        />
-      )}
-      {(canReply || deletedRoot) &&
-        (inboxWindow ? (
-          <div
-            className="thread-composer-frame"
-            ref={composerRef}
-            style={
-              inboxWindow.retained?.place.composerHeight
-                ? ({
-                    "--retained-composer-height": `${inboxWindow.retained.place.composerHeight}px`,
-                  } as CSSProperties)
+          {!waitingForReplies && (
+            <ThreadEdge
+              reader={reader}
+              direction="up"
+              edge={state.up}
+              online={online}
+              locale={locale}
+            />
+          )}
+          {outgoing.localNotice}
+          <TimelineDays
+            surface="thread"
+            messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
+            locale={locale}
+            author={resolve}
+            unknownDate={text.unknownDate}
+            boundary={
+              !waitingForReplies && !deletedRoot
+                ? {
+                    index: liveRows.length,
+                    node: (
+                      <ThreadEdge
+                        key="reply-window-boundary"
+                        reader={reader}
+                        direction="down"
+                        edge={state.down}
+                        online={online}
+                        locale={locale}
+                        gap={outgoing.afterGap.length > 0}
+                      />
+                    ),
+                  }
                 : undefined
             }
           >
-            {replyComposer}
+            {renderReply}
+          </TimelineDays>
+          {!deletedRoot &&
+            state.root &&
+            state.up.status === "end" &&
+            state.down.status === "end" &&
+            !outgoing.messages.length && (
+              <p className="timeline-empty">{text.empty}</p>
+            )}
+        </ThreadFeed>
+        {!deletedRoot && (
+          <LiveUnreadStatus language={locale} count={live.count} thread />
+        )}
+        {!deletedRoot && (readFailed || review) && (
+          <div className="thread-view-status">
+            <span role={review ? "status" : "alert"}>
+              {review
+                ? checking
+                  ? text.viewChecking
+                  : review.kind === "unconfirmed"
+                    ? text.viewUnconfirmed
+                    : review.mark.unreadReplies > 0
+                      ? text.viewCheckedUnread
+                      : text.viewCheckedRead
+                : threadInboxCopy[locale].readError}
+            </span>
+            <button
+              aria-busy={checking}
+              aria-disabled={checking}
+              ref={readAction}
+              type="button"
+              onClick={() => {
+                if (review) void verifyView();
+                else retryRead.current?.();
+              }}
+            >
+              {review ? text.viewCheck : workspace.retry}
+            </button>
           </div>
-        ) : (
-          replyComposer
-        ))}
-    </div>
+        )}
+        {canReply && mayOpen && following && controlsHost && (
+          <ThreadFollowButton
+            control={following}
+            host={controlsHost}
+            locale={locale}
+            online={online}
+          />
+        )}
+        {canReply && (
+          <OwnPostDeleteUpdates
+            channelId={post.channelId}
+            rootId={reader.rootId}
+            language={locale}
+          />
+        )}
+        {(canReply || deletedRoot) &&
+          (inboxWindow ? (
+            <div
+              className="thread-composer-frame"
+              ref={composerRef}
+              style={
+                inboxWindow.retained?.place.composerHeight
+                  ? ({
+                      "--retained-composer-height": `${inboxWindow.retained.place.composerHeight}px`,
+                    } as CSSProperties)
+                  : undefined
+              }
+            >
+              {replyComposer}
+            </div>
+          ) : (
+            replyComposer
+          ))}
+      </div>
+    </PublishedMentionProfiles>
   );
 }
 
