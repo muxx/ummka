@@ -142,7 +142,7 @@
 )[data-presence="away"]::after {
   background: conic-gradient(
     var(--presence-edge, var(--topbar)) 0 25%,
-    #ddac42 25% 100%
+    var(--presence-away, #ddac42) 25% 100%
   );
 }
 :is(

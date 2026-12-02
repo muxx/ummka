@@ -102,6 +102,8 @@
   position: relative;
   flex: none;
   align-self: flex-start;
+  --presence: var(--profile-presence);
+  --presence-away: var(--profile-away);
   --presence-edge: var(--canvas);
   --presence-outline: var(--muted);
 }
