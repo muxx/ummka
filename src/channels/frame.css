@@ -596,6 +596,7 @@
 @container (width <= 740px) {
   .channels-thread-head {
     min-height: 53px;
+    padding-inline-start: 6px;
   }
   .thread-heading-context {
     font-size: 0.7rem;
@@ -604,7 +605,7 @@
     order: -1;
     width: 44px;
     height: 44px;
-    margin-inline: 0;
+    margin-inline: 0 2px;
   }
   .channels-thread-head .thread-close::before {
     content: none;
