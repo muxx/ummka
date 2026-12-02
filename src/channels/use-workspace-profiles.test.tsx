@@ -207,13 +207,15 @@ test.each(["commit", "saved"])(
     act(() => {
       const read = authors.begin([user.id]);
       read.observeMentionClaims({ ops: user.id }, 3n);
-      // A rival's rename confirms the surviving, previously observed profile.
-      if (source === "saved")
-        read.publish(
-          [user.id],
-          () => ({ ...user, nameObservation: "3" }),
-          "server",
-        );
+      if (source === "saved") {
+        expect(
+          authors
+            .selectMentionOwners(new Set([name]))()
+            .get(name)?.blocksGroup,
+        ).toBe(true);
+        // A cold survivor arrives from the same SQLite transaction as the rename.
+        read.publish([user.id], () => user, "saved");
+      }
       read.stop();
     });
     expect(target()?.kind).toBe("person");

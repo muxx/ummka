@@ -192,6 +192,8 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     let load = db.begin_profile_load().unwrap();
     let renamed = db.store_profiles(load, vec![a.clone()]).unwrap();
     assert_eq!(renamed.name_claims[&b.username], Some(b.id.clone()));
+    assert_eq!(fields(renamed.surviving_profiles[&b.id].clone()), b);
+    assert_eq!(renamed.profiles.len(), 1);
     assert!(renamed.ambiguous_usernames.is_empty());
     let next = db
         .read_profiles(&lookup(&[&a.id], &[&b.username, &a.username]))

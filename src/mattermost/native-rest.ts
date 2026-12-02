@@ -962,6 +962,7 @@ export async function openAccountRestConnection(
       invoke<{
         observation: string;
         nameClaims?: Record<string, string | null>;
+        survivingProfiles?: Record<string, ChannelProfile>;
         ambiguousUsernames?: Record<string, string>;
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
@@ -978,9 +979,9 @@ export async function openAccountRestConnection(
     signal: AbortSignal,
     fetchProfiles: () => Promise<ChannelProfile[]>,
   ) {
-    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
     const authors = accountProfilesFor(accountLifetime.signal);
-    const publication = authors.begin(ids.length ? ids : null);
+    // Any profile write can also establish a different ID as the surviving owner.
+    const publication = authors.begin(null);
     try {
       return await refreshNavigation(
         signal,
@@ -992,6 +993,7 @@ export async function openAccountRestConnection(
           const {
             profiles: stored,
             nameClaims,
+            survivingProfiles,
             ambiguousUsernames,
             visibility,
             observation,
@@ -1021,6 +1023,12 @@ export async function openAccountRestConnection(
             ambiguousUsernames,
           );
           publication.observeVisibility(visibility);
+          if (survivingProfiles)
+            publication.publish(
+              Object.keys(survivingProfiles),
+              (id) => survivingProfiles[id],
+              "saved",
+            );
           publication.publish(
             addressed,
             (id) => accepted.get(id),

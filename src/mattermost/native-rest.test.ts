@@ -18,6 +18,7 @@ import {
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import * as roles from "./channel-permissions.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import {
@@ -1122,6 +1123,58 @@ test("a late peer timezone from a retired account cannot reach another account's
     expect(read).toHaveBeenCalledTimes(2);
   } finally {
     read.mockRestore();
+  }
+});
+
+test("a rename receipt publishes the cold surviving mention without adding it to the requested IDs", async () => {
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const authors = accountProfilesFor(account.lifetime);
+  const names = new Set(["ops"]);
+  authors.pinMentionNames({}, names);
+  const select = authors.selectMentionOwners(names);
+  ipc.mockResolvedValueOnce({
+    profiles: {},
+    usernames: {},
+    ambiguousUsernames: { ops: "2" },
+  });
+  await account.readSavedProfiles({ ids: [], usernames: ["ops"] });
+  expect(select().get("ops")?.blocksGroup).toBe(true);
+  const winner = {
+    ...channelProfile({ id: "a".repeat(26), username: "ops", updateAt: 2 }),
+    nameObservation: "2",
+  };
+  const renamed = {
+    ...channelProfile({ id: "b".repeat(26), username: "renamed", updateAt: 3 }),
+    nameObservation: "3",
+  };
+  const getUsers = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => [
+        { id: renamed.id, username: renamed.username, updateAt: 3 },
+      ],
+    });
+  try {
+    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      observation: "3",
+      nameClaims: { ops: winner.id, renamed: renamed.id },
+      survivingProfiles: { [winner.id]: winner },
+      profiles: [renamed],
+      visibility: { [renamed.id]: { grantedThrough: "3", deniedThrough: "0" } },
+    });
+    const fetched = await account.refreshSavedProfiles({
+      ids: [renamed.id],
+      usernames: [],
+    });
+    expect(fetched.map(({ id }) => id)).toEqual([renamed.id]);
+    expect(select().get("ops")?.profile).toEqual(winner);
+  } finally {
+    getUsers.mockRestore();
   }
 });
 

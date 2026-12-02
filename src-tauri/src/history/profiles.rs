@@ -56,6 +56,8 @@ pub(crate) struct ProfileCommit {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     name_claims: BTreeMap<String, Option<String>>,
     pub(crate) profiles: Vec<ChannelProfile>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    surviving_profiles: BTreeMap<String, ChannelProfile>,
     visibility: BTreeMap<String, ProfileVisibility>,
     #[serde(
         rename = "ambiguousUsernames",
@@ -72,6 +74,18 @@ struct ProfileVisibility {
 }
 
 impl ProfileCommit {
+    // A rename or removal can settle a name without updating its surviving owner.
+    fn load_surviving_profiles(&mut self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        let mut by_id = tx.prepare_cached(BY_ID)?;
+        for id in self.name_claims.values().flatten() {
+            if !self.visibility.contains_key(id) {
+                let profile = by_id.query_row([id], ChannelProfile::from_row)?;
+                self.surviving_profiles.insert(id.clone(), profile);
+            }
+        }
+        Ok(())
+    }
+
     fn record_visibility(&mut self, id: &str, granted: i64, denied: i64) {
         self.visibility.insert(
             id.to_owned(),
@@ -205,6 +219,7 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
             }
         }
     }
+    result.load_surviving_profiles(tx)?;
     Ok(result)
 }
 
@@ -346,6 +361,7 @@ impl AccountHistory {
             for (name, owner) in &mut observed.name_claims {
                 *owner = unique_owner(&mut by_name, name, &mut observed.ambiguous_usernames)?;
             }
+            observed.load_surviving_profiles(tx)?;
             Ok(observed)
         })
     }

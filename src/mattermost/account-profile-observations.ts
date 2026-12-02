@@ -377,7 +377,7 @@ export function createWarmAuthorProfiles() {
       type Snapshot = {
         profile: ChannelProfile | null;
         order: number;
-        ambiguous: boolean;
+        blocksGroup: boolean;
       };
       let selected = new Map<string, Snapshot>();
       let seen = -1;
@@ -390,14 +390,14 @@ export function createWarmAuthorProfiles() {
           if (!binding) continue;
           const previous = selected.get(name);
           const profile = binding.profile ?? null;
-          const ambiguous = Boolean(binding.ambiguous);
+          const blocksGroup = Boolean(binding.ambiguous || binding.id);
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
-              previous.ambiguous === ambiguous
+              previous.blocksGroup === blocksGroup
               ? previous
-              : { profile, order: binding.order, ambiguous },
+              : { profile, order: binding.order, blocksGroup },
           );
         }
         if (
