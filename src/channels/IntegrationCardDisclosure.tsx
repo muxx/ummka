@@ -160,6 +160,7 @@ export function IntegrationCardDisclosure({
     }
     if (!content) setHeight(undefined);
     if (!footerNode) setFooterOverflows(false);
+    const mutations = new MutationObserver(measure);
     function measure() {
       const bounds = content?.getBoundingClientRect();
       let limited: number | undefined;
@@ -173,8 +174,17 @@ export function IntegrationCardDisclosure({
           bounds.height > limit
             ? wholeLines(content, bounds.top, limit)
             : undefined;
-        if (limited !== undefined && !expanded)
+        if (limited !== undefined && !expanded) {
           clipContent(content, bounds.top + limited);
+          // Ignore the line splits and inert markers applied by this measurement.
+          mutations.takeRecords();
+          mutations.observe(content, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributeFilter: ["class", "hidden", "style", "inert"],
+          });
+        } else mutations.disconnect();
         if (active?.closest(`[${clipped}]`)) {
           if (button.current) button.current.focus({ preventScroll: true });
           else focusAfterTrim.current = true;
@@ -223,6 +233,7 @@ export function IntegrationCardDisclosure({
     if (isAndroid && content) window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      mutations.disconnect();
       if (isAndroid && content) window.removeEventListener("resize", measure);
     };
   }, [children, footer, expanded, measureMentions]);

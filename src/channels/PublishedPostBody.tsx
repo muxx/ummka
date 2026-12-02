@@ -280,6 +280,7 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     // Edited cells and resolved names can move within an unchanged grid size.
     const content = new MutationObserver(measure);
     content.observe(grid, {
+      attributeFilter: ["class", "hidden", "style", "inert"],
       childList: true,
       subtree: true,
       characterData: true,

@@ -11,6 +11,7 @@ import {
 } from "vitest";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { DisclosureMention } from "./disclosure-mentions.tsx";
+import { IntegrationCardDisclosure } from "./IntegrationCardDisclosure.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import * as markdown from "./published-post-document.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
@@ -443,21 +444,33 @@ test("a folded message mounts only readable mentions and restores its tail on ex
   expect(screen.getByText("@tail")).toBeTruthy();
 });
 
-test("a nested content change moves a mention across a fixed post cutoff", async () => {
-  const remove = vi.fn();
-  const register = vi.fn(() => remove);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      if (this.classList.contains(contentClass))
-        return new DOMRect(0, 0, 390, 1018);
-      if (this.classList.contains(viewportClass))
-        return new DOMRect(0, 0, 390, 720);
-      const resolved = document.querySelector("[data-emoji-cell] img");
-      return new DOMRect(15, resolved ? 700 : 740, 0, 0);
-    },
-  );
-  const result = render(
-    <PostBodyDisclosure locale="en">
+test.each(["post", "attachment"])(
+  "a nested content change moves a mention across a fixed %s cutoff",
+  async (surface) => {
+    const cutoff = surface === "post" ? 720 : 360;
+    const range = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const r = range();
+      r.getClientRects = () =>
+        [new DOMRect(0, cutoff - 20, 50, 20)] as unknown as DOMRectList;
+      return r;
+    });
+    const remove = vi.fn();
+    const register = vi.fn(() => remove);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (
+          this.classList.contains(contentClass) ||
+          this.classList.contains("published-card-body")
+        )
+          return new DOMRect(0, 0, 390, 1018);
+        if (this.classList.contains(viewportClass))
+          return new DOMRect(0, 0, 390, 720);
+        const resolved = document.querySelector("[data-emoji-cell] img");
+        return new DOMRect(15, resolved ? cutoff - 20 : cutoff + 20, 0, 0);
+      },
+    );
+    const table = (
       <table>
         <tbody>
           <tr>
@@ -476,15 +489,24 @@ test("a nested content change moves a mention across a fixed post cutoff", async
           </tr>
         </tbody>
       </table>
-    </PostBodyDisclosure>,
-  );
-  const cell = result.getByText(":custom:");
-  expect(register).not.toHaveBeenCalled();
-  await act(async () => cell.replaceChildren(document.createElement("img")));
-  expect(register).toHaveBeenCalledWith("sample", undefined);
-  await act(async () => cell.replaceChildren(":custom:"));
-  expect(remove).toHaveBeenCalledOnce();
-});
+    );
+    const result = render(
+      surface === "post" ? (
+        <PostBodyDisclosure locale="en">{table}</PostBodyDisclosure>
+      ) : (
+        <IntegrationCardDisclosure locale="en" label="Synthetic attachment">
+          {table}
+        </IntegrationCardDisclosure>
+      ),
+    );
+    const cell = result.getByText(":custom:");
+    expect(register).not.toHaveBeenCalled();
+    await act(async () => cell.replaceChildren(document.createElement("img")));
+    expect(register).toHaveBeenCalledWith("sample", undefined);
+    await act(async () => cell.replaceChildren(":custom:"));
+    expect(remove).toHaveBeenCalledOnce();
+  },
+);
 
 test("resolving a handle across the fold keeps its registration stable", () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
