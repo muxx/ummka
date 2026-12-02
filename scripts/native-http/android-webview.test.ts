@@ -15,6 +15,7 @@ import {
 import { checkNativeInstrumentation } from "./android-instrumentation.ts";
 import {
   type AndroidIme,
+  assertExternalPostLinks,
   launchWebview,
   type PreviewSwipeAndroid,
   type RotateAndroid,
@@ -107,6 +108,27 @@ test("rejects a replacement process after the viewer handoff", async () => {
       "5735",
     ),
     /viewer source process changed/u,
+  );
+});
+
+test("external handoff requires one receipt of each kind from the original process", () => {
+  const web =
+    "12-02 20:05:11.807  2693  2693 I UMMKA_EXTERNAL_LINK web pid=2693";
+  const mail =
+    "12-02 20:08:31.523  2693  2693 I UMMKA_EXTERNAL_LINK mail pid=2693";
+  const receipts = `${web}\n${mail}\n`;
+  assertExternalPostLinks(receipts, "2693");
+  assert.throws(
+    () => assertExternalPostLinks(mail, "2693"),
+    /external web link/u,
+  );
+  assert.throws(
+    () => assertExternalPostLinks(receipts + mail, "2693"),
+    /external mail link/u,
+  );
+  assert.throws(
+    () => assertExternalPostLinks(receipts, "6798"),
+    /external web link/u,
   );
 });
 

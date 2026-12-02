@@ -23,7 +23,8 @@ class BrowserCheckActivity : Activity() {
             else -> null
         }
         if (intent.action == Intent.ACTION_VIEW && external != null) {
-            android.util.Log.i("UmmkaPostLink", "received external $external")
+            val pid = android.os.Process.myPid()
+            android.util.Log.i("UmmkaPostLink", "UMMKA_EXTERNAL_LINK $external pid=$pid")
             finish()
             return
         }

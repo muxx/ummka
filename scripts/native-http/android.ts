@@ -298,7 +298,7 @@ export async function checkAndroid(
       "none",
       "-show-kernel",
       "-logcat",
-      "*:s DevicePolicyManager:i adbd:i init:i lmkd:i libc:f Watchdog:e",
+      "*:s DevicePolicyManager:i adbd:i init:i lmkd:i libc:f Watchdog:e UmmkaPostLink:i",
       "-logcat-output",
       guestLog,
       "-report-console",
@@ -431,6 +431,7 @@ export async function checkAndroid(
       onAndroidInputReady,
       webviewPorts[0],
       webviewProgress,
+      () => readFile(guestLog, "utf8"),
     );
 
     // A fresh instrumentation process must load PDFium with neither a fixture

@@ -646,6 +646,20 @@ async function openSystemLink(
   throw Error(`Android ACTION_VIEW link ${id} was not acknowledged`);
 }
 
+export function assertExternalPostLinks(log: string, pid: string) {
+  const receipts = Array.from(
+    log.matchAll(/UMMKA_EXTERNAL_LINK (web|mail) pid=(\d+)\r?$/gmu),
+    ([, kind, owner]) => ({ kind, owner }),
+  );
+  for (const kind of ["web", "mail"]) {
+    assert.deepEqual(
+      receipts.filter((receipt) => receipt.kind === kind),
+      [{ kind, owner: pid }],
+      `Android must deliver exactly one external ${kind} link from fixture process ${pid}`,
+    );
+  }
+}
+
 export async function checkWebviewProcesses(
   adb: TimedAdb,
   app: string,
@@ -653,6 +667,7 @@ export async function checkWebviewProcesses(
   onAndroidInputReady: OnAndroidInputReady,
   dataPort: number,
   webviewProgress: () => string,
+  readGuestLog: () => Promise<string>,
 ) {
   const activity = `${component}MainActivity`;
   await adb(
@@ -716,23 +731,9 @@ export async function checkWebviewProcesses(
   );
   assert.notEqual(first, seeded);
   await checkDocumentPicker(adb, component, seeded);
-  const external = await adb(
-    "logcat",
-    "-d",
-    `--pid=${first}`,
-    "-s",
-    "UmmkaPostLink:I",
-  );
-  assert.equal(
-    external.match(/received external web/gu)?.length,
-    1,
-    "Android did not deliver exactly one external link to the fixture handler",
-  );
-  assert.equal(
-    external.match(/received external mail/gu)?.length,
-    1,
-    "Android did not deliver exactly one mail link to the fixture handler",
-  );
+  // The first browser receipt can precede the document picker by several
+  // minutes. The emulator's live log capture survives logcat buffer rotation.
+  assertExternalPostLinks(await readGuestLog(), first);
   // Instrumentation starts and ends a fresh fixture process even while its test CA is owned by the device admin.
   const restart = await adb(
     "shell",
@@ -853,7 +854,8 @@ export async function checkWebviewProcesses(
         "-s",
         "UmmkaPostLink:I",
       );
-      if (log.includes(`received external incoming ${part}`)) break;
+      if (log.includes(`UMMKA_EXTERNAL_LINK incoming ${part} pid=${pid}`))
+        break;
       assert(
         Date.now() < deadline,
         `The browser did not receive the HTTPS link with a ${part}`,
