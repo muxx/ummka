@@ -68,7 +68,10 @@ import {
   collectionReadingPlace,
 } from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
-import { ConversationTimeline } from "./ConversationTimeline.tsx";
+import {
+  ConversationTimeline,
+  useChannelSwitchFade,
+} from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
@@ -2484,6 +2487,17 @@ export function ChannelsWorkspace({
   const historyDenied =
     timeline.notice === "forbidden" ||
     ["forbidden", "session", "unauthorized"].includes(timeline.status);
+  const showTimeline =
+    Boolean(settings) && !historyDenied && timeline.status !== "positionLost";
+  useChannelSwitchFade(
+    chosen,
+    showTimeline &&
+      timeline.page !== null &&
+      !directoryOpen &&
+      !inbox.visible &&
+      !draftVisible,
+    timeline.viewport,
+  );
   const channelHistoryForbidden =
     timeline.status === "forbidden" || timeline.notice === "forbidden";
   const { invalidateChannel } = inbox;
@@ -5481,71 +5495,66 @@ export function ChannelsWorkspace({
                 : undefined,
               true,
             )}
-          {chosen &&
-            settings &&
-            !historyDenied &&
-            timeline.status !== "positionLost" && (
-              <ConversationTimeline
-                viewport={timeline.viewport}
-                unread={channelUnread}
-                onOpenUnread={timeline.loadUnread}
-                channelId={chosen}
-                connection={connection}
-                latest={timeline.latest}
-                userId={userId}
-                sessionIssue={sessionIssue}
-                page={timeline.page}
-                restoredPosition={
-                  restoration?.place && timeline.page
-                    ? {
-                        requestId: restoration.request.requestId,
-                        place: restoration.place,
-                      }
-                    : undefined
-                }
-                inaccessibleBefore={timeline.firstInaccessiblePostTime}
-                waitingMessage={
-                  !timeline.page &&
-                  (timeline.status === "loading" ||
-                    timeline.status === "refreshing")
-                    ? text.loadingHistory
-                    : undefined
-                }
-                offline={!online}
-                locale={language}
-                author={author}
-                edgeReads={timeline.edges}
-                onReadEdge={timeline.loadEdge}
-                address={
-                  !linkPlacement &&
-                  timeline.focus &&
-                  !timeline.focus.focusedReply
-                    ? timeline.focus
-                    : undefined
-                }
-                onOpenThread={(post) => {
-                  channelLink?.stop("paused");
-                  publishedReading?.interrupt();
-                  setClosedRequest(position?.request.requestId ?? null);
-                  collections.close(false);
-                  setInfoChannel(null);
-                  const unread =
-                    !post.rootId &&
-                    inbox.state?.page.rows?.find(
-                      (row) =>
-                        row.id === post.id &&
-                        row.post?.channelId === post.channelId &&
-                        row.unreadReplies > 0,
-                    );
-                  setThread({
-                    post,
-                    unreadFrom: unread ? unread.lastViewedAt : undefined,
-                  });
-                }}
-                openThreadPostId={activeThread?.id}
-                collapsedThreads={settings.collapsedThreads}
-              />
-            )}
+          {chosen && settings && showTimeline && (
+            <ConversationTimeline
+              viewport={timeline.viewport}
+              unread={channelUnread}
+              onOpenUnread={timeline.loadUnread}
+              channelId={chosen}
+              connection={connection}
+              latest={timeline.latest}
+              userId={userId}
+              sessionIssue={sessionIssue}
+              page={timeline.page}
+              restoredPosition={
+                restoration?.place && timeline.page
+                  ? {
+                      requestId: restoration.request.requestId,
+                      place: restoration.place,
+                    }
+                  : undefined
+              }
+              inaccessibleBefore={timeline.firstInaccessiblePostTime}
+              waitingMessage={
+                !timeline.page &&
+                (timeline.status === "loading" ||
+                  timeline.status === "refreshing")
+                  ? text.loadingHistory
+                  : undefined
+              }
+              offline={!online}
+              locale={language}
+              author={author}
+              edgeReads={timeline.edges}
+              onReadEdge={timeline.loadEdge}
+              address={
+                !linkPlacement && timeline.focus && !timeline.focus.focusedReply
+                  ? timeline.focus
+                  : undefined
+              }
+              onOpenThread={(post) => {
+                channelLink?.stop("paused");
+                publishedReading?.interrupt();
+                setClosedRequest(position?.request.requestId ?? null);
+                collections.close(false);
+                setInfoChannel(null);
+                const unread =
+                  !post.rootId &&
+                  inbox.state?.page.rows?.find(
+                    (row) =>
+                      row.id === post.id &&
+                      row.post?.channelId === post.channelId &&
+                      row.unreadReplies > 0,
+                  );
+                setThread({
+                  post,
+                  unreadFrom: unread ? unread.lastViewedAt : undefined,
+                });
+              }}
+              openThreadPostId={activeThread?.id}
+              collapsedThreads={settings.collapsedThreads}
+            />
+          )}
         </ConversationRoute>
       </ChannelsFrame>
       {quickSwitch.dialog}

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline, type TimelineProps } from "./ChannelTimeline.tsx";
+import type { TimelineViewport } from "./timeline-viewport.ts";
 import {
   type OutgoingAccount,
   useConversationOutgoing,
@@ -16,28 +17,35 @@ type Props = TimelineProps & {
 };
 const noPosts: readonly LocalPost[] = [];
 
-export function ConversationTimeline(props: Props) {
-  const previous = useRef(props.channelId);
+export function useChannelSwitchFade(
+  channelId: string | null,
+  hasPage: boolean,
+  viewport: TimelineViewport,
+) {
+  const previous = useRef<string | null>(null);
   const pending = useRef(false);
-  const hasPage = props.page !== null;
   useLayoutEffect(() => {
-    if (previous.current !== props.channelId) {
-      previous.current = props.channelId;
-      pending.current = true;
+    if (!channelId) return;
+    if (previous.current !== channelId) {
+      pending.current = previous.current !== null;
+      previous.current = channelId;
     }
-    if (!pending.current || !hasPage) return;
+    if (!pending.current || !hasPage || !viewport.current) return;
     pending.current = false;
     if (
       isMobile ||
       !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
     )
       return;
-    const animation = props.viewport?.current?.animate?.(
+    const animation = viewport.current.animate?.(
       [{ opacity: 0.55 }, { opacity: 1 }],
       { duration: 150, easing: "ease-out" },
     );
     return () => animation?.cancel();
-  }, [props.channelId, hasPage, props.viewport]);
+  }, [channelId, hasPage, viewport]);
+}
+
+export function ConversationTimeline(props: Props) {
   return (
     <Conversation
       key={JSON.stringify([
