@@ -105,26 +105,26 @@
   --presence-edge: var(--canvas);
   --presence-outline: var(--muted);
 }
-.profile-card-portrait .profile-card-avatar { display: grid; }
-.profile-card-last-active { min-block-size: 1lh; }
-.profile-card-email { overflow-wrap: anywhere; }
-.reaction-profile-dialog > .window-dialog__heading {
+.profile-card-portrait .profile-card-avatar {
+  display: grid;
+}
+.profile-card-last-active {
+  min-block-size: 1lh;
+}
+.profile-card-email {
+  overflow-wrap: anywhere;
+}
+.profile-card-controls {
   position: absolute;
-  inset: 4px 4px auto auto;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  display: flex;
   z-index: 1;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
 }
-.reaction-profile-dialog > .window-dialog__heading h2 {
-  position: absolute;
-  clip-path: inset(50%);
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
+.reaction-profile-dialog .profile-card-identity {
+  padding-inline-end: 36px;
 }
-.reaction-profile-dialog .profile-card-identity { padding-inline-end: 32px; }
-.reaction-profile-dialog:has(.window-dialog__heading button + h2) .profile-card-identity {
-  padding-inline-end: 72px;
+.reaction-profile-dialog:has(.profile-card-controls button + button)
+  .profile-card-identity {
+  padding-inline-end: 80px;
 }

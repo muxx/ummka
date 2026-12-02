@@ -252,8 +252,7 @@ function ParticipantProfileDialog({
         dismiss();
       }}
     >
-      <header className="window-dialog__heading">
-        <h2>{text.profile}</h2>
+      <div className="profile-card-controls">
         <button
           type="button"
           ref={closeButton}
@@ -263,7 +262,7 @@ function ParticipantProfileDialog({
         >
           <span aria-hidden="true">×</span>
         </button>
-      </header>
+      </div>
       <ReactionParticipantProfile
         account={scope.account}
         userId={scope.userId}

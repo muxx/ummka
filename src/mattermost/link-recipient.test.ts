@@ -209,6 +209,9 @@ test("a visible profile reserves its observation before the exact GET and return
   const { users, fetchApi } = fixture({
     ...row,
     first_name: "Alex",
+    email: "alex@example.org",
+    roles: "system_user system_admin",
+    props: { show_last_active: "false" },
     update_at: 10,
   });
   const wire = users.getUserRaw.bind(users);
@@ -234,7 +237,16 @@ test("a visible profile reserves its observation before the exact GET and return
       rid: 12,
       load: 42,
       profiles: [
-        expect.objectContaining({ id, firstName: "Alex", updateAt: 10 }),
+        expect.objectContaining({
+          id,
+          firstName: "Alex",
+          updateAt: 10,
+          cardDetails: {
+            email: "alex@example.org",
+            systemAdmin: true,
+            showLastActive: false,
+          },
+        }),
       ],
     }),
   );

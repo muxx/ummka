@@ -78,7 +78,11 @@ export async function readConversationRecipient(
         profile.cardDetails = {
           ...(user.email?.trim() && { email: user.email.trim() }),
           systemAdmin: user.roles?.split(" ").includes("system_admin") === true,
-          showLastActive: !(user.props && "show_last_active" in user.props && user.props.show_last_active === "false"),
+          showLastActive: !(
+            user.props &&
+            "show_last_active" in user.props &&
+            user.props.show_last_active === "false"
+          ),
         };
       }
       if (

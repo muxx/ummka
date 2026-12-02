@@ -60,6 +60,28 @@ fn fields(mut profile: ChannelProfile) -> ChannelProfile {
 }
 
 #[test]
+fn card_details_belong_only_to_the_accepted_live_response() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let mut user = person(1, Some(100));
+    user.card_details = Some(ProfileCardDetails {
+        email: Some("example@example.org".into()),
+        system_admin: true,
+        show_last_active: true,
+    });
+    let older = db.begin_profile_load().unwrap();
+    let confirmed = store(&mut db, std::slice::from_ref(&user)).unwrap();
+    assert_eq!(confirmed[0].card_details, user.card_details);
+    let id = user.id.clone();
+    let late = db.store_profiles(older, vec![user]).unwrap();
+    assert!(late.profiles[0].card_details.is_none());
+    let saved = open(root.path())
+        .read_profiles(&lookup(&[&id], &[]))
+        .unwrap();
+    assert!(saved.profiles[&id].card_details.is_none());
+}
+
+#[test]
 fn updates_are_atomic_and_keep_the_latest_started_snapshot_after_reopening() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());

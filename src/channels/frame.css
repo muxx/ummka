@@ -136,10 +136,16 @@
   background: var(--presence);
   pointer-events: none;
 }
-:is(.channels-account-glyph, .profile-card-portrait)[data-presence="away"]::after {
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="away"]::after {
   background: #ddac42;
 }
-:is(.channels-account-glyph, .profile-card-portrait)[data-presence="dnd"]::after {
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="dnd"]::after {
   background: #d35768;
   border-radius: 2px;
 }

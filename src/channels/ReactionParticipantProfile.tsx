@@ -274,8 +274,15 @@ export function ReactionParticipantProfile({
       note={note}
       language={language}
       presence={presence?.badge}
-      lastActiveTime={Boolean(settings.workspace?.policy.server.value?.lastActiveTimeEnabled && name && !person?.isBot && person?.cardDetails?.showLastActive)}
-      lastActivityAt={presence?.badge === "offline" ? presence.lastActivityAt : undefined}
+      lastActiveTime={Boolean(
+        settings.workspace?.policy.server.value?.lastActiveTimeEnabled &&
+          name &&
+          !person?.isBot &&
+          person?.cardDetails?.showLastActive,
+      )}
+      lastActivityAt={
+        presence?.badge === "offline" ? presence.lastActivityAt : undefined
+      }
       description={
         name && !self
           ? person?.isBot
@@ -348,17 +355,22 @@ function useParticipantPresence(
   const [result, setResult] = useState<{
     store: typeof store;
     id: string;
-    value?: {badge?: OwnPresence; lastActivityAt?: number};
+    value?: { badge?: OwnPresence; lastActivityAt?: number };
   }>();
   useLayoutEffect(() => {
     if (!id || !store || store.closed) return;
-    const update = (issue?: Parameters<Parameters<typeof store.watch>[1]>[0]) => {
+    const update = (
+      issue?: Parameters<Parameters<typeof store.watch>[1]>[0],
+    ) => {
       const row = issue ? undefined : store.get(id);
       const value = currentBadge(row);
       setResult({
         store,
         id,
-        value: {badge: !self && value === "invisible" ? "offline" : value, lastActivityAt: row?.lastActivityAt},
+        value: {
+          badge: !self && value === "invisible" ? "offline" : value,
+          lastActivityAt: row?.lastActivityAt,
+        },
       });
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
     };

@@ -1990,7 +1990,11 @@ export async function openAccountRestConnection(
           ...saved,
           ...(saved.server &&
             (liveFileUpload || liveLastActiveTime) && {
-              server: { ...saved.server, ...(liveFileUpload && { fileUpload: liveFileUpload }), ...(liveLastActiveTime && { lastActiveTimeEnabled: true }) },
+              server: {
+                ...saved.server,
+                ...(liveFileUpload && { fileUpload: liveFileUpload }),
+                ...(liveLastActiveTime && { lastActiveTimeEnabled: true }),
+              },
             }),
           ...(liveSyncedDrafts !== undefined && {
             syncedDraftsAllowed: liveSyncedDrafts,

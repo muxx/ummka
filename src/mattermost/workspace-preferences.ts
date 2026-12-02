@@ -317,7 +317,9 @@ export function workspaceServerPolicy(
         ? editLimit
         : undefined;
   return {
-    ...(config.EnableLastActiveTime === "true" && { lastActiveTimeEnabled: true }),
+    ...(config.EnableLastActiveTime === "true" && {
+      lastActiveTimeEnabled: true,
+    }),
     userStatusesEnabled: config.EnableUserStatuses !== "false",
     scheduledPostsEnabled:
       config.ScheduledPosts === "true" && license.IsLicensed === "true",
