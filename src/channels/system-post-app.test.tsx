@@ -14,6 +14,7 @@ import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
+import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import {
   cancelBrowserSignIn,
@@ -43,6 +44,8 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { createPublishedReadingHistory } from "./published-reading-history.ts";
+
+vi.mock("../entry/use-system-permalink.tsx", { spy: true });
 
 vi.mock("./published-reading-history.ts", async (actual) => {
   const module =
@@ -1451,7 +1454,7 @@ test("missing retained installation never routes to its parent", async () => {
   closeLink();
   await waitFor(() => expect(queue).toHaveLength(0));
 });
-test("skipping a pending server read suppresses its late result and lets the next same URL complete", async () => {
+test("a pending post read stays silent and lets the next same URL complete in order", async () => {
   queue.push(
     { id: "1", href: href(root.id) },
     { id: "2", href: href(root.id) },
@@ -1467,11 +1470,17 @@ test("skipping a pending server read suppresses its late result and lets the nex
   await waitFor(() =>
     expect(account.readPostDestination).toHaveBeenCalledOnce(),
   );
-  closeLink();
-  await waitFor(() => expect(acks.at(-1)?.row).toBe(root.id));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
   await act(async () => release(targetInfo));
-  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  expect(acks.map((x) => x.id)).toEqual(["1", "2"]);
+  await waitFor(() =>
+    expect(acks.map(({ id, row }) => [id, row])).toEqual([
+      ["1", root.id],
+      ["2", root.id],
+    ]),
+  );
 });
 test("a saved server with a pending link keeps sign-in and dismissal in the same card", async () => {
   saved = [base];
@@ -2219,8 +2228,10 @@ test("a link received during a manual team selection reaches its post in the cho
     expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
   );
   act(() => enqueue("1", href(root.id)));
-  await screen.findByRole("button", { name: "Don’t open this link" });
   await waitFor(() => expect(getCurrentAccountId).toHaveBeenCalledWith(base));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
   expect(acks).toEqual([]);
   await act(async () => release());
   await waitFor(() =>
@@ -2229,7 +2240,7 @@ test("a link received during a manual team selection reaches its post in the cho
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
   expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
 });
-test("dismissing a link during team persistence lets the next post return to its own team", async () => {
+test("a link waits silently for team persistence before the next post returns to its own team", async () => {
   const { account, targetInfo } = boot({ cross: true });
   await screen.findByRole("textbox", { name: "Message #Home…" });
   const release = delayFirstTeamSelection(account);
@@ -2275,11 +2286,16 @@ test("dismissing a link during team persistence lets the next post return to its
   await waitFor(() =>
     expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
   );
-  closeLink();
-  await waitFor(() => expect(acks.map((a) => a.id)).toContain("1"));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
   await act(async () => release());
   await waitFor(() =>
-    expect(acks.at(-1)).toEqual({ id: "2", row: next.id, thread: false }),
+    expect(acks).toEqual([
+      { id: "1", row: root.id, thread: false },
+      { id: "2", row: next.id, thread: false },
+    ]),
   );
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer], [winter]]);
   expect(await account.readJoinedTeams()).toMatchObject({
@@ -2343,7 +2359,7 @@ test("a hidden WebView can lay out and focus the root, but only confirms it afte
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
 });
 
-test("hidden scrolls and a stale visible notification never schedule or acknowledge a superseded row", async () => {
+test("hidden scrolls and a stale visible notification never acknowledge a row before visibility returns", async () => {
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
     .mockReturnValue("hidden");
@@ -2363,17 +2379,16 @@ test("hidden scrolls and a stale visible notification never schedule or acknowle
   fireEvent(document, new Event("visibilitychange"));
   expect(frames).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
-  closeLink();
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      reply.id,
-    ),
-  );
-  expect(acks.map((row) => row.id)).toEqual(["1"]);
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
   visibility.mockReturnValue("visible");
   fireEvent(document, new Event("visibilitychange"));
   await waitFor(() =>
-    expect(acks[1]).toEqual({ id: "2", row: reply.id, thread: true }),
+    expect(acks).toEqual([
+      { id: "1", row: root.id, thread: false },
+      { id: "2", row: reply.id, thread: true },
+    ]),
   );
 });
 
@@ -3536,9 +3551,9 @@ async function openSyntheticDesign() {
 async function waitForPublishedReceipt(id: string) {
   await waitFor(() => {
     expect((document.activeElement as HTMLElement).dataset.postId).toBe(id);
-    expect(
-      screen.queryByRole("complementary", { name: "Message link" }),
-    ).toBeNull();
+    const latest = vi.mocked(useSystemPermalink).mock.results.at(-1);
+    expect(latest?.type).toBe("return");
+    expect(latest?.value?.request).toBeUndefined();
   });
 }
 

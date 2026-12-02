@@ -136,6 +136,28 @@ test("Tab and Enter activate the exact signed permalink; dismissal restores the 
   expect(document.activeElement).toBe(anchor);
   expect(openExternalPostLink).not.toHaveBeenCalled();
 });
+test("an in-app permalink stays silent during lookup and navigation", async () => {
+  const selection = { installations: [server, nested], selected: server };
+  let release!: () => void;
+  vi.mocked(readInstallationSelection).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = () => resolve(selection);
+    }),
+  );
+  render(<Window />);
+  await userEvent.click(screen.getByRole("link", { name: "post" }));
+  await waitFor(() => expect(readInstallationSelection).toHaveBeenCalled());
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  await act(async () => release());
+  const target = await screen.findByRole("button", { name: "Show target" });
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  fireEvent.click(target);
+  expect(screen.queryByRole("button", { name: "Show target" })).toBeNull();
+});
 test("a linked image routes once through the matching nested installation", async () => {
   render(<Window />);
   const image = screen.getByRole("link", { name: "picture" });

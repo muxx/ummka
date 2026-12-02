@@ -47,7 +47,7 @@ import type {
 } from "../mattermost/thread-read-coordination";
 import { EntryWindow } from "./EntryWindow";
 import { FirstTeamChoice, type FirstTeamSelection } from "./FirstTeamChoice";
-import type { EntryLanguage } from "./language";
+import { type EntryLanguage, entryText } from "./language";
 import { SavedServerPicker } from "./SavedServerPicker";
 import { ServerSignIn } from "./ServerSignIn";
 import { SignedLinkOpeningWindow } from "./SignedLinkOpeningWindow";
@@ -990,6 +990,15 @@ function AccountWindow({
           onClick={() => (retryRemoval.current ?? retry)()}
         >
           {text.retry}
+        </button>
+      )}
+      {systemPost && needsTeam === systemPost && (
+        <button
+          type="button"
+          className="entry-secondary"
+          onClick={systemPost.dismiss}
+        >
+          {entryText[language].declineLink}
         </button>
       )}
       {opening && linkNotice}

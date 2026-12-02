@@ -204,7 +204,6 @@ const copy = {
     unknown: "This link does not match a supported address on a saved server.",
     unsupported: "This type of system link is not supported yet.",
     switching: "Opening the linked server…",
-    target: "This link opens a message on",
     wait: "Sign in to open the linked message on",
     paused: "The linked message is waiting.",
     failed: "Couldn’t open the linked message.",
@@ -220,7 +219,6 @@ const copy = {
     unknown: "Не удалось распознать адрес среди сохранённых серверов.",
     unsupported: "Этот тип системной ссылки пока не поддерживается.",
     switching: "Открываем сервер из ссылки…",
-    target: "Ссылка ведёт к сообщению на",
     wait: "Войдите, чтобы открыть сообщение на",
     paused: "Ссылка на сообщение ожидает продолжения.",
     failed: "Не удалось открыть сообщение по ссылке.",
@@ -234,7 +232,6 @@ const copy = {
 
 const channelCopy = {
   en: {
-    target: "This link opens a channel on",
     wait: "Sign in to open the channel on",
     paused: "The channel link is waiting.",
     failed: "Couldn’t open the linked channel.",
@@ -243,7 +240,6 @@ const channelCopy = {
     label: "Channel link",
   },
   ru: {
-    target: "Ссылка ведёт в канал на",
     wait: "Войдите, чтобы открыть канал на",
     paused: "Переход в канал приостановлен.",
     failed: "Не удалось открыть канал по ссылке.",
@@ -254,7 +250,6 @@ const channelCopy = {
 };
 const conversationCopy = {
   en: {
-    target: "This link opens a conversation on",
     wait: "Sign in to open the conversation on",
     paused: "The conversation link is waiting.",
     failed: "Couldn’t confirm the linked conversation. Retry to check.",
@@ -263,7 +258,6 @@ const conversationCopy = {
     label: "Conversation link",
   },
   ru: {
-    target: "Ссылка ведёт в беседу на",
     wait: "Войдите, чтобы открыть беседу на",
     paused: "Переход в беседу приостановлен.",
     failed: "Открытие беседы не подтверждено. Повторите, чтобы проверить.",
@@ -460,7 +454,7 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
-        setState({ kind: "switching", serverUrl: target.serverUrl });
+        setState({ kind: "switching" });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
         if (sourceCancelled()) return;
@@ -479,6 +473,7 @@ export function useSystemPermalink(
           return;
         }
         if (selected !== target.serverUrl) {
+          setState({ kind: "switching", serverUrl: target.serverUrl });
           const selection = enqueueSelection(() => {
             signal.throwIfAborted();
             return selectInstallation(target.serverUrl);
@@ -775,7 +770,12 @@ export function useSystemPermalink(
         }
       : undefined;
   function notice(needsSignIn: boolean, otherServer: boolean) {
-    if (!state) return null;
+    if (
+      !state ||
+      (state.kind === "target" && !needsSignIn && !otherServer) ||
+      (state.kind === "switching" && !state.serverUrl)
+    )
+      return null;
     const target = route?.target;
     const place =
       state.kind !== "inbox" && !gate?.source && isChannelTarget(target)
@@ -798,8 +798,10 @@ export function useSystemPermalink(
           : undefined;
     const source = state.kind === "inbox" ? undefined : current.current?.source;
     const message =
-      state.kind === "target" && needsSignIn
-        ? text.wait
+      state.kind === "target"
+        ? needsSignIn
+          ? text.wait
+          : text.paused
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
           : text[state.kind];
