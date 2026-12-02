@@ -167,6 +167,8 @@ function nativeBoundary(
         byId.set(profile.id, observed);
         accepted.push(observed);
       }
+      // SQLite reserves a new observation when a transaction settles name ownership.
+      if (exact || profiles.length) resources++;
       accounts.set(owner, [...byId.values()]);
       const found = exact ? [exact] : profiles.map(({ id }) => id);
       const result = {
@@ -986,6 +988,120 @@ test("another connection's exact refusal withdraws the warm name when SQLite ret
       expect(later.result.current.usernames[bot.username]).toBeUndefined();
     });
   } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("a cold omitted username cannot use a saved owner delivered after a newer empty lookup", async () => {
+  const { open, exact, holdSavedRead } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const captured = deferred(),
+    release = deferred();
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockImplementation(
+    async () => {
+      holdSavedRead(async () => {
+        captured.resolve();
+        await release.promise;
+      });
+      return wire([]);
+    },
+  );
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(first, query, true, issue),
+  );
+  try {
+    await captured.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    expect(await second.refreshVisiblePerson(bot.id)).toBeNull();
+    await act(async () => {
+      expect((await first.readSavedProfiles(query)).usernames).toEqual({});
+    });
+    await act(async () => release.resolve());
+    expect(
+      pane.result.current.mentionUsernames?.[bot.username],
+    ).toBeUndefined();
+    expect(pane.result.current.usernames[bot.username]).toBeUndefined();
+  } finally {
+    release.resolve();
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("a delayed empty read cannot remove a warm username confirmed by a newer saved lookup", async () => {
+  const { open, exact, holdSavedRead } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const denying = deferred(),
+    deny = deferred();
+  const restoring = deferred(),
+    restore = deferred();
+  const captured = deferred(),
+    release = deferred();
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockResolvedValue(
+    wire([bot]),
+  );
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(first, query, true, issue),
+  );
+  try {
+    await waitFor(() =>
+      expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(bot.id),
+    );
+    exact
+      .mockImplementationOnce(async () => {
+        denying.resolve();
+        await deny.promise;
+        throw new ResponseError(new Response(null, { status: 403 }));
+      })
+      .mockImplementationOnce(async () => {
+        restoring.resolve();
+        await restore.promise;
+        return wire(bot);
+      });
+    const refusal = second.refreshVisiblePerson(bot.id);
+    await denying.promise;
+    const grant = second.refreshVisiblePerson(bot.id);
+    await restoring.promise;
+    deny.resolve();
+    expect(await refusal).toBeNull();
+    holdSavedRead(async () => {
+      captured.resolve();
+      await release.promise;
+    });
+    const empty = first.readSavedProfiles(query);
+    await captured.promise;
+    restore.resolve();
+    await grant;
+    await act(async () => {
+      expect(
+        (await first.readSavedProfiles(query)).usernames[bot.username],
+      ).toBe(bot.id);
+    });
+    await act(async () => {
+      release.resolve();
+      await empty;
+    });
+    expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(bot.id);
+    expect(pane.result.current.usernames[bot.username]).toBe(bot.id);
+  } finally {
+    deny.resolve();
+    restore.resolve();
+    release.resolve();
     await Promise.all([first.close(), second.close()]);
   }
 });

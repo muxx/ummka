@@ -810,3 +810,37 @@ test.each([true, false])(
     earlier.stop();
   },
 );
+
+test("saved lookup revisions fence crossed empty and positive replies without granting a username", () => {
+  const store = createWarmAuthorProfiles();
+  const names = new Set([a.username]);
+  store.pinMentionNames({}, names);
+  const target = store.selectMentionOwners(names);
+  const snapshot = (id: string | null, revision: bigint) =>
+    store.observeSavedNames(
+      [a.username],
+      id ? { [a.username]: id } : {},
+      [],
+      revision,
+    );
+  const person = { ...a, nameObservation: "2" };
+  const lookup = store.nextMentionOrder();
+  snapshot(null, 5n);
+  snapshot(a.id, 3n);
+  store.rememberMention(a.username, lookup, person, false, "3");
+  expect(target().get(a.username)?.profile?.id).toBeUndefined();
+
+  snapshot(a.id, 7n);
+  store.rememberMention(
+    a.username,
+    store.nextMentionOrder(),
+    person,
+    true,
+    "7",
+  );
+  snapshot(a.id, 10n);
+  snapshot(null, 8n);
+  expect(target().get(a.username)?.profile?.id).toBe(a.id);
+  snapshot(null, 11n);
+  expect(target().get(a.username)?.profile?.id).toBeUndefined();
+});

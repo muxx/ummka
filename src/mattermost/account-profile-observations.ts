@@ -144,6 +144,8 @@ export function createWarmAuthorProfiles() {
     id?: string;
     profile?: ChannelProfile;
     claimFloor?: bigint;
+    // Reads can advance without changing ownership or signed group eligibility.
+    lookup?: { revision: bigint; id: string | null; ambiguous: boolean };
     ambiguous?: boolean;
     refused?: boolean;
   };
@@ -201,33 +203,57 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
-  function withholdName(
+  function applyOwnershipSnapshot(
     name: string,
-    grant: bigint,
+    revision: bigint,
+    id: string | null,
     ambiguous: boolean,
-    deniedId?: string,
   ) {
     const prior = mentionOwners.get(name);
     if (
       (!prior && !isMentionVisible(name)) ||
-      grant < (prior?.claimFloor ?? 0n)
+      revision < (prior?.claimFloor ?? 0n) ||
+      revision < (prior?.lookup?.revision ?? 0n)
     )
-      return false;
+      return;
+    const binding = prior ?? { order: 0 };
+    const previous = binding.lookup;
+    binding.lookup = { revision, id, ambiguous };
+    if (!prior) mentionOwners.set(name, binding);
+    return {
+      binding,
+      ownershipChanged: previous
+        ? previous.id !== id || previous.ambiguous !== ambiguous
+        : id === null,
+    };
+  }
+
+  function conflictsWithSnapshot(
+    binding: Binding | undefined,
+    id: string,
+    revision: bigint,
+  ) {
+    const lookup = binding?.lookup;
+    return lookup && revision <= lookup.revision && lookup.id !== id;
+  }
+
+  function withholdName(
+    binding: Binding,
+    revision: bigint,
+    ambiguous: boolean,
+    deniedId?: string,
+  ) {
     if (
-      prior &&
-      prior.claimFloor === grant &&
-      !prior.profile &&
-      prior.id === deniedId &&
-      Boolean(prior.ambiguous) === ambiguous
+      binding.claimFloor === revision &&
+      !binding.profile &&
+      binding.id === deniedId &&
+      Boolean(binding.ambiguous) === ambiguous
     )
       return false;
-    mentionOwners.set(name, {
-      order: prior?.order ?? 0,
-      claimFloor: grant,
-      id: deniedId,
-      refused: prior?.refused,
-      ambiguous,
-    });
+    binding.claimFloor = revision;
+    binding.id = deniedId;
+    binding.profile = undefined;
+    binding.ambiguous = ambiguous;
     return true;
   }
   function recordClaim(
@@ -238,7 +264,8 @@ export function createWarmAuthorProfiles() {
   ) {
     const binding = mentionOwners.get(name);
     const floor = binding?.claimFloor ?? 0n;
-    if (!grant || grant < floor) return false;
+    if (!grant || grant < floor || conflictsWithSnapshot(binding, id, grant))
+      return false;
     if (grant === floor) {
       // A projected profile can arrive before the native ownership receipt.
       if (!committed || !binding || binding.id || binding.refused) return false;
@@ -256,6 +283,7 @@ export function createWarmAuthorProfiles() {
     )
       return false;
     mentionOwners.set(name, {
+      lookup: binding?.lookup,
       order: binding?.order ?? 0,
       id: committed && !binding?.refused ? id : undefined,
       ambiguous: !committed && binding?.ambiguous,
@@ -395,7 +423,13 @@ export function createWarmAuthorProfiles() {
         const next = new Map<string, Snapshot>();
         for (const name of names) {
           const binding = mentionOwners.get(name);
-          if (!binding) continue;
+          if (
+            !binding ||
+            (binding.lookup &&
+              !binding.order &&
+              binding.claimFloor === undefined)
+          )
+            continue;
           const previous = selected.get(name);
           const profile = binding.profile ?? null;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
@@ -446,14 +480,21 @@ export function createWarmAuthorProfiles() {
       if (closed) return;
       let updated = false;
       for (const name of names) {
-        const warm = mentionOwners.get(name)?.profile;
+        const id = Object.hasOwn(owners, name) ? owners[name] : null;
         const contested = ambiguous.includes(name);
+        const snapshot = applyOwnershipSnapshot(name, revision, id, contested);
+        if (!snapshot) continue;
+        const { binding, ownershipChanged } = snapshot;
+        // A read advances the ordering fence even when a signed target stays
+        // valid. Only an ownership change invalidates a pane's earlier lookup.
+        const withdraw = binding.profile
+          ? binding.profile.id !== id
+          : ownershipChanged && (id !== null || !binding.id);
         if (
-          !contested &&
-          (!warm || (Object.hasOwn(owners, name) && owners[name] === warm.id))
+          (contested || withdraw) &&
+          withholdName(binding, revision, contested)
         )
-          continue;
-        if (withholdName(name, revision, contested)) updated = true;
+          updated = true;
       }
       if (updated) changed();
     },
@@ -492,7 +533,11 @@ export function createWarmAuthorProfiles() {
         )
           return;
         if (previous?.refused && !matched) return;
-        if (revision < (previous?.claimFloor ?? 0n)) return;
+        if (
+          revision < (previous?.claimFloor ?? 0n) ||
+          conflictsWithSnapshot(previous, profile.id, revision)
+        )
+          return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
         if (previous?.profile === profile && previous.order === signedOrder) {
@@ -502,6 +547,7 @@ export function createWarmAuthorProfiles() {
       }
       mentionOwners.delete(name);
       mentionOwners.set(name, {
+        lookup: previous?.lookup,
         order: signedOrder,
         id: profile?.id,
         profile,
@@ -548,14 +594,17 @@ export function createWarmAuthorProfiles() {
           aliasReceipt = claims;
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
+            const ambiguous = ambiguousNames.includes(name);
+            const snapshot = applyOwnershipSnapshot(
+              name,
+              revision,
+              id,
+              ambiguous,
+            );
+            if (!snapshot) continue;
             if (id === null) {
               if (
-                withholdName(
-                  name,
-                  revision,
-                  ambiguousNames.includes(name),
-                  withdrawnId,
-                )
+                withholdName(snapshot.binding, revision, ambiguous, withdrawnId)
               )
                 replaced = true;
               continue;
@@ -827,6 +876,7 @@ export function createWarmAuthorProfiles() {
                     binding.claimFloor = grant;
                   if (value && (value.username !== name || value.deleteAt)) {
                     mentionOwners.set(name, {
+                      lookup: binding.lookup,
                       order: binding.order,
                       claimFloor: binding.claimFloor,
                     });
