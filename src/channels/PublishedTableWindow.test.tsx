@@ -219,6 +219,47 @@ test("changes of workspace scope dismiss the open table", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("candidate channel fields register people without borrowing the selected channel’s groups", () => {
+  const register = vi.fn();
+  const scope: MentionProfiles = {
+    account: {
+      lifetime: new AbortController().signal,
+    } as MentionProfiles["account"],
+    register,
+    channelHandles: new Map(),
+    route: "directory",
+    userId: "u".repeat(26),
+    online: true,
+    unmatched: () => true,
+    groupChannel: "selected",
+    groupScope: () => null,
+    person: () => undefined,
+    group: () => ({ id: "g".repeat(26), handle: "ops" }),
+    destination: {
+      format: "username",
+      directory: { value: null, status: "loading" },
+      refresh: vi.fn(),
+      choose: vi.fn(),
+      sessionIssue: vi.fn(),
+    },
+    dialog: vi.fn(),
+  };
+  const { container } = render(
+    <PublishedMentionProfiles value={scope}>
+      <ChannelFieldText
+        source="Ask @ops"
+        locale="en"
+        channel="Candidate"
+        channelId="candidate"
+        inDialog
+      />
+    </PublishedMentionProfiles>,
+  );
+  expect(register).toHaveBeenCalledWith("ops", undefined);
+  expect(container.textContent).toBe("Ask @ops");
+  expect(container.querySelector('[data-kind="group"]')).toBeNull();
+});
+
 test("a published table previews mention names passively and uses the live post scope after opening", async () => {
   let clipboardPolicy!: (allowed: boolean) => void;
   policy.observe.mockImplementationOnce((report) => {

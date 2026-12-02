@@ -619,20 +619,22 @@ function ThreadContent({
   const mentionScope = useContext(PublishedMentionProfiles);
   const readMentions = mentionScope !== null && !inaccessible && !deletedRoot;
   const query = {
-    ids: [
-      ...new Set(
-        [
-          ...(root ? [root.userId] : []),
-          ...state.replies.map((row) => row.userId),
-        ].filter((id) => !author(id)),
-      ),
-    ],
+    ids: inaccessible
+      ? []
+      : [
+          ...new Set(
+            [
+              ...(root ? [root.userId] : []),
+              ...state.replies.map((row) => row.userId),
+            ].filter((id) => !author(id)),
+          ),
+        ],
     usernames: [],
   };
   const profiles = useWorkspaceProfiles(
     connection,
     query,
-    online && !inaccessible,
+    online,
     sessionIssue,
     state.savedAuthorsPrepared,
   );

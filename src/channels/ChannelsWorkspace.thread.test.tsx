@@ -1177,6 +1177,36 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
+test("an inaccessible thread leaves the visible channel mention active", async () => {
+  const person = channelProfile({
+    id: "v".repeat(26),
+    username: "visible-user",
+  });
+  const account = mount(true, true, {
+    contents: { message: "Ask @visible-user" },
+    additionalProfiles: [person],
+  });
+  const held = deferred<{
+    kind: "inaccessible";
+    firstInaccessiblePostTime: number;
+  }>();
+  account.readThreadPage.mockReturnValue(held.promise);
+  const mention = await screen.findByRole("button", { name: "@visible-user" });
+  const row = mention.closest("article");
+  if (!row) throw Error("Missing channel message");
+  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await act(async () =>
+    held.resolve({ kind: "inaccessible", firstInaccessiblePostTime: 200 }),
+  );
+  expect((await within(pane).findByRole("alert")).textContent).toMatch(
+    /available history/i,
+  );
+  expect(
+    within(row).getByRole("button", { name: "@visible-user" }),
+  ).toBeTruthy();
+});
+
 test("a missing root keeps the reply editor closed and a later history limit overrides a local read", async () => {
   const connection = mount(false);
   let finishLocal!: (value: LocalPost | null) => void;

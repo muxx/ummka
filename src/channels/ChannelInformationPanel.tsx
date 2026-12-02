@@ -273,6 +273,7 @@ export function ChannelInformationPanel({
                     source={value}
                     locale={language}
                     channel={name}
+                    channelId={channel.id}
                   />
                 )}
               </section>

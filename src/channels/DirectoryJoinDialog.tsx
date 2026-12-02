@@ -242,6 +242,7 @@ export function DirectoryJoinDialog({
                     source={source}
                     locale={language}
                     channel={channel.displayName}
+                    channelId={channel.id}
                     inDialog
                   />
                 </section>
