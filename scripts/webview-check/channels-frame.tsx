@@ -444,13 +444,30 @@ export async function checkChannelsFrame() {
       flushSync(() => expand.click());
       if (
         frameUi.queryByRole("separator", { name: "Side pane width" }) ||
-        control("aside").getBoundingClientRect().width !== 864 ||
+        control("aside").getBoundingClientRect().width !== 718 ||
+        main.getBoundingClientRect().width !== 478 ||
         document.activeElement !== expand ||
         expand.getAttribute("aria-label") !== "Restore narrow panel"
       )
         throw Error("frame-right-expand");
+      host.style.width = "820px";
+      await waitFor(() => {
+        if (
+          control("aside").getBoundingClientRect().width !== 288 ||
+          main.getBoundingClientRect().width !== 352 ||
+          document.activeElement !== expand
+        )
+          throw Error("frame-expanded-right-width-or-focus-at-820");
+      });
       flushSync(() => expand.click());
-      value(550);
+      value(288);
+      if (
+        frameUi.queryByRole("button", { name: "Expand panel" }) ||
+        document.activeElement !== control("h2")
+      )
+        throw Error("frame-restore-right-width-or-focus-at-820");
+      host.style.width = "1440px";
+      await waitFor(() => value(550));
       right().focus();
       host.style.width = "390px";
       await waitFor(() => {
