@@ -2361,8 +2361,9 @@ test("opens the formatted saved topic and restores its opener before switching c
     name: `About this channel · ${topic}`,
   });
   expect(within(button).queryByRole("link")).toBeNull();
-  expect(button.querySelector("strong")?.textContent).toBe("Релиз");
-  expect(button.querySelector("code")?.textContent).toBe(":wave:");
+  expect(button.parentElement?.querySelector("strong")?.textContent).toBe("Релиз");
+  expect(screen.getByRole("link", {name: "Guide"}).getAttribute("href")).toBe(address);
+  expect(button.parentElement?.querySelector("code")?.textContent).toBe(":wave:");
   fireEvent.click(button);
   const info = within(
     await screen.findByRole("complementary", { name: "About this channel" }),

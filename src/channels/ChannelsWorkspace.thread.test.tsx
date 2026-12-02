@@ -2735,8 +2735,7 @@ test("a reopened mention uses its signed current owner despite duplicate usernam
       ),
     ).toHaveLength(2),
   );
-  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
-  expect(screen.getByText("Ask @vera")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "@vera" })).toBeTruthy();
   // Both bodies survive; the alias belongs to the confirmed replacement.
   account.readSavedProfiles.mockImplementation(async ({ ids, usernames }) => ({
     profiles: Object.fromEntries(
@@ -2817,7 +2816,7 @@ test("an omitted username rechecks the signed owner by ID when two saved rows sh
   );
   fireEvent.click(screen.getByRole("button", { name: "General" }));
   await waitFor(() => expect(usernameReads()).toHaveLength(2));
-  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+  expect(screen.getByRole("button", { name: "@vera" })).toBeTruthy();
   const preReadCount = account.readSavedProfiles.mock.calls.length;
   await act(async () => omission.resolve([]));
   expect(

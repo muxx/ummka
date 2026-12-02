@@ -81,3 +81,10 @@
 .conversation-heading-topic:focus-visible {
   --focus-offset: -2px;
 }
+
+.conversation-topic { position: relative; }
+.conversation-topic > button { position: absolute; inset: 0; width: 100%; }
+.conversation-topic > bdi { position: relative; pointer-events: none; }
+.conversation-topic :is(a, button.published-mention) { pointer-events: auto; }
+.conversation-heading-description a { color: var(--link); text-decoration: underline; }
+.conversation-heading-description .published-mention { color: var(--accent); background: var(--accent-tint); padding: 0 2px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; }

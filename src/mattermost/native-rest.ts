@@ -765,6 +765,7 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
+  let liveLastActiveTime: boolean | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -1988,8 +1989,8 @@ export async function openAccountRestConnection(
         return {
           ...saved,
           ...(saved.server &&
-            liveFileUpload && {
-              server: { ...saved.server, fileUpload: liveFileUpload },
+            (liveFileUpload || liveLastActiveTime) && {
+              server: { ...saved.server, ...(liveFileUpload && { fileUpload: liveFileUpload }), ...(liveLastActiveTime && { lastActiveTimeEnabled: true }) },
             }),
           ...(liveSyncedDrafts !== undefined && {
             syncedDraftsAllowed: liveSyncedDrafts,
@@ -2115,7 +2116,7 @@ export async function openAccountRestConnection(
             async (
               load,
               {
-                server: { fileUpload, ...server },
+                server: { fileUpload, lastActiveTimeEnabled, ...server },
                 syncedDraftsAllowed,
                 eventAddress,
                 typing,
@@ -2136,6 +2137,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   fileUpload,
+                  lastActiveTimeEnabled,
                   syncedDraftsAllowed,
                   typing,
                   ownProfilePolicy,
@@ -2150,6 +2152,7 @@ export async function openAccountRestConnection(
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveLastActiveTime = published.lastActiveTimeEnabled;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
         liveTyping =

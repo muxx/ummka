@@ -34,7 +34,7 @@ export function PublishedCompactText({
   let link: CompactPostText["runs"][number]["link"];
   let children: ReactNode[] = [];
   function finishLink() {
-    if (link) nodes.push(<PublishedPostLink key={nodes.length} target={link.target} label={publishedInlineText(link.children)}>{children}</PublishedPostLink>);
+    if (link) nodes.push(<PublishedPostLink key={`link-${nodes.length}`} target={link.target} label={publishedInlineText(link.children)}>{children}</PublishedPostLink>);
     children = [];
   }
   for (const run of compactTextRange(content, start, end)) {

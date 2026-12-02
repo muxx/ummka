@@ -141,21 +141,17 @@ function ChannelTopicButton({
 }) {
   const { ref, label } = useChannelFieldLabel(topic);
   return (
-    <button
-      type="button"
-      className="conversation-heading-description conversation-heading-topic"
-      id={id}
-      aria-label={`${channelInformationTitle(language)} · ${label}`}
-      aria-expanded={Boolean(openInfoId)}
-      aria-controls={openInfoId}
-      data-tooltip={label}
-      data-tooltip-overflow=""
-      onClick={(event) => activate(event.currentTarget)}
-    >
-      <bdi ref={ref}>
-        <PublishedCompactText content={topic} />
-      </bdi>
-    </button>
+    <span className="conversation-heading-description conversation-topic" id={id} data-tooltip={label} data-tooltip-overflow="">
+      <button
+        type="button"
+        className="conversation-heading-topic"
+        aria-label={`${channelInformationTitle(language)} · ${label}`}
+        aria-expanded={Boolean(openInfoId)}
+        aria-controls={openInfoId}
+        onClick={(event) => activate(event.currentTarget)}
+      />
+      <bdi ref={ref}><PublishedCompactText content={topic} interactive={language} /></bdi>
+    </span>
   );
 }
 
@@ -492,8 +488,7 @@ export function CollectionChannelMenu({
     </header>
   );
   const descriptionId = `${id}-description`;
-  const topicHasActions = topic?.runs.some(run => run.link?.target || run.token?.kind === "mention");
-  const canOpenTopic = !compact && topic && onInfo && !topicHasActions;
+  const canOpenTopic = !compact && topic && onInfo;
   const topicLine = canOpenTopic ? (
     <ChannelTopicButton
       id={descriptionId}

@@ -20,7 +20,7 @@ export function ConversationTimeline(props: Props) {
   useLayoutEffect(() => {
     const changed = previous.current !== props.channelId;
     previous.current = props.channelId;
-    if (!changed || !window.matchMedia("(min-width: 741px) and (prefers-reduced-motion: no-preference)").matches) return;
+    if (!changed || !window.matchMedia?.("(min-width: 741px) and (prefers-reduced-motion: no-preference)").matches) return;
     const animation = props.viewport?.current?.animate?.([{opacity: 0.55}, {opacity: 1}], {duration: 150, easing: "ease-out"});
     return () => animation?.cancel();
   }, [props.channelId, props.viewport]);
