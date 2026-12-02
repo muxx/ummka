@@ -109,3 +109,23 @@ test("closing the strip during a request keeps its late result hidden", async ()
   click("Проверить обновления");
   await screen.findByText(/Установлена Ummka/);
 });
+
+test("retries the pinned installation offline and offers a new download when the cache is missing", async () => {
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce({ ...available, downloaded: true })
+    .mockRejectedValue(new Error("offline"));
+  vi.mocked(installUpdate)
+    .mockRejectedValueOnce(new Error("installer unavailable"))
+    .mockResolvedValueOnce("missingDownload");
+  mount();
+  await screen.findByText("Ummka 0.1.6 загружена");
+  click("Установить");
+  await screen.findByText("Не удалось установить обновление");
+  click("Повторить");
+  await screen.findByText("Скачайте обновление ещё раз");
+  click("Скачать");
+  await screen.findByText("Ummka 0.1.6 загружена");
+  expect(checkUpdate).toHaveBeenCalledTimes(1);
+  expect(installUpdate).toHaveBeenNthCalledWith(2, "0.1.6");
+  expect(downloadUpdate).toHaveBeenCalledWith("0.1.6");
+});

@@ -119,7 +119,13 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
         val update = requireNotNull(offer)
         require(update.version == invoke.getArgs().getString("version"))
         val apk = packageFile(update)
-        try { verify(apk, update) } catch (e: Exception) { apk.delete(); throw e }
+        try {
+            verify(apk, update)
+        } catch (_: Exception) {
+            apk.delete()
+            invoke.resolve(JSObject().put("status", "missingDownload"))
+            return@perform
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !host.packageManager.canRequestPackageInstalls()) {
             invoke.resolve(JSObject().put("status", "permission"))
         } else {

@@ -23,10 +23,9 @@ export async function installUpdate(version: string) {
     await invoke("install_app_update", { version });
     return "restarting" as const;
   }
-  const { status } = await invoke<{ status: "permission" | "installer" }>(
-    "plugin:app-updates|install",
-    { version },
-  );
+  const { status } = await invoke<{
+    status: "permission" | "installer" | "missingDownload";
+  }>("plugin:app-updates|install", { version });
   return status;
 }
 export function openInstallSettings() {

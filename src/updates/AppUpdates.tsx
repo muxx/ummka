@@ -40,6 +40,7 @@ const words = {
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
     failedInstall: "Не удалось установить обновление",
+    missingDownload: "Скачайте обновление ещё раз",
     retry: "Повторить",
     permission: "Разрешите установку из Ummka",
     settings: "Открыть настройки",
@@ -61,6 +62,7 @@ const words = {
     failedCheck: "Couldn’t check for updates",
     failedDownload: "Couldn’t download the update",
     failedInstall: "Couldn’t install the update",
+    missingDownload: "Download the update again",
     retry: "Retry",
     permission: "Allow installs from Ummka",
     settings: "Open settings",
@@ -76,6 +78,7 @@ type Phase =
   | "applying"
   | "failedCheck"
   | "failedDownload"
+  | "missingDownload"
   | "failedInstall"
   | "permission";
 type Notice = { text: string; action?: string; run?: () => void };
@@ -115,7 +118,11 @@ export function UpdateNotice() {
   const { notice } = update;
   const w = words[update.language];
   return (
-    <section className="app-update-strip" aria-label={w.area}>
+    <section
+      className="app-update-strip"
+      data-android={isAndroid || undefined}
+      aria-label={w.area}
+    >
       <p role="status">{notice.text}</p>
       {notice.action && (
         <button type="button" onClick={notice.run}>
@@ -237,8 +244,8 @@ function UpdateProvider({
         setPhase(allowed ? "ready" : "permission");
       } else {
         const status = await installUpdate(versionOffered);
-        if (status !== "restarting")
-          setPhase(status === "permission" ? "permission" : "ready");
+        if (status === "installer") setPhase("ready");
+        else if (status !== "restarting") setPhase(status);
       }
     } catch {
       setPhase("failedInstall");
@@ -269,8 +276,10 @@ function UpdateProvider({
         return { text: w.failedCheck, action: w.retry, run: manual };
       case "failedDownload":
         return { text: w.failedDownload, action: w.retry, run: download };
+      case "missingDownload":
+        return { text: w.missingDownload, action: w.download, run: download };
       case "failedInstall":
-        return { text: w.failedInstall, action: w.retry, run: manual };
+        return { text: w.failedInstall, action: w.retry, run: install };
       default:
         return { text: w[phase] };
     }

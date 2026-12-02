@@ -60,16 +60,14 @@
   border-radius: 8px;
   background: var(--canvas);
 }
-@media (max-width: 600px) {
-  .app-update-strip {
-    min-height: 48px;
-    padding: 0 4px 0 12px;
-    gap: 4px;
-  }
-  .app-update-strip button {
-    min-height: 44px;
-  }
-  .app-update-strip .update-dismiss {
-    width: 44px;
-  }
+.app-update-strip[data-android] {
+  min-height: 48px;
+  padding: 0 4px 0 12px;
+  gap: 4px;
+}
+.app-update-strip[data-android] button {
+  min-height: 44px;
+}
+.app-update-strip[data-android] .update-dismiss {
+  width: 44px;
 }
