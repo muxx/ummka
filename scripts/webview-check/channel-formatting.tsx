@@ -1218,6 +1218,17 @@ export async function checkChannelFormatting(
         (code) => code.textContent === "const  value",
       )?.firstChild;
       if (!inline) throw Error("Missing inline code");
+      const block = host.querySelector(
+        ".published-post pre code, .published-post .post-code-preview-box code",
+      );
+      if (
+        !block ||
+        !inline.parentElement ||
+        getComputedStyle(block).fontSize !==
+          getComputedStyle(inline.parentElement).fontSize
+      )
+        throw Error("Block and inline code must use the same text size");
+
       const measure = (start: number, end: number) => {
         const range = document.createRange();
         range.setStart(inline, start);

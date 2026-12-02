@@ -53,6 +53,15 @@ function checkOverviewRows(overview: HTMLElement, compact: boolean) {
       throw Error(`Wrong label or detail for overview row ${name}`);
     const bounds = row.getBoundingClientRect();
     const title = label.getBoundingClientRect();
+    if (subtitle && /^\d+$/.test(subtitle.textContent.trim())) {
+      const count = subtitle.getBoundingClientRect();
+      if (
+        count.left < title.right ||
+        count.top >= title.bottom ||
+        title.top >= count.bottom
+      )
+        throw Error("The numeric member count must share the label’s line");
+    }
     const textHeight = subtitle
       ? subtitle.getBoundingClientRect().bottom - title.top
       : title.height;
