@@ -1460,14 +1460,14 @@ test.skipIf(isMobile)(
     ).toBe("true");
     expect(
       document.documentElement.style.getPropertyValue(
-        "--actionable-feedback-height",
+        "--actionable-feedback-offset",
       ),
-    ).toBe("500px");
+    ).toBe("512px");
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
     expect(
       document.documentElement.style.getPropertyValue(
-        "--actionable-feedback-height",
+        "--actionable-feedback-offset",
       ),
     ).toBe("");
     expect(screen.getByText("Message link copied.")).toBe(result);
@@ -2483,7 +2483,7 @@ test("a visible window waits for native input focus even with its destination al
   );
 });
 
-test.each(["composer", "body"] as const)(
+test.each(["composer", "body", "scrolled row"] as const)(
   "leaving the focused system destination for %s before confirmation lets the next link proceed",
   async (nextFocus) => {
     const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -2505,6 +2505,11 @@ test.each(["composer", "body"] as const)(
       act(() => composer.focus());
       nativeFocus.mockReturnValue(true);
       fireEvent(window, new Event("focus"));
+    } else if (nextFocus === "scrolled row") {
+      visible = false;
+      nativeFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+      fireEvent.scroll(document.activeElement as Element);
     } else {
       // A non-focusable pointer target sends focusout with no replacement focusin.
       nativeFocus.mockReturnValue(true);
@@ -2512,10 +2517,18 @@ test.each(["composer", "body"] as const)(
     }
     await screen.findByText(/The linked message is waiting/);
     expect(document.activeElement).toBe(
-      nextFocus === "composer" ? composer : document.body,
+      nextFocus === "composer"
+        ? composer
+        : nextFocus === "body"
+          ? document.body
+          : document.querySelector(`[data-post-id="${root.id}"]`),
     );
     expect(acks).toEqual([]);
     expect(account.readPostDestination).toHaveBeenCalledOnce();
+    if (nextFocus === "scrolled row") {
+      visible = true;
+      act(() => composer.focus());
+    }
     closeLink();
     await waitFor(() =>
       expect(acks).toEqual([

@@ -50,15 +50,15 @@ function ActionableFeedback({
     const style = element.ownerDocument.documentElement.style;
     const update = () =>
       style.setProperty(
-        "--actionable-feedback-height",
-        `${element.getBoundingClientRect().height}px`,
+        "--actionable-feedback-offset",
+        `${element.getBoundingClientRect().height + 12}px`,
       );
     const observer = new ResizeObserver(update);
     observer.observe(element);
     update();
     return () => {
       observer.disconnect();
-      style.removeProperty("--actionable-feedback-height");
+      style.removeProperty("--actionable-feedback-offset");
     };
   }, []);
   return (

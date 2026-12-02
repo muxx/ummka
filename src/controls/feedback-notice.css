@@ -52,14 +52,10 @@
   }
 }
 /* Keep a short result above the persistent actions while both are present. */
-:root:not(:has(.destination-dialog:modal, .private-channel-access:modal)):has(
-    .workspace-feedback[data-actionable]
-  )
-  .workspace-feedback:not([data-actionable]) {
+.workspace-feedback:not([data-actionable]) {
   bottom: calc(
     max(16px, env(safe-area-inset-bottom)) +
-    var(--actionable-feedback-height, 0px) +
-    12px
+    var(--actionable-feedback-offset, 0px)
   );
 }
 .workspace-feedback[data-actionable] {

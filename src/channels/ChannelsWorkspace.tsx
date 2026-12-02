@@ -279,6 +279,34 @@ function focusedPostRow(control: HTMLElement) {
     : control;
 }
 
+function targetPostRow(
+  request: SystemPostRequest,
+  scene: HTMLElement,
+  control: HTMLElement,
+  inThread: boolean,
+) {
+  const row = focusedPostRow(control);
+  if (
+    row?.dataset.postId === request.target.postId &&
+    scene.contains(row) &&
+    Boolean(row.closest(".thread-feed")) === inThread
+  )
+    return row;
+}
+
+function postPositionVisible(row: HTMLElement, control: HTMLElement) {
+  const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
+  if (!pane) return false;
+  const box = row.getBoundingClientRect();
+  const focus = control === row ? box : control.getBoundingClientRect();
+  return (
+    Math.min(pane.right, box.right, focus.right) >
+      Math.max(pane.left, box.left, focus.left) &&
+    Math.min(pane.bottom, box.bottom, focus.bottom) >
+      Math.max(pane.top, box.top, focus.top)
+  );
+}
+
 function confirmVisiblePost(
   request: SystemPostRequest,
   scene: HTMLElement,
@@ -292,24 +320,8 @@ function confirmVisiblePost(
     !document.hasFocus()
   )
     return;
-  const row = focusedPostRow(control);
-  if (
-    !row ||
-    row.dataset.postId !== request.target.postId ||
-    !scene.contains(row) ||
-    Boolean(row.closest(".thread-feed")) !== inThread
-  )
-    return;
-  const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
-  const box = row.getBoundingClientRect();
-  const focus = control === row ? box : control.getBoundingClientRect();
-  if (
-    pane &&
-    Math.min(pane.right, box.right, focus.right) >
-      Math.max(pane.left, box.left, focus.left) &&
-    Math.min(pane.bottom, box.bottom, focus.bottom) >
-      Math.max(pane.top, box.top, focus.top)
-  ) {
+  const row = targetPostRow(request, scene, control, inThread);
+  if (row?.dataset.postId && postPositionVisible(row, control)) {
     onVisible?.();
     request.shown(row.dataset.postId);
   }
@@ -393,7 +405,10 @@ export function ChannelsWorkspace({
     null,
   );
   const host = useRef<HTMLDivElement>(null);
-  const focusedSystemPost = useRef<SystemPostRequest>(null);
+  const focusedSystemPost = useRef<{
+    request: SystemPostRequest;
+    positioned: boolean;
+  }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
@@ -3892,7 +3907,12 @@ export function ChannelsWorkspace({
       }
       const focused = document.activeElement;
       if (!(focused instanceof HTMLElement)) return;
-      if (focusedSystemPost.current === request && !matchesTargetFocus()) {
+      const row = targetPostRow(request, scene, focused, inThread);
+      const tracked = focusedSystemPost.current;
+      if (
+        tracked?.request === request &&
+        (!row || (tracked.positioned && !postPositionVisible(row, focused)))
+      ) {
         request.showPendingActions();
         return;
       }
@@ -3905,25 +3925,27 @@ export function ChannelsWorkspace({
         frame = null;
       }
     }
-    function matchesTargetFocus() {
-      const focused = document.activeElement;
-      const row = focused instanceof HTMLElement && focusedPostRow(focused);
-      return (
-        row &&
-        row.dataset.postId === request?.target.postId &&
-        scene?.contains(row) &&
-        Boolean(row.closest(".thread-feed")) === inThread
-      );
-    }
     function schedule() {
-      // DOM focus can reach the post before the OS gives this window focus.
+      // The WebView can position the destination before its window has focus.
+      const focused = document.activeElement;
       if (
         request &&
+        scene &&
         !channelRequest &&
         !request.published &&
-        matchesTargetFocus()
-      )
-        focusedSystemPost.current = request;
+        focused instanceof HTMLElement
+      ) {
+        const row = targetPostRow(request, scene, focused, inThread);
+        if (row) {
+          const previous = focusedSystemPost.current;
+          focusedSystemPost.current = {
+            request,
+            positioned:
+              (previous?.request === request && previous.positioned) ||
+              postPositionVisible(row, focused),
+          };
+        }
+      }
       if (
         document.visibilityState !== "visible" ||
         !document.hasFocus() ||
