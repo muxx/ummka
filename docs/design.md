@@ -26,7 +26,7 @@ Give headings, tab and navigation labels, body text, and supporting text semanti
 
 Use a common state block for first loading, confirmed empty results and failed reads with Retry when available. Keep the existing rows usable while refreshing, and show the refreshing status after one second. Keep pagination and permission states tied to the reading surface that owns them.
 
-Use the same high-contrast surface for feedback at the bottom center of the window. Brief feedback clears after its announcement. When the notice offers an action, keep it visible and give the buttons keyboard focus targets and room to wrap on narrow screens. A successful link directly reveals its destination. Keep consent and errors from an active modal in dialogs.
+Use the same high-contrast surface for feedback at the bottom center of the window. Brief feedback clears after its announcement. When the notice offers an action, keep it visible and give the buttons keyboard focus targets and room to wrap on narrow screens. Keep actionable feedback above visible message and reply composers so people can still edit drafts. A successful link directly reveals its destination. Keep consent and errors from an active modal in dialogs.
 
 ### Context panel headers and action groups
 

@@ -5395,7 +5395,6 @@ export function ChannelsWorkspace({
           !draftVisible && (
             <div
               className="workspace-conversation-route channel-composer"
-              data-feedback-clearance
               hidden={directoryOpen || inbox.visible}
               style={
                 returningComposerHeight

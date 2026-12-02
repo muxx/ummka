@@ -1450,7 +1450,7 @@ test.skipIf(isMobile)(
       name: /^Message actions/,
     });
     const draft = screen.getByRole("textbox", { name: "Message #Home…" });
-    const composer = draft.closest(".channel-composer");
+    const composer = draft.closest(".draft-wrap");
     if (!composer) throw Error("Missing composer layout");
     const bounds = new DOMRect(200, 600, 400, 100);
     Object.defineProperties(composer, {
@@ -1486,6 +1486,47 @@ test.skipIf(isMobile)(
     expect(screen.getByText("Message link copied.")).toBe(result);
   },
 );
+
+test("link recovery clears a compact reply composer opened from the timeline", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  const { account } = publishedConversation("Ordinary channel message");
+  await openSyntheticDesign();
+  const post = await waitFor(() => {
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${root.id}"]`,
+    );
+    if (!row) throw Error("Missing timeline post");
+    return row;
+  });
+  fireEvent.click(
+    await within(post).findByRole("button", { name: "Open thread" }),
+  );
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const composer = draft.closest(".draft-wrap");
+  if (!composer) throw Error("Missing reply composer layout");
+  const bounds = new DOMRect(30, 600, 470, 115);
+  Object.defineProperties(composer, {
+    getClientRects: { value: () => [bounds] },
+    getBoundingClientRect: { value: () => bounds },
+  });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  act(() => enqueue("failed", href(root.id)));
+  await screen.findByText(/Couldn’t open the linked message/);
+  expect(
+    document.documentElement.style.getPropertyValue(
+      "--feedback-bottom-clearance",
+    ),
+  ).toBe(`${window.innerHeight - 600 + 12}px`);
+  fireEvent.change(draft, { target: { value: "Keep typing a reply" } });
+  expect(draft.value).toBe("Keep typing a reply");
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
+});
 
 test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
@@ -3801,12 +3842,12 @@ test.each(["already focused", "still loading"] as const)(
       const readChannelWindow =
         account.readChannelWindow.getMockImplementation();
       if (!readChannelWindow) throw Error("Missing channel window fixture");
-      account.readChannelWindow.mockImplementation(async (query, signal) => {
+      account.readChannelWindow.mockImplementation(async (query) => {
         if (!releaseRead && query.kind === "around" && query.postId === root.id)
           await new Promise<void>((resolve) => {
             releaseRead = resolve;
           });
-        return readChannelWindow(query, signal);
+        return readChannelWindow(query);
       });
     }
     act(() => enqueue("first", href(root.id)));
