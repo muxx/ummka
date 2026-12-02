@@ -212,7 +212,6 @@ async function checkArrowRight(
     record("press-request");
     await pressRight();
     record("press-response");
-    const deadline = performance.now() + 2500;
     if (releaseRight) {
       // AppKit can acknowledge keydown while WebContent is still running its
       // handlers. A timed release can reach WebContent before it scrolls a frame.
@@ -232,6 +231,9 @@ async function checkArrowRight(
         record("release-response");
       }
     }
+    // The native driver can take longer to acknowledge keyup than WebKit
+    // needs to settle the scroll. Start the settling budget after that handoff.
+    const deadline = performance.now() + 2500;
     await fixtureDeadline(
       `${target} keyboard completion`,
       () => completed,
