@@ -5076,11 +5076,13 @@ test("a warm link opens the main feed after a thread and waits while the window 
     expect(acks.map((row) => row.id)).toEqual(["reply", "same-room"]),
   );
 });
-test
-  .skipIf(process.env.TAURI_ENV_PLATFORM !== "android")
-  .each(["ready", "loading"] as const)(
-  "covering a %s channel before confirmation lets the next link proceed",
-  async (history) => {
+test.skipIf(process.env.TAURI_ENV_PLATFORM !== "android").each([
+  { history: "ready", button: "Open channels" },
+  { history: "loading", button: "Open channels" },
+  { history: "loading", button: "Channel info" },
+] as const)(
+  "covering a $history channel with $button before confirmation lets the next link proceed",
+  async ({ history, button }) => {
     vi.stubGlobal("matchMedia", () =>
       Object.assign(new EventTarget(), { matches: true }),
     );
@@ -5107,9 +5109,7 @@ test
         ).toBe(design),
       );
     }
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open channels" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: button }));
     await act(async () => releaseHistory?.());
     act(() => enqueue("next", href(root.id)));
     nativeFocus.mockReturnValue(true);

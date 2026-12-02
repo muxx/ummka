@@ -3874,10 +3874,16 @@ export function ChannelsWorkspace({
         request.stop("failed");
         return;
       }
-    } else if (!timeline.focus) return;
+    }
     const scene = host.current;
-    if (!scene) return;
+    const panes = scene?.querySelector<HTMLElement>(".channels-panes");
+    if (!scene || !panes) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
+    const targetChannel =
+      channelRequest?.channelId ??
+      (position.request.kind === "focus"
+        ? position.request.post.channelId
+        : null);
     const destinationId = channelRequest?.channelId ?? request.target.postId;
     if (!destinationId) return;
 
@@ -3885,7 +3891,7 @@ export function ChannelsWorkspace({
       if (channelRequest) {
         return timeline.status === "ready" &&
           chosen === channelRequest.channelId &&
-          page === "conversation" &&
+          panes.dataset.page === "conversation" &&
           !overlayOpen &&
           !search.dialog &&
           !appearanceOpen &&
@@ -3894,7 +3900,7 @@ export function ChannelsWorkspace({
           : "absent";
       }
       const focused = document.activeElement;
-      if (!(focused instanceof HTMLElement)) return "absent";
+      if (!timeline.focus || !(focused instanceof HTMLElement)) return "absent";
       const row = targetPostRow(request, scene, focused, inThread);
       if (!row) return "absent";
       return postPositionVisible(row, focused) ? "visible" : "positioned";
@@ -3906,6 +3912,18 @@ export function ChannelsWorkspace({
         !document.hasFocus()
       )
         return;
+      const page = panes.dataset.page;
+      if (
+        compact &&
+        chosen &&
+        chosen === targetChannel &&
+        (page === "navigation" ||
+          page === "details" ||
+          (channelRequest && page === "thread"))
+      ) {
+        request.showPendingActions();
+        return;
+      }
       const location = destinationPosition();
       if (location === "visible") {
         if (inThread && confirmedThread !== request) return;
@@ -3954,6 +3972,8 @@ export function ChannelsWorkspace({
     scene.addEventListener("scroll", schedule, true);
     const observer = new ResizeObserver(schedule);
     observer.observe(scene);
+    const pageObserver = new MutationObserver(schedule);
+    pageObserver.observe(panes, { attributeFilter: ["data-page"] });
     schedule();
     return () => {
       window.removeEventListener("focus", schedule);
@@ -3963,6 +3983,7 @@ export function ChannelsWorkspace({
       scene.removeEventListener("focusout", schedule);
       scene.removeEventListener("scroll", schedule, true);
       observer.disconnect();
+      pageObserver.disconnect();
       cancel();
     };
   }, [
@@ -3972,7 +3993,7 @@ export function ChannelsWorkspace({
     timeline.status,
     confirmedThread,
     channelRequest,
-    page,
+    compact,
     chosen,
     directoryDenied,
     status,
@@ -5183,7 +5204,6 @@ export function ChannelsWorkspace({
             return;
           }
           if (isAndroid && compact) {
-            position?.system?.showPendingActions();
             rememberChannelReading();
             setPage({ opener, covering: contentPage });
             return;
