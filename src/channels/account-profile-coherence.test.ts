@@ -1450,6 +1450,82 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
   }
 });
 
+test.each([false, true])(
+  "a newer saved owner reconciles a held exact commit (signed username refusal: %s)",
+  async (refused) => {
+    const replacement = {
+      ...bot,
+      id: "n".repeat(26),
+      firstName: "Replacement",
+    };
+    let owner = bot.id;
+    const { open, exact, holdPublication } = nativeBoundary(
+      [known],
+      (_, profile) => profile.id === owner,
+    );
+    const account = await open("a");
+    const query = {
+      ids: [],
+      usernames: [bot.username],
+      mentions: [bot.username],
+    };
+    const names = vi
+      .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+      .mockResolvedValueOnce(wire([bot]))
+      .mockRejectedValue(
+        refused
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new Error("offline"),
+      );
+    const issue = vi.fn();
+    const mount = () =>
+      renderHook(() => useWorkspaceProfiles(account, query, true, issue));
+    const warm = mount();
+    const committed = deferred(),
+      deliver = deferred();
+    try {
+      await waitFor(() =>
+        expect(warm.result.current.mentionUsernames?.[bot.username]).toBe(
+          bot.id,
+        ),
+      );
+      warm.unmount();
+      const pane = mount();
+      await waitFor(() => expect(names).toHaveBeenCalledTimes(2));
+      exact.mockResolvedValueOnce(wire(replacement));
+      holdPublication(async () => {
+        owner = replacement.id;
+        committed.resolve();
+        await deliver.promise;
+      });
+      const exactRead = account.refreshVisiblePerson(replacement.id);
+      await committed.promise;
+      await act(async () => {
+        expect(
+          (await account.readSavedProfiles(query)).usernames[bot.username],
+        ).toBe(replacement.id);
+      });
+      await act(async () => {
+        deliver.resolve();
+        expect((await exactRead)?.id).toBe(replacement.id);
+      });
+      expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(
+        refused ? undefined : replacement.id,
+      );
+      expect(pane.result.current.usernames[bot.username]).toBe(
+        refused ? undefined : replacement.id,
+      );
+      expect(
+        (await account.readSavedProfiles({ ids: [bot.id], usernames: [] }))
+          .profiles[bot.id]?.id,
+      ).toBe(bot.id);
+    } finally {
+      deliver.resolve();
+      await account.close();
+    }
+  },
+);
+
 test("a committed alias owns online and cold mentions while displaced bodies remain readable by ID", async () => {
   const replacement = { ...bot, id: "n".repeat(26), firstName: "New owner" };
   let aliasA = known.id;

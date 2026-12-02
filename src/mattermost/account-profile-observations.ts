@@ -293,6 +293,26 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
+  function reconcileOwner(name: string, id: string, revision: bigint) {
+    const changed = recordClaim(name, id, revision, true);
+    const binding = mentionOwners.get(name);
+    const accepted = rows.get(id);
+    // The profile body and its username receipt may arrive in either order.
+    if (
+      binding?.id !== id ||
+      binding.claimFloor !== revision ||
+      binding.refused ||
+      !accepted?.profile ||
+      accepted.profile.username !== name ||
+      accepted.profile.deleteAt ||
+      accepted.grantedThrough === 0n ||
+      binding.profile === accepted.profile
+    )
+      return changed;
+    binding.profile = accepted.profile;
+    return true;
+  }
+
   function observed(id: string) {
     const entry = rows.get(id);
     return entry?.profile &&
@@ -487,11 +507,14 @@ export function createWarmAuthorProfiles() {
         const { binding, ownershipChanged } = snapshot;
         // A read advances the ordering fence even when a signed target stays
         // valid. Only an ownership change invalidates a pane's earlier lookup.
-        const withdraw = binding.profile
+        const changedOwner = binding.profile
           ? binding.profile.id !== id
-          : ownershipChanged && (id !== null || !binding.id);
-        if (
-          (contested || withdraw) &&
+          : ownershipChanged;
+        if (id !== null) {
+          if (changedOwner && reconcileOwner(name, id, revision))
+            updated = true;
+        } else if (
+          (contested || (changedOwner && (!binding.id || binding.profile))) &&
           withholdName(binding, revision, contested)
         )
           updated = true;
@@ -601,29 +624,18 @@ export function createWarmAuthorProfiles() {
               id,
               ambiguous,
             );
-            if (!snapshot) continue;
-            if (id === null) {
+            if (id !== null) {
+              // A later read can already have confirmed this commit's owner.
+              const current = mentionOwners.get(name)?.lookup;
               if (
-                withholdName(snapshot.binding, revision, ambiguous, withdrawnId)
+                current?.id === id &&
+                reconcileOwner(name, id, current.revision)
               )
                 replaced = true;
-              continue;
-            }
-            if (recordClaim(name, id, revision, true)) replaced = true;
-            const binding = mentionOwners.get(name);
-            const accepted = rows.get(id);
-            // An older native write may have returned this winning body first.
-            if (
-              binding?.id === id &&
-              binding.claimFloor === revision &&
-              !binding.refused &&
-              accepted?.profile &&
-              accepted.profile.username === name &&
-              !accepted.profile.deleteAt &&
-              accepted.grantedThrough > 0n &&
-              binding.profile !== accepted.profile
+            } else if (
+              snapshot &&
+              withholdName(snapshot.binding, revision, ambiguous, withdrawnId)
             ) {
-              binding.profile = accepted.profile;
               replaced = true;
             }
           }
