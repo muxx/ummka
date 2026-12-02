@@ -1,3 +1,9 @@
+[data-mention-origin] {
+  display: inline-block;
+  inline-size: 0;
+  block-size: 0;
+  vertical-align: text-top;
+}
 .post-body-disclosure-content {
   display: flow-root;
 }

@@ -28,9 +28,9 @@ export function useDisclosureMentions() {
     }
     const names = new Set<string>();
     for (const token of body.querySelectorAll<HTMLElement>(
-      "[data-disclosure-mention]",
+      "[data-mention-origin]",
     )) {
-      const name = token.dataset.disclosureMention;
+      const name = token.parentElement?.dataset.disclosureMention;
       const hidden = token.closest("[inert]");
       if (
         name &&
@@ -70,6 +70,10 @@ export function DisclosureMention({
       data-disclosure-mention={handle}
       data-mention-clipped={visible ? undefined : ""}
     >
+      {/* Measure the text insertion point. A resolved label can wrap onto
+          another line without changing the lookup that supplied it. */}
+      <span data-mention-origin="" aria-hidden="true" />
+      <wbr />
       {visible ? children : literal}
     </span>
   );

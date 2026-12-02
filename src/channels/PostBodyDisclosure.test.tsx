@@ -418,7 +418,7 @@ test("a folded message mounts only readable mentions and restores its tail on ex
         return new DOMRect(0, 0, 600, 1500);
       return new DOMRect(
         0,
-        this.dataset.disclosureMention === "tail" ? 1400 : 20,
+        this.closest("[data-disclosure-mention=tail]") ? 1400 : 20,
         100,
         18,
       );
@@ -441,6 +441,36 @@ test("a folded message mounts only readable mentions and restores its tail on ex
   expect(screen.getByText("Tail profile")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Collapse message" }));
   expect(screen.getByText("@tail")).toBeTruthy();
+});
+
+test("resolving a handle across the fold keeps its registration stable", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 340, 900);
+      if (this.classList.contains(viewportClass))
+        return new DOMRect(0, 0, 340, 720);
+      const top =
+        this.hasAttribute("data-mention-origin") || this.textContent === "@jo"
+          ? 705
+          : 727;
+      return new DOMRect(0, top, 100, 18);
+    },
+  );
+  const register = vi.fn();
+  const view = render(
+    <PostBodyDisclosure locale="en">
+      <DisclosureMention handle="jo" literal="@jo">
+        <span ref={register}>Joseph Longname</span>
+      </DisclosureMention>
+    </PostBodyDisclosure>,
+  );
+  for (let frame = 0; frame < 7; frame++) {
+    resized();
+    expect(view.container.querySelector("[data-mention-clipped]")).toBeNull();
+    expect(screen.getByText("Joseph Longname")).toBeTruthy();
+  }
+  expect(register).toHaveBeenCalledOnce();
 });
 
 test("a resize moves focus to the disclosure before replacing the clipped mention", () => {
