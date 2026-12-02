@@ -954,6 +954,7 @@ export async function openAccountRestConnection(
       invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<{
+        observation: string;
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {
@@ -978,9 +979,17 @@ export async function openAccountRestConnection(
         () => profileLoad.begin(scope),
         fetchProfiles,
         async (load, profiles) => {
-          const { profiles: stored, visibility } = await profileLoad.store(
+          const card =
+            "exactId" in scope ? profiles[0]?.cardDetails : undefined;
+          const {
+            profiles: stored,
+            visibility,
+            observation,
+          } = await profileLoad.store(
             load,
-            profiles,
+            card
+              ? profiles.map(({ cardDetails: _details, ...profile }) => profile)
+              : profiles,
           );
           const addressed = Object.keys(visibility);
           if (
@@ -1002,6 +1011,8 @@ export async function openAccountRestConnection(
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
+          if (card && "exactId" in scope && accepted.has(scope.exactId))
+            publication.publishCard(scope.exactId, card, BigInt(observation));
           return stored.flatMap(({ id }) => {
             const current = authors.observed(id);
             return current ? [current] : [];

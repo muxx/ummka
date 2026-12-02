@@ -33,7 +33,6 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         is_guest: true,
         remote_username: String::new(),
         name_observation: None,
-        card_details: None,
         time_zone: None,
         bot_description: None,
     }
@@ -60,25 +59,29 @@ fn fields(mut profile: ChannelProfile) -> ChannelProfile {
 }
 
 #[test]
-fn card_details_belong_only_to_the_accepted_live_response() {
+fn commit_reports_request_order_when_a_later_body_or_denial_wins() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
-    let mut user = person(1, Some(100));
-    user.card_details = Some(ProfileCardDetails {
-        email: Some("example@example.org".into()),
-        system_admin: true,
-        show_last_active: true,
-    });
+    let user = person(1, Some(100));
+    let first = db.begin_profile_load().unwrap();
+    let order = first.order.to_string();
+    let current = store(&mut db, std::slice::from_ref(&user)).unwrap();
+    let stale = db.store_profiles(first, vec![user.clone()]).unwrap();
+    assert_eq!(stale.observation, order);
+    assert_eq!(stale.profiles, current);
+    assert_ne!(stale.profiles[0].name_observation.as_ref(), Some(&order));
     let older = db.begin_profile_load().unwrap();
-    let confirmed = store(&mut db, std::slice::from_ref(&user)).unwrap();
-    assert_eq!(confirmed[0].card_details, user.card_details);
-    let id = user.id.clone();
-    let late = db.store_profiles(older, vec![user]).unwrap();
-    assert!(late.profiles[0].card_details.is_none());
-    let saved = open(root.path())
-        .read_profiles(&lookup(&[&id], &[]))
-        .unwrap();
-    assert!(saved.profiles[&id].card_details.is_none());
+    let refused = db.begin_profile_load().unwrap();
+    db.deny_profile(refused, &user.id).unwrap();
+    let late = db.store_profiles(older, vec![user.clone()]).unwrap();
+    assert!(late.profiles.is_empty());
+    assert!(
+        late.visibility[&user.id]
+            .denied_through
+            .parse::<i64>()
+            .unwrap()
+            > late.observation.parse::<i64>().unwrap()
+    );
 }
 
 #[test]

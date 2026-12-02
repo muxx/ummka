@@ -6,15 +6,6 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProfileCardDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    pub system_admin: bool,
-    pub show_last_active: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelProfile {
     pub id: String,
     pub username: String,
@@ -34,9 +25,6 @@ pub struct ChannelProfile {
     pub time_zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_description: Option<String>,
-    // Returned only with an accepted live observation. Contact details stay out of SQLite.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub card_details: Option<ProfileCardDetails>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +47,7 @@ pub struct ProfileLookup {
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfileCommit {
+    observation: String,
     pub(crate) profiles: Vec<ChannelProfile>,
     visibility: BTreeMap<String, ProfileVisibility>,
 }
@@ -137,7 +126,6 @@ impl ChannelProfile {
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            card_details: None,
             id: row.get(0)?,
             username: row.get(1)?,
             first_name: row.get(2)?,
@@ -163,7 +151,10 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
     let (granted, denied): (i64, i64) = tx.query_row(DENY, params![id, order], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?;
-    let mut result = ProfileCommit::default();
+    let mut result = ProfileCommit {
+        observation: order.to_string(),
+        ..ProfileCommit::default()
+    };
     result.record_visibility(id, granted, denied);
     if granted > denied {
         result.profiles.extend(
@@ -235,6 +226,7 @@ impl AccountHistory {
             let mut clear_claims = tx.prepare_cached(CLEAR_OLDER_NAME_CLAIMS)?;
             let mut raise_alias_floor = tx.prepare_cached(RAISE_ALIAS_FLOOR)?;
             let mut observed = ProfileCommit {
+                observation: load.order.to_string(),
                 profiles: Vec::with_capacity(rows.len()),
                 ..ProfileCommit::default()
             };

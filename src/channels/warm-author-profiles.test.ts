@@ -84,26 +84,25 @@ test("keeps live card fields through bulk projections until an exact change or r
     ...a,
     updateAt: 1,
     nameObservation: "1",
-    cardDetails: details,
   };
   const first = store.begin([a.id]);
   first.publish([a.id], () => full, "exact");
+  first.publishCard(a.id, details, 1n);
   first.stop();
   const batch = store.begin([a.id]);
   batch.publish(
     [a.id],
-    () => ({ ...a, updateAt: 2, nameObservation: "2" }),
+    () => ({ ...a, updateAt: 2, nameObservation: "5" }),
     "server",
   );
   batch.stop();
   expect(select().get(a.id)?.cardDetails).toEqual(details);
   const restricted = { systemAdmin: false, showLastActive: false };
   const exact = store.begin([a.id]);
-  exact.publish(
-    [a.id],
-    () => ({ ...full, nameObservation: "3", cardDetails: restricted }),
-    "exact",
-  );
+  exact.publishCard(a.id, restricted, 3n);
+  const stale = store.begin([a.id]);
+  stale.publishCard(a.id, details, 2n);
+  stale.stop();
   exact.stop();
   expect(select().get(a.id)?.cardDetails).toEqual(restricted);
   const denied = store.begin([a.id]);

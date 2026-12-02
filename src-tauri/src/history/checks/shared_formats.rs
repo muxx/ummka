@@ -234,7 +234,6 @@ fn shared_formats_only_a_complete_reply_restores_profiles_with_legacy_refusals()
             is_guest: false,
             remote_username: String::new(),
             name_observation: None,
-            card_details: None,
             time_zone: None,
             bot_description: None,
         };

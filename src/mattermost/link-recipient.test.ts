@@ -241,21 +241,27 @@ test("a visible profile reserves its observation before the exact GET and return
           id,
           firstName: "Alex",
           updateAt: 10,
-          cardDetails: {
-            email: "alex@example.org",
-            systemAdmin: true,
-            showLastActive: false,
-          },
         }),
       ],
     }),
   );
   const accepted = { ...known, updateAt: 10, nameObservation: "43" };
+  expect(vi.mocked(invoke).mock.lastCall?.[1]).not.toHaveProperty(
+    "profiles.0.cardDetails",
+  );
   store.resolve({
+    observation: "41",
     profiles: [accepted],
     visibility: { [id]: { grantedThrough: "43", deniedThrough: "0" } },
   });
-  await expect(pending).resolves.toBe(accepted);
+  await expect(pending).resolves.toEqual({
+    ...accepted,
+    cardDetails: {
+      email: "alex@example.org",
+      systemAdmin: true,
+      showLastActive: false,
+    },
+  });
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     `${basePath}/api/v4/users/${id}`,
     expect.objectContaining({ method: "GET" }),

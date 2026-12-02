@@ -65,6 +65,7 @@ type ProfileObserver = {
 type Entry = {
   profile: ChannelProfile;
   source: Source;
+  cardOrder?: bigint;
   verifiedBy: WeakSet<object>;
   ownEdits?: OwnProfileEdits;
   grantedThrough: bigint;
@@ -160,6 +161,7 @@ export function createWarmAuthorProfiles() {
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
     confirmedDuringRead: Map<string, bigint>;
+    cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
   }>();
@@ -355,6 +357,7 @@ export function createWarmAuthorProfiles() {
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
         confirmedDuringRead: new Map<string, bigint>(),
+        cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
@@ -362,6 +365,39 @@ export function createWarmAuthorProfiles() {
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
+        publishCard(
+          id: string,
+          details: NonNullable<ChannelProfile["cardDetails"]>,
+          order: bigint,
+        ) {
+          const entry = rows.get(id);
+          if (
+            !reads.has(pending) ||
+            !entry?.profile ||
+            entry.profile.isBot ||
+            entry.profile.deleteAt ||
+            order <= entry.deniedThrough ||
+            order <= (pending.deniedThrough.get(id) ?? 0n) ||
+            order <= (entry.cardOrder ?? 0n) ||
+            order <= (pending.cardDuringRead.get(id) ?? 0n)
+          )
+            return;
+          const profile = { ...entry.profile, cardDetails: details };
+          rows.set(id, { ...entry, profile, cardOrder: order });
+          for (const binding of mentionOwners.values()) {
+            if (binding.id === id && binding.profile) binding.profile = profile;
+          }
+          for (const active of reads) {
+            if (
+              active.visible.has(id) &&
+              order > (active.cardDuringRead.get(id) ?? 0n)
+            )
+              active.cardDuringRead.set(id, order);
+          }
+          for (const observer of profileObservers)
+            observer.changed(id, profile);
+          changed();
+        },
         laterEditValues(id: string) {
           const entry = rows.get(id);
           const values: PatchUserRequest = {};
@@ -529,8 +565,7 @@ export function createWarmAuthorProfiles() {
                 ownEdits = ownEditsAfter(ownEdits, readOrder);
                 pending.ownEdits?.delete(id);
               }
-              // Bulk and saved projections omit live card fields. A fresh exact card
-              // supplies a replacement object even if the server withdrew its email.
+              // Profile body observations carry no live contact metadata.
               const profile =
                 !candidate.cardDetails &&
                 !candidate.isBot &&
@@ -542,6 +577,10 @@ export function createWarmAuthorProfiles() {
                 profile: ownEdits ? withOwnEdits(profile, ownEdits) : profile,
                 ownEdits,
                 source: observedSource,
+                cardOrder:
+                  candidate.isBot || candidate.deleteAt
+                    ? grant
+                    : prior?.cardOrder,
                 verifiedBy,
                 grantedThrough: grant,
                 deniedThrough: denial,
