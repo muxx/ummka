@@ -24,6 +24,7 @@ type ProfileConnection = Pick<
 type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
 type AliasObservation = {
   outcome: "matched" | "omitted" | "refused";
+  order?: number;
   id?: string;
 };
 export function useWorkspaceProfiles(
@@ -54,7 +55,16 @@ export function useWorkspaceProfiles(
   );
   const knownOwners = useSyncExternalStore(authors.subscribe, selectOwners);
   const [owner] = useState(() => ({}));
-  useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
+  useLayoutEffect(
+    () => () => {
+      authors.pin(owner, []);
+      authors.pinMentionNames(owner, new Set());
+    },
+    [authors, owner],
+  );
+  useLayoutEffect(() => {
+    authors.pinMentionNames(owner, mentionNames);
+  }, [authors, owner, mentionNames]);
   const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
     cycle: typeof cycle;
@@ -199,9 +209,18 @@ export function useWorkspaceProfiles(
         const profile = rows.profiles[id];
         if (profile?.username !== name || profile.deleteAt) return [];
         if (match?.id !== id)
-          seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
-        if (online && seen.mentions.has(name))
-          authors.rememberMention(name, profile);
+          seen.observed.set(name, {
+            ...match,
+            outcome: match?.outcome ?? "matched",
+            id,
+          });
+        if (online && match?.order !== undefined && seen.mentions.has(name))
+          authors.rememberMention(
+            name,
+            match.order,
+            profile,
+            match.outcome === "matched" && match.id === id,
+          );
         return [profile];
       });
       setResult({ ...observation(), aliases });
@@ -239,6 +258,7 @@ export function useWorkspaceProfiles(
           const previous = seen.observed.get(name);
           seen.observed.delete(name);
           seen.observed.set(name, {
+            order: read.order,
             outcome: id === null ? "omitted" : "matched",
             id: id ?? previous?.id,
           });
@@ -276,7 +296,8 @@ export function useWorkspaceProfiles(
         if (error instanceof ForbiddenProfileBatch) {
           if (error.ids.length)
             setRefusal({ cycle, keys, ids: new Set(error.ids) });
-          for (const name of error.usernames) authors.rememberMention(name);
+          for (const name of error.usernames)
+            authors.rememberMention(name, read.order);
           for (const name of error.usernames)
             seen.observed.set(name, {
               outcome: "refused",
@@ -388,9 +409,9 @@ export function useWorkspaceProfiles(
     }
     for (const [name, profile] of knownOwners) {
       if (
+        !profile ||
         !online ||
         refused?.has(profile.id) ||
-        result?.observed.get(name)?.outcome === "refused" ||
         (result &&
           result.cycle.connection === connection &&
           result.cycle !== cycle)
@@ -407,7 +428,9 @@ export function useWorkspaceProfiles(
       if (profile?.username !== alias.username || profile.deleteAt) continue;
       const mentioned =
         mentionAliases.has(profile.username) &&
-        (!online || knownOwners.get(profile.username)?.id === profile.id);
+        (!online
+          ? knownOwners.get(profile.username) !== null
+          : knownOwners.get(profile.username)?.id === profile.id);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;

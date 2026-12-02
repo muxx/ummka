@@ -117,6 +117,7 @@
 [data-compact-heading] .collection-channel-trigger {
   min-block-size: 44px;
   padding-block-end: 1.1rem;
+  border-radius: 0;
 }
 [data-compact-heading] .conversation-heading-description {
   position: absolute;

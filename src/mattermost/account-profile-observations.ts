@@ -136,7 +136,22 @@ function eligibleProfiles(ids: readonly string[] | null) {
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
-  const mentionOwners = new Map<string, ChannelProfile>();
+  // An ID without a profile retains an exact claim across an ID refusal.
+  // A refused username has neither, and only a newer signed match may restore it.
+  type Binding = { order: number; id?: string; profile?: ChannelProfile };
+  const mentionOwners = new Map<string, Binding>();
+  const visibleNames = new Map<object, ReadonlySet<string>>();
+  function trimMentions() {
+    if (mentionOwners.size <= retainedProfiles) return false;
+    const views = [...visibleNames.values()];
+    const dormant = [...mentionOwners.keys()].filter(
+      (name) => !views.some((names) => names.has(name)),
+    );
+    const excess = dormant.length - retainedProfiles;
+    if (excess <= 0) return false;
+    for (const name of dormant.slice(0, excess)) mentionOwners.delete(name);
+    return true;
+  }
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
   const reads = new Set<{
@@ -260,16 +275,22 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
+    pinMentionNames(owner: object, names: ReadonlySet<string>) {
+      if (closed) return;
+      if (names.size) visibleNames.set(owner, names);
+      else visibleNames.delete(owner);
+      if (trimMentions()) changed();
+    },
     selectMentionOwners(names: ReadonlySet<string>) {
-      let selected = new Map<string, ChannelProfile>();
+      let selected = new Map<string, ChannelProfile | null>();
       let seen = -1;
       return () => {
         if (seen === revision) return selected;
         seen = revision;
-        const next = new Map<string, ChannelProfile>();
+        const next = new Map<string, ChannelProfile | null>();
         for (const name of names) {
-          const owner = mentionOwners.get(name);
-          if (owner) next.set(name, owner);
+          const binding = mentionOwners.get(name);
+          if (binding) next.set(name, binding.profile ?? null);
         }
         if (
           next.size !== selected.size ||
@@ -280,13 +301,24 @@ export function createWarmAuthorProfiles() {
       };
     },
     clearMentionOwners() {
-      if (!mentionOwners.size) return;
-      mentionOwners.clear();
-      changed();
+      let removed = false;
+      for (const [name, binding] of mentionOwners) {
+        if (binding.profile) {
+          mentionOwners.delete(name);
+          removed = true;
+        }
+      }
+      if (removed) changed();
     },
-    rememberMention(name: string, profile?: ChannelProfile) {
+    rememberMention(
+      name: string,
+      order: number,
+      profile?: ChannelProfile,
+      matched = false,
+    ) {
       if (closed) return;
       const previous = mentionOwners.get(name);
+      if (previous && previous.order > order) return;
       if (profile) {
         const current = rows.get(profile.id);
         if (
@@ -296,19 +328,14 @@ export function createWarmAuthorProfiles() {
             current.profile.deleteAt)
         )
           return;
-        if (
-          previous &&
-          wholeProfileOrder(previous) > wholeProfileOrder(profile)
-        )
+        if (previous && !previous.id && !matched) return;
+        if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
-        if (previous === profile) return;
-        mentionOwners.delete(name);
-        mentionOwners.set(name, profile);
-        if (mentionOwners.size > retainedProfiles) {
-          const oldest = mentionOwners.keys().next();
-          if (!oldest.done) mentionOwners.delete(oldest.value);
-        }
-      } else if (!mentionOwners.delete(name)) return;
+        if (previous?.profile === profile && previous.order === order) return;
+      }
+      mentionOwners.delete(name);
+      mentionOwners.set(name, { order, id: profile?.id, profile });
+      trimMentions();
       changed();
     },
     observed,
@@ -334,6 +361,7 @@ export function createWarmAuthorProfiles() {
       const receipts = new Map<string, ProfileVisibility>();
       if (!closed) reads.add(pending);
       return {
+        order: readOrder,
         laterEditValues(id: string) {
           const entry = rows.get(id);
           const values: PatchUserRequest = {};
@@ -501,10 +529,17 @@ export function createWarmAuthorProfiles() {
                 ownEdits = ownEditsAfter(ownEdits, readOrder);
                 pending.ownEdits?.delete(id);
               }
+              // Bulk and saved projections omit live card fields. A fresh exact card
+              // supplies a replacement object even if the server withdrew its email.
+              const profile =
+                !candidate.cardDetails &&
+                !candidate.isBot &&
+                !candidate.deleteAt &&
+                prior?.profile.cardDetails
+                  ? { ...candidate, cardDetails: prior.profile.cardDetails }
+                  : candidate;
               next = {
-                profile: ownEdits
-                  ? withOwnEdits(candidate, ownEdits)
-                  : candidate,
+                profile: ownEdits ? withOwnEdits(profile, ownEdits) : profile,
                 ownEdits,
                 source: observedSource,
                 verifiedBy,
@@ -516,26 +551,24 @@ export function createWarmAuthorProfiles() {
               next = { profile: null, deniedThrough: denial };
               for (const active of reads) active.ownEdits?.delete(id);
             }
-            // Withdraw a displaced name even when its conversation is closed.
+            // Keep a known ID through a refusal so a later accepted exact grant can restore it.
             if (lane !== "saved" || grant > 0n) {
-              for (const [name, owner] of mentionOwners) {
-                if (
-                  (owner.id === id &&
-                    (!next?.profile ||
-                      next.profile.username !== name ||
-                      next.profile.deleteAt)) ||
-                  (owner.id !== id &&
-                    next?.profile?.username === name &&
-                    grant > wholeProfileOrder(owner))
+              for (const [name, binding] of mentionOwners) {
+                if (binding.id === id) {
+                  const value = next?.profile;
+                  if (value && (value.username !== name || value.deleteAt)) {
+                    mentionOwners.delete(name);
+                    replaced = true;
+                  } else if (binding.profile !== value) {
+                    binding.profile = value ?? undefined;
+                    replaced = true;
+                  }
+                } else if (
+                  binding.id &&
+                  next?.profile?.username === name &&
+                  grant > wholeProfileOrder(binding.profile)
                 ) {
                   mentionOwners.delete(name);
-                  replaced = true;
-                } else if (
-                  owner.id === id &&
-                  next?.profile &&
-                  next.profile !== owner
-                ) {
-                  mentionOwners.set(name, next.profile);
                   replaced = true;
                 }
               }
@@ -604,6 +637,7 @@ export function createWarmAuthorProfiles() {
       reads.clear();
       rows.clear();
       mentionOwners.clear();
+      visibleNames.clear();
       active.clear();
       for (const observer of profileObservers) observer.close();
       profileObservers.clear();

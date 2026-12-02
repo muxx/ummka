@@ -18,12 +18,17 @@ const noPosts: readonly LocalPost[] = [];
 
 export function ConversationTimeline(props: Props) {
   const previous = useRef(props.channelId);
+  const pending = useRef(false);
+  const hasPage = props.page !== null;
   useLayoutEffect(() => {
-    const changed = previous.current !== props.channelId;
-    previous.current = props.channelId;
+    if (previous.current !== props.channelId) {
+      previous.current = props.channelId;
+      pending.current = true;
+    }
+    if (!pending.current || !hasPage) return;
+    pending.current = false;
     if (
       isMobile ||
-      !changed ||
       !window.matchMedia?.(
         "(min-width: 741px) and (prefers-reduced-motion: no-preference)",
       ).matches
@@ -34,7 +39,7 @@ export function ConversationTimeline(props: Props) {
       { duration: 150, easing: "ease-out" },
     );
     return () => animation?.cancel();
-  }, [props.channelId, props.viewport]);
+  }, [props.channelId, hasPage, props.viewport]);
   return (
     <Conversation
       key={JSON.stringify([

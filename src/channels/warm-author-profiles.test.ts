@@ -39,6 +39,79 @@ test("keeps only 384 dormant IDs alongside the currently requested authors", () 
   expect(store.verified(a.id, receipt)).toBe(false);
 });
 
+test("only a newer confirmed username match restores a refused mention", () => {
+  const store = createWarmAuthorProfiles();
+  const select = store.selectMentionOwners(new Set([a.username]));
+  const older = store.begin(null);
+  const refusal = store.begin(null);
+  store.rememberMention(a.username, older.order, a, true);
+  store.rememberMention(a.username, refusal.order);
+  store.rememberMention(a.username, older.order, a, true);
+  const newer = store.begin(null);
+  store.rememberMention(a.username, newer.order, a);
+  expect(select().get(a.username)).toBeNull();
+  store.rememberMention(a.username, newer.order, a, true);
+  expect(select().get(a.username)).toBe(a);
+  for (const read of [older, refusal, newer]) read.stop();
+});
+
+test("bounds dormant mention owners while retaining names in mounted panes", () => {
+  const store = createWarmAuthorProfiles();
+  const owner = {};
+  store.pinMentionNames(owner, new Set([a.username]));
+  const names = new Set<string>();
+  for (let i = 1; i <= 386; i++) {
+    const row = profile(i);
+    names.add(row.username);
+    store.rememberMention(row.username, i, row, true);
+  }
+  expect(store.selectMentionOwners(names)().size).toBe(385);
+  expect(store.selectMentionOwners(names)().has(a.username)).toBe(true);
+  store.pinMentionNames(owner, new Set());
+  expect(store.selectMentionOwners(names)().size).toBe(384);
+  expect(store.selectMentionOwners(names)().has(a.username)).toBe(false);
+});
+
+test("keeps live card fields through bulk projections until an exact change or refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const select = store.select([a.id]);
+  const details = {
+    email: "author@example.org",
+    systemAdmin: true,
+    showLastActive: true,
+  };
+  const full = {
+    ...a,
+    updateAt: 1,
+    nameObservation: "1",
+    cardDetails: details,
+  };
+  const first = store.begin([a.id]);
+  first.publish([a.id], () => full, "exact");
+  first.stop();
+  const batch = store.begin([a.id]);
+  batch.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 2, nameObservation: "2" }),
+    "server",
+  );
+  batch.stop();
+  expect(select().get(a.id)?.cardDetails).toEqual(details);
+  const restricted = { systemAdmin: false, showLastActive: false };
+  const exact = store.begin([a.id]);
+  exact.publish(
+    [a.id],
+    () => ({ ...full, nameObservation: "3", cardDetails: restricted }),
+    "exact",
+  );
+  exact.stop();
+  expect(select().get(a.id)?.cardDetails).toEqual(restricted);
+  const denied = store.begin([a.id]);
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  expect(select().get(a.id)).toBeNull();
+});
+
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);
