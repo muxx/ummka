@@ -96,7 +96,7 @@ test("an empty channel side contributes no rows or thread-only replies", () => {
   expect(result.firstInaccessiblePostTime).toBe(0);
 });
 
-test("an archived focus returns only the boundary reported for the thread", () => {
+test("an archived focus keeps channel and thread evidence separate", () => {
   expect(
     assembleFocusedHistory({
       ...scope,
@@ -104,15 +104,15 @@ test("an archived focus returns only the boundary reported for the thread", () =
       thread: { ...page(), firstInaccessiblePostTime: 80 },
       after: page(newer),
     }),
-  ).toEqual({
+  ).toMatchObject({
     channelId,
     collapsedThreads: false,
-    source: { kind: "focused", postId: anchorId },
+    source: { kind: "focused", postId: anchorId, threadCutoff: 80 },
     order: [],
-    changes: [],
+    changes: [{ id: newer }, { id: older }],
     nextPostId: "",
     prevPostId: "",
-    firstInaccessiblePostTime: 80,
+    firstInaccessiblePostTime: 100,
   });
 });
 

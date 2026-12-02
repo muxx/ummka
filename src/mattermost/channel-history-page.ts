@@ -13,6 +13,7 @@ interface FocusedRead {
   channelId: string;
   collapsedThreads: boolean;
   focusedPostId: string;
+  threadCutoff?: number;
 }
 
 type ChannelPageRequest =
@@ -29,7 +30,16 @@ function channelReadSource(request: ChannelPageRequest) {
   if ("focusedPostId" in request) {
     if (!isMattermostId(request.focusedPostId))
       throw new TypeError("Invalid focused post ID.");
-    return { kind: "focused" as const, postId: request.focusedPostId };
+    if (
+      request.threadCutoff !== undefined &&
+      !isMattermostTime(request.threadCutoff, 0)
+    )
+      throw new TypeError("Invalid thread history access boundary.");
+    return {
+      kind: "focused" as const,
+      postId: request.focusedPostId,
+      ...(request.threadCutoff && { threadCutoff: request.threadCutoff }),
+    };
   }
   if (request.includeDeleted)
     throw new TypeError(
@@ -94,7 +104,7 @@ export function describeChannelHistoryPage(
   if (
     source.kind === "focused" &&
     !order.includes(source.postId) &&
-    (order.length > 0 || !firstInaccessiblePostTime)
+    (order.length > 0 || !(source.threadCutoff || firstInaccessiblePostTime))
   ) {
     throw new TypeError(
       "The focused message is missing from its visible page.",

@@ -67,7 +67,13 @@ fn slice(
     older: Option<String>,
 ) -> rusqlite::Result<WindowSlice> {
     let (newer_hint, older_hint, inaccessible): (Option<String>, Option<String>, i64) = tx
-        .prepare_cached("SELECT w.newer,w.older,coalesce(a.cutoff,0) FROM history_window w LEFT JOIN history_access a ON a.channel_id=w.channel_id AND a.thread_id='' WHERE w.id=?1")?
+        .prepare_cached("SELECT w.newer,
+                CASE WHEN a.cutoff>0 AND (
+                    EXISTS(SELECT 1 FROM history_window_post m WHERE m.window_id=w.id AND m.created<=a.cutoff)
+                    OR EXISTS(SELECT 1 FROM history_post p WHERE p.id=w.older AND p.create_at<=a.cutoff)
+                ) THEN '' ELSE w.older END,
+                coalesce(a.cutoff,0)
+             FROM history_window w LEFT JOIN history_access a ON a.channel_id=w.channel_id AND a.thread_id='' WHERE w.id=?1")?
         .query_row([window], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut read = tx.prepare_cached(READ)?;
     let posts = order

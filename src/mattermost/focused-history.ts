@@ -70,28 +70,21 @@ export function assembleFocusedHistory({
   thread,
   before,
 }: FocusedHistoryParts) {
-  const request = { channelId, collapsedThreads, focusedPostId: anchorId };
-  const threadBoundary = thread.firstInaccessiblePostTime ?? 0;
-  if (!thread.posts || !Object.hasOwn(thread.posts, anchorId)) {
-    if (thread.order?.length === 0 && threadBoundary > 0) {
-      return describeChannelHistoryPage(
-        request,
-        {
-          order: [],
-          nextPostId: "",
-          prevPostId: "",
-          firstInaccessiblePostTime: threadBoundary,
-        },
-        [],
-      );
-    }
+  const threadCutoff = thread.firstInaccessiblePostTime ?? 0;
+  const request = {
+    channelId,
+    collapsedThreads,
+    focusedPostId: anchorId,
+    threadCutoff,
+  };
+  const missing = !thread.posts || !Object.hasOwn(thread.posts, anchorId);
+  if (missing && !(thread.order?.length === 0 && threadCutoff > 0))
     throw new Error("The focused post is missing from its thread.");
-  }
   if (!after.order || !after.posts || !before.order || !before.posts) {
     throw new Error("A channel page is missing its order or posts.");
   }
   const changes = new Map<string, ChannelPostChange>();
-  for (const page of [after, thread, before]) {
+  for (const page of missing ? [after, before] : [after, thread, before]) {
     for (const row of channelPostChanges(channelId, page, collapsedThreads)) {
       const previous = changes.get(row.id);
       if (previous?.kind === "remove") continue;
@@ -111,12 +104,11 @@ export function assembleFocusedHistory({
   return describeChannelHistoryPage(
     request,
     {
-      order: [...after.order, anchorId, ...before.order],
-      nextPostId: after.nextPostId,
-      prevPostId: before.prevPostId,
+      order: missing ? [] : [...after.order, anchorId, ...before.order],
+      nextPostId: missing ? "" : after.nextPostId,
+      prevPostId: missing ? "" : before.prevPostId,
       firstInaccessiblePostTime: Math.max(
         after.firstInaccessiblePostTime ?? 0,
-        threadBoundary,
         before.firstInaccessiblePostTime ?? 0,
       ),
     },

@@ -134,7 +134,7 @@ fn reminder_projects_through_thread_point_and_cold_channel_without_overwriting_n
     let observed = thread.observe_cached_post(
         point,
         serde_json::from_value(json!({
-            "channelId": CHANNEL, "updateAt": 14, "reminderTarget": root_target,
+            "createAt": 1, "channelId": CHANNEL, "updateAt": 14, "reminderTarget": root_target,
         }))
         .unwrap(),
     )?;

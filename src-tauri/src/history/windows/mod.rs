@@ -18,11 +18,23 @@ pub(super) use write::{forget_posts, record};
 pub enum WindowSource {
     Latest,
     Unread,
-    Before { post_id: String },
-    After { post_id: String },
-    Focused { post_id: String },
-    Since { since: i64 },
-    Thread { root_id: String },
+    Before {
+        post_id: String,
+    },
+    After {
+        post_id: String,
+    },
+    Focused {
+        post_id: String,
+        #[serde(default)]
+        thread_cutoff: i64,
+    },
+    Since {
+        since: i64,
+    },
+    Thread {
+        root_id: String,
+    },
 }
 
 /// A normalized page from the channel reader. Extra posts can be absent from the visible order.
@@ -106,11 +118,15 @@ impl ChannelHistoryPage {
             {
                 Err(HistoryError::InvalidPost)
             }
-            WindowSource::Focused { post_id }
-                if !is_mattermost_id(post_id)
-                    || !(seen.contains(post_id)
-                        || (self.order.is_empty()
-                            && self.first_inaccessible_post_time.unwrap_or(0) > 0)) =>
+            WindowSource::Focused {
+                post_id,
+                thread_cutoff,
+            } if *thread_cutoff < 0
+                || !is_mattermost_id(post_id)
+                || !(seen.contains(post_id)
+                    || (self.order.is_empty()
+                        && (*thread_cutoff > 0
+                            || self.first_inaccessible_post_time.unwrap_or(0) > 0))) =>
             {
                 Err(HistoryError::InvalidPost)
             }

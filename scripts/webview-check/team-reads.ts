@@ -1,6 +1,7 @@
 import { inspectConversationTarget } from "../../src/channels/inspect-conversation-target.ts";
 import { openChannelDirectoryList } from "../../src/channels/open-channel-directory.ts";
 import { openDirectorySearch } from "../../src/channels/open-directory-search.ts";
+import { PostObservationSuperseded } from "../../src/mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import {
   ChannelsApi,
@@ -43,6 +44,7 @@ export async function checkManagedCategoryAssignments(
 export async function checkTeamReads(
   rootAccount: Account,
   prefixedAccount: Account,
+  observed: Observe,
 ) {
   const roster = await prefixedAccount.readChannelMemberDirectory(
     "r".repeat(26),
@@ -433,6 +435,21 @@ export async function checkTeamReads(
     throw Error(
       "Stored unread window must anchor on a foreign post after the previous visit",
     );
+  const anchor = prefixedAccount
+    .readPostAnchor("unreadstored70".padEnd(26, "0"))
+    .then(
+      () => false,
+      (error: unknown) => error instanceof PostObservationSuperseded,
+    );
+  await observed("stored-unread-anchor-arrived", "");
+  const restricted = await prefixedAccount.refreshChannelHistory({
+    ...storedScope,
+    newer: 0,
+    older: 0,
+  });
+  await observed("stored-unread-anchor-release", "");
+  if (restricted.kind !== "inaccessible" || !(await anchor))
+    throw Error("A delayed signed post escaped the committed history cutoff");
   const bulk = await prefixedAccount.markChannelsRead([channelId, other]);
   if (
     single[channelId] !== 121 ||

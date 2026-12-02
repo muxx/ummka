@@ -199,6 +199,7 @@ fn an_exact_read_and_history_pages_use_the_same_acknowledgement_observation_orde
     let point = |version, participants: &Value| {
         serde_json::from_value(json!({
             "channelId": CHANNEL,
+            "createAt": version,
             "updateAt": version,
             "acknowledgements": participants
         }))

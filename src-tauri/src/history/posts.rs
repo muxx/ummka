@@ -187,6 +187,8 @@ pub(crate) struct CachedPostObservation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostObservation {
+    pub create_at: i64,
+    pub root_id: Option<String>,
     pub channel_id: String,
     pub update_at: i64,
     pub display_priority: Option<DisplayPriority>,
@@ -626,6 +628,11 @@ impl AccountHistory {
                 .channel_revision
                 .as_ref()
                 .is_some_and(|(channel, _)| channel != channel_id)
+            || observation.create_at <= 0
+            || observation
+                .root_id
+                .as_ref()
+                .is_some_and(|id| !is_mattermost_id(id) || id == &ticket.post_id)
             || observation.update_at <= 0
             || matches!(ai, Some(AiAttribution::Source {user_id, ..}) if !is_mattermost_id(user_id))
         {
@@ -653,7 +660,16 @@ impl AccountHistory {
                     last_channel_invalidation(tx, channel_id)?
                         .is_some_and(|order| order > ticket.observation_order)
                 };
-                if invalidated {
+                if invalidated
+                    || !super::read_access::observe_point(
+                        tx,
+                        channel_id,
+                        &ticket.post_id,
+                        observation.root_id.as_deref(),
+                        observation.create_at,
+                        ticket.observation_order,
+                    )?
+                {
                     return Ok(CachedPostRead::Superseded);
                 }
                 if current.is_none() {
@@ -843,6 +859,9 @@ impl AccountHistory {
                     page.validate(&load.channel_id)?;
                     if !super::read_access::observe(tx, page, load.observation_order)? {
                         return Ok(PageWrite::Superseded);
+                    }
+                    if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
+                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
                     }
                     if matches!(page.source, WindowSource::Thread { .. })
                         && let Some(cutoff) = page.first_inaccessible_post_time

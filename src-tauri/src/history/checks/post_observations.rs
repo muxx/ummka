@@ -109,6 +109,8 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
     let mut second = AccountHistory::open(root, &account)?;
     let sample_root = |priority| sample(ROOT, CHANNEL, VERSION, priority, None);
     let observation = |priority| PostObservation {
+        create_at: VERSION,
+        root_id: None,
         channel_id: CHANNEL.into(),
         update_at: VERSION,
         display_priority: Some(priority),

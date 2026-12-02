@@ -110,7 +110,7 @@ fn cached_post_observation_is_consumed_even_when_ipc_payload_is_invalid() {
         .unwrap()["displayPriority"]
             .clone()
     };
-    let valid = json!({ "channelId": channel, "updateAt": 100, "displayPriority": "standard" });
+    let valid = json!({ "channelId": channel, "createAt": 100, "updateAt": 100, "displayPriority": "standard" });
     let load = begin();
     let mut malformed = valid.clone();
     malformed["displayPriority"] = json!(false);

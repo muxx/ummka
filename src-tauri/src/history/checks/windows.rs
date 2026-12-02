@@ -62,7 +62,10 @@ pub(super) fn page(source: WindowSource, posts: &[(&str, i64)]) -> ChannelHistor
     }
 }
 fn focus(id: &str) -> WindowSource {
-    WindowSource::Focused { post_id: id.into() }
+    WindowSource::Focused {
+        post_id: id.into(),
+        thread_cutoff: 0,
+    }
 }
 pub(super) fn apply(
     view: &mut AccountHistory,
@@ -590,6 +593,7 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     if let PostChange::Save(post) = &mut cached.changes[0] {
         post.root_id = Some(B.into());
     }
+    cached.prev_post_id = Some(D.into());
     apply(&mut view, &cached)?;
     let stale = view.begin_channel_load(CHANNEL)?;
     let mut restricted = page(WindowSource::Latest, &[]);
@@ -603,6 +607,7 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
     let mut view = AccountHistory::open(dir.path(), &owner)?;
     let result = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
     assert_eq!(ids(&result), [A]);
+    assert_eq!(result.older, WindowEdge::End);
     assert_eq!(result.first_inaccessible_post_time, 150);
     assert!(view.read_post(B)?.is_none());
     assert!(view.read_window_around(CHANNEL, false, B, 1, 1)?.is_none());
@@ -640,6 +645,55 @@ fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_acce
         reply.root_id = Some(B.into());
     }
     apply(&mut view, &thread)?;
+    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
+    Ok(())
+}
+
+fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
+    use crate::history::{CachedPostRead, PostObservation};
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(root, &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
+    if let PostChange::Save(reply) = &mut cached.changes[0] {
+        reply.root_id = Some(B.into());
+    }
+    apply(&mut view, &cached)?;
+    let point = view.begin_cached_post_observation(B.into())?;
+    let slow = view.begin_channel_load(CHANNEL)?;
+    let mut denied = page(
+        WindowSource::Focused {
+            post_id: A.into(),
+            thread_cutoff: 120,
+        },
+        &[],
+    );
+    denied.changes.push(save(C, 90)); // Unrestricted neighbor from another thread.
+    assert_eq!(
+        apply(&mut view, &denied)?,
+        PageWrite::Inaccessible {
+            first_inaccessible_post_time: 120
+        }
+    );
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 8)?.unwrap()),
+        [C]
+    );
+    let response: PostObservation = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+    )
+    .unwrap();
+    assert_eq!(
+        view.observe_cached_post(point, response)?,
+        CachedPostRead::Superseded
+    );
+    assert_eq!(
+        view.apply_channel_window(slow, &cached)?,
+        PageWrite::Superseded
+    );
+    assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_none());
+    apply(&mut view, &page(WindowSource::Unread, &[(B, 100)]))?;
     assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
     Ok(())
 }
@@ -717,6 +771,7 @@ fn migrates_confirmed_window_cutoffs_from_existing_databases() -> Result<(), His
 pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let root = root.join("stored-channel-windows");
     unread_by_view_time(&root.join("unread"))?;
+    scoped_focus_and_point_read(&root.join("access"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
     replaced_neighbors(&root.join("replacement"))?;
