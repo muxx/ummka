@@ -25,6 +25,7 @@ type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
 type AliasObservation = {
   outcome: "matched" | "omitted" | "refused";
   order?: number;
+  ownershipAtRequest?: bigint;
   matchedId?: string;
   id?: string;
 };
@@ -253,6 +254,7 @@ export function useWorkspaceProfiles(
       let observedAliases = false;
       const rememberAliases: ObserveProfileAliases = () => {
         const order = authors.nextMentionOrder();
+        const ownersAtRequest = selectOwners();
         return {
           refused(names) {
             if (signal.aborted) return;
@@ -302,6 +304,8 @@ export function useWorkspaceProfiles(
               seen.observed.set(name, {
                 order,
                 outcome: id === null ? "omitted" : "matched",
+                ownershipAtRequest:
+                  ownersAtRequest.get(name)?.ownershipRevision ?? 0n,
                 matchedId: id ?? undefined,
                 id: id ?? previous?.id,
               });
@@ -434,6 +438,7 @@ export function useWorkspaceProfiles(
     savedAuthorsPrepared,
     cycle,
     mentionNames,
+    selectOwners,
   ]);
 
   return useMemo<
@@ -486,15 +491,18 @@ export function useWorkspaceProfiles(
         ? new Set(
             [...mentionNames].filter((name) => {
               const observation = result.observed.get(name);
-              // An omission cannot release a known exact claim after the
-              // selected account profile is denied, renamed, or deleted.
+              // A group lookup can use the omission only while the same
+              // username ownership snapshot is current.
+              const owner = knownOwners.get(name);
               return (
                 result.confirmed.has(name) &&
                 observation?.outcome === "omitted" &&
                 observation.id === undefined &&
                 observation.order !== undefined &&
-                !knownOwners.get(name)?.blocksGroup &&
-                observation.order >= (knownOwners.get(name)?.order ?? 0) &&
+                !owner?.blocksGroup &&
+                observation.ownershipAtRequest ===
+                  (owner?.ownershipRevision ?? 0n) &&
+                observation.order >= (owner?.order ?? 0) &&
                 !claimedMentions.has(name)
               );
             }),

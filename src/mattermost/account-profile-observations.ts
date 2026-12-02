@@ -384,6 +384,7 @@ export function createWarmAuthorProfiles() {
         profile: ChannelProfile | null;
         order: number;
         blocksGroup: boolean;
+        ownershipRevision: bigint;
       };
       let selected = new Map<string, Snapshot>();
       let seen = -1;
@@ -397,13 +398,20 @@ export function createWarmAuthorProfiles() {
           const previous = selected.get(name);
           const profile = binding.profile ?? null;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
+          const ownershipRevision = binding.claimFloor ?? 0n;
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
-              previous.blocksGroup === blocksGroup
+              previous.blocksGroup === blocksGroup &&
+              previous.ownershipRevision === ownershipRevision
               ? previous
-              : { profile, order: binding.order, blocksGroup },
+              : {
+                  profile,
+                  order: binding.order,
+                  blocksGroup,
+                  ownershipRevision,
+                },
           );
         }
         if (

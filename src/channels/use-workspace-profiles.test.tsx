@@ -154,29 +154,31 @@ test("another pane's newer username refusal withdraws an earlier group candidate
   expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
 });
 
-test.each(["grant first", "refusal first"])(
+test.each(["grant first", "refusal first", "empty first"])(
   "an exact refusal keeps a mention literal across bridge delivery (%s)",
   async (delivery) => {
     const name = "ops";
     const connection = account();
     connection.readSavedProfiles.mockResolvedValue(empty);
-    const view = renderHook(() =>
-      useWorkspaceProfiles(
-        connection,
-        { ids: [], usernames: [], mentions: [name] },
-        true,
-        sessionIssue,
-      ),
-    );
-    const resolve = () =>
+    const open = () =>
+      renderHook(() =>
+        useWorkspaceProfiles(
+          connection,
+          { ids: [], usernames: [], mentions: [name] },
+          true,
+          sessionIssue,
+        ),
+      );
+    const view = open();
+    const resolve = (pane = view) =>
       publishedMentionTarget(
         { kind: "mention", handle: name, text: "@ops" },
         (key) =>
-          view.result.current.profiles[
-            view.result.current.mentionUsernames?.[key] ?? ""
+          pane.result.current.profiles[
+            pane.result.current.mentionUsernames?.[key] ?? ""
           ],
         () => ({ id: "g".repeat(26), handle: name }),
-        (key) => view.result.current.unmatchedMentions?.has(key) ?? false,
+        (key) => pane.result.current.unmatchedMentions?.has(key) ?? false,
       );
     await waitFor(() => expect(resolve()?.kind).toBe("group"));
     const stale = deferred<SavedProfiles>();
@@ -189,7 +191,17 @@ test.each(["grant first", "refusal first"])(
     };
     const authors = accountProfilesFor(connection.lifetime);
     const grant = authors.begin([user.id]);
+    const rival = { ...user, id: peer.id, nameObservation: "4" };
+    const pendingRival = authors.begin([rival.id]);
     const refusal = authors.begin([user.id]);
+    // The rival's older request stores its body by ID after the withdrawal.
+    // SQLite still has no owner for the username at revision 7.
+    const deliverEmpty = () =>
+      act(() => {
+        pendingRival.observeMentionClaims({ ops: null }, 7n);
+        pendingRival.publish([rival.id], () => rival, "server");
+        pendingRival.stop();
+      });
     const deliverGrant = () =>
       act(() => {
         grant.observeMentionClaims({ ops: user.id }, 3n);
@@ -200,16 +212,24 @@ test.each(["grant first", "refusal first"])(
       deliverGrant();
       expect(resolve()?.kind).toBe("person");
     }
+    if (delivery === "empty first") {
+      deliverEmpty();
+      expect(resolve()).toBeUndefined();
+    }
     act(() => {
       refusal.observeVisibility({
-        [user.id]: { deniedThrough: "4", grantedThrough: "2" },
+        [user.id]: { deniedThrough: "5", grantedThrough: "2" },
       });
-      refusal.observeMentionClaims({ ops: null }, 5n, [], user.id);
+      refusal.observeMentionClaims({ ops: null }, 6n, [], user.id);
       refusal.publish([user.id], () => undefined, "exact");
       refusal.stop();
     });
     expect(resolve()).toBeUndefined();
-    if (delivery === "refusal first") {
+    if (delivery !== "empty first") {
+      deliverEmpty();
+      expect(resolve()).toBeUndefined();
+    }
+    if (delivery !== "grant first") {
       deliverGrant();
       expect(resolve()).toBeUndefined();
     }
@@ -221,15 +241,20 @@ test.each(["grant first", "refusal first"])(
       }),
     );
     expect(resolve()).toBeUndefined();
+    // A new signed omission after the empty snapshot is eligible in its own pane.
+    connection.readSavedProfiles.mockResolvedValue(empty);
+    const fresh = open();
+    await waitFor(() => expect(resolve(fresh)?.kind).toBe("group"));
+    expect(resolve()).toBeUndefined();
     act(() => {
       const restored = authors.begin([user.id]);
       restored.observeVisibility({
-        [user.id]: { deniedThrough: "4", grantedThrough: "6" },
+        [user.id]: { deniedThrough: "5", grantedThrough: "8" },
       });
-      restored.observeMentionClaims({ ops: user.id }, 7n);
+      restored.observeMentionClaims({ ops: user.id }, 9n);
       restored.publish(
         [user.id],
-        () => ({ ...user, nameObservation: "6" }),
+        () => ({ ...user, nameObservation: "8" }),
         "exact",
       );
       restored.stop();
