@@ -880,8 +880,8 @@ export function createWarmAuthorProfiles() {
                   const value = next?.profile;
                   if (
                     value?.username === name &&
-                    aliasReceipt &&
-                    aliasReceipt[name] !== id
+                    ((binding.lookup && binding.lookup.id !== id) ||
+                      (aliasReceipt && aliasReceipt[name] !== id))
                   )
                     continue;
                   if (grant > (binding.claimFloor ?? 0n))

@@ -290,6 +290,40 @@ test("a committed body without the username claim restores only ID visibility", 
   expect(names().get(a.username)?.profile?.id).toBe(b.id);
 });
 
+test("a held saved body cannot fill a refused username after SQLite confirms it has no owner", () => {
+  const store = createWarmAuthorProfiles();
+  const names = new Set([a.username]);
+  store.pinMentionNames({}, names);
+  const target = store.selectMentionOwners(names);
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 2n);
+  initial.publish([a.id], () => first, "exact");
+  initial.stop();
+  const denial = store.begin([a.id]);
+  denial.observeVisibility({
+    [a.id]: { grantedThrough: "1", deniedThrough: "3" },
+  });
+  denial.observeMentionClaims({ [a.username]: null }, 4n, [], a.id);
+  denial.publish([a.id], () => undefined, "exact");
+  denial.stop();
+  const delayed = store.begin(null);
+  store.observeSavedNames([a.username], {}, [], 8n);
+  store.observeSavedNames([a.username], { [a.username]: a.id }, [], 6n);
+  delayed.observeVisibility({
+    [a.id]: { grantedThrough: "5", deniedThrough: "3" },
+  });
+  delayed.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 5, nameObservation: "5" }),
+    "saved",
+  );
+  delayed.stop();
+  expect(target().get(a.username)?.profile).toBeNull();
+  store.observeSavedNames([a.username], { [a.username]: a.id }, [], 10n);
+  expect(target().get(a.username)?.profile?.id).toBe(a.id);
+});
+
 test("a body-only receipt withdraws the warm alias even after the same body was echoed", () => {
   const store = createWarmAuthorProfiles();
   const names = store.selectMentionOwners(new Set([a.username]));
