@@ -10336,6 +10336,12 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   await waitFor(() =>
     expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),
   );
+  const user = userEvent.setup();
+  channelDraft.focus();
+  await user.tab();
+  expect(document.activeElement).not.toBe(channelDraft);
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(channelDraft);
   expect(channelDraft.readOnly).toBe(true);
   expect(replyDraft.readOnly).toBe(true);
   fireEvent.change(channelDraft, { target: { value: "Too late" } });

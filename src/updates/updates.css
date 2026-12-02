@@ -70,6 +70,10 @@
   padding: 0 4px 0 12px;
   gap: 4px;
 }
+.channels-frame > .app-update-strip[data-android] {
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(4px + env(safe-area-inset-right));
+}
 .app-update-strip[data-android] button {
   min-height: 44px;
 }
