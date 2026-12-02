@@ -1,5 +1,7 @@
 # Set up a self-hosted Mattermost server
 
+For standard HTTPS links that open Ummka directly, see [App Links](app-links.md).
+
 ummka opens GitLab and other configured SSO providers in the system browser. After sign-in, Mattermost returns the session to `io.github.muxx.ummka.auth://callback`. An administrator must allow the ummka scheme on each Mattermost installation where people use browser sign-in.
 
 ## Allow the return to ummka

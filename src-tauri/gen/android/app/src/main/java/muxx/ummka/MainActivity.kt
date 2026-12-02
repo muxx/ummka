@@ -1,6 +1,8 @@
 package muxx.ummka
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
@@ -27,8 +29,36 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onNewIntent(intent: Intent) {
+    browserOnlyLink(intent)?.let {
+      super.onNewIntent(Intent(Intent.ACTION_MAIN))
+      openBrowserLink(it)
+      return
+    }
     super.onNewIntent(intent)
     focusLinkWindow(intent)
+  }
+
+  private fun browserOnlyLink(intent: Intent?): Uri? {
+    if (intent?.action != Intent.ACTION_VIEW) return null
+    return intent.data?.takeIf {
+      it.scheme == "https" && it.isHierarchical && !it.host.isNullOrEmpty() && it.userInfo == null &&
+        (it.encodedQuery != null || it.encodedFragment != null)
+    }
+  }
+
+  private fun openBrowserLink(uri: Uri) {
+    // Resolve a generic address to the browser. Deliver the original URL intact.
+    val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+      .addCategory(Intent.CATEGORY_BROWSABLE)
+    val link = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+    link.selector = browser
+    try {
+      startActivity(link)
+    } catch (_: ActivityNotFoundException) {
+      android.util.Log.w("UmmkaAppLinks", "No browser available for an incoming URL")
+    } catch (_: SecurityException) {
+      android.util.Log.w("UmmkaAppLinks", "Unable to open the browser for an incoming URL")
+    }
   }
 
   private fun focusLinkWindow(intent: Intent?) {
@@ -78,11 +108,14 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    val browserLink = browserOnlyLink(intent)
+    if (browserLink != null) setIntent(Intent(Intent.ACTION_MAIN))
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
     handleKeyboardInsetsAndBack()
     documents.restore(savedInstanceState)
+    if (browserLink != null && savedInstanceState == null) openBrowserLink(browserLink)
   }
 
   private fun handleKeyboardInsetsAndBack() {

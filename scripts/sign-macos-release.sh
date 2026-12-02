@@ -17,6 +17,8 @@ scratch=$(mktemp -d "${RUNNER_TEMP:?}/ummka-signing.XXXXXXXX")
 keychain="$scratch/release.keychain-db"
 certificate="$scratch/release.p12"
 intermediate="$scratch/DeveloperIDG2CA.cer"
+profile="$scratch/app-links.provisionprofile"
+bundle_args=(--bundles app)
 export APPLE_API_KEY_PATH="$scratch/notary.p8"
 
 original_keychains=$(security list-keychains -d user)
@@ -28,7 +30,9 @@ while IFS= read -r entry; do
 done <<< "$original_keychains"
 cleanup() {
     local status=$?
-    rm -f "$certificate" "$intermediate" "$APPLE_API_KEY_PATH" || status=1
+    rm -f "$certificate" "$intermediate" "$APPLE_API_KEY_PATH" "$profile" \
+        "$scratch/profile.plist" "$scratch/app-links.json" "$scratch/app-links.plist" \
+        "$scratch/signed.plist" || status=1
     if [[ -f "$keychain" ]]; then
         security list-keychains -d user -s ${keychains[@]+"${keychains[@]}"} || status=1
         security delete-keychain "$keychain" || status=1
@@ -37,6 +41,17 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+
+if [[ ${UMMKA_APP_LINK_HOSTS:-} =~ [^[:space:]] ]]; then
+    : "${APPLE_APP_LINKS_PROFILE_BASE64:?Set the APPLE_APP_LINKS_PROFILE_BASE64 secret for App Links}"
+    printf '%s' "$APPLE_APP_LINKS_PROFILE_BASE64" | base64 --decode > "$profile"
+    security cms -D -i "$profile" -o "$scratch/profile.plist"
+    app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$scratch/profile.plist")
+    /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.associated-domains' "$scratch/profile.plist" >/dev/null
+    node scripts/release-app-links.ts macos "$scratch" "$app_id"
+    bundle_args+=(--config "$scratch/app-links.json")
+fi
+unset APPLE_APP_LINKS_PROFILE_BASE64
 
 printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
 printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH"
@@ -65,4 +80,13 @@ if [[ "$identities" != *"\"$APPLE_SIGNING_IDENTITY\""* ]]; then
     exit 1
 fi
 
-npm run tauri -- bundle --bundles app
+npm run tauri -- bundle "${bundle_args[@]}"
+
+if [[ -f "$profile" ]]; then
+    app=src-tauri/target/release/bundle/macos/Ummka.app
+    cmp "$profile" "$app/Contents/embedded.provisionprofile"
+    codesign -d --entitlements - --xml "$app" > "$scratch/signed.plist"
+    expected_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/app-links.plist")
+    signed_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/signed.plist")
+    test "$signed_domains" = "$expected_domains"
+fi

@@ -819,6 +819,51 @@ export async function checkWebviewProcesses(
   console.log(
     "The manifest resolved both ummka:// links to one offline Android WebView process.",
   );
+  await stop(adb, app);
+  const browserLink =
+    "https://external.ummka.invalid/team/channels/town-square";
+  let browserLinkPid: string | undefined;
+  for (const [part, suffix] of [
+    ["query", "?action=open_invitation_modal"],
+    ["fragment", "#anchor"],
+  ]) {
+    const result = await adb(
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-n",
+      activity,
+      "-a",
+      "android.intent.action.VIEW",
+      "-d",
+      `${browserLink}${suffix}`,
+    );
+    assert.match(result, /Status: ok/u);
+    const pid = (await adb("shell", "pidof", "-s", app)).trim();
+    assert.match(pid, /^\d+$/u);
+    browserLinkPid ??= pid;
+    assert.equal(pid, browserLinkPid);
+    const deadline = Date.now() + 10_000;
+    while (true) {
+      const log = await adb(
+        "logcat",
+        "-d",
+        `--pid=${pid}`,
+        "-s",
+        "UmmkaPostLink:I",
+      );
+      if (log.includes(`received external incoming ${part}`)) break;
+      assert(
+        Date.now() < deadline,
+        `The browser did not receive the HTTPS link with a ${part}`,
+      );
+      await delay(100);
+    }
+  }
+  console.log(
+    "Incoming Android HTTPS links with a query or fragment reached the browser unchanged.",
+  );
   assert(
     await isOffline(adb),
     "network isolation ended before reading the registry",

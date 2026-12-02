@@ -6,6 +6,7 @@ check: check-js check-macos check-android check-contract check-mattermost
 check-js:
 	npm run lint
 	npm run unused
+	node --test scripts/release-app-links.test.ts
 	npm test
 
 check-mattermost: check-mattermost-10.10.1 check-mattermost-12.1.0
