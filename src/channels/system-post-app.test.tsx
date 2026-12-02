@@ -2483,37 +2483,48 @@ test("a visible window waits for native input focus even with its destination al
   );
 });
 
-test("leaving the focused system destination before native confirmation lets the next link proceed", async () => {
-  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  queue.push(
-    { id: "first", href: href(root.id) },
-    { id: "next", href: href(reply.id) },
-  );
-  const { account } = boot();
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      root.id,
-    ),
-  );
-  expect(
-    screen.queryByRole("complementary", { name: "Message link" }),
-  ).toBeNull();
-  const composer = screen.getByRole("textbox", { name: "Message #Design…" });
-  act(() => composer.focus());
-  nativeFocus.mockReturnValue(true);
-  fireEvent(window, new Event("focus"));
-  await screen.findByText(/The linked message is waiting/);
-  expect(document.activeElement).toBe(composer);
-  expect(acks).toEqual([]);
-  expect(account.readPostDestination).toHaveBeenCalledOnce();
-  closeLink();
-  await waitFor(() =>
-    expect(acks).toEqual([
-      { id: "first", row: undefined, thread: false },
-      { id: "next", row: reply.id, thread: true },
-    ]),
-  );
-});
+test.each(["composer", "body"] as const)(
+  "leaving the focused system destination for %s before confirmation lets the next link proceed",
+  async (nextFocus) => {
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    queue.push(
+      { id: "first", href: href(root.id) },
+      { id: "next", href: href(reply.id) },
+    );
+    const { account } = boot();
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        root.id,
+      ),
+    );
+    expect(
+      screen.queryByRole("complementary", { name: "Message link" }),
+    ).toBeNull();
+    const composer = screen.getByRole("textbox", { name: "Message #Design…" });
+    if (nextFocus === "composer") {
+      act(() => composer.focus());
+      nativeFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    } else {
+      // A non-focusable pointer target sends focusout with no replacement focusin.
+      nativeFocus.mockReturnValue(true);
+      act(() => (document.activeElement as HTMLElement).blur());
+    }
+    await screen.findByText(/The linked message is waiting/);
+    expect(document.activeElement).toBe(
+      nextFocus === "composer" ? composer : document.body,
+    );
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+    closeLink();
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "first", row: undefined, thread: false },
+        { id: "next", row: reply.id, thread: true },
+      ]),
+    );
+  },
+);
 
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
   const manual = "https://neighbor.example.test";

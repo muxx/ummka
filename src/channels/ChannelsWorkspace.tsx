@@ -3892,11 +3892,7 @@ export function ChannelsWorkspace({
       }
       const focused = document.activeElement;
       if (!(focused instanceof HTMLElement)) return;
-      if (
-        focusedSystemPost.current === request &&
-        scene.contains(focused) &&
-        !matchesTargetFocus()
-      ) {
+      if (focusedSystemPost.current === request && !matchesTargetFocus()) {
         request.showPendingActions();
         return;
       }
@@ -3946,6 +3942,7 @@ export function ChannelsWorkspace({
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", schedule);
     scene.addEventListener("focusin", schedule);
+    scene.addEventListener("focusout", schedule);
     scene.addEventListener("scroll", schedule, true);
     const observer = new ResizeObserver(schedule);
     observer.observe(scene);
@@ -3955,6 +3952,7 @@ export function ChannelsWorkspace({
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", schedule);
       scene.removeEventListener("focusin", schedule);
+      scene.removeEventListener("focusout", schedule);
       scene.removeEventListener("scroll", schedule, true);
       observer.disconnect();
       cancel();
