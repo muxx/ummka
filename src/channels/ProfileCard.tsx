@@ -23,8 +23,8 @@ export const ProfileCardSettings = createContext<{
 }>({});
 
 const labels = {
-  en: { bot: "Bot", guest: "Guest" },
-  ru: { bot: "Бот", guest: "Гость" },
+  en: { bot: "Bot", guest: "Guest", admin: "System Admin", lastSeen: "Last online" },
+  ru: { bot: "Бот", guest: "Гость", admin: "Системный администратор", lastSeen: "Был(а) в сети" },
 };
 
 export function ProfileCard({
@@ -35,6 +35,8 @@ export function ProfileCard({
   note,
   language,
   presence,
+  lastActiveTime,
+  lastActivityAt,
   description,
   timeZone,
   readerZone,
@@ -49,6 +51,8 @@ export function ProfileCard({
   note?: string;
   language: EntryLanguage;
   presence?: OwnPresence;
+  lastActiveTime?: boolean;
+  lastActivityAt?: number;
   description?: string | null;
   timeZone?: string;
   readerZone?: string;
@@ -57,6 +61,9 @@ export function ProfileCard({
   children: ReactNode;
 }) {
   const text = labels[language];
+  const hourCycle = useAccountHourCycle();
+  const lastSeen = lastActiveTime && lastActivityAt && lastActivityAt > 0 && lastActivityAt < Date.now() - 60_000
+    ? new Intl.DateTimeFormat(language, {dateStyle: "medium", timeStyle: "short", hourCycle}).format(lastActivityAt) : undefined;
   return (
     <div
       className={
@@ -65,6 +72,8 @@ export function ProfileCard({
       ref={body}
     >
       <div className="profile-card-identity">
+        <span className="profile-card-portrait" data-presence={presence}>
+        {presence && <span className="profile-card-clock-description">{workspaceCopy[language].presence[presence]}</span>}
         <span
           className="timeline-avatar profile-card-avatar"
           aria-hidden="true"
@@ -73,7 +82,7 @@ export function ProfileCard({
           <ProfileAvatar profile={name ? profile : undefined}>
             {name && firstGrapheme(name)}
           </ProfileAvatar>
-        </span>
+        </span></span>
         <div>
           <h3>
             {title}
@@ -83,6 +92,7 @@ export function ProfileCard({
                 <span className="profile-card-badge">{text.bot}</span>
               </>
             )}
+            {name && profile?.cardDetails?.systemAdmin && <span className="profile-card-badge">{text.admin}</span>}
             {name && profile?.isGuest && (
               <>
                 {" "}
@@ -95,10 +105,11 @@ export function ProfileCard({
               <bdi>@{username}</bdi>
             </p>
           )}
-          {presence && <p>{workspaceCopy[language].presence[presence]}</p>}
+          {lastActiveTime && <p className="profile-card-last-active">{lastSeen && <>{text.lastSeen} <time dateTime={new Date(lastActivityAt ?? 0).toISOString()}>{lastSeen}</time></>}</p>}
           {note && <p role="status">{note}</p>}
         </div>
       </div>
+      {name && profile?.cardDetails?.email && <p className="profile-card-email">{profile.cardDetails.email}</p>}
       {description?.trim() && (
         <p className="profile-card-description">{description}</p>
       )}

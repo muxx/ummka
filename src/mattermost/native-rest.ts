@@ -1016,6 +1016,7 @@ export async function openAccountRestConnection(
   function readAccountRecipient(
     target: ConversationRecipientTarget,
     signal?: AbortSignal,
+    includeCardDetails = false,
   ) {
     return withAccountLifetime(
       (active) =>
@@ -1039,6 +1040,7 @@ export async function openAccountRestConnection(
               );
             return profile;
           },
+          includeCardDetails,
         ),
       signal,
     );
@@ -1600,7 +1602,7 @@ export async function openAccountRestConnection(
     readSavedProfiles,
     readConversationRecipient: readAccountRecipient,
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
-      return readAccountRecipient({ kind: "user-id", id }, signal);
+      return readAccountRecipient({ kind: "user-id", id }, signal, true);
     },
     refreshSavedProfiles(
       query: VisibleProfileQuery,

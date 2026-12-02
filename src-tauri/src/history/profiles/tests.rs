@@ -33,6 +33,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         is_guest: true,
         remote_username: String::new(),
         name_observation: None,
+        card_details: None,
         time_zone: None,
         bot_description: None,
     }

@@ -70,6 +70,7 @@ export function channelProfile(user: User) {
 
 export type ChannelProfile = ReturnType<typeof channelProfile> & {
   nameObservation?: string;
+  cardDetails?: { email?: string; systemAdmin: boolean; showLastActive: boolean };
 };
 export type NameFormat = "username" | "nickname_full_name" | "full_name";
 type NameSettings = {

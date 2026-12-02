@@ -6,6 +6,15 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileCardDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub system_admin: bool,
+    pub show_last_active: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelProfile {
     pub id: String,
     pub username: String,
@@ -25,6 +34,9 @@ pub struct ChannelProfile {
     pub time_zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_description: Option<String>,
+    // Returned only with an accepted live observation. Contact details stay out of SQLite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_details: Option<ProfileCardDetails>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,6 +137,7 @@ impl ChannelProfile {
 
     fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
+            card_details: None,
             id: row.get(0)?,
             username: row.get(1)?,
             first_name: row.get(2)?,
