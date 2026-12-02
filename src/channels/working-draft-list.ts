@@ -30,6 +30,7 @@ type Status =
   | "refreshing"
   | "ready"
   | "offline"
+  | "policyUnavailable"
   | "forbidden"
   | "failed";
 type Snapshot = { value: Drafts | null; status: Status };
@@ -112,14 +113,14 @@ export function createWorkingDraftList(
         ? { ...drafts, drafts: visible }
         : null;
     let status: Status;
-    if (!list.availability.online) status = "offline";
+    if (list.readFailed) status = "failed";
+    else if (!list.availability.online) status = "offline";
+    else if (list.refreshFailed) status = "failed";
     else if (
-      list.readFailed ||
-      list.refreshFailed ||
-      (list.refreshNeeded === "workspace" &&
-        list.availability.installation === null)
+      list.refreshNeeded === "workspace" &&
+      list.availability.installation === null
     )
-      status = "failed";
+      status = "policyUnavailable";
     else if (value === null) status = "loading";
     else if (list.reading || request?.list === list || list.refreshNeeded)
       status = "refreshing";

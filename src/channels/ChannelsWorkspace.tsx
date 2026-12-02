@@ -2489,6 +2489,9 @@ export function ChannelsWorkspace({
           </button>
         )}
       </div>
+      {workingDraftsView.state.status === "failed" &&
+        !workingDraftsView.state.value?.drafts.length &&
+        notice(draftsText.failed, workingDraftsView.reopen, true)}
       {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&

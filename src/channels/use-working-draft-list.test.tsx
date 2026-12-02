@@ -599,6 +599,9 @@ test("passive opening shares the fresh workspace installation policy; an explici
   );
   change({ installation: undefined, catalog });
   expect(account.refresh).not.toHaveBeenCalled();
+  change({ installation: null });
+  await waitFor(() => expect(state()?.status).toBe("policyUnavailable"));
+  expect(account.refresh).not.toHaveBeenCalled();
   change({ installation: false });
   await waitFor(() => expect(state()?.status).toBe("ready"));
   expect(account.refresh.mock.calls[0]?.[2]?.installation).toBe(false);

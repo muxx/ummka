@@ -12539,45 +12539,81 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
 
-test("the first working draft shows the sidebar entry and removing the last hides it", async () => {
-  const draft = {
-    channelId: general,
-    rootId: null,
-    origin: "local" as const,
-    message: "Unsent",
-    editedAt: 100,
-    fileCount: 0,
-    serverAlternative: null,
-  };
-  let drafts: (typeof draft)[] = [];
-  const readWorkingDrafts = vi.fn<DraftFileOwner["readWorkingDrafts"]>(
-    async () => ({
+test.skipIf(!isAndroid && !usesMacOSOverlay).each([true, false])(
+  "retry a failed initial draft read from the sidebar (online: %s)",
+  async (online) => {
+    const readWorkingDrafts = vi
+      .fn<DraftFileOwner["readWorkingDrafts"]>()
+      .mockRejectedValue(Error("Read failed"));
+    const account = mount(true, online, {
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const notice = message.closest(".workspace-notice");
+    if (!(notice instanceof HTMLElement))
+      throw Error("Missing draft recovery notice");
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    readWorkingDrafts.mockResolvedValue({
       kind: "list",
       server: { kind: "available" },
-      drafts,
-    }),
-  );
-  const account = mount(true, true, {
-    workingDrafts: {
-      readWorkingDrafts,
-      readWorkingDraft: vi.fn(),
-      adoptWorkingServerDraft: vi.fn(),
-    },
-  });
-  await waitFor(() => expect(readWorkingDrafts).toHaveBeenCalled());
-  const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
-  expect(entry()).toBeNull();
-  const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
-  if (!notify) throw Error("Missing draft subscription");
-  drafts = [draft];
-  act(notify);
-  expect(
-    (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
-  ).toBe("Drafts1");
-  drafts = [];
-  act(notify);
-  await waitFor(() => expect(entry()).toBeNull());
-});
+      drafts: [],
+    });
+    fireEvent.click(within(notice).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn’t read drafts.")).toBeNull(),
+    );
+    if (!online)
+      expect(account.refreshStoredSyncedDrafts).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "the first working draft shows the sidebar entry and removing the last hides it",
+  async () => {
+    const draft = {
+      channelId: general,
+      rootId: null,
+      origin: "local" as const,
+      message: "Unsent",
+      editedAt: 100,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    let drafts: (typeof draft)[] = [];
+    const readWorkingDrafts = vi.fn<DraftFileOwner["readWorkingDrafts"]>(
+      async () => ({
+        kind: "list",
+        server: { kind: "available" },
+        drafts,
+      }),
+    );
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    await waitFor(() => expect(readWorkingDrafts).toHaveBeenCalled());
+    const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
+    expect(entry()).toBeNull();
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    drafts = [draft];
+    act(notify);
+    expect(
+      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
+    ).toBe("Drafts1");
+    drafts = [];
+    act(notify);
+    await waitFor(() => expect(entry()).toBeNull());
+  },
+);
 
 function mountVersionedReplyDraft() {
   const replyDraft = {
