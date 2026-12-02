@@ -512,11 +512,9 @@ function EditableBookmarks({
           </button>
         </div>
       )}
-      {saving && (
-        <p className="bookmark-saving" role="status">
-          {w.saving}
-        </p>
-      )}
+      <p className="bookmark-saving" role="status">
+        {saving ? w.saving : ""}
+      </p>
       {items.length > 0 && (
         <ul>
           {items.map((item) => (

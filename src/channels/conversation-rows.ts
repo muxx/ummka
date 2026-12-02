@@ -1,6 +1,12 @@
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 
+import type { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
+
+export type OutgoingRow = PendingPost & {
+  state: ReturnType<typeof outgoingRowState>;
+};
+
 type Saved = LocalChannelWindow["posts"][number];
 export type TimelineMessage = { localId?: string } & (
   | (Saved & { outgoing?: never })
@@ -8,7 +14,7 @@ export type TimelineMessage = { localId?: string } & (
       Saved,
       "id" | "userId" | "createAt" | "editAt" | "message" | "isPinned"
     > & {
-      outgoing: PendingPost;
+      outgoing: OutgoingRow;
     })
 );
 
@@ -17,11 +23,12 @@ export type OutgoingPlacement = "timeline" | "afterGap" | "hidden";
 /** Both inputs are newest first. The server owns tie order and SQLite owns the order of local attempts. */
 export function conversationRows(
   history: readonly Saved[],
-  pending: readonly PendingPost[],
+  pending: readonly OutgoingRow[],
   channelId: string,
   rootId: string | null,
   userId: string,
   placement: OutgoingPlacement,
+  retiredKeys?: ReadonlyMap<string, string>,
 ) {
   const confirmed = new Map<string, PendingPost>();
   const scoped = pending.filter(
@@ -35,14 +42,15 @@ export function conversationRows(
   for (let i = history.length - 1; i >= 0; i--) {
     const post = history[i];
     const local = confirmed.get(post.id);
+    const localId = local?.pendingId ?? retiredKeys?.get(post.id);
     if (
-      local &&
+      localId &&
       post.userId === userId &&
       post.channelId === channelId &&
       post.rootId === rootId
     ) {
-      matched.add(post.id);
-      saved.push({ ...post, localId: local.pendingId });
+      if (local) matched.add(post.id);
+      saved.push({ ...post, localId });
     } else saved.push(post);
   }
   const messages: TimelineMessage[] = [];

@@ -195,7 +195,7 @@ async function checkThreadReply(
           window.innerHeight >= keyboardClosedHeight) ||
         rect.bottom <= feed.top ||
         rect.top >= feed.bottom ||
-        row?.querySelector(".timeline-delivery") ||
+        row?.hasAttribute("data-outgoing") ||
         field.value ||
         townDraft.value !== "Draft from the channel window"
       )

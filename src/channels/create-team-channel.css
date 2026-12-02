@@ -75,10 +75,8 @@
 }
 .create-channel-status {
   flex: 1 1 12rem;
+  min-block-size: 1lh;
   margin: 0 8px 0 0;
-}
-.create-channel-status:empty {
-  display: none;
 }
 .create-channel-dialog footer button[aria-disabled="true"] {
   opacity: 0.55;

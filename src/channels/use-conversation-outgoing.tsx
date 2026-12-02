@@ -5,6 +5,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   conversationRows,
   type OutgoingPlacement,
+  type OutgoingRow,
 } from "./conversation-rows.ts";
 import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
@@ -35,12 +36,21 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  records: PendingPost[];
+  retiredKeys: ReadonlyMap<string, string>;
+  history: readonly LocalPost[];
+  records: OutgoingRow[];
   more: boolean;
   pages: number;
   failed: boolean;
 };
-const emptySlice: Slice = { records: [], more: false, pages: 0, failed: false };
+const emptySlice: Slice = {
+  retiredKeys: new Map(),
+  history: [],
+  records: [],
+  more: false,
+  pages: 0,
+  failed: false,
+};
 
 async function readOutgoingPages(
   connection: OutgoingAccount,
@@ -102,6 +112,7 @@ export function useConversationOutgoing({
       try {
         while (requested && !controller.signal.aborted) {
           requested = false;
+          const historyAtRead = currentHistory();
           const result = await readOutgoingPages(
             connection,
             channelId,
@@ -111,12 +122,29 @@ export function useConversationOutgoing({
           );
           if (!result) return;
           if (requested) continue;
-          setSlice(result);
+          // A receipt and its in-flight flag must describe the same read. A
+          // render during the next SQLite read still owns this whole snapshot.
+          const records = result.records.map((post) => ({
+            ...post,
+            state: connection.getOutgoingPostState(post),
+          }));
           const published = currentHistory();
-          if (published.length && result.records.length) {
+          setSlice((previous) => {
+            // Retiring a receipt must not remount the published article, lose
+            // focus, or reset the disclosure of a long message.
+            const retiredKeys = new Map<string, string>();
+            const visibleIds = new Set(published.map((post) => post.id));
+            for (const [id, key] of previous.retiredKeys)
+              if (visibleIds.has(id)) retiredKeys.set(id, key);
+            for (const post of previous.records)
+              if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
+                retiredKeys.set(post.confirmedPostId, post.pendingId);
+            return { ...result, records, history: historyAtRead, retiredKeys };
+          });
+          if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
-              result.records,
+              records,
               channelId,
               rootId ?? null,
               userId,
@@ -158,6 +186,8 @@ export function useConversationOutgoing({
       changed,
     );
     window.addEventListener("focus", changed);
+    window.addEventListener("online", changed);
+    window.addEventListener("offline", changed);
     document.addEventListener("visibilitychange", visible);
     retry.current = changed;
     changed();
@@ -166,37 +196,62 @@ export function useConversationOutgoing({
       retry.current = null;
       unsubscribe();
       window.removeEventListener("focus", changed);
+      window.removeEventListener("online", changed);
+      window.removeEventListener("offline", changed);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
 
   const visible = enabled ? slice : emptySlice;
-  const { messages, afterGap, matched } = useMemo(
-    () =>
-      conversationRows(
-        history,
+  const { messages, afterGap, matched, needsReceipts } = useMemo(() => {
+    let published = history;
+    // A WebSocket update can publish our server row before the in-flight
+    // outbox read returns its receipt. Present the pair in the same commit.
+    if (
+      !visible.failed &&
+      history !== visible.history &&
+      placement !== "hidden" &&
+      visible.records.some(
+        ({ state }) =>
+          state.kind === "sending" || state.actions.checkDelivery === true,
+      )
+    ) {
+      const known = new Set(visible.history.map((post) => post.id));
+      for (const post of visible.records)
+        if (post.confirmedPostId) known.add(post.confirmedPostId);
+      published = history.filter(
+        (post) =>
+          post.userId !== userId ||
+          post.channelId !== channelId ||
+          post.rootId !== (rootId ?? null) ||
+          known.has(post.id),
+      );
+    }
+    return {
+      ...conversationRows(
+        published,
         visible.records,
         channelId,
         rootId ?? null,
         userId,
         placement,
+        visible.retiredKeys,
       ),
-    [history, visible.records, channelId, rootId, userId, placement],
-  );
-  const reconcilePublished = useEffectEvent(() => {
-    if (matched.length) retry.current?.();
-  });
-  // A committed history page can arrive while this same outbox is being read.
-  // A known match needs retirement; other page changes can use the pending read.
+      needsReceipts: published.length !== history.length,
+    };
+  }, [history, visible, channelId, rootId, userId, placement]);
+  const hasMatchedReceipt = useEffectEvent(() => matched.length > 0);
   useEffect(() => {
-    if (history.length) reconcilePublished();
-  }, [history]);
+    if (needsReceipts || (history.length && hasMatchedReceipt()))
+      retry.current?.();
+  }, [history, needsReceipts]);
   return {
     messages,
     afterGap,
     ownName: copy.you,
-    renderOutgoing(post: PendingPost) {
-      const state = connection.getOutgoingPostState(post);
+    renderOutgoing(post: OutgoingRow) {
+      const { state } = post;
+      if (state.kind === "sending" || state.kind === "delivered") return null;
       const description = outgoingDescription(state, locale);
       return (
         <>

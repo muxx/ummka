@@ -57,7 +57,7 @@
     padding-block: var(--timeline-message-block-padding);
   }
   :is(.channel-timeline, .thread-feed)
-    .timeline-post:not([data-continuation], [data-outgoing])
+    .timeline-post:not([data-continuation])
     > .timeline-post-body
     > header
     > strong {
@@ -94,6 +94,25 @@
     opacity: 1;
   }
 }
+.timeline-sending {
+  display: inline-flex;
+  color: var(--muted);
+}
+.timeline-post > .timeline-sending {
+  grid-area: 1 / 1;
+  justify-self: end;
+  align-self: start;
+  padding-block-start: 0.31rem;
+}
+.timeline-post header time:has(> .timeline-sending) {
+  position: relative;
+}
+.timeline-post header time > .timeline-sending {
+  position: absolute;
+  inset-inline-start: calc(100% + 4px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+}
 .timeline-continuation-author {
   position: absolute;
   width: 1px;
@@ -126,8 +145,7 @@
   justify-self: start;
 }
 .timeline-post[data-continuation]
-  .post-body-disclosure-content
-  > .published-post {
+  :is(.post-body-disclosure-content > .published-post, .timeline-attempt-text) {
   margin-block-start: 0;
 }
 @media not all and (hover: hover) and (pointer: fine) {
@@ -230,13 +248,13 @@
     width: 15px;
     height: 15px;
   }
-  .timeline-post:has(.timeline-post-tools > button) {
+  .timeline-post[data-toolbar-buttons="1"] {
     --timeline-tools-space: 48px;
   }
-  .timeline-post:has(.timeline-post-tools > button + button) {
+  .timeline-post[data-toolbar-buttons="2"] {
     --timeline-tools-space: 76px;
   }
-  .timeline-post:has(.timeline-post-tools > button + button + button) {
+  .timeline-post[data-toolbar-buttons="3"] {
     --timeline-tools-space: 104px;
   }
   .timeline-post > .timeline-post-body > header,
@@ -296,21 +314,21 @@
     box-sizing: border-box;
     min-block-size: 32px;
   }
-  .timeline-post:has(.timeline-post-actions) {
+  .timeline-post[data-has-post-menu] {
     padding-inline-end: 44px;
   }
-  [data-android] .timeline-post:has(.timeline-post-actions) {
+  [data-android] .timeline-post[data-has-post-menu] {
     padding-inline-end: var(--timeline-message-gutter);
   }
   [data-android]
-    .timeline-post:not([data-continuation]):has(.timeline-post-actions)
+    .timeline-post:not([data-continuation])[data-has-post-menu]
     > .timeline-post-body
     > header {
     min-block-size: 27px;
     padding-inline-end: calc(44px - var(--timeline-message-gutter));
   }
   [data-android]
-    .timeline-post[data-continuation]:has(.timeline-post-actions)
+    .timeline-post[data-continuation][data-has-post-menu]
     .post-body-disclosure-content::before {
     content: "";
     float: inline-end;
@@ -320,10 +338,10 @@
   .timeline-post[data-continuation] > .timeline-post-body {
     display: block;
   }
-  .timeline-post:has(.timeline-post-actions) .timeline-post-tools {
+  .timeline-post[data-has-post-menu] .timeline-post-tools {
     display: contents;
   }
-  .timeline-post:has(.timeline-post-actions)
+  .timeline-post[data-has-post-menu]
     :is(.timeline-open-thread, .timeline-post-save) {
     display: none;
   }

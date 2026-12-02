@@ -72,7 +72,7 @@ function Screen({
         pending
           ? conversationRows(
               timeline.page?.posts ?? [],
-              [pending],
+              [{ ...pending, state: account.getOutgoingPostState(pending) }],
               channelId,
               null,
               "a".repeat(26),

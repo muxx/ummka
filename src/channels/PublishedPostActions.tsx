@@ -18,7 +18,6 @@ import { isMobile } from "../build-platform.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { isMattermostId } from "../mattermost/model-fields.ts";
 import {
   ownPublishedPostCopy,
   postEditLimitLabel,
@@ -28,7 +27,7 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import { copyToClipboard, PostActionScope } from "./post-action-scope.ts";
+import { copyToClipboard, type PostActionScope } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import {
@@ -63,20 +62,7 @@ function guardButtonActivation(
     event.preventDefault();
 }
 
-export function PublishedPostActions(props: PublishedActions) {
-  const scope = useContext(PostActionScope);
-  const { post } = props;
-  if (
-    !scope ||
-    !isMattermostId(post.id) ||
-    post.type.startsWith("system_") ||
-    (post.type === "burn_on_read" && post.userId !== scope.userId)
-  )
-    return null;
-  return <AvailableActions {...props} scope={scope} />;
-}
-
-function AvailableActions({
+export function PublishedPostActions({
   post,
   reactionPost = post,
   author,

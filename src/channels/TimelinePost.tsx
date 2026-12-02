@@ -5,14 +5,17 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
 } from "./OwnPublishedPost.tsx";
+import { outgoingCopy } from "./outgoing-copy.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
@@ -25,12 +28,16 @@ import {
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
+import { PostActionScope } from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
-import { OwnPublishedPost } from "./use-own-published-post.ts";
+import {
+  OwnPublishedPost,
+  timelinePostPresentation,
+} from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
 
@@ -225,19 +232,16 @@ export function TimelinePost({
 }) {
   const text = copy[locale];
   const search = useContext(SearchPostHighlight);
+  const actionScope = useContext(PostActionScope);
   const own = useContext(OwnPublishedPost);
   const reactionScope = useContext(PublishedReactions);
   const ownText = ownPublishedPostCopy[locale];
-  const reading =
-    !stored.outgoing && own ? own.readings.get(stored.id) : undefined;
   const surface = inThread ? "thread" : "channel";
-  const edited = own?.form;
-  const edit =
-    edited?.post.id === stored.id &&
-    edited.surface === surface &&
-    (edited.kind === "edit" || edited.fromEdit)
-      ? edited
-      : null;
+  const { post, reading, edit } = timelinePostPresentation(
+    stored,
+    own,
+    surface,
+  );
   const editor = own && edit && (
     <OwnPostInlineEditor
       key={edit.key}
@@ -252,12 +256,6 @@ export function TimelinePost({
   );
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
-  const post: TimelineMessage =
-    !stored.outgoing &&
-    reading?.kind === "post" &&
-    reading.post.updateAt >= stored.updateAt
-      ? { ...reading.post, localId: stored.localId }
-      : stored;
   const person = author(post.userId);
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const postElement = useRef<HTMLElement>(null);
@@ -308,6 +306,29 @@ export function TimelinePost({
     stamp && titleDate
       ? `${titleDate.format(when)}, ${stamp.label}`
       : undefined;
+  const sending = post.outgoing?.state.kind === "sending" && (
+    <span className="timeline-sending" role="status">
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        aria-hidden="true"
+      >
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 4v4l3 2" />
+      </svg>
+      <span className="inbox-sr">{outgoingCopy[locale].sending}</span>
+    </span>
+  );
+  const attemptBody = post.outgoing && (
+    <p className="timeline-attempt-text">{post.message}</p>
+  );
+  const recovery =
+    post.outgoing &&
+    post.outgoing.state.kind !== "sending" &&
+    post.outgoing.state.kind !== "delivered";
   const priority = post.outgoing ? undefined : post.displayPriority;
   const open =
     !post.outgoing && onOpenThread ? () => onOpenThread(post) : undefined;
@@ -323,6 +344,18 @@ export function TimelinePost({
       ? post.threadSummary
       : undefined;
   const showCount = Boolean(summary && summary.replyCount > 0);
+  const hasMenu = Boolean(
+    actionScope &&
+      (post.outgoing ||
+        (isMattermostId(post.id) &&
+          !post.type.startsWith("system_") &&
+          (post.type !== "burn_on_read" ||
+            post.userId === actionScope.userId))),
+  );
+  // Reserve the same width before and after the canonical post gains its buttons.
+  const toolbarButtons =
+    Number(Boolean(onOpenThread && !showCount)) +
+    (hasMenu ? (isMobile ? 1 : 2) : 0);
   const attachments = !post.outgoing && post.attachments;
   const hasAttachments =
     attachments &&
@@ -350,8 +383,10 @@ export function TimelinePost({
       data-editing={Boolean(edit) || undefined}
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
-      data-local-id={post.localId}
+      data-local-id={stored.localId}
       data-outgoing={post.outgoing ? "" : undefined}
+      data-toolbar-buttons={toolbarButtons || undefined}
+      data-has-post-menu={hasMenu || undefined}
       tabIndex={
         focusable || post.outgoing || hasAttachments || edit || reactionScope
           ? -1
@@ -359,7 +394,8 @@ export function TimelinePost({
       }
     >
       {continuation ? (
-        stamp && (
+        sending ||
+        (stamp && (
           <time
             className="timeline-continuation-time"
             dateTime={stamp.dateTime}
@@ -368,7 +404,7 @@ export function TimelinePost({
           >
             {stamp.label}
           </time>
-        )
+        ))
       ) : (
         <div className="timeline-avatar" aria-hidden="true">
           {avatar}
@@ -408,6 +444,7 @@ export function TimelinePost({
               data-tooltip={stampTitle}
             >
               {stamp.label}
+              {sending}
             </time>
           )}
           {post.editAt > 0 && (
@@ -463,27 +500,30 @@ export function TimelinePost({
                   </svg>
                 </button>
               )}
-              <PublishedPostActions
-                post={post}
-                reactionPost={stored.outgoing ? undefined : stored}
-                author={name}
-                avatar={avatar}
-                language={locale}
-                surface={surface}
-                openThread={inThread ? undefined : open}
-                editedLabel={post.editAt > 0 ? text.edited : undefined}
-                postTime={
-                  stamp && menuDate?.today
-                    ? {
-                        ...stamp,
-                        dayLabel:
-                          menuDate.dayKey.format(when) === menuDate.today
-                            ? text.today
-                            : menuDate.date.format(when),
-                      }
-                    : undefined
-                }
-              />
+              {hasMenu && actionScope && (
+                <PublishedPostActions
+                  scope={actionScope}
+                  post={post}
+                  reactionPost={stored.outgoing ? undefined : stored}
+                  author={name}
+                  avatar={avatar}
+                  language={locale}
+                  surface={surface}
+                  openThread={inThread ? undefined : open}
+                  editedLabel={post.editAt > 0 ? text.edited : undefined}
+                  postTime={
+                    stamp && menuDate?.today
+                      ? {
+                          ...stamp,
+                          dayLabel:
+                            menuDate.dayKey.format(when) === menuDate.today
+                              ? text.today
+                              : menuDate.date.format(when),
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </div>
           )}
         </header>
@@ -514,23 +554,25 @@ export function TimelinePost({
           </div>
         )}
         {editor ||
-          (post.outgoing ? (
-            <p className="timeline-attempt-text">{post.message}</p>
+          (recovery ? (
+            attemptBody
           ) : (
             <PostBodyDisclosure locale={locale}>
-              <PublishedPostBody
-                message={post.message}
-                source={post}
-                mentionProfiles={mentionProfiles}
-                highlight={
-                  addressed && search?.postId === post.id
-                    ? search.pattern
-                    : null
-                }
-                locale={locale}
-                authorName={name}
-                inThread={inThread}
-              />
+              {attemptBody || (
+                <PublishedPostBody
+                  message={post.message}
+                  source={post}
+                  mentionProfiles={mentionProfiles}
+                  highlight={
+                    addressed && search?.postId === post.id
+                      ? search.pattern
+                      : null
+                  }
+                  locale={locale}
+                  authorName={name}
+                  inThread={inThread}
+                />
+              )}
             </PostBodyDisclosure>
           ))}
         {!edit &&

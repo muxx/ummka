@@ -849,6 +849,31 @@ export function useOwnPublishedPost(settings: Settings) {
   };
 }
 
+// The heading and the body must use the same revision. Keep the editor at its
+// opening geometry while a receipt or another window updates the saved post.
+export function timelinePostPresentation(
+  stored: TimelineMessage,
+  own: Pick<ReturnType<typeof useOwnPublishedPost>, "form" | "readings"> | null,
+  surface: PostSurface,
+) {
+  const reading = !stored.outgoing ? own?.readings.get(stored.id) : undefined;
+  const form = own?.form;
+  const edit =
+    form?.post.id === stored.id &&
+    form.surface === surface &&
+    (form.kind === "edit" || form.fromEdit)
+      ? form
+      : null;
+  const post: TimelineMessage =
+    edit?.post ??
+    (!stored.outgoing &&
+    reading?.kind === "post" &&
+    reading.post.updateAt >= stored.updateAt
+      ? reading.post
+      : stored);
+  return { post, reading, edit };
+}
+
 export function retainPostRows(
   rows: readonly TimelineMessage[],
   readings: ReadonlyMap<string, PostReading>,

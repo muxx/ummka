@@ -1,4 +1,4 @@
-.published-post {
+:is(.published-post, .timeline-attempt-text) {
   max-inline-size: 90ch;
   margin-block-start: 1px;
   font-size: 0.925rem;
@@ -130,7 +130,7 @@
   margin-block-end: 0;
 }
 @media (max-width: 740px) {
-  .published-post {
+  :is(.published-post, .timeline-attempt-text) {
     font-size: 0.915rem;
   }
 }

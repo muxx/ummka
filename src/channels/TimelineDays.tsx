@@ -1,10 +1,17 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useContext, useMemo } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 
+import {
+  OwnPublishedPost,
+  type PostSurface,
+  timelinePostPresentation,
+} from "./use-own-published-post.ts";
+
 type Props = {
+  surface?: PostSurface;
   messages: readonly TimelineMessage[];
   locale: string;
   timeZone?: string;
@@ -14,7 +21,7 @@ type Props = {
   children: (post: TimelineMessage, continuation: boolean) => ReactNode;
 };
 
-function separatesGroup(post: LocalPost) {
+function separatesGroup(post: Pick<LocalPost, "fromWebhook" | "type">) {
   return (
     post.fromWebhook !== false ||
     post.type.startsWith("system_") ||
@@ -22,15 +29,36 @@ function separatesGroup(post: LocalPost) {
   );
 }
 
+// A plain composer submission already has enough information to group it.
+// Failed attempts retain their own heading and recovery controls.
+function groupMember(row: TimelineMessage) {
+  const local = row.outgoing;
+  if (!local) return row;
+  if (
+    (local.state.kind !== "sending" && local.state.kind !== "delivered") ||
+    local.publication?.priority ||
+    local.publication?.props
+  )
+    return undefined;
+  return {
+    ...row,
+    channelId: local.channelId,
+    rootId: local.rootId,
+    displayPriority: "standard",
+    fromWebhook: false,
+    type: "",
+    aiAttribution: { kind: "none" } as const,
+  };
+}
+
 function continues(
-  previous: TimelineMessage | undefined,
-  post: TimelineMessage,
+  previous: ReturnType<typeof groupMember>,
+  post: ReturnType<typeof groupMember>,
   author: TimelineAuthor,
 ) {
   if (
     !previous ||
-    previous.outgoing ||
-    post.outgoing ||
+    !post ||
     previous.channelId !== post.channelId ||
     previous.rootId !== post.rootId ||
     previous.userId !== post.userId ||
@@ -60,6 +88,7 @@ function continues(
 
 export function TimelineDays({
   messages,
+  surface = "channel",
   locale,
   timeZone,
   author,
@@ -67,6 +96,7 @@ export function TimelineDays({
   unknownDate,
   children,
 }: Props) {
+  const own = useContext(OwnPublishedPost);
   const formats = useMemo(
     () => ({
       key: new Intl.DateTimeFormat("sv-SE", {
@@ -96,7 +126,7 @@ export function TimelineDays({
   const days: Day[] = [];
   const occurrences = new Map<string, number>();
   let day: Day | undefined;
-  let previous: TimelineMessage | undefined;
+  let previous: ReturnType<typeof groupMember>;
   for (const [index, post] of messages.entries()) {
     if (index === boundary?.index) {
       day?.rows.push(boundary.node);
@@ -120,8 +150,11 @@ export function TimelineDays({
       };
       days.push(day);
     }
-    day.rows.push(children(post, continues(previous, post, author)));
-    previous = valid ? post : undefined;
+    const member = groupMember(
+      own ? timelinePostPresentation(post, own, surface).post : post,
+    );
+    day.rows.push(children(post, continues(previous, member, author)));
+    previous = valid ? member : undefined;
   }
   return (
     <>

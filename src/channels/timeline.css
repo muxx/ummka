@@ -219,10 +219,9 @@
   font-size: 0.75rem;
 }
 .timeline-attempt-text {
-  margin: 1px 0 0;
+  margin-inline: 0;
+  margin-block-end: 0;
   white-space: pre-wrap;
-  font-size: 0.9375rem;
-  line-height: 1.45;
 }
 .timeline-delivery {
   display: block;
