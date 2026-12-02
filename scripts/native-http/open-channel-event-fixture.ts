@@ -180,6 +180,19 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     );
     socket?.write(frames[frames.length - 1]);
   }
+  function deactivateGuests() {
+    assert(socket);
+    const changed = eventTextFrame(
+      JSON.stringify({
+        event: "guests_deactivated",
+        seq: ++seq,
+        data: {},
+        broadcast: { user_id: "", team_id: "", channel_id: "" },
+      }),
+    );
+    frames.push(changed);
+    socket.write(changed);
+  }
   function typingPolicyChanged(enabled: boolean) {
     typingEnabled = enabled;
     const change = eventTextFrame(
@@ -640,16 +653,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         const before = typingReads;
         assert.equal(before, typingReadsAfterActivation);
         typingMembers = 2;
-        const changed = eventTextFrame(
-          JSON.stringify({
-            event: "guests_deactivated",
-            seq: ++seq,
-            data: {},
-            broadcast: { user_id: "", team_id: "", channel_id: "" },
-          }),
-        );
-        frames.push(changed);
-        socket.write(changed);
+        deactivateGuests();
         await until(
           () => typingReads > before,
           "Bulk guest deactivation did not refresh typing stats",
@@ -710,17 +714,19 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         releaseTypingConfig();
         releaseTypingConfig = undefined;
       } else if (op === "typing-enable") {
-        holdTypingStats = true;
         assert.deepEqual(typingActions, finalTypingActions);
         typingPolicyChanged(true);
+      } else if (op === "typing-policy-audience-held") {
+        holdTypingStats = true;
+        deactivateGuests();
+        await until(
+          () => Boolean(releaseTypingStats),
+          "The membership event did not start a signed audience refresh",
+        );
       } else if (op === "typing-policy-confirmed") {
         assert.equal(typingConfigReads, configReadsBeforeChange + 2);
         assert.equal(typingConnections, 2);
         assert.deepEqual(typingActions, finalTypingActions);
-        await until(
-          () => Boolean(releaseTypingStats),
-          "Re-enabled typing did not refresh the audience",
-        );
         assert(releaseTypingStats);
         releaseTypingStats();
         releaseTypingStats = undefined;

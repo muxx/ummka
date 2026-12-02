@@ -890,7 +890,11 @@ async function checkComposerTyping(
       String(reply.value) !== "Writing a reply while policy is unconfirmed"
     )
       throw Error("A policy refresh altered a composer draft");
-    await audienceIs(undefined, "before the re-enabled audience is confirmed");
+    // A wide header can retain the confirmed count while typing is disabled.
+    // Invalidate it on the socket so both layouts exercise a pending read.
+    await audienceIs(2, "after re-enabling typing");
+    await control("typing-policy-audience-held");
+    await audienceIs(undefined, "while the membership refresh is held");
     advance();
     edit(draft, "Channel edit while the re-enabled audience is pending");
     await control("typing-policy-confirmed");
