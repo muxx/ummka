@@ -15,7 +15,7 @@ import {
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
-import { UpdateNotice } from "../updates/AppUpdates";
+import { UpdateNotice, useInstallingUpdate } from "../updates/AppUpdates";
 import { PanelState } from "./PanelState.tsx";
 import {
   PaneExpansion,
@@ -46,6 +46,7 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
+  saveDrafts?: () => Promise<void>;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -166,6 +167,7 @@ function ChannelListIcon() {
 
 export function ChannelsFrame({
   compact = false,
+  saveDrafts,
   labels,
   teamName,
   teamIcon,
@@ -231,6 +233,7 @@ export function ChannelsFrame({
   const lastConversationControl = useRef<HTMLElement>(null);
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
+  const installing = useInstallingUpdate();
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
@@ -584,6 +587,7 @@ export function ChannelsFrame({
     >
       {panes.storageUnavailable && <PaneWidthNotice language={language} />}
       <header
+        inert={installing || undefined}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -664,8 +668,9 @@ export function ChannelsFrame({
           </button>
         </div>
       </header>
-      <UpdateNotice />
+      <UpdateNotice saveDrafts={saveDrafts} />
       <div
+        inert={installing || undefined}
         className="channels-panes"
         data-page={visiblePage}
         data-android-route={

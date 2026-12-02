@@ -110,6 +110,7 @@ import {
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
+import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
@@ -4394,6 +4395,7 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
+        saveDrafts={() => flushVisibleDrafts(connection)}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&

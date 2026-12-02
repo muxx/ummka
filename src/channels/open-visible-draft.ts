@@ -7,6 +7,21 @@ type Entry = { opened: Promise<VisibleDraft>; readers: number };
 // A returning pane must see the text that a departing pane is still saving.
 const byConnection = new WeakMap<Storage, Map<string, Entry>>();
 
+export async function flushVisibleDrafts(connection: Storage) {
+  const drafts = byConnection.get(connection);
+  if (!drafts) return;
+  await Promise.all(
+    Array.from(drafts.values(), async ({ opened }) => {
+      const editor = await opened;
+      await editor.flush();
+      const state = editor.getSnapshot();
+      if (state.conflict || state.message !== state.stored.message) {
+        throw new Error("Uncommitted conversation draft");
+      }
+    }),
+  );
+}
+
 export function openVisibleDraft(connection: Storage, location: DraftLocation) {
   const key = JSON.stringify([location.channelId, location.rootId ?? null]);
   let drafts = byConnection.get(connection);

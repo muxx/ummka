@@ -37,6 +37,7 @@ const words = {
     restart: "Перезапустить",
     install: "Установить",
     applying: "Устанавливаем обновление…",
+    failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
     failedInstall: "Не удалось установить обновление",
@@ -59,6 +60,7 @@ const words = {
     restart: "Restart",
     install: "Install",
     applying: "Installing update…",
+    failedDraft: "Couldn’t save the draft",
     failedCheck: "Couldn’t check for updates",
     failedDownload: "Couldn’t download the update",
     failedInstall: "Couldn’t install the update",
@@ -76,16 +78,23 @@ type Phase =
   | "downloading"
   | "ready"
   | "applying"
+  | "failedDraft"
   | "failedCheck"
   | "failedDownload"
   | "missingDownload"
   | "failedInstall"
   | "permission";
-type Notice = { text: string; action?: string; run?: () => void };
+type SaveDrafts = () => Promise<void>;
+type Notice = {
+  text: string;
+  action?: string;
+  run?: (saveDrafts?: SaveDrafts) => void;
+};
 const Updates = createContext<{
   manual: () => void;
   dismiss: () => void;
   notice: Notice | null;
+  installing: boolean;
   language: EntryLanguage;
 } | null>(null);
 
@@ -112,7 +121,10 @@ export function UpdateEntry({
     </button>
   );
 }
-export function UpdateNotice() {
+export function useInstallingUpdate() {
+  return useContext(Updates)?.installing ?? false;
+}
+export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
   const update = useContext(Updates);
   if (!update?.notice) return null;
   const { notice } = update;
@@ -125,7 +137,11 @@ export function UpdateNotice() {
     >
       <p role="status">{notice.text}</p>
       {notice.action && (
-        <button type="button" onClick={notice.run}>
+        <button
+          type="button"
+          aria-disabled={!notice.run || undefined}
+          onClick={() => notice.run?.(saveDrafts)}
+        >
           {notice.action}
         </button>
       )}
@@ -234,7 +250,7 @@ function UpdateProvider({
       busy.current = false;
     }
   };
-  const install = async () => {
+  const install = async (saveDrafts?: SaveDrafts) => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
     setPhase("applying");
@@ -243,6 +259,12 @@ function UpdateProvider({
         const { allowed } = await openInstallSettings();
         setPhase(allowed ? "ready" : "permission");
       } else {
+        try {
+          await saveDrafts?.();
+        } catch {
+          setPhase("failedDraft");
+          return;
+        }
         const status = await installUpdate(versionOffered);
         if (status === "installer") setPhase("ready");
         else if (status !== "restarting") setPhase(status);
@@ -263,7 +285,11 @@ function UpdateProvider({
           run: download,
         };
       case "downloading":
-        return { text: w.downloading(versionOffered) };
+        return { text: w.downloading(versionOffered), action: w.download };
+      case "applying":
+        return { text: w.applying, action: isAndroid ? w.install : w.restart };
+      case "failedDraft":
+        return { text: w.failedDraft, action: w.retry, run: install };
       case "ready":
         return {
           text: w.ready(versionOffered),
@@ -286,7 +312,13 @@ function UpdateProvider({
   }
   return (
     <Updates.Provider
-      value={{ manual, dismiss, notice: visible ? notice() : null, language }}
+      value={{
+        manual,
+        dismiss,
+        installing: phase === "applying",
+        notice: visible ? notice() : null,
+        language,
+      }}
     >
       {children}
     </Updates.Provider>

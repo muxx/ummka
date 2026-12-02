@@ -36,7 +36,11 @@
   border-radius: 6px;
   font-weight: 600;
 }
-.app-update-strip button:hover {
+.app-update-strip button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.app-update-strip button:not([aria-disabled="true"]):hover {
   background: var(--row-hover);
 }
 .app-update-strip button:focus-visible,

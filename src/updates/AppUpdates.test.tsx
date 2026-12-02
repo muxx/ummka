@@ -7,6 +7,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  flushVisibleDrafts,
+  openVisibleDraft,
+} from "../channels/open-visible-draft";
 import { AppUpdates, UpdateEntry, UpdateNotice } from "./AppUpdates";
 import {
   checkUpdate,
@@ -29,10 +33,10 @@ vi.mock("./client", () => ({
 }));
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
-function mount() {
+function mount(saveDrafts?: () => Promise<void>) {
   render(
     <AppUpdates language="ru">
-      <UpdateNotice />
+      <UpdateNotice saveDrafts={saveDrafts} />
       <textarea aria-label="Черновик" />
       <UpdateEntry />
     </AppUpdates>,
@@ -128,4 +132,91 @@ test("retries the pinned installation offline and offers a new download when the
   expect(checkUpdate).toHaveBeenCalledTimes(1);
   expect(installUpdate).toHaveBeenNthCalledWith(2, "0.1.6");
   expect(downloadUpdate).toHaveBeenCalledWith("0.1.6");
+});
+
+test("keeps keyboard focus on the same action throughout download", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  let finish!: () => void;
+  vi.mocked(downloadUpdate).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  mount();
+  const button = await screen.findByRole("button", { name: "Скачать" });
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText("Загружаем Ummka 0.1.6…");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(downloadUpdate).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(await screen.findByRole("button", { name: "Установить" })).toBe(
+    button,
+  );
+  expect(document.activeElement).toBe(button);
+});
+
+test("installation waits for channel and thread drafts, keeping a failed write available for retry", async () => {
+  const store = {
+    readDraft: vi.fn().mockResolvedValue({ message: "", revision: null }),
+    saveDraft: vi.fn(),
+    submitDraft: vi.fn(),
+  };
+  const channel = openVisibleDraft(store, { channelId: "channel" });
+  const thread = openVisibleDraft(store, {
+    channelId: "channel",
+    rootId: "thread",
+  });
+  const [composer, reply] = await Promise.all([channel.opened, thread.opened]);
+  vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
+  vi.mocked(installUpdate).mockResolvedValue("installer");
+  mount(() => flushVisibleDrafts(store));
+  await screen.findByText("Ummka 0.1.6 загружена");
+  let ack!: () => void;
+  let reject!: () => void;
+  store.saveDraft.mockImplementation(
+    ({ message, rootId }) =>
+      new Promise((resolve, fail) => {
+        if (rootId) reject = () => fail(new Error("storage"));
+        else
+          ack = () =>
+            resolve({ kind: "saved", draft: { message, revision: "c1" } });
+      }),
+  );
+  composer.edit("channel draft");
+  reply.edit("thread draft");
+  const pendingWrite = composer.flush();
+  click("Установить");
+  await waitFor(() => expect(store.saveDraft).toHaveBeenCalledTimes(2));
+  expect(installUpdate).not.toHaveBeenCalled();
+  await act(async () => {
+    ack();
+    await pendingWrite;
+  });
+  expect(installUpdate).not.toHaveBeenCalled();
+  await act(async () => reject());
+  await screen.findByText("Не удалось сохранить черновик");
+  expect(reply.getSnapshot().message).toBe("thread draft");
+  expect(installUpdate).not.toHaveBeenCalled();
+  store.saveDraft.mockResolvedValueOnce({
+    kind: "conflict",
+    draft: { message: "other draft", revision: "t1" },
+  });
+  click("Повторить");
+  await waitFor(() => expect(reply.getSnapshot().conflict).toBe(true));
+  expect(installUpdate).not.toHaveBeenCalled();
+  store.saveDraft.mockResolvedValueOnce({
+    kind: "saved",
+    draft: { message: "thread draft", revision: "t2" },
+  });
+  await reply.keepLocal("t1");
+  click("Повторить");
+  await waitFor(() =>
+    expect(installUpdate).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+  );
+  channel.close();
+  thread.close();
 });
