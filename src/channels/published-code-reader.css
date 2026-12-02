@@ -181,7 +181,8 @@
   overscroll-behavior: contain;
   background: var(--canvas);
   font:
-    0.82rem / 1.5 ui-monospace,
+    calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
+    ui-monospace,
     "SF Mono",
     Menlo,
     monospace;

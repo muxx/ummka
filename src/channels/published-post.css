@@ -1,7 +1,15 @@
+:root {
+  --published-body-size: 0.925rem;
+  --published-code-scale: 0.865;
+}
+.thread-feed,
+.post-code-reader[data-reader-thread] {
+  --published-body-size: 0.89rem;
+}
 :is(.published-post, .timeline-attempt-text) {
   max-inline-size: 90ch;
   margin-block-start: 1px;
-  font-size: 0.925rem;
+  font-size: var(--published-body-size);
   line-height: 1.48;
   overflow-wrap: anywhere;
   user-select: text;
@@ -85,7 +93,7 @@
 .published-post code {
   white-space: break-spaces;
   font:
-    0.865em / 1.5 ui-monospace,
+    calc(1em * var(--published-code-scale)) / 1.5 ui-monospace,
     SFMono-Regular,
     Consolas,
     monospace;
@@ -129,8 +137,8 @@
   margin-block-end: 0;
 }
 @media (max-width: 740px) {
-  :is(.published-post, .timeline-attempt-text) {
-    font-size: 0.915rem;
+  :root {
+    --published-body-size: 0.915rem;
   }
 }
 

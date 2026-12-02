@@ -270,6 +270,7 @@ export function PublishedReaderDialog({
       presentation="screen"
       ref={dialog}
       className={`post-reader-screen ${className}`}
+      data-reader-thread={opening.inThread || undefined}
       aria-labelledby={heading}
       aria-describedby={origin}
       onCancel={(event) => {
