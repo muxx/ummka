@@ -673,12 +673,22 @@ for (const scenario of [
         return "";
       }
       assert.equal(args[0], "logcat");
+      if (args.includes("ImeTracker:I")) {
+        assert.ok(scenario.error);
+        return "I ImeTracker: app:123: onRequestShow reason SHOW_SOFT_INPUT";
+      }
       async function dismiss() {
         await ime.show(200, 330);
         await ime.back();
       }
-      if (scenario.error) await assert.rejects(dismiss(), scenario.error);
-      else {
+      if (scenario.error) {
+        const expected = scenario.error;
+        await assert.rejects(dismiss(), (error: Error) => {
+          assert.match(error.message, expected);
+          assert.match(error.message, /onRequestShow reason SHOW_SOFT_INPUT/u);
+          return true;
+        });
+      } else {
         await dismiss();
         await appBack("KEYCODE_BACK");
       }

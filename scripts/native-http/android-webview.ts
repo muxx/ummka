@@ -80,10 +80,31 @@ export async function launchWebview(
       const input = await adb("shell", "dumpsys", "input_method");
       const state = /\bmInputShown=(true|false)\b/u.exec(input)?.[1];
       if (state === String(shown)) return;
-      assert(
-        Date.now() < deadline,
-        `Expected the Android IME to be ${shown ? "shown" : "hidden"} ${phase} (mInputShown=${state ?? "missing"})`,
-      );
+      if (Date.now() >= deadline) {
+        const trace = await adb
+          .within(
+            1500,
+            "logcat",
+            "-d",
+            "-t",
+            "32",
+            "-v",
+            "threadtime",
+            "-s",
+            "ImeTracker:I",
+          )
+          .catch(() => "");
+        const events = trace
+          .split("\n")
+          .filter((line) => line.includes("ImeTracker:"))
+          .slice(-12);
+        assert.fail(
+          [
+            `Expected the Android IME to be ${shown ? "shown" : "hidden"} ${phase} (mInputShown=${state ?? "missing"})`,
+            ...events,
+          ].join("\n"),
+        );
+      }
       await delay(50);
     }
   }
