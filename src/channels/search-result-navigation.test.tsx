@@ -2657,17 +2657,15 @@ test("losing access while reading channel details moves focus to the access noti
 });
 
 test("switching channels cancels both open detail reads and ignores their late results", async () => {
-  const { account } = fixture();
   let finishCount!: (count: number) => void;
+  const { account } = fixture({
+    readMemberCount: (channelId) => channelId === home
+      ? new Promise(resolve => { finishCount = resolve; })
+      : Promise.resolve(7)
+  });
   let finishRule!: (
     rule: Awaited<ReturnType<typeof account.readChannelNotifications>>,
   ) => void;
-  account.readChannelMemberCount.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishCount = resolve;
-      }),
-  );
   account.readChannelNotifications.mockImplementationOnce(
     () =>
       new Promise((resolve) => {

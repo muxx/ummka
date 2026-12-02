@@ -92,6 +92,7 @@ export function fixture({
   initialTeam = winter,
   preferences = sidebarPreferences(user, []),
   readFormatting,
+  readMemberCount,
   launch,
 }: {
   collapsed?: boolean;
@@ -102,6 +103,7 @@ export function fixture({
   fileSearch?: boolean;
   homeKind?: "O" | "P" | "D" | "G";
   homeHeader?: string;
+  readMemberCount?: Account["readChannelMemberCount"];
   homePurpose?: string;
   homeName?: string;
   initialTeam?: string | null;
@@ -313,8 +315,7 @@ export function fixture({
     readConversationRecipients: vi.fn<Account["readConversationRecipients"]>(),
     openRecipientConversation: vi.fn<Account["openRecipientConversation"]>(),
     readChannelMemberCount: vi
-      .fn<Account["readChannelMemberCount"]>()
-      .mockResolvedValue(7),
+      .fn<Account["readChannelMemberCount"]>(readMemberCount ?? (async () => 7)),
     readChannelMemberDirectory: vi
       .fn<Account["readChannelMemberDirectory"]>()
       .mockResolvedValue({ members: [], nextPage: null }),
