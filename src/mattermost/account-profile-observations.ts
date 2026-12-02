@@ -251,7 +251,7 @@ export function createWarmAuthorProfiles() {
       return false;
     mentionOwners.set(name, {
       order: binding?.order ?? 0,
-      id: committed && binding && !binding.refused ? id : undefined,
+      id: committed && !binding?.refused ? id : undefined,
       ambiguous: !committed && binding?.ambiguous,
       claimFloor: grant,
       refused: binding?.refused,

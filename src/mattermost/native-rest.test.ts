@@ -1126,57 +1126,82 @@ test("a late peer timezone from a retired account cannot reach another account's
   }
 });
 
-test("a rename receipt publishes the cold surviving mention without adding it to the requested IDs", async () => {
-  ipc.mockResolvedValueOnce(9);
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "u".repeat(26),
-  );
-  const authors = accountProfilesFor(account.lifetime);
-  const names = new Set(["ops"]);
-  authors.pinMentionNames({}, names);
-  const select = authors.selectMentionOwners(names);
-  ipc.mockResolvedValueOnce({
-    profiles: {},
-    usernames: {},
-    ambiguousUsernames: { ops: "2" },
-  });
-  await account.readSavedProfiles({ ids: [], usernames: ["ops"] });
-  expect(select().get("ops")?.blocksGroup).toBe(true);
-  const winner = {
-    ...channelProfile({ id: "a".repeat(26), username: "ops", updateAt: 2 }),
-    nameObservation: "2",
-  };
-  const renamed = {
-    ...channelProfile({ id: "b".repeat(26), username: "renamed", updateAt: 3 }),
-    nameObservation: "3",
-  };
-  const getUsers = vi
-    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
-    .mockResolvedValue({
-      raw: new Response(),
-      value: async () => [
-        { id: renamed.id, username: renamed.username, updateAt: 3 },
-      ],
-    });
-  try {
-    ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
-      observation: "3",
-      nameClaims: { ops: winner.id, renamed: renamed.id },
-      survivingProfiles: { [winner.id]: winner },
-      profiles: [renamed],
-      visibility: { [renamed.id]: { grantedThrough: "3", deniedThrough: "0" } },
-    });
-    const fetched = await account.refreshSavedProfiles({
-      ids: [renamed.id],
-      usernames: [],
-    });
-    expect(fetched.map(({ id }) => id)).toEqual([renamed.id]);
-    expect(select().get("ops")?.profile).toEqual(winner);
-  } finally {
-    getUsers.mockRestore();
-  }
-});
+test.each([true, false])(
+  "a rename receipt publishes the cold surviving mention when ambiguity arrives first: %s",
+  async (ambiguityFirst) => {
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    const names = new Set(["ops"]);
+    authors.pinMentionNames({}, names);
+    const select = authors.selectMentionOwners(names);
+    let finishSaved!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSaved = () =>
+            resolve({
+              profiles: {},
+              usernames: {},
+              ambiguousUsernames: { ops: "2" },
+            });
+        }),
+    );
+    const saved = account.readSavedProfiles({ ids: [], usernames: ["ops"] });
+    if (ambiguityFirst) {
+      finishSaved();
+      await saved;
+      expect(select().get("ops")?.blocksGroup).toBe(true);
+    }
+    const winner = {
+      ...channelProfile({ id: "a".repeat(26), username: "ops", updateAt: 2 }),
+      nameObservation: "2",
+    };
+    const renamed = {
+      ...channelProfile({
+        id: "b".repeat(26),
+        username: "renamed",
+        updateAt: 3,
+      }),
+      nameObservation: "3",
+    };
+    const getUsers = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockResolvedValue({
+        raw: new Response(),
+        value: async () => [
+          { id: renamed.id, username: renamed.username, updateAt: 3 },
+        ],
+      });
+    try {
+      ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+        observation: "3",
+        nameClaims: { ops: winner.id, renamed: renamed.id },
+        survivingProfiles: { [winner.id]: winner },
+        profiles: [renamed],
+        visibility: {
+          [renamed.id]: { grantedThrough: "3", deniedThrough: "0" },
+        },
+      });
+      const fetched = await account.refreshSavedProfiles({
+        ids: [renamed.id],
+        usernames: [],
+      });
+      expect(fetched.map(({ id }) => id)).toEqual([renamed.id]);
+      expect(select().get("ops")?.profile).toEqual(winner);
+      if (!ambiguityFirst) {
+        finishSaved();
+        await saved;
+      }
+      expect(select().get("ops")?.profile).toEqual(winner);
+    } finally {
+      getUsers.mockRestore();
+    }
+  },
+);
 
 test("reports a native write failure and cancellation after a committed profile write", async () => {
   ipc.mockResolvedValueOnce(9);
