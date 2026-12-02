@@ -40,13 +40,13 @@ Align action groups at the start and place targets next to each other without ga
 
 ### Presenting actions on phones
 
-Choose the surface by the task and the platform. On a phone, use the action menu for a list of commands on a message, thread, person or sidebar row. Open profile details in the existing profile sheet. A command that needs a scope explanation opens a task sheet with a title, a description, Cancel and one primary action. Show one surface at a time and preserve the return path. Use a short alert with the safe choice first for a simple warning. Give search, people pickers, multi-field forms and document readers a full screen.
+Choose the surface by the task and the platform. On a phone, use the action menu for a list of commands on a message, thread, person or sidebar row. Open profile details in the existing profile sheet. A command that needs a scope explanation opens a task sheet with a title, a description, Cancel and one primary action. Show one surface at a time and preserve the return path. Use a short alert with the safe choice first to confirm deleting, leaving or sending after a warning. Give search, people pickers, multi-field forms and document readers a full screen.
 
-On Android, anchor the task sheet to the bottom and keep its actions above the system navigation inset. On iPhone, size the sheet to its content, allow for the home indicator and place Cancel and the primary action in its header. At short heights the description scrolls while the controls stay reachable. Keep phone targets at least 44 × 44 px. Back or Cancel restores focus and position at the opener. Keep the desktop presentation when its window narrows. A wide iPad can anchor compact menus to their source.
+On Android, anchor the task sheet to the bottom and keep its actions above the system navigation inset. On iPhone, size the sheet to its content, allow for the home indicator and place Cancel and the primary action in its header. At short heights the description scrolls while the controls stay reachable. Keep phone targets at least 44 × 44 px. Back or Cancel restores focus and position at the opener. When a desktop window narrows, keep an open menu anchored to its visible source. A wide iPad can anchor compact menus to their source.
 
 For the bulk read action in Threads, name the selected team and explain that threads in direct and group messages change across teams. [Bulk read scope](https://github.com/muxx/ummka-docs/blob/main/rfc/0686-p1-bulk-personal-reads.md)
 
-Review the real entry point in Android, iPhone and narrow desktop prototype modes. Check focus, cancellation and short heights. Verify system insets, Back gestures and the keyboard on the built mobile app. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/mobile-overlay-roles.md)
+Review the real entry point in Android, iPhone and narrow desktop prototype modes. Check focus, cancellation and short heights. Verify system insets, Back gestures and the keyboard on the built mobile app. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/74d37fa1/prototypes/mobile-overlay-roles.md)
 
 ## Interaction and motion
 
