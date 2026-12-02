@@ -1,5 +1,6 @@
 import {
   type Configuration,
+  FetchError,
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
@@ -57,75 +58,100 @@ export async function loadVisibleProfiles(
 
   const users = new UsersApi(config);
   const profiles = new Map<string, ChannelProfile>();
+  async function readChunk(batch: string[], kind: "id" | "username") {
+    const ids = kind === "id" ? batch : [];
+    const receivedAliases = new Map<string, string>();
+    let observation: ReturnType<ObserveProfileAliases> | undefined;
+    const observed = await readBatch(ids, async () => {
+      observation = observeAliases?.();
+      const request = { requestBody: batch };
+      const response = await (kind === "id"
+        ? users.getUsersByIdsRaw(request, { signal })
+        : users.getUsersByUsernamesRaw(request, { signal })
+      ).catch((error: unknown) => {
+        if (error instanceof ResponseError && error.response.status === 403) {
+          if (kind === "username" && !signal?.aborted)
+            observation?.refused(batch);
+          throw new ForbiddenProfileBatch(
+            error,
+            ids,
+            kind === "username" ? batch : [],
+          );
+        }
+        throw error;
+      });
+      if (response.raw.status !== 200) {
+        void response.raw.body?.cancel().catch(() => {});
+        throw TypeError("Incomplete Mattermost profile batch.");
+      }
+      const rows = await response.value();
+      signal?.throwIfAborted();
+      const expected = new Set(batch);
+      const received = new Set<string>();
+      return rows.map((row) => {
+        const profile = channelProfile(row);
+        if (!expected.delete(profile[kind]) || received.has(profile.id))
+          throw new TypeError("Unexpected identity in the profile response.");
+        received.add(profile.id);
+        receivedAliases.set(profile.username, profile.id);
+        return profile;
+      });
+    });
+    signal?.throwIfAborted();
+    const committed = new Map(
+      observed.map(({ id, username }) => [username, id]),
+    );
+    const aliases = new Map<string, string | null>();
+    // A newer SQLite observation may have superseded a signed name. It is
+    // neither a confirmation of the older identity nor a server omission.
+    for (const [name, id] of receivedAliases) {
+      if (committed.get(name) !== id || !usernames.has(name)) continue;
+      usernames.delete(name);
+      aliases.set(name, id);
+    }
+    if (kind === "username") {
+      for (const name of batch)
+        if (!receivedAliases.has(name)) aliases.set(name, null);
+    }
+    if (aliases.size) observation?.matched(aliases);
+    for (const profile of observed) {
+      const previous = profiles.get(profile.id);
+      if (!previous || profile.updateAt !== null || previous.updateAt === null)
+        profiles.set(profile.id, profile);
+    }
+  }
   async function read(keys: string[], kind: "id" | "username") {
+    let failure: ResponseError | FetchError | undefined;
+    const refused: string[] = [];
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
-      const batch = keys.slice(index, index + batchSize);
-      const ids = kind === "id" ? batch : [];
-      const receivedAliases = new Map<string, string>();
-      let observation: ReturnType<ObserveProfileAliases> | undefined;
-      const observed = await readBatch(ids, async () => {
-        observation = observeAliases?.();
-        const request = { requestBody: batch };
-        const response = await (kind === "id"
-          ? users.getUsersByIdsRaw(request, { signal })
-          : users.getUsersByUsernamesRaw(request, { signal })
-        ).catch((error: unknown) => {
-          if (error instanceof ResponseError && error.response.status === 403) {
-            if (kind === "username" && !signal?.aborted)
-              observation?.refused(batch);
-            throw new ForbiddenProfileBatch(
-              error,
-              ids,
-              kind === "username" ? batch : [],
-            );
-          }
-          throw error;
-        });
-        if (response.raw.status !== 200) {
-          void response.raw.body?.cancel().catch(() => {});
-          throw TypeError("Incomplete Mattermost profile batch.");
-        }
-        const rows = await response.value();
+      try {
+        await readChunk(keys.slice(index, index + batchSize), kind);
+      } catch (error) {
         signal?.throwIfAborted();
-        const expected = new Set(batch);
-        const received = new Set<string>();
-        return rows.map((row) => {
-          const profile = channelProfile(row);
-          if (!expected.delete(profile[kind]) || received.has(profile.id))
-            throw new TypeError("Unexpected identity in the profile response.");
-          received.add(profile.id);
-          receivedAliases.set(profile.username, profile.id);
-          return profile;
-        });
-      });
-      signal?.throwIfAborted();
-      const committed = new Map(
-        observed.map(({ id, username }) => [username, id]),
-      );
-      const aliases = new Map<string, string | null>();
-      // A newer SQLite observation may have superseded a signed name. It is
-      // neither a confirmation of the older identity nor a server omission.
-      for (const [name, id] of receivedAliases) {
-        if (committed.get(name) !== id || !usernames.has(name)) continue;
-        usernames.delete(name);
-        aliases.set(name, id);
-      }
-      if (kind === "username") {
-        for (const name of batch)
-          if (!receivedAliases.has(name)) aliases.set(name, null);
-      }
-      if (aliases.size) observation?.matched(aliases);
-      for (const profile of observed) {
-        const previous = profiles.get(profile.id);
+        if (kind !== "username") throw error;
         if (
-          !previous ||
-          profile.updateAt !== null ||
-          previous.updateAt === null
-        )
-          profiles.set(profile.id, profile);
+          error instanceof FetchError &&
+          error.cause instanceof TypeError &&
+          (error.cause.cause === undefined || error.cause.cause === "network")
+        ) {
+          failure ??= error;
+          continue;
+        }
+        if (!(error instanceof ResponseError) || error.response.status === 401)
+          throw error;
+        if (error instanceof ForbiddenProfileBatch) {
+          refused.push(...error.usernames);
+          failure = error;
+        } else {
+          failure ??= error;
+        }
+        void error.response.body?.cancel().catch(() => {});
       }
     }
+    if (failure instanceof ForbiddenProfileBatch)
+      throw new ForbiddenProfileBatch(failure, [], refused);
+    if (failure) throw failure;
   }
   try {
     await read(ids, "id");

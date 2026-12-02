@@ -126,6 +126,39 @@ test("a forbidden username response identifies only its own wire batch", async (
   ]);
 });
 
+test.each([403, 503])(
+  "a failed username chunk (%i) still confirms a later mention",
+  async (status) => {
+    const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+    const { config, visits } = fixture((_path, keys) =>
+      keys.length === 100
+        ? new Response(null, { status })
+        : Response.json([row(100)]),
+    );
+    const matched = vi.fn();
+    const refused = vi.fn();
+    await expect(
+      loadVisibleProfiles(
+        config,
+        { ids: [], usernames },
+        undefined,
+        undefined,
+        () => ({ matched, refused }),
+      ),
+    ).rejects.toMatchObject({ response: { status } });
+    expect(visits.map((v) => v.keys)).toEqual([
+      usernames.slice(0, 100),
+      usernames.slice(100),
+    ]);
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
+      new Map([[usernames[100], id(100)]]),
+    );
+    if (status === 403)
+      expect(refused).toHaveBeenCalledExactlyOnceWith(usernames.slice(0, 100));
+    else expect(refused).not.toHaveBeenCalled();
+  },
+);
+
 test("a later full profile owns a rename while a partial response leaves the earlier full row", async () => {
   for (const [time, expected] of [
     [10, "new-name"],
