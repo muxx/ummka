@@ -230,13 +230,11 @@ type AccountOverlay =
 
 function ConversationRoute({
   hidden,
-  paneVisible,
   className = "",
   style,
   children,
 }: {
   hidden: boolean;
-  paneVisible: boolean;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -248,9 +246,7 @@ function ConversationRoute({
       className={("workspace-conversation-route " + className).trimEnd()}
       style={style}
     >
-      <PublishedMentionProfiles
-        value={hidden || !paneVisible ? null : mentions}
-      >
+      <PublishedMentionProfiles value={hidden ? null : mentions}>
         {children}
       </PublishedMentionProfiles>
     </div>
@@ -4359,7 +4355,6 @@ export function ChannelsWorkspace({
         {savedLinkButton}
       </CollectionReturnBar>
     ) : null;
-  const conversationPaneVisible = !compact || page === "conversation";
   const content = (
     <div
       ref={host}
@@ -4367,6 +4362,7 @@ export function ChannelsWorkspace({
       onFocusCapture={retainResultControl}
     >
       <ChannelsFrame
+        compact={compact}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
@@ -5369,7 +5365,6 @@ export function ChannelsWorkspace({
         composer={
           !draftVisible && (
             <ConversationRoute
-              paneVisible={conversationPaneVisible}
               className="channel-composer"
               hidden={directoryOpen || inbox.visible}
               style={
@@ -5390,13 +5385,10 @@ export function ChannelsWorkspace({
         }
       >
         {inbox.opened && inbox.model && inbox.state && (
-          <ConversationRoute
-            hidden={!inbox.visible}
-            paneVisible={conversationPaneVisible}
-          >
+          <ConversationRoute hidden={!inbox.visible}>
             <ThreadInboxPane
               online={online}
-              visible={inbox.visible && conversationPaneVisible}
+              visible={inbox.visible && (!compact || page === "conversation")}
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
@@ -5431,10 +5423,7 @@ export function ChannelsWorkspace({
             open={openWorkingDraft}
           />
         )}
-        <ConversationRoute
-          hidden={!directoryOpen}
-          paneVisible={conversationPaneVisible}
-        >
+        <ConversationRoute hidden={!directoryOpen}>
           <TeamChannelDirectory
             key={directoryScope}
             ref={directoryReturn}
@@ -5460,7 +5449,6 @@ export function ChannelsWorkspace({
           />
         </ConversationRoute>
         <ConversationRoute
-          paneVisible={conversationPaneVisible}
           hidden={directoryOpen || inbox.visible || draftVisible}
         >
           {intentionalList && !inbox.visible && (

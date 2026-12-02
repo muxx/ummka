@@ -160,6 +160,26 @@
   background: var(--presence-edge, var(--topbar));
   border-color: var(--presence-outline, var(--on-topbar));
 }
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="ooo"]::after {
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="invisible"]::after {
+  background:
+    linear-gradient(
+      135deg,
+      transparent 40%,
+      var(--presence-outline, var(--on-topbar)) 40% 60%,
+      transparent 60%
+    ),
+    var(--presence-edge, var(--topbar));
+}
 .channels-account:hover {
   background: #ffffff1c;
 }

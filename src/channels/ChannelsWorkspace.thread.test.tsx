@@ -1178,6 +1178,7 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
 });
 
 test("an inaccessible thread leaves the visible channel mention active", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const person = channelProfile({
     id: "v".repeat(26),
     username: "visible-user",
@@ -1941,6 +1942,7 @@ test("the composer preview batches names that occur only in a local draft", asyn
 });
 
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =
     '**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test "first :wave: a@b.test @hidden"@example.test';
@@ -2742,6 +2744,7 @@ test.each(["refusal first", "restoration first"] as const)(
 );
 
 test("channel and thread wait for a punctuated username before treating it as a special mention", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const person = channelProfile({ id: "h".repeat(26), username: "here-" });
   const message = 'Ask @here- or @all_. Email "first last"@example.test';
   const pending = deferred<ReturnType<typeof channelProfile>[]>();
@@ -2783,6 +2786,7 @@ test("channel and thread wait for a punctuated username before treating it as a 
 });
 
 test("a reopened mention uses its signed current owner despite duplicate usernames in history", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const first = channelProfile({ id: "v".repeat(26), username: "vera" });
   const second = channelProfile({
     id: "w".repeat(26),
@@ -3067,6 +3071,7 @@ test("a published mention opens only the account confirmed after reconnect", asy
 });
 
 test("an omitted shared-DM profile stays linked in the channel and thread until exact refusal", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const bot = channelProfile({
     id: "v".repeat(26),
     username: "fixture-bot",
@@ -3978,6 +3983,40 @@ test("a device policy change hides both copy actions while the channel thread ac
   }
 });
 
+test("opening an inbox thread on a compact screen suspends the retained list's mentions", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const account = mount(true);
+  const selected = inboxRow(account);
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      inboxItem(selected),
+      inboxItem({
+        ...selected,
+        id: "q".repeat(26),
+        message: "Review @inbox_only",
+      }),
+    ],
+    nextBefore: null,
+  });
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+      query.usernames.includes("inbox_only"),
+    ).length;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(1));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("thread"),
+  );
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  expect(lookups()).toBe(1);
+});
+
 test("a retained hidden inbox drops its mention registrations until reopened", async () => {
   const account = mount(true);
   inboxRow(account, false, "Review @inbox_only");
@@ -3997,6 +4036,20 @@ test("a retained hidden inbox drops its mention registrations until reopened", a
   await waitFor(() => expect(lookups()).toBe(2));
 });
 
+function inboxItem(post: LocalPost) {
+  return {
+    id: post.id,
+    post,
+    participantIds: [],
+    replyCount: 2,
+    lastReplyAt: 202,
+    lastViewedAt: 200,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    isUrgent: false,
+  };
+}
+
 function inboxRow(
   connection: ReturnType<typeof mount>,
   direct = false,
@@ -4010,19 +4063,8 @@ function inboxRow(
     message,
     userId: foreign,
   };
-  const thread = {
-    id: source.id,
-    post: source,
-    participantIds: [],
-    replyCount: 2,
-    lastReplyAt: 202,
-    lastViewedAt: 200,
-    unreadReplies: 1,
-    unreadMentions: 0,
-    isUrgent: false,
-  };
   connection.readFollowedThreads.mockResolvedValue({
-    items: [thread],
+    items: [inboxItem(source)],
     nextBefore: null,
   });
   connection.readPostDestination.mockResolvedValue(
