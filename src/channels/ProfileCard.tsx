@@ -126,7 +126,7 @@ export function ProfileCard({
           </span>
         </span>
         <div>
-          <h3 ref={heading} tabIndex={-1}>
+          <h3 ref={heading} tabIndex={-1} title={title}>
             {title}
             {name && profile?.isBot && (
               <>
@@ -142,7 +142,7 @@ export function ProfileCard({
             )}
           </h3>
           {username && (
-            <p>
+            <p className="profile-card-username" title={`@${username}`}>
               <bdi>@{username}</bdi>
             </p>
           )}
