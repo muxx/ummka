@@ -53,7 +53,8 @@ function checkOverviewRows(overview: HTMLElement, compact: boolean) {
       throw Error(`Wrong label or detail for overview row ${name}`);
     const bounds = row.getBoundingClientRect();
     const title = label.getBoundingClientRect();
-    if (subtitle && /^\d+$/.test(subtitle.textContent.trim())) {
+    const inlineCount = subtitle && /^\d+$/.test(subtitle.textContent.trim());
+    if (inlineCount) {
       const count = subtitle.getBoundingClientRect();
       if (
         count.left < title.right ||
@@ -73,7 +74,10 @@ function checkOverviewRows(overview: HTMLElement, compact: boolean) {
     checkPixels(
       `Height of the overview action ${name}`,
       bounds.height,
-      Math.max(compact || detail ? 44 : 32, contentHeight + 8),
+      Math.max(
+        compact || (detail && !inlineCount) ? 44 : 32,
+        contentHeight + 8,
+      ),
     );
     if (previous)
       checkPixels(

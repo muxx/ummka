@@ -23,7 +23,7 @@ export function ContextPanelRow({
   return (
     <button
       className={
-        detail
+        detail && !inlineDetail
           ? "context-panel-group__row context-panel-group__row--with-detail"
           : "context-panel-group__row"
       }
