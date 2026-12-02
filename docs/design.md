@@ -40,11 +40,13 @@ Align action groups at the start and place targets next to each other without ga
 
 ### Presenting actions on phones
 
-Choose the surface by the task and the target platform. On Android and iPhone, actions on a message, person or list open from the bottom. Use the existing message action menu for a choice, the profile sheet for a person and the task sheet for a short action that explains its scope before confirmation. For example, “Mark all threads read” names the selected team and explains that the action also includes threads from the account’s direct and group messages.
+Choose the surface by the task and the platform. On a phone, use the action menu for a list of commands on a message, thread, person or sidebar row. Open profile details in the existing profile sheet. A command that needs a scope explanation opens a task sheet with a title, a description, Cancel and one primary action. Show one surface at a time and preserve the return path. Use a short alert with the safe choice first for a simple warning. Give search, people pickers, multi-field forms and document readers a full screen.
 
-In a task sheet, place actions at the bottom on Android. On iPhone, put Cancel and the primary action in the header. Respect the safe area, keep touch targets at least 44 px, and let supporting text scroll at short heights. Back or Cancel returns to the opener with the reading position intact. Desktop keeps the surface appropriate to the action, including in a narrow window.
+On Android, anchor the task sheet to the bottom and keep its actions above the system navigation inset. On iPhone, size the sheet to its content, allow for the home indicator and place Cancel and the primary action in its header. At short heights the description scrolls while the controls stay reachable. Keep phone targets at least 44 × 44 px. Back or Cancel restores focus and position at the opener. Keep the desktop presentation when its window narrows. A wide iPad can anchor compact menus to their source.
 
-Review the real entry point in Android and iPhone presentation modes. Check dismissal, focus and a short viewport. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/mobile-overlay-roles.md)
+For the bulk read action in Threads, name the selected team and explain that threads in direct and group messages change across teams. [Bulk read scope](https://github.com/muxx/ummka-docs/blob/main/rfc/0686-p1-bulk-personal-reads.md)
+
+Review the real entry point in Android, iPhone and narrow desktop prototype modes. Check focus, cancellation and short heights. Verify system insets, Back gestures and the keyboard on the built mobile app. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/mobile-overlay-roles.md)
 
 ## Interaction and motion
 
