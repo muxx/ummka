@@ -315,6 +315,7 @@ export async function checkAndroid(
   process.once("exit", stopOnExit);
   process.once("SIGINT", stopOnSignal);
   process.once("SIGTERM", stopOnSignal);
+  let device: TimedAdb | undefined;
   const ended = new Promise<void>((resolve) =>
     emulator.once("close", () => resolve()),
   );
@@ -330,6 +331,7 @@ export async function checkAndroid(
       join(sdk, "platform-tools/adb"),
       `emulator-${reported}`,
     );
+    device = adb;
     await waitForAndroidBoot(adb, emulator, () => readFile(policyLog, "utf8"));
     await applyAndroidDeviceProfile(adb, name);
     console.log(
@@ -468,8 +470,22 @@ export async function checkAndroid(
       `The installed ${abi} APK loaded PDFium with no active network.`,
     );
   } catch (error) {
-    if (!(error instanceof NativeInstrumentationError))
+    if (!(error instanceof NativeInstrumentationError)) {
+      // Capture transport and host process state before finally stops the emulator.
+      const transport = device
+        ? await device.within(1500, "get-state").then(
+            (state) => state.trim(),
+            (reason: unknown) => String(reason),
+          )
+        : "console port not registered";
+      console.error("Android emulator before teardown:", {
+        pid: emulator.pid,
+        exitCode: emulator.exitCode,
+        signal: emulator.signalCode,
+        transport,
+      });
       console.error((await readFile(log, "utf8")).slice(-1500));
+    }
     throw error;
   } finally {
     control.close();
