@@ -178,9 +178,11 @@
     min-block-size: 44px;
   }
 }
-@media (max-width: 740px) {
-  .context-panel-group__row {
-    min-block-size: 44px;
+@supports not (container-type: inline-size) {
+  @media (max-width: 740px) {
+    .context-panel-group__row {
+      min-block-size: 44px;
+    }
   }
 }
 .context-panel-group__row > svg {
