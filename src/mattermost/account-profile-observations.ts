@@ -366,7 +366,7 @@ export function createWarmAuthorProfiles() {
         order,
         id: profile?.id,
         profile,
-        claimFloor: previous?.claimFloor,
+        claimFloor: profile ? wholeProfileOrder(profile) : previous?.claimFloor,
         refused: !profile,
       });
       trimMentions();
@@ -634,10 +634,12 @@ export function createWarmAuthorProfiles() {
               for (const [name, binding] of mentionOwners) {
                 if (binding.id === id) {
                   const value = next?.profile;
+                  if (grant > (binding.claimFloor ?? 0n))
+                    binding.claimFloor = grant;
                   if (value && (value.username !== name || value.deleteAt)) {
                     mentionOwners.set(name, {
                       order: binding.order,
-                      claimFloor: grant,
+                      claimFloor: binding.claimFloor,
                     });
                     replaced = true;
                   } else if (binding.profile !== value) {

@@ -163,6 +163,34 @@ test.each([true, false])(
   },
 );
 
+test("a crossed former owner's grant cannot displace the retained ID after a refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const grant = (profile: typeof a, order: number) => {
+    const row = {
+      ...profile,
+      username: a.username,
+      updateAt: order,
+      nameObservation: String(order),
+    };
+    const read = store.begin([row.id]);
+    read.publish([row.id], () => row, "exact");
+    read.stop();
+    return row;
+  };
+  store.rememberMention(a.username, 1, grant(a, 1), true);
+  grant(a, 3);
+  const denial = store.begin([a.id]);
+  denial.observeVisibility({
+    [a.id]: { deniedThrough: "4", grantedThrough: "3" },
+  });
+  denial.publish([a.id], () => undefined, "exact");
+  denial.stop();
+  expect(names().get(a.username)).toBeNull();
+  grant(b, 2);
+  grant(a, 5);
+  expect(names().get(a.username)?.id).toBe(a.id);
+});
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);
