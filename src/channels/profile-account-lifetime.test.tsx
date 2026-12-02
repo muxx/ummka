@@ -67,6 +67,7 @@ test.each(["close", "sign-out cleanup"] as const)(
         expect(args).toMatchObject({ rid: 9, load: 10 });
         const { profiles } = args as { profiles: Array<{ id: string }> };
         return {
+          observation: "10",
           profiles: profiles.map((profile) => ({
             ...profile,
             nameObservation: "10",
@@ -246,6 +247,7 @@ test.each([403, 503])(
           for (const profile of profiles)
             committed.set(profile.username, profile);
           return {
+            observation: String(load),
             profiles,
             visibility: Object.fromEntries(
               profiles.map(({ id }) => [

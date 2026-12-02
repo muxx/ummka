@@ -167,6 +167,7 @@ function nativeBoundary(
       accounts.set(owner, [...byId.values()]);
       const found = exact ? [exact] : profiles.map(({ id }) => id);
       const result = {
+        observation: String(load),
         profiles: accepted,
         visibility: Object.fromEntries(
           found.map((id) => {
