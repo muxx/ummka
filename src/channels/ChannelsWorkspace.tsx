@@ -5555,6 +5555,7 @@ export function ChannelsWorkspace({
                 }
                 onOpenThread={(post) => {
                   channelLink?.stop("paused");
+                  position?.system?.showPendingActions();
                   publishedReading?.interrupt();
                   setClosedRequest(position?.request.requestId ?? null);
                   collections.close(false);

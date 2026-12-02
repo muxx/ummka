@@ -1351,6 +1351,57 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
+test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account, source } = publishedConversation("Another timeline thread");
+  await openSyntheticDesign();
+  const alternateOpener = () => {
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${source.id}"]`,
+    );
+    if (!row) throw Error("Missing the alternate thread");
+    return within(row).getByRole("button", { name: "Open thread" });
+  };
+  await waitFor(alternateOpener);
+  const readThreadPage = account.readThreadPage.getMockImplementation();
+  if (!readThreadPage) throw Error("Missing thread history fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readThreadPage.mockImplementation(async (query) => {
+    if (query.rootId === root.id) {
+      await new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+      });
+      return readThreadPage(query);
+    }
+    return {
+      kind: "page",
+      root: { ...source, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [],
+      next: null,
+    };
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await waitFor(alternateOpener));
+  await act(async () => releaseHistory?.());
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
 test("losing the position before acknowledging a system post offers an explicit retry", async () => {
   visible = false;
   queue.push({ id: "1", href: href(root.id) });
