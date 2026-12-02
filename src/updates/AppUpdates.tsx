@@ -37,6 +37,7 @@ const words = {
     restart: "Перезапустить",
     install: "Установить",
     applying: "Устанавливаем обновление…",
+    editing: "Завершите редактирование сообщения",
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
@@ -60,6 +61,7 @@ const words = {
     restart: "Restart",
     install: "Install",
     applying: "Installing update…",
+    editing: "Finish editing the message",
     failedDraft: "Couldn’t save the draft",
     failedCheck: "Couldn’t check for updates",
     failedDownload: "Couldn’t download the update",
@@ -78,17 +80,18 @@ type Phase =
   | "downloading"
   | "ready"
   | "applying"
+  | "editing"
   | "failedDraft"
   | "failedCheck"
   | "failedDownload"
   | "missingDownload"
   | "failedInstall"
   | "permission";
-type SaveDrafts = () => Promise<void>;
+export type SaveUpdateDrafts = () => Promise<"editing" | "ready">;
 type Notice = {
   text: string;
   action?: string;
-  run?: (saveDrafts?: SaveDrafts) => void;
+  run?: (saveDrafts?: SaveUpdateDrafts) => void;
 };
 const Updates = createContext<{
   manual: () => void;
@@ -125,7 +128,11 @@ export function UpdateEntry({
 export function useInstallingUpdate() {
   return useContext(Updates)?.installing ?? false;
 }
-export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
+export function UpdateNotice({
+  saveDrafts,
+}: {
+  saveDrafts?: SaveUpdateDrafts;
+}) {
   const update = useContext(Updates);
   const previousFocus = useRef<HTMLElement | null>(null);
   const stripRef = useCallback((strip: HTMLElement | null) => {
@@ -296,7 +303,7 @@ function UpdateProvider({
       busy.current = false;
     }
   };
-  const install = async (saveDrafts?: SaveDrafts) => {
+  const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
     setPhase("applying");
@@ -306,7 +313,10 @@ function UpdateProvider({
         setPhase(allowed ? "ready" : "permission");
       } else {
         try {
-          await saveDrafts?.();
+          if ((await saveDrafts?.()) === "editing") {
+            setPhase("editing");
+            return;
+          }
         } catch {
           setPhase("failedDraft");
           return;
@@ -335,6 +345,8 @@ function UpdateProvider({
         return { text: w.downloading(versionOffered), action: w.download };
       case "applying":
         return { text: w.applying, action: isAndroid ? w.install : w.restart };
+      case "editing":
+        return { text: w.editing, action: w.retry, run: install };
       case "failedDraft":
         return { text: w.failedDraft, action: w.retry, run: install };
       case "ready":

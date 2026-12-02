@@ -12,6 +12,7 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import { useInstallingUpdate } from "../updates/AppUpdates";
 import {
   type ComposerEmojiAccount,
   ComposerEmojiPicker,
@@ -328,7 +329,9 @@ function DraftField({
     const stageFiles = attachments?.prepareSubmission();
     void sending.begin(amended, textRevision, stageFiles);
   }
+  const installing = useInstallingUpdate();
   function changeMessage(message: string, expected?: string) {
+    if (installing) return false;
     if (expected !== undefined) {
       const live = editor.getSnapshot();
       if (
@@ -360,7 +363,11 @@ function DraftField({
         : [],
   );
   const toolsDisabled =
-    sending.busy || state.changingFiles || Boolean(pending) || state.conflict;
+    installing ||
+    sending.busy ||
+    state.changingFiles ||
+    Boolean(pending) ||
+    state.conflict;
   const tools = useComposerTools({
     field: fieldRef,
     message: state.message,
@@ -717,7 +724,7 @@ function DraftField({
           rows={1}
           aria-label={label}
           placeholder={label}
-          readOnly={sending.runningCommand || Boolean(pending)}
+          readOnly={installing || sending.runningCommand || Boolean(pending)}
           {...suggestions.fieldProps}
           aria-describedby={
             state.conflict
@@ -767,16 +774,11 @@ function DraftField({
           }}
           onChange={(event) => {
             const { value, readOnly } = event.currentTarget;
+            if (readOnly) return;
             const changed = value !== editor.getSnapshot().message;
             suggestions.type(event.currentTarget);
             changeMessage(value);
-            if (
-              typing?.composerTyping &&
-              online &&
-              !readOnly &&
-              changed &&
-              value.trim()
-            )
+            if (typing?.composerTyping && online && changed && value.trim())
               void typing.composerTyping.signal(
                 editor.location,
                 liveChannelAudience(typing).confirmed(channelId),

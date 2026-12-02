@@ -23,6 +23,7 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -51,6 +52,8 @@ import {
   sidebarPreferences,
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
+import { AppUpdates } from "../updates/AppUpdates";
+import * as updateClient from "../updates/client";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
@@ -170,6 +173,7 @@ function mount(
   collapsed: boolean,
   online = true,
   options: {
+    updateReady?: boolean;
     archived?: boolean;
     direct?: "D" | "G";
     directProfile?: ReturnType<typeof channelProfile>;
@@ -667,7 +671,11 @@ function mount(
       content
     );
   };
-  const view = render(renderWorkspace(online));
+  const view = render(renderWorkspace(online), {
+    wrapper: options.updateReady
+      ? ({ children }) => <AppUpdates language="en">{children}</AppUpdates>
+      : undefined,
+  });
   let reactionObservation = 1000;
   return {
     ...connection,
@@ -10269,6 +10277,67 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
     }
   },
 );
+
+test("the update waits for an inline ArrowUp edit and protects both composers throughout installation", async () => {
+  const tearDown = [
+    vi.spyOn(buildPlatform, "updatesFromGitHub", "get").mockReturnValue(true),
+    vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(true),
+    vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
+    vi
+      .spyOn(updateClient, "checkUpdate")
+      .mockResolvedValue({ version: "0.1.6", downloaded: true }),
+  ];
+  const handoff = deferred<"restarting">();
+  const installer = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    for (const stub of tearDown) stub.mockRestore();
+    installer.mockRestore();
+  });
+  mount(true, true, { directoryPermissions: ownPostRights, updateReady: true });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing root row");
+  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  const draft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  draft.focus();
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  const edit = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(edit, { target: { value: "Unfinished inline edit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+  await screen.findByText("Finish editing the message");
+  expect(edit.value).toBe("Unfinished inline edit");
+  expect(installer).not.toHaveBeenCalled();
+  const form = edit.closest("form");
+  if (!form) throw Error("Missing edit form");
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  const channelDraft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  const replyDraft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(channelDraft, { target: { value: "Keep this draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+  );
+  expect(channelDraft.readOnly).toBe(true);
+  expect(replyDraft.readOnly).toBe(true);
+  fireEvent.change(channelDraft, { target: { value: "Too late" } });
+  fireEvent.change(replyDraft, { target: { value: "Too late" } });
+  expect(channelDraft.value).toBe("Keep this draft");
+  expect(replyDraft.value).toBe("");
+  await act(async () => handoff.resolve("restarting"));
+});
 
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });

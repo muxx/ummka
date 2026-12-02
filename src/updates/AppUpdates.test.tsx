@@ -11,7 +11,12 @@ import {
   flushVisibleDrafts,
   openVisibleDraft,
 } from "../channels/open-visible-draft";
-import { AppUpdates, UpdateEntry, UpdateNotice } from "./AppUpdates";
+import {
+  AppUpdates,
+  type SaveUpdateDrafts,
+  UpdateEntry,
+  UpdateNotice,
+} from "./AppUpdates";
 import {
   checkUpdate,
   downloadUpdate,
@@ -33,7 +38,7 @@ vi.mock("./client", () => ({
 }));
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
-function mount(saveDrafts?: () => Promise<void>) {
+function mount(saveDrafts?: SaveUpdateDrafts) {
   render(
     <AppUpdates language="ru">
       <UpdateNotice saveDrafts={saveDrafts} />
@@ -173,7 +178,10 @@ test("installation waits for channel and thread drafts, keeping a failed write a
   const [composer, reply] = await Promise.all([channel.opened, thread.opened]);
   vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
   vi.mocked(installUpdate).mockResolvedValue("installer");
-  mount(() => flushVisibleDrafts(store));
+  mount(async () => {
+    await flushVisibleDrafts(store);
+    return "ready";
+  });
   await screen.findByText("Ummka 0.1.6 загружена");
   let ack!: () => void;
   let reject!: () => void;

@@ -166,6 +166,10 @@ body {
   .entry-brand-small {
     display: block;
   }
+  .entry-window[data-mobile] .app-update-entry {
+    max-inline-size: calc(50% - 48px);
+    line-height: 1.15;
+  }
   .entry-window[data-mobile] .entry-brand-small {
     position: absolute;
     left: 50%;

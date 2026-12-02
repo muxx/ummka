@@ -15,6 +15,7 @@ import {
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useInstallingUpdate } from "../updates/AppUpdates";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -46,7 +47,7 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
-  saveDrafts?: () => Promise<void>;
+  saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -163,6 +164,14 @@ function ChannelListIcon() {
       <path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12 M9 4v16" />
     </svg>
   );
+}
+
+function preventInteraction(event: {
+  preventDefault(): void;
+  stopPropagation(): void;
+}) {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 export function ChannelsFrame({
@@ -671,6 +680,8 @@ export function ChannelsFrame({
       </header>
       <UpdateNotice saveDrafts={saveDrafts} />
       <div
+        onClickCapture={installing ? preventInteraction : undefined}
+        onKeyDownCapture={installing ? preventInteraction : undefined}
         inert={installing || undefined}
         className="channels-panes"
         data-page={visiblePage}

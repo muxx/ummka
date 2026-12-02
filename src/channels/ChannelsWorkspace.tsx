@@ -4395,7 +4395,11 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
-        saveDrafts={() => flushVisibleDrafts(connection)}
+        saveDrafts={async () => {
+          if (ownPublished.form?.kind === "edit") return "editing";
+          await flushVisibleDrafts(connection);
+          return "ready";
+        }}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
