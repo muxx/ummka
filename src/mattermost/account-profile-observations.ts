@@ -440,8 +440,25 @@ export function createWarmAuthorProfiles() {
           if (!reads.has(pending)) return;
           aliasReceipt = { order: grant, claims };
           let replaced = false;
-          for (const [name, id] of Object.entries(claims))
+          for (const [name, id] of Object.entries(claims)) {
             if (recordClaim(name, id, grant, true)) replaced = true;
+            const binding = mentionOwners.get(name);
+            const accepted = rows.get(id);
+            // An older native write may have returned this winning body first.
+            if (
+              binding?.id === id &&
+              binding.claimFloor === grant &&
+              !binding.refused &&
+              accepted?.profile &&
+              accepted.profile.username === name &&
+              !accepted.profile.deleteAt &&
+              accepted.grantedThrough === grant &&
+              binding.profile !== accepted.profile
+            ) {
+              binding.profile = accepted.profile;
+              replaced = true;
+            }
+          }
           if (replaced) changed();
         },
         publishCard(

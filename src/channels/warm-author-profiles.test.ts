@@ -290,6 +290,37 @@ test("a committed body without the username claim restores only ID visibility", 
   expect(names().get(a.username)?.id).toBe(b.id);
 });
 
+test("the winning username receipt joins the identical body already returned by an older write", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const winner = { ...a, updateAt: 4, nameObservation: "4" };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 1n);
+  initial.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, initial.order, first, true);
+  initial.stop();
+  const echo = store.begin([a.id]);
+  const refusal = store.begin([a.id]);
+  refusal.observeVisibility({
+    [a.id]: { deniedThrough: "3", grantedThrough: "1" },
+  });
+  refusal.publish([a.id], () => undefined, "exact");
+  refusal.stop();
+  const claim = store.begin([a.id]);
+  const visible = { [a.id]: { deniedThrough: "3", grantedThrough: "4" } };
+  echo.observeMentionClaims({}, 2n);
+  echo.observeVisibility(visible);
+  echo.publish([a.id], () => winner, "exact");
+  echo.stop();
+  expect(store.observed(a.id)?.nameObservation).toBe("4");
+  expect(names().get(a.username)).toBeNull();
+  claim.observeMentionClaims({ [a.username]: a.id }, 4n);
+  claim.observeVisibility(visible);
+  claim.publish([a.id], () => winner, "exact");
+  claim.stop();
+  expect(names().get(a.username)).toBe(store.observed(a.id));
+});
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);
