@@ -844,8 +844,14 @@ export function useSystemPermalink(
           {content}
         </TableLinkNotice>
       );
+    const role =
+      state.kind === "target" ||
+      state.kind === "switching" ||
+      (state.kind === "paused" && !state.offline)
+        ? "status"
+        : "alert";
     return (
-      <FeedbackNotice label={label} actions={actions}>
+      <FeedbackNotice label={label} actions={actions} role={role}>
         {content}
       </FeedbackNotice>
     );

@@ -5902,7 +5902,7 @@ test("a bare group link loses its destination after consent without treating it 
   const notice = within(
     await screen.findByRole("complementary", { name: "Conversation link" }),
   );
-  expect(notice.getByRole("status").textContent).toContain(
+  expect(notice.getByRole("alert").textContent).toContain(
     "You joined the team “Winter”. This conversation is unavailable.",
   );
   expect(notice.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -6076,7 +6076,7 @@ test("an unpublished sidebar leaves a bare personal link retryable as a conversa
   const notice = within(
     await screen.findByRole("complementary", { name: "Conversation link" }),
   );
-  expect(notice.getByRole("status").textContent).toContain(
+  expect(notice.getByRole("alert").textContent).toContain(
     "Couldn’t confirm the linked conversation.",
   );
   expect(draft.value).toBe("Original unfinished draft");

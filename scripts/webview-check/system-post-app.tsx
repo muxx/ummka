@@ -93,9 +93,7 @@ export async function checkSystemPostApp(
             ".channels-conversation .timeline-scroll",
           )
         : post?.closest<HTMLElement>(".timeline-scroll");
-    const notice = host.querySelector(
-      ".workspace-feedback[data-actionable] [role=status]",
-    );
+    const notice = host.querySelector(".workspace-feedback[data-actionable] p");
     function bounds(element: Element | null | undefined) {
       if (!element) return "missing";
       const { x, y, width, height } = element.getBoundingClientRect();
@@ -576,7 +574,7 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       onTimeout: (error) => {
         const active = document.activeElement;
         return Error(
-          `${error.message} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} active=${active?.tagName}.${active?.className} row=${Boolean(channelRoot())} tabIndex=${channelRoot()?.tabIndex} table=${opener ? table.isConnected : "inline"} source=${rootLink.isConnected} status=${host.querySelector(".workspace-feedback[data-actionable] [role=status]")?.textContent}`,
+          `${error.message} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} active=${active?.tagName}.${active?.className} row=${Boolean(channelRoot())} tabIndex=${channelRoot()?.tabIndex} table=${opener ? table.isConnected : "inline"} source=${rootLink.isConnected} status=${host.querySelector(".workspace-feedback[data-actionable] p")?.textContent}`,
         );
       },
     },

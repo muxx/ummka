@@ -12,12 +12,12 @@ export function FeedbackNotice({
   label?: string;
   actions?: ReactNode;
   shown?: boolean;
-  role?: "status";
+  role?: "status" | "alert";
 }) {
   if (label)
     return (
       <aside className="workspace-feedback" aria-label={label} data-actionable>
-        <p role="status">{children}</p>
+        <p role={role ?? "status"}>{children}</p>
         <div className="workspace-feedback__actions">{actions}</div>
       </aside>
     );
