@@ -27,7 +27,11 @@ export type ChannelRefreshRequest = {
 export type ChannelRefreshResult =
   | { kind: "applied"; firstInaccessiblePostTime?: number }
   | { kind: "superseded" }
-  | { kind: "inaccessible"; firstInaccessiblePostTime: number };
+  | {
+      kind: "inaccessible";
+      firstInaccessiblePostTime: number;
+      channelCutoff?: number;
+    };
 
 interface ChannelHistoryWriter {
   begin(channelId: string): Promise<number>;
@@ -173,6 +177,13 @@ export async function refreshChannelHistory(
         ((page.source.kind === "focused" || page.source.kind === "unread") &&
           page.nextPostId === ""));
     committed?.(page.changes, forward ? page.order : undefined);
+  }
+  if (
+    result.kind === "inaccessible" &&
+    page.source.kind === "focused" &&
+    page.source.threadCutoff
+  ) {
+    return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
   }
   // An entirely inaccessible recent page can leave a populated window in SQLite.
   return result.kind === "applied" && page.firstInaccessiblePostTime

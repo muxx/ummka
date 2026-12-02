@@ -296,6 +296,26 @@ test("an exact edit refusal leaves the confirmed readable channel open and withh
   });
 });
 
+test("a focused thread denial restricts only that root above the channel cutoff", async () => {
+  const a = account();
+  const onHistoryAccess = vi.fn();
+  a.refreshChannelHistory.mockResolvedValueOnce({
+    kind: "inaccessible",
+    firstInaccessiblePostTime: 120,
+    channelCutoff: 30,
+  });
+  await applyOpenChannelEvents(
+    a,
+    { ...opened, visibleIds: [rootId, id("n")], onHistoryAccess },
+    { kind: "posts", changes: [change("created", postId, rootId)] },
+    signal,
+  );
+  expect(onHistoryAccess.mock.calls).toEqual([
+    [{ kind: "cutoff", time: 30 }],
+    [{ kind: "unavailable", postId: rootId }],
+  ]);
+});
+
 test("a limited latest result does not skip another confirmed deletion in the group", async () => {
   const a = account();
   const onHistoryAccess = vi.fn();

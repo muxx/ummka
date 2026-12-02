@@ -19,6 +19,26 @@ impl Evidence {
     }
 }
 
+fn hide_bodies(
+    tx: &Transaction<'_>,
+    channel: &str,
+    thread: &str,
+    cutoff: i64,
+    observation: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version)
+         SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1
+           AND ((?2='' AND p.create_at<=?3) OR (p.id=?2 AND p.create_at<=?3)
+               OR (p.root_id=?2 AND (p.create_at<=?3 OR NOT EXISTS(
+                   SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3))))
+         ON CONFLICT(post_id) DO UPDATE SET observation=max(observation,excluded.observation),
+              min_version=max(min_version,excluded.min_version)",
+    )?
+    .execute(params![channel, thread, cutoff, observation])?;
+    Ok(())
+}
+
 // Read every applicable scope before updating any. A superseded response must
 // leave the transaction unchanged even if it also names unaffected threads.
 fn apply(
@@ -33,6 +53,11 @@ fn apply(
     )?;
     let mut writes = Vec::new();
     for (&thread, evidence) in scopes {
+        if !thread.is_empty() && tx.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM history_hidden_body WHERE post_id=?1 AND observation>?2)"
+        )?.query_row(params![thread,observation], |row| row.get::<_,bool>(0))? {
+            return Ok(false);
+        }
         if evidence.denied > 0 {
             let query = if thread.is_empty() {
                 NEWER_CHANNEL_PROOF
@@ -67,10 +92,18 @@ fn apply(
             .map_or(old, |time| old.min(time.saturating_sub(1)));
         let cutoff = evidence.denied.max(accessible);
         if cutoff != old || evidence.denied > 0 {
-            writes.push((thread, cutoff));
+            writes.push((thread, cutoff, evidence.denied, old, stamp));
         }
     }
-    for (thread, cutoff) in writes {
+    for (thread, cutoff, denied, old, stamp) in writes {
+        if old > cutoff {
+            // A point or event can add a retained row while a boundary is in force.
+            // Keep those rows hidden when a full page reopens only one of them.
+            hide_bodies(tx, channel, thread, old, stamp)?;
+        }
+        if denied > 0 {
+            hide_bodies(tx, channel, thread, denied, observation)?;
+        }
         tx.prepare_cached(
             "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
              ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=excluded.cutoff,observation=excluded.observation",
@@ -145,6 +178,24 @@ pub(super) fn observe(
         }
     }
     apply(tx, &page.channel_id, observation, &scopes, true)
+}
+
+pub(super) fn confirm_bodies(
+    tx: &Transaction<'_>,
+    changes: &[PostChange],
+    observation: i64,
+) -> rusqlite::Result<()> {
+    let mut show = tx.prepare_cached(
+        "DELETE FROM history_hidden_body WHERE post_id=?1
+        AND observation<?2 AND min_version<=?3 AND EXISTS(
+            SELECT 1 FROM history_post WHERE id=?1 AND update_at=?3)",
+    )?;
+    for change in changes {
+        if let PostChange::Save(post) = change {
+            show.execute(params![post.id, observation, post.update_at])?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn observe_point(

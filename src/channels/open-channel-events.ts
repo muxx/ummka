@@ -106,10 +106,14 @@ export async function applyOpenChannelEvents(
     query: Parameters<Account["refreshChannelHistory"]>[0],
   ) {
     const result = await readEventChannelHistory(account, query, signal);
-    if (result.firstInaccessiblePostTime)
+    const cutoff =
+      result.kind === "inaccessible"
+        ? (result.channelCutoff ?? result.firstInaccessiblePostTime)
+        : result.firstInaccessiblePostTime;
+    if (cutoff)
       scope.onHistoryAccess?.({
         kind: "cutoff",
-        time: result.firstInaccessiblePostTime,
+        time: cutoff,
       });
     return result;
   }
@@ -172,6 +176,8 @@ export async function applyOpenChannelEvents(
         postId,
         perPage: 1,
       });
+      if (result.kind === "inaccessible" && result.channelCutoff !== undefined)
+        hide(postId);
       if (result.kind === "inaccessible" && thread?.rootId === postId)
         thread.unavailable("limited", result.firstInaccessiblePostTime);
     } catch (error) {
@@ -197,10 +203,7 @@ export async function applyOpenChannelEvents(
         continue;
       }
       if (exact.kind === "page") throw error;
-      scope.onHistoryAccess?.({
-        kind: "cutoff",
-        time: exact.firstInaccessiblePostTime,
-      });
+      hide(postId);
       if (thread?.rootId === postId)
         thread.unavailable("limited", exact.firstInaccessiblePostTime);
     }

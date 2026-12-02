@@ -1218,6 +1218,21 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER],
         objects: SIGNED_ACCESS_OBJECTS,
     },
+    Migration {
+        statements: &[
+            HIDDEN_BODY,
+            POST_PROOF_LOOKUP,
+            "DROP VIEW history_visible_post",
+            BODY_VISIBLE_POSTS,
+        ],
+        objects: BODY_ACCESS_OBJECTS,
+    },
+    Migration {
+        statements: &[
+            "INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version) SELECT id,channel_id,0,update_at FROM history_post p WHERE NOT EXISTS(SELECT 1 FROM history_visible_post v WHERE v.id=p.id)",
+        ],
+        objects: BODY_ACCESS_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1248,6 +1263,15 @@ const SIGNED_ACCESS_OBJECTS: &[&str] = &reaction_event_objects!(
     @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, SCOPED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER
+);
+const POST_PROOF_LOOKUP: &str =
+    "CREATE INDEX signed_post_access_id ON signed_post_access(post_id, observation)";
+const HIDDEN_BODY: &str = include_str!("migrations/0070_hidden_body.sql");
+const BODY_VISIBLE_POSTS: &str = include_str!("migrations/0070_visible_posts.sql");
+const BODY_ACCESS_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, HIDDEN_BODY, POST_PROOF_LOOKUP, BODY_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER
 );
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();

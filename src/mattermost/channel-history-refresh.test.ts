@@ -88,6 +88,45 @@ test("waits for the native revision before HTTP and snapshots the requested chan
   expect(writer.cancel).not.toHaveBeenCalled();
 });
 
+test.each([0, 30])(
+  "publishes the channel's own cutoff %i when the focused thread is limited",
+  async (channelCutoff) => {
+    const { api, writer } = setup(async (url) =>
+      Response.json({
+        order: [],
+        posts: {},
+        prev_post_id: "",
+        next_post_id: "",
+        first_inaccessible_post_time: String(url).includes("/thread")
+          ? 120
+          : channelCutoff,
+      }),
+    );
+    writer.store.mockResolvedValueOnce({
+      kind: "inaccessible",
+      firstInaccessiblePostTime: 120,
+    });
+    await expect(
+      refreshChannelHistory(api, writer, {
+        ...request,
+        kind: "focused",
+        postId: id,
+      }),
+    ).resolves.toEqual({
+      kind: "inaccessible",
+      firstInaccessiblePostTime: 120,
+      channelCutoff,
+    });
+    expect(writer.store).toHaveBeenCalledWith(
+      17,
+      expect.objectContaining({
+        firstInaccessiblePostTime: channelCutoff,
+        source: { kind: "focused", postId: id, threadCutoff: 120 },
+      }),
+    );
+  },
+);
+
 test("a cancelled outstanding ticket is released even when native begin completes late", async () => {
   const token = gate<number>(),
     sent = vi.fn<typeof fetch>(async () => response());

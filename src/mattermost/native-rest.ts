@@ -8,6 +8,7 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
+  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -1503,11 +1504,24 @@ export async function openAccountRestConnection(
         } catch (error) {
           if (!retired) {
             try {
-              await invoke("finish_cached_post_observation", {
+              const archived =
+                error instanceof ResponseError &&
+                error.response.status === 403 &&
+                error.response.headers.get("first-inaccessible-post-time") ===
+                  "1";
+              const result = await invoke<
+                | { kind: "archived"; channelId: string | null }
+                | { kind: "superseded" }
+                | null
+              >("finish_cached_post_observation", {
                 rid,
                 load,
-                observation: null,
+                observation: archived ? "archived" : null,
               });
+              if (archived && result?.kind === "superseded")
+                throw new PostObservationSuperseded();
+              if (result?.kind === "archived" && result.channelId)
+                historyChanges.notify(result.channelId, signal);
             } catch (cause) {
               if (cause !== "unknown_connection" && cause !== "cancelled")
                 throw cause;

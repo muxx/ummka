@@ -201,6 +201,10 @@ pub(crate) struct PostObservation {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum CachedPostRead {
+    Archived {
+        #[serde(rename = "channelId")]
+        channel_id: Option<String>,
+    },
     Uncached,
     Unavailable,
     Superseded,
@@ -608,6 +612,40 @@ impl AccountHistory {
         })
     }
 
+    pub(crate) fn archive_cached_post(
+        &mut self,
+        ticket: CachedPostObservation,
+    ) -> Result<CachedPostRead, HistoryError> {
+        if ticket.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        self.write(|tx| {
+            let channel = cached_channel(tx, &ticket.post_id)?;
+            if let Some((id, revision)) = &ticket.channel_revision {
+                if channel.as_ref() != Some(id) || deletion_revision(tx, id)? != *revision {
+                    return Ok(CachedPostRead::Superseded);
+                }
+            } else if let Some(id) = &channel
+                && last_channel_invalidation(tx, id)?.is_some_and(|order| order > ticket.observation_order)
+            {
+                return Ok(CachedPostRead::Superseded);
+            }
+            let newer: bool = tx.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM signed_post_access WHERE post_id=?1 AND observation>?2)"
+            )?.query_row(params![ticket.post_id, ticket.observation_order], |row| row.get(0))?;
+            if newer {
+                return Ok(CachedPostRead::Superseded);
+            }
+            tx.prepare_cached(
+                "INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version)
+                 VALUES(?1,?2,?3,coalesce((SELECT update_at FROM history_post WHERE id=?1),0))
+                 ON CONFLICT(post_id) DO UPDATE SET observation=max(observation,excluded.observation),
+                   min_version=max(min_version,excluded.min_version),channel_id=coalesce(excluded.channel_id,channel_id)"
+            )?.execute(params![ticket.post_id, channel, ticket.observation_order])?;
+            Ok(CachedPostRead::Archived { channel_id: channel })
+        })
+    }
+
     pub(crate) fn observe_cached_post(
         &mut self,
         ticket: CachedPostObservation,
@@ -672,6 +710,16 @@ impl AccountHistory {
                 {
                     return Ok(CachedPostRead::Superseded);
                 }
+                tx.prepare_cached(
+                    "UPDATE history_hidden_body SET min_version=max(min_version,?2),channel_id=?4
+                     WHERE post_id=?1 AND observation<?3",
+                )?
+                .execute(params![
+                    ticket.post_id,
+                    observation.update_at,
+                    ticket.observation_order,
+                    channel_id
+                ])?;
                 if current.is_none() {
                     return Ok(CachedPostRead::Uncached);
                 }
@@ -873,6 +921,7 @@ impl AccountHistory {
                     page.is_some_and(|page| page.collapsed_threads),
                 )?;
                 if let Some(page) = page {
+                    super::read_access::confirm_bodies(tx, changes, load.observation_order)?;
                     if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
                         return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
                     }

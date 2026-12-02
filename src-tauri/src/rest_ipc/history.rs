@@ -257,6 +257,13 @@ pub(crate) async fn finish_cached_post_observation<R: Runtime>(
     let Some(observation) = observation else {
         return Ok(None);
     };
+    if observation.as_str() == Some("archived") {
+        return session
+            .with_history(&webview.state::<AccountSessions>(), move |view| {
+                view.archive_cached_post(ticket.0).map(Some)
+            })
+            .await;
+    }
     // Invalid observations consume the ticket as well.
     let observation = serde_json::from_value::<PostObservation>(observation)
         .map_err(|_| ExchangeError::InvalidHistoryRequest)?;

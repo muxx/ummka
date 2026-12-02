@@ -94,6 +94,10 @@ impl AccountHistory {
                 tx.execute(REMOVE_WINDOWS, [channel])?;
                 tx.execute(REMOVE_POSTS, [channel])?;
                 tx.execute(
+                    "DELETE FROM history_hidden_body WHERE channel_id=?1",
+                    [channel],
+                )?;
+                tx.execute(
                     "DELETE FROM signed_post_access WHERE channel_id=?1",
                     [channel],
                 )?;

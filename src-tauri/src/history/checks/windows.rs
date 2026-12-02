@@ -724,7 +724,80 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
     drop(view);
     let mut view = AccountHistory::open(root, &owner)?;
     assert_eq!(view.read_post(B)?.unwrap().message, "Restored version");
-    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
+    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_none());
+    Ok(())
+}
+
+fn restoring_one_body_does_not_restore_its_neighbors(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let mut deny = page(WindowSource::Unread, &[]);
+    deny.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &deny)?;
+    let late = view.begin_channel_load(CHANNEL)?;
+    let retained = page(WindowSource::Unread, &[(C, 115)]);
+    view.apply_channel_page(late, &retained.changes)?;
+    let ticket = view.begin_cached_post_observation(B.into())?;
+    let edited = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":210}),
+    )
+    .unwrap();
+    view.observe_cached_post(ticket, edited)?;
+    apply(&mut view, &page(WindowSource::Unread, &[(A, 100)]))?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+    assert!(view.read_post(C)?.is_none());
+    apply(&mut view, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert!(view.read_post(B)?.is_none());
+    let mut full = page(WindowSource::Unread, &[(B, 110)]);
+    if let PostChange::Save(post) = &mut full.changes[0] {
+        post.update_at = 210;
+        post.message = "Edited B".into();
+    }
+    apply(&mut view, &full)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Edited B");
+    Ok(())
+}
+
+fn archived_point_is_ordered_and_survives_reopen(dir: &Path) -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let old_page = view.begin_channel_load(CHANNEL)?;
+    let older_get = view.begin_cached_post_observation(B.into())?;
+    let denied = view.begin_cached_post_observation(B.into())?;
+    view.archive_cached_post(denied)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+    let result = view.apply_channel_window(old_page, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert_eq!(result, PageWrite::Superseded);
+    let late = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":110}),
+    )
+    .unwrap();
+    assert_eq!(
+        view.observe_cached_post(older_get, late)?,
+        CachedPostRead::Superseded
+    );
+    let delayed_denial = view.begin_cached_post_observation(B.into())?;
+    apply(&mut view, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert_eq!(
+        view.archive_cached_post(delayed_denial)?,
+        CachedPostRead::Superseded
+    );
+    assert!(view.read_post(B)?.is_some());
     Ok(())
 }
 
@@ -884,6 +957,8 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let root = root.join("stored-channel-windows");
     unread_by_view_time(&root.join("unread"))?;
     scoped_focus_and_point_read(&root.join("access"))?;
+    restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
+    archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
     replaced_neighbors(&root.join("replacement"))?;
