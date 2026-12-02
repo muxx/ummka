@@ -16,7 +16,8 @@
   font-size: 0.84rem;
 }
 .draft-command-list {
-  max-block-size: min(270px, 46dvh);
+  max-height: min(270px, var(--draft-command-space, 46vh));
+  transform: translateY(var(--draft-command-shift, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;

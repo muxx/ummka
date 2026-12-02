@@ -1569,6 +1569,12 @@ test("link recovery clears a compact reply composer opened from the timeline", a
     Object.assign(new EventTarget(), { matches: true }),
   );
   const { account } = publishedConversation("Ordinary channel message");
+  account.readStoredCommandCatalog.mockResolvedValue(
+    ["header", "health", "hello", "helm", "help", "here"].map((trigger) => ({
+      trigger,
+      autoComplete: true,
+    })),
+  );
   await openSyntheticDesign();
   const post = await waitFor(() => {
     const row = document.querySelector<HTMLElement>(
@@ -1591,6 +1597,27 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   ).toBe(true);
   fireEvent.change(draft, { target: { value: "Keep typing a reply" } });
   expect(draft.value).toBe("Keep typing a reply");
+  const editor = draft.closest(".draft-box");
+  const viewport = draft.closest(".channels-pane-body");
+  if (!editor || !viewport) throw Error("Missing reply layout");
+  Object.defineProperty(viewport, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 100, 390, 105),
+  });
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(12, 144, 366, 60),
+  });
+  act(() => draft.focus());
+  fireEvent.change(draft, { target: { value: "/he" } });
+  const commands = await screen.findByRole("listbox", {
+    name: "Composer suggestions",
+  });
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("20px");
+  const options = within(commands).getAllByRole("option");
+  expect(options).toHaveLength(6);
+  fireEvent.click(options[5]);
+  expect(draft.value).toBe("/here ");
+
   expect(acks).toEqual([]);
   closeLink();
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));

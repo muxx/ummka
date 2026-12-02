@@ -204,6 +204,51 @@ export function useComposerCommandSuggestions({
     }
   }
 
+  const listOpen = options.length > 0;
+  useLayoutEffect(() => {
+    if (!listOpen) return;
+    const list = listbox.current;
+    const editor = field.current?.closest(".draft-box");
+    const viewport = editor?.closest(
+      ".channels-pane-body, .channels-conversation",
+    );
+    if (!list || !editor || !viewport) return;
+    const history = viewport.querySelector(
+      ":scope > .channels-conversation-body",
+    );
+    const update = () => {
+      const area = viewport.getBoundingClientRect();
+      const top = history?.getBoundingClientRect().top ?? area.top;
+      const available = Math.max(
+        0,
+        editor.getBoundingClientRect().top - top - 4,
+      );
+      const minimum = Math.min(60, Math.max(0, area.bottom - top));
+      list.style.setProperty(
+        "--draft-command-space",
+        `${Math.max(minimum, available)}px`,
+      );
+      list.style.setProperty(
+        "--draft-command-shift",
+        `${Math.max(0, minimum - available)}px`,
+      );
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    observer.observe(editor);
+    const onScroll = (event: Event) => {
+      if (event.target !== list) update();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", update);
+    update();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [field, listOpen]);
+
   const selected = Math.min(cursor, options.length - 1);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
