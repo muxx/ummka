@@ -443,6 +443,49 @@ test("a folded message mounts only readable mentions and restores its tail on ex
   expect(screen.getByText("@tail")).toBeTruthy();
 });
 
+test("a nested content change moves a mention across a fixed post cutoff", async () => {
+  const remove = vi.fn();
+  const register = vi.fn(() => remove);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 390, 1018);
+      if (this.classList.contains(viewportClass))
+        return new DOMRect(0, 0, 390, 720);
+      const resolved = document.querySelector("[data-emoji-cell] img");
+      return new DOMRect(15, resolved ? 700 : 740, 0, 0);
+    },
+  );
+  const result = render(
+    <PostBodyDisclosure locale="en">
+      <table>
+        <tbody>
+          <tr>
+            <td data-emoji-cell="">:custom:</td>
+          </tr>
+          <tr>
+            <td>
+              <DisclosureMention
+                handle="sample"
+                literal="@sample"
+                register={register}
+              >
+                Sample
+              </DisclosureMention>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </PostBodyDisclosure>,
+  );
+  const cell = result.getByText(":custom:");
+  expect(register).not.toHaveBeenCalled();
+  await act(async () => cell.replaceChildren(document.createElement("img")));
+  expect(register).toHaveBeenCalledWith("sample", undefined);
+  await act(async () => cell.replaceChildren(":custom:"));
+  expect(remove).toHaveBeenCalledOnce();
+});
+
 test("resolving a handle across the fold keeps its registration stable", () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {

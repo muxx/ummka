@@ -237,6 +237,7 @@ export function PostBodyDisclosure({
     const mutations = new MutationObserver((changes) => {
       keepAuthoredInert(changes);
       reconcileClippedControls();
+      publishMentions(text, text.getBoundingClientRect());
     });
     contentChanges.current = mutations;
     mutations.observe(text, {
