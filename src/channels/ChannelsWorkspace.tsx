@@ -3858,7 +3858,10 @@ export function ChannelsWorkspace({
       request.stop("failed");
       return;
     }
-    if (!settings && (policyIssue || status === "network")) {
+    if (
+      !settings &&
+      (policyIssue || (channelRequest && status === "network"))
+    ) {
       request.stop("failed");
       return;
     }

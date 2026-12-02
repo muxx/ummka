@@ -1629,6 +1629,39 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
 });
 
+test("a permalink waits for preferences despite a failed sidebar refresh", async () => {
+  queue.push({ id: "room", href: href(root.id) });
+  const { account } = boot();
+  const readSettings = account.readWorkspaceSettings.getMockImplementation();
+  if (!readSettings) throw Error("Missing workspace settings fixture");
+  let releaseSettings: (() => void) | undefined;
+  account.readWorkspaceSettings.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    return readSettings();
+  });
+  account.refreshTeamSidebar.mockRejectedValue(
+    new TypeError("sidebar offline"),
+  );
+  await waitFor(() => {
+    expect(releaseSettings).toBeTypeOf("function");
+    expect(account.refreshTeamSidebar).toHaveBeenCalled();
+    expect(account.readPostAnchor).toHaveBeenCalled();
+  });
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
+  await act(async () => releaseSettings?.());
+  await waitFor(() => expect(acks[0]?.row).toBe(root.id));
+});
+
 test("a workspace settings failure lets the pending permalink queue advance", async () => {
   queue.push({ id: "first", href: href(root.id) });
   const { account } = boot();
