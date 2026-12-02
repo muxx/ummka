@@ -817,7 +817,9 @@ function readingActionFrame(
     expected &&
     edges.some((edge, index) => Math.abs(edge - expected[index]) > 1)
   )
-    throw Error("Back moved the post action within the reading viewport");
+    throw Error(
+      `Back moved the post action within the reading viewport: cancel=${expected.join(",")} returned=${edges.join(",")}`,
+    );
   return edges;
 }
 
@@ -949,15 +951,28 @@ async function checkMobileCode(
     returnTarget = disclosure;
   }
   const before = backState();
-  // Scroll anchoring can move the document offset as other posts reflow.
-  const beforeFrame = physical && readingActionFrame(returnTarget, pane);
-  if (physical) await physical.back();
-  else flushSync(() => panel.getByRole("button", { name: "Back" }).click());
+  // adb can deliver Back several frames after rotation has reflowed the feed.
+  // Compare against the actual cancel event, before the reader closes.
+  let dispatchFrame: number[] | undefined;
+  let dispatchError: unknown;
+  const capture = () => {
+    try {
+      dispatchFrame = readingActionFrame(returnTarget, pane);
+    } catch (error) {
+      dispatchError = error;
+    }
+  };
+  if (physical) {
+    readingActionFrame(returnTarget, pane);
+    dialog.addEventListener("cancel", capture, { capture: true, once: true });
+  }
   try {
+    if (physical) await physical.back();
+    else flushSync(() => panel.getByRole("button", { name: "Back" }).click());
     await waitFor(() => {
       if (dialog.isConnected || document.activeElement !== returnTarget)
         throw Error("Back did not restore focus to the post action");
-      if (!beforeFrame) {
+      if (!physical) {
         if (Math.abs(pane.scrollTop - position) > 1)
           throw Error("Back changed the reading scroll offset");
         return;
@@ -971,14 +986,19 @@ async function checkMobileCode(
           .includes(returnTarget)
       )
         throw Error("Back did not restore the available folded post action");
-      readingActionFrame(returnTarget, pane, beforeFrame);
+      if (dispatchError) throw dispatchError;
+      if (!dispatchFrame)
+        throw Error("The reader did not receive Android Back");
+      readingActionFrame(returnTarget, pane, dispatchFrame);
     });
   } catch (cause) {
     const after = backState();
     throw Error(
-      `Code reader Back before=${JSON.stringify(before)} after=${JSON.stringify(after)}`,
+      `Code reader Back before=${JSON.stringify(before)} dispatch=${JSON.stringify(dispatchFrame)} after=${JSON.stringify(after)}`,
       { cause },
     );
+  } finally {
+    dialog.removeEventListener("cancel", capture, true);
   }
   if (physical) await physical.rotateCode("portrait");
 }
