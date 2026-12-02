@@ -59,23 +59,6 @@ function openBodyThread(row: HTMLElement) {
   row.click();
 }
 
-function waitForSingleClick(row: HTMLElement) {
-  // Leave the text in place while the browser recognizes a second mouse press.
-  const owner = new AbortController();
-  const timer = setTimeout(() => {
-    owner.abort();
-    if (row.isConnected && !selecting()) openBodyThread(row);
-  }, 500);
-  function cancel() {
-    clearTimeout(timer);
-    owner.abort();
-  }
-  const options = { capture: true, signal: owner.signal };
-  document.addEventListener("pointerdown", cancel, options);
-  document.addEventListener("keydown", cancel, options);
-  window.addEventListener("blur", cancel, options);
-}
-
 function suppressReleaseClick() {
   // A menu opened before pointerup can put its backdrop under the finger.
   const owner = new AbortController();
@@ -227,14 +210,12 @@ export function createTimelinePostTouch(inChannel = false) {
       if (gesture?.blocked || gesture?.selected || selecting()) return;
       if (hit.more) {
         hit.row.querySelector<HTMLButtonElement>(action)?.click();
-      } else if (inChannel && hit.row.hasAttribute("data-body-opens-thread")) {
-        if (
-          !gesture?.touch &&
-          event.target instanceof Element &&
-          event.target.closest(".published-post")
-        ) {
-          if (event.detail === 1) waitForSingleClick(hit.row);
-        } else openBodyThread(hit.row);
+      } else if (
+        inChannel &&
+        hit.row.hasAttribute("data-body-opens-thread") &&
+        (gesture?.touch || event.detail === 1)
+      ) {
+        openBodyThread(hit.row);
       }
     },
   };
