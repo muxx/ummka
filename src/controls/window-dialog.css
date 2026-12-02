@@ -163,3 +163,15 @@
     padding-block-end: 0;
   }
 }
+
+/* The first surface supplies the colour of the strip above its controls. */
+.window-dialog[data-platform="android"][data-presentation="screen"] {
+  animation: none;
+  background-image: linear-gradient(
+    var(--status-bar-surface),
+    var(--status-bar-surface)
+  );
+  background-position: top;
+  background-size: 100% var(--window-dialog-safe-top);
+  background-repeat: no-repeat;
+}

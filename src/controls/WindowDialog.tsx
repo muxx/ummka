@@ -2,8 +2,10 @@ import {
   type ComponentProps,
   type MouseEvent,
   type ReactNode,
+  useLayoutEffect,
   useRef,
 } from "react";
+import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import "./window-dialog.css";
 
@@ -19,9 +21,20 @@ export function WindowDialog({
   className,
   ...props
 }: DialogProps & { presentation: Presentation }) {
+  useLayoutEffect(() => {
+    if (!isAndroid || presentation !== "screen") return;
+    // The parent opens the native dialog in its layout effect. Sample after both
+    // effects, and again after removal when Back reveals the previous surface.
+    queueMicrotask(syncAndroidSystemBars);
+    return () => queueMicrotask(syncAndroidSystemBars);
+  }, [presentation]);
   return (
     <dialog
       {...props}
+      onToggle={(event) => {
+        props.onToggle?.(event);
+        if (isAndroid && presentation === "screen") syncAndroidSystemBars();
+      }}
       className={className ? `window-dialog ${className}` : "window-dialog"}
       data-presentation={isMobile ? presentation : undefined}
       data-platform={isMobile ? (isAndroid ? "android" : "ios") : undefined}

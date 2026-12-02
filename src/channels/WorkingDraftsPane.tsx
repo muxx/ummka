@@ -340,6 +340,7 @@ export function WorkingDraftsPane({
   reading,
   viewport,
   cancelChoice,
+  onNavigate,
   rowTitle,
   open,
 }: {
@@ -347,7 +348,8 @@ export function WorkingDraftsPane({
   language: EntryLanguage;
   reading: CollectionReadingPlace | undefined;
   viewport: RefObject<HTMLDivElement | null>;
-  cancelChoice: RefObject<(() => boolean) | null>;
+  cancelChoice: RefObject<((mode?: "pending") => boolean) | null>;
+  onNavigate(): void;
   rowTitle(row: WorkingDraftRow): string;
   open(target: Prepared, place: CollectionReadingPlace): Promise<boolean>;
 }) {
@@ -394,7 +396,10 @@ export function WorkingDraftsPane({
     return true;
   }
   useLayoutEffect(() => {
-    cancelChoice.current = () => collapse(true);
+    cancelChoice.current = (mode) => {
+      if (mode === "pending" && !choice?.pending) return false;
+      return collapse(mode !== "pending");
+    };
     return () => {
       cancelChoice.current = null;
     };
@@ -449,6 +454,7 @@ export function WorkingDraftsPane({
       collapse(true);
       return;
     }
+    onNavigate();
     collapse(false);
     setNote(null);
     const attempt = { key, controller: new AbortController() };
@@ -460,6 +466,7 @@ export function WorkingDraftsPane({
   }
   function select(which: "local" | "server") {
     if (!choice?.offered || choice.pending) return;
+    onNavigate();
     setChoice({ ...choice, pending: true });
     const { attempt, offered } = choice;
     void offered.select(which).then((result) => show(result, attempt));

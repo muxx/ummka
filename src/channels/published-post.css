@@ -191,7 +191,7 @@
 }
 .post-table table {
   border-collapse: collapse;
-  font-size: 0.85em;
+  font-size: 0.95em;
 }
 .post-table :is(th, td) {
   border: 1px solid var(--divider);

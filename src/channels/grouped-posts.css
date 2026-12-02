@@ -299,6 +299,24 @@
   .timeline-post:has(.timeline-post-actions) {
     padding-inline-end: 44px;
   }
+  [data-android] .timeline-post:has(.timeline-post-actions) {
+    padding-inline-end: var(--timeline-message-gutter);
+  }
+  [data-android]
+    .timeline-post:not([data-continuation]):has(.timeline-post-actions)
+    > .timeline-post-body
+    > header {
+    min-block-size: 27px;
+    padding-inline-end: calc(44px - var(--timeline-message-gutter));
+  }
+  [data-android]
+    .timeline-post[data-continuation]:has(.timeline-post-actions)
+    .post-body-disclosure-content::before {
+    content: "";
+    float: inline-end;
+    inline-size: calc(44px - var(--timeline-message-gutter));
+    block-size: 31px;
+  }
   .timeline-post[data-continuation] > .timeline-post-body {
     display: block;
   }
@@ -322,6 +340,13 @@
     border-color: transparent;
     background: var(--canvas);
   }
+  [data-android] .timeline-post button.timeline-post-actions {
+    inset-block-end: auto;
+    block-size: 32px;
+    align-items: center;
+    padding: 0;
+    background: transparent;
+  }
   .timeline-post
     .timeline-post-actions:is(:hover, :active, [aria-expanded="true"]) {
     color: var(--accent);
@@ -329,5 +354,9 @@
   .timeline-post .timeline-post-actions > svg {
     width: 24px;
     height: 24px;
+  }
+  [data-android] .timeline-post .timeline-post-actions > svg {
+    width: 20px;
+    height: 20px;
   }
 }

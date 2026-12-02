@@ -15,8 +15,9 @@ type StoredImage = {
   url?: string;
 };
 
-const maxImages = 64;
-const maxBytes = 4 * 1024 * 1024;
+// A picker page contains 48 tiles. Keep several viewed pages across opens.
+const maxImages = 1024;
+const maxBytes = 12 * 1024 * 1024;
 
 export function shareCustomEmojiImages(
   read: (id: string, signal: AbortSignal) => Promise<CustomEmojiImage>,

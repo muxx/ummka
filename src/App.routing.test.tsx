@@ -34,6 +34,7 @@ import {
 } from "./mattermost/native-rest";
 import { outgoingRowState } from "./mattermost/outgoing-row-state.ts";
 import { watchSystemChannelsLinks } from "./mattermost/system-channels-links";
+import type { SidebarSelectionReceipt } from "./mattermost/team-sidebar.ts";
 
 vi.mock("./mattermost/device-launch", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -632,10 +633,21 @@ function offlineWorkspace() {
           ReturnType<typeof openAccountRestConnection>
         >["openRecipientConversation"]
       >(),
-    selectSidebarChannel: vi.fn(async (_team: string, id: string) => {
-      selected = id;
-      return true;
-    }),
+    selectSidebarChannel: vi.fn(
+      async (
+        _team: string,
+        id: string,
+      ): Promise<SidebarSelectionReceipt | null> => {
+        const previous = selected;
+        selected = id;
+        return {
+          version: crypto.randomUUID().replaceAll("-", ""),
+          previous: previous
+            ? { kind: "channel", channelId: previous }
+            : { kind: "initial" },
+        };
+      },
+    ),
     refreshTeamSidebar: vi.fn(),
     readSavedTeamRoles: vi.fn().mockResolvedValue({
       systemRoles: "",
@@ -1127,7 +1139,8 @@ test("going offline while SQLite saves an explicit hidden choice does not enqueu
   connection.selectSidebarChannel.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
-        finish = () => resolve(true);
+        finish = () =>
+          resolve({ version: "2".repeat(32), previous: { kind: "initial" } });
       }),
   );
   await pick("winter-owl", rowTitle);
@@ -1143,7 +1156,7 @@ test("going offline while SQLite saves an explicit hidden choice does not enqueu
 test("local selection failure cannot write personal visibility", async () => {
   const { id, team, rowTitle, connection, pressChoice } =
     await openHiddenFromFinder("D");
-  connection.selectSidebarChannel.mockResolvedValueOnce(false);
+  connection.selectSidebarChannel.mockResolvedValueOnce(null);
   await pressChoice("winter-owl", rowTitle);
   await screen.findByText("Couldn’t save the selected channel.");
   expect(screen.queryByRole("heading", { name: rowTitle })).toBeNull();

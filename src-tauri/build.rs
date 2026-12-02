@@ -206,6 +206,10 @@ fn main() {
         tauri_build::Attributes::new()
             .app_manifest(manifest)
             .plugin(
+                "system-bars",
+                tauri_build::InlinedPlugin::new().commands(&["set_dark_icons"]),
+            )
+            .plugin(
                 "clipboard-policy",
                 tauri_build::InlinedPlugin::new().commands(&[
                     "read_allowed",

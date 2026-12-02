@@ -3,7 +3,11 @@ import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
-import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesMacOSOverlay,
+} from "../../src/build-platform.ts";
 import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 
 import "../../src/channels/search.css";
@@ -178,7 +182,16 @@ export async function checkChannelsFrame() {
         )
           throw Error(`frame-channel-corner-${mode}-${width}`);
         const logoBounds = mark?.getBoundingClientRect();
-        const barBounds = bar.getBoundingClientRect();
+        const fullBar = bar.getBoundingClientRect();
+        const safeTop = Number.parseFloat(
+          getComputedStyle(bar).paddingBlockStart,
+        );
+        const barBounds = new DOMRect(
+          fullBar.x,
+          fullBar.y + safeTop,
+          fullBar.width,
+          fullBar.height - safeTop,
+        );
         const toolBounds = tools.getBoundingClientRect();
         const actionBounds = actions.map((button) =>
           button.getBoundingClientRect(),
@@ -326,7 +339,9 @@ export async function checkChannelsFrame() {
           scene.scrollWidth > width + 1 ||
           aside.scrollWidth > aside.clientWidth + 1
         )
-          throw Error("frame-overflow");
+          throw Error(
+            `frame-overflow-${width} scene=${scene.scrollWidth} aside=${aside.scrollWidth}/${aside.clientWidth}`,
+          );
         if (!narrow) {
           second.click();
           if (document.activeElement !== replyRef.current)
@@ -343,7 +358,11 @@ export async function checkChannelsFrame() {
         )
           throw Error("frame-conversation-return");
         if (narrow) {
-          control(".channels-mobile-back").click();
+          control(
+            isAndroid && width === 390
+              ? ".channels-bear-menu"
+              : ".channels-mobile-back",
+          ).click();
           const row = control('nav [aria-current="page"]');
           if (
             main.clientWidth !== 0 ||

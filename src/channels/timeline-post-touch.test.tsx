@@ -80,3 +80,100 @@ test("a near-edge touch uses the actual row even when Chromium targets its neigh
   fireEvent.click(next, { detail: 0 });
   expect(open.mock.calls).toEqual([["first"], ["link"], ["next"]]);
 });
+
+test("channel body opens its thread, while a touch hold opens actions exactly once", () => {
+  vi.useFakeTimers();
+  try {
+    const thread = vi.fn();
+    const menu = vi.fn();
+    render(
+      <section {...createTimelinePostTouch(true)}>
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: The fixture includes the keyboard thread button. */}
+        <article
+          className="timeline-post"
+          data-body-opens-thread
+          tabIndex={-1}
+          onClick={(event) => {
+            if (!event.detail && event.target === event.currentTarget) thread();
+          }}
+        >
+          <p className="published-post">Body</p>
+          <button
+            type="button"
+            className="timeline-open-thread"
+            onClick={thread}
+          >
+            Thread
+          </button>
+          <button
+            type="button"
+            className="timeline-post-actions"
+            onClick={menu}
+          >
+            More
+          </button>
+        </article>
+      </section>,
+    );
+    const body = screen.getByText("Body");
+    Object.defineProperty(document, "elementFromPoint", {
+      value: () => body,
+      configurable: true,
+    });
+    fireEvent.click(body, { detail: 1 });
+    expect(thread).not.toHaveBeenCalled();
+    fireEvent.pointerDown(body);
+    fireEvent.click(body, { detail: 2 });
+    vi.advanceTimersByTime(600);
+    expect(thread).not.toHaveBeenCalled();
+    fireEvent.click(body, { detail: 1 });
+    vi.advanceTimersByTime(500);
+    expect(thread).toHaveBeenCalledTimes(1);
+    touchSequence(body, 10, 10);
+    expect(thread).toHaveBeenCalledTimes(2);
+    const pointer = (
+      name: string,
+      x: number,
+      pointerType = "touch",
+      target = body,
+    ) =>
+      fireEvent(
+        target,
+        Object.assign(
+          new MouseEvent(name, { bubbles: true, clientX: x, clientY: 10 }),
+          { pointerType, pointerId: 1, isPrimary: true },
+        ),
+      );
+    pointer("pointerdown", 10);
+    vi.advanceTimersByTime(200);
+    expect(menu).toHaveBeenCalledTimes(1);
+    pointer("pointerup", 10);
+    fireEvent.click(body, { detail: 1 });
+    expect(thread).toHaveBeenCalledTimes(2);
+    pointer("pointerdown", 10);
+    pointer("pointermove", 22);
+    vi.advanceTimersByTime(250);
+    pointer("pointerup", 22);
+    fireEvent.click(body, { detail: 1 });
+    expect(menu).toHaveBeenCalledTimes(1);
+    expect(thread).toHaveBeenCalledTimes(2);
+    const row = body.closest("article");
+    if (!row) throw Error("Message row missing");
+    // Browsers still dispatch a click when a drag ends back in the gutter.
+    pointer("pointerdown", 10, "mouse", row);
+    pointer("pointermove", 43, "mouse", row);
+    pointer("pointerup", 10, "mouse", row);
+    fireEvent.click(row, { detail: 1 });
+    vi.advanceTimersByTime(600);
+    expect(thread).toHaveBeenCalledTimes(2);
+    body.closest("article")?.removeAttribute("data-body-opens-thread");
+    touchSequence(body, 10, 10);
+    expect(thread).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Thread" }), {
+      detail: 1,
+    });
+    expect(thread).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

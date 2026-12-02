@@ -45,7 +45,6 @@ export type ResultStepFailure =
 type Step = {
   direction: -1 | 1;
   number: number;
-  control: AbortController;
   failure?: ResultStepFailure;
 };
 type RetainedSearch = { model: Search; stopWatching: () => void };
@@ -58,7 +57,6 @@ type Activity = {
   detached?: RetainedSearch;
   confirmed?: true;
   returning?: true;
-  step?: Step;
 };
 type Transfer = NonNullable<Awaited<ReturnType<Traversal["takeOrigin"]>>> & {
   initial: string;
@@ -78,6 +76,7 @@ export function useResultBrowser(
   directory: JoinedTeams | null,
   selectTeam: SelectTeam,
   clearDestination: () => void,
+  beginRequest: () => void,
   report: (origin: HTMLElement) => void,
   sessionIssue: (reason: "session" | "unauthorized") => void,
 ) {
@@ -105,7 +104,6 @@ export function useResultBrowser(
     owner.current = null;
     transfer.current = null;
     active?.life.abort();
-    active?.step?.control.abort();
     for (const search of [active?.detached, pending?.detached]) {
       search?.stopWatching();
       search?.model.close();
@@ -259,6 +257,7 @@ export function useResultBrowser(
     )
       return;
     setAttempt(null);
+    beginRequest();
     active.returning = true;
     let leftOriginTeam = false;
     try {
@@ -330,8 +329,10 @@ export function useResultBrowser(
     }
   }
 
-  function cancelStep() {
-    owner.current?.step?.control.abort();
+  function cancelPending() {
+    const active = owner.current;
+    if (active?.traversal.getSnapshot()) active.traversal.cancelPending();
+    else cancelOpening();
   }
   async function step(
     direction: -1 | 1,
@@ -353,20 +354,16 @@ export function useResultBrowser(
     const action = {
       direction,
       number: current.number + direction,
-      control: new AbortController(),
     };
-    active.step = action;
     setAttempt(action);
     try {
       return await active.traversal.step(direction, (target, signal) => {
-        const ownedSignal = AbortSignal.any([signal, action.control.signal]);
-        return open(target, ownedSignal, (failure) => {
-          if (owner.current === active && !ownedSignal.aborted)
+        return open(target, signal, (failure) => {
+          if (owner.current === active && !signal.aborted)
             setAttempt({ ...action, failure });
         });
       });
     } finally {
-      if (active.step === action) delete active.step;
       setAttempt((visible) => (visible === action ? null : visible));
     }
   }
@@ -378,7 +375,7 @@ export function useResultBrowser(
     releaseSearch,
     accept,
     cancelOpening,
-    cancelStep,
+    cancelPending,
     start,
     back,
     stop,

@@ -277,9 +277,9 @@ export async function checkAndroid(
   await once(control, "listening");
   const address = control.address();
   assert(address && typeof address !== "string");
-  // Capture the boot event from launch, before a late ADB reader can miss it.
-  const policyLog = join(dir, "device-policy.log");
-  await writeFile(policyLog, "", { flag: "wx" });
+  // Capture boot readiness and guest diagnostics independently of the ADB transport.
+  const guestLog = join(dir, "guest-services.log");
+  await writeFile(guestLog, "", { flag: "wx" });
   const log = join(dir, "emulator.log");
   const fd = openSync(log, "w");
   const emulator = spawn(
@@ -296,10 +296,11 @@ export async function checkAndroid(
       "none",
       "-camera-front",
       "none",
+      "-show-kernel",
       "-logcat",
-      "*:s DevicePolicyManager:i",
+      "*:s DevicePolicyManager:i adbd:i init:i lmkd:i libc:f Watchdog:e",
       "-logcat-output",
-      policyLog,
+      guestLog,
       "-report-console",
       `tcp:${address.port},max=30`,
     ],
@@ -315,6 +316,7 @@ export async function checkAndroid(
   process.once("exit", stopOnExit);
   process.once("SIGINT", stopOnSignal);
   process.once("SIGTERM", stopOnSignal);
+  let device: TimedAdb | undefined;
   const ended = new Promise<void>((resolve) =>
     emulator.once("close", () => resolve()),
   );
@@ -330,7 +332,8 @@ export async function checkAndroid(
       join(sdk, "platform-tools/adb"),
       `emulator-${reported}`,
     );
-    await waitForAndroidBoot(adb, emulator, () => readFile(policyLog, "utf8"));
+    device = adb;
+    await waitForAndroidBoot(adb, emulator, () => readFile(guestLog, "utf8"));
     await applyAndroidDeviceProfile(adb, name);
     console.log(
       "Android HTTP check build fingerprint:",
@@ -468,8 +471,40 @@ export async function checkAndroid(
       `The installed ${abi} APK loaded PDFium with no active network.`,
     );
   } catch (error) {
-    if (!(error instanceof NativeInstrumentationError))
-      console.error((await readFile(log, "utf8")).slice(-1500));
+    if (!(error instanceof NativeInstrumentationError)) {
+      // Capture transport and host process state before finally stops the emulator.
+      const transport = device
+        ? await device.within(1500, "get-state").then(
+            (state) => state.trim(),
+            (reason: unknown) => String(reason),
+          )
+        : "console port not registered";
+      if (device && transport !== "device") {
+        // ADB can disconnect before the host receives the emulator's exit event.
+        await Promise.race([ended, delay(2000)]);
+      }
+      console.error("Android emulator before teardown:", {
+        pid: emulator.pid,
+        exitCode: emulator.exitCode,
+        signal: emulator.signalCode,
+        transport,
+      });
+      const emulatorLog = await readFile(log, "utf8");
+      if (device && transport !== "device") {
+        const kernel = emulatorLog
+          .split(/\r?\n/u)
+          .filter((line) => /\[\s*\d+\.\d+\]/u.test(line));
+        console.error(
+          "Guest kernel before ADB disconnect:",
+          kernel.slice(-40).join("\n").slice(-6000),
+        );
+        console.error(
+          "Guest services before ADB disconnect:",
+          (await readFile(guestLog, "utf8")).slice(-6000),
+        );
+      }
+      console.error(emulatorLog.slice(-1500));
+    }
     throw error;
   } finally {
     control.close();

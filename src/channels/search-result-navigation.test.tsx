@@ -1,16 +1,19 @@
 import {
   act,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   Configuration,
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { App } from "../App.tsx";
+import * as androidMotion from "../appearance/android-screen-motion.ts";
 import { isAndroid } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
@@ -26,6 +29,7 @@ import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import {
   bookmark,
   design,
@@ -3894,9 +3898,12 @@ test("opens scoped files from channel info and returns from the message to the s
   expect(
     within(bookmarkDetails).queryByRole("button", { name: "Go to message" }),
   ).toBeNull();
+  const motion = isAndroid ? compactScreenMotion() : null;
   fireEvent.click(
     within(bookmarkDetails).getByRole("button", { name: "Close" }),
   );
+  if (motion)
+    await waitFor(() => expect(motion.mock.calls).toEqual([[panel, "back"]]));
   fireEvent.click(
     within(panel).getByRole("button", { name: "Show more files" }),
   );
@@ -3908,6 +3915,7 @@ test("opens scoped files from channel info and returns from the message to the s
   body.scrollTop = 35;
   fireEvent.click(second);
   const details = await screen.findByRole("dialog", { name: "second.pdf" });
+  motion?.mockClear();
   fireEvent.click(
     within(details).getByRole("button", { name: "Go to message" }),
   );
@@ -3921,11 +3929,18 @@ test("opens scoped files from channel info and returns from the message to the s
     screen.queryByRole("complementary", { name: "Channel files" }),
   ).toBeNull();
   await screen.findByText(root.message);
+  if (motion) {
+    const conversation = back.closest(".channels-conversation");
+    expect(conversation).toBeTruthy();
+    expect(motion.mock.calls).toEqual([[conversation, "forward"]]);
+    motion.mockClear();
+  }
   fireEvent.click(back);
   expect(
     await screen.findByRole("complementary", { name: "Channel files" }),
   ).toBe(panel);
   await waitFor(() => expect(document.activeElement).toBe(second));
+  if (motion) expect(motion.mock.calls).toEqual([[panel, "back"]]);
   expect(body.scrollTop).toBe(35);
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
   expect(
@@ -4445,6 +4460,600 @@ test.each(["channel", "files", "cancelled"] as const)(
   },
 );
 
+test.skipIf(!isAndroid)(
+  "search submission reveals the results from the drawer and cancellation keeps the drawer open",
+  async () => {
+    fixture();
+    const bear = await screen.findByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    const results = await search();
+    await results.findByRole("button", { name: "Search reply snippet" });
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "the drawer distinguishes new searches from returning to the same search results",
+  async () => {
+    fixture({ collapsed: true });
+    const bear = await screen.findByRole("button", { name: "Open channels" });
+    const motion = compactScreenMotion();
+    fireEvent.click(bear);
+    fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+    const directory = await screen.findByRole("main", { name: "Directory" });
+    expect(motion).toHaveBeenLastCalledWith(directory, "forward");
+    motion.mockClear();
+    expect(nativeBack).toBeTypeOf("function");
+    await act(async () => nativeBack?.());
+    const navigation = screen.getByRole("navigation");
+    expect(motion.mock.calls).toEqual([[navigation, "back"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+    await screen.findByRole("main", { name: "Directory" });
+    fireEvent.click(bear);
+    const results = await search();
+    const match = await results.findByRole("button", {
+      name: "Search reply snippet",
+    });
+    const pane = match.closest("aside");
+    expect(pane).toBeInstanceOf(HTMLElement);
+    expect(motion).toHaveBeenLastCalledWith(pane, "forward");
+    fireEvent.click(bear);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(motion).toHaveBeenLastCalledWith(pane, "back");
+    fireEvent.click(bear);
+    await search(false, "second query");
+    await waitFor(() => expect(pane?.isConnected).toBe(false));
+    const replyMatch = await screen.findByRole("button", {
+      name: "Search reply snippet",
+    });
+    expect(replyMatch.closest("aside")).not.toBe(pane);
+    expect(motion).toHaveBeenLastCalledWith(
+      replyMatch.closest("aside"),
+      "forward",
+    );
+    motion.mockClear();
+    fireEvent.click(replyMatch);
+    const thread = await screen.findByRole("complementary", {
+      name: "Thread",
+    });
+    expect(motion.mock.calls).toEqual([[thread, "forward"]]);
+    motion.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    const restored = await screen.findByRole("complementary", {
+      name: "Search results",
+    });
+    await within(restored).findByRole("button", {
+      name: "Search reply snippet",
+    });
+    expect(motion.mock.calls).toEqual([[restored, "back"]]);
+    motion.mockClear();
+    fireEvent.click(
+      within(restored).getByRole("button", { name: "Search root snippet" }),
+    );
+    await screen.findByRole("button", { name: /^Back to results/ });
+    await waitFor(() =>
+      expect(motion.mock.calls).toEqual([
+        [screen.getByRole("main"), "forward"],
+      ]),
+    );
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "opening a mentioned post animates its destination once and Back restores the list",
+  async () => {
+    const { account } = fixture({ collapsed: true });
+    const motion = compactScreenMotion();
+    account.openRecentMentions.mockResolvedValue({
+      readPage: vi.fn().mockResolvedValue({
+        items: [
+          { ...reply, message: "Mentioned reply" },
+          { ...root, message: "Mentioned root" },
+        ],
+        nextPage: null,
+        firstInaccessiblePostTime: 0,
+      }),
+      filterKey: "mentions",
+    });
+    const trigger = await screen.findByRole("button", { name: "Mentions" });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(trigger);
+    for (const [message, role, directionTarget] of [
+      ["Mentioned reply", "complementary", "Thread"],
+      ["Mentioned root", "main", undefined],
+    ] as const) {
+      const match = await screen.findByRole("button", {
+        name: new RegExp(message),
+      });
+      motion.mockClear();
+      fireEvent.click(match);
+      const destination = await screen.findByRole(role, {
+        name: directionTarget,
+      });
+      await waitFor(() =>
+        expect(motion.mock.calls).toEqual([[destination, "forward"]]),
+      );
+      motion.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Back to mentions" }));
+      const mentions = await screen.findByRole("complementary", {
+        name: "Mentions",
+      });
+      expect(motion.mock.calls).toEqual([[mentions, "back"]]);
+    }
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "Back dismisses the drawer above Directory search results before leaving the results",
+  async () => {
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Directory" }));
+    const results = await search();
+    const match = await results.findByRole("button", {
+      name: "Search reply snippet",
+    });
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+    expect(match.isConnected).toBe(true);
+    expect(document.activeElement).toBe(bear);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(match.isConnected).toBe(false);
+    await screen.findByRole("main", { name: "Directory" });
+  },
+);
+
+async function retainedChannelPicker(retainedName = "Design") {
+  const { account, view } = fixture();
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts: [{ ...root, channelId, message: "Retained message" }],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const height = vi
+    .spyOn(Element.prototype, "clientHeight", "get")
+    .mockImplementation(function (this: Element) {
+      return this.classList.contains("timeline-scroll") ? 600 : 0;
+    });
+  const motion = compactScreenMotion();
+  onTestFinished(() => height.mockRestore());
+  await screen.findByText("Retained message");
+  for (const name of [retainedName, "Home"]) {
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+    fireEvent.click(screen.getByRole("button", { name }));
+    await screen.findByRole("main", { name });
+    await screen.findByText("Retained message");
+  }
+  const conversation = screen.getByRole("main", { name: "Home" });
+  const row = within(conversation)
+    .getByText("Retained message")
+    .closest("article");
+  if (!row) throw Error("Missing retained message");
+  async function selectChannel(drawerRow?: HTMLElement) {
+    let choice = drawerRow;
+    if (!choice) {
+      fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+      const picker = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(picker.getByRole("combobox"), {
+        target: { value: retainedName },
+      });
+      choice = await picker.findByRole("option", {
+        name: new RegExp(retainedName),
+      });
+    }
+    let finish!: (value: boolean) => void;
+    const save = account.selectSidebarChannel.getMockImplementation();
+    if (!save) throw Error("Missing sidebar storage");
+    account.selectSidebarChannel.mockImplementationOnce(
+      (team, id) =>
+        new Promise((resolve) => {
+          finish = (accepted) => resolve(accepted ? save(team, id) : null);
+        }),
+    );
+    motion.mockClear();
+    fireEvent.click(choice);
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    return finish;
+  }
+  return { account, view, row, motion, selectChannel };
+}
+
+test
+  .skipIf(!isAndroid)
+  .each([
+    "initial result",
+    "next result",
+    "mention",
+    "channel file",
+    "pasted link",
+  ] as const)(
+  "a retained channel choice cancels the %s read before storage responds",
+  async (source) => {
+    const destination = "Third channel";
+    const { account, selectChannel } = await retainedChannelPicker(destination);
+    let trigger: HTMLElement;
+    let drawerRow: HTMLElement | undefined;
+    if (source === "pasted link") {
+      vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+      vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+      fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+      drawerRow = screen.getByRole("button", { name: destination });
+      fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+      const picker = within(
+        await screen.findByRole("dialog", { name: "Find a channel" }),
+      );
+      fireEvent.change(picker.getByRole("combobox"), {
+        target: { value: "https://example.test/_redirect/pl/" + root.id },
+      });
+      trigger = picker.getByRole("option", { name: "Go to message" });
+    } else if (source === "mention") {
+      account.openRecentMentions.mockResolvedValue({
+        readPage: vi.fn().mockResolvedValue({
+          items: [{ ...root, message: "Recent mention" }],
+          page: 0,
+          nextPage: null,
+          firstInaccessiblePostTime: 0,
+        }),
+        filterKey: "mentions",
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Mentions" }));
+      trigger = await screen.findByRole("button", { name: /Recent mention/ });
+    } else if (source === "channel file") {
+      fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+      fireEvent.click(screen.getByRole("button", { name: "Design" }));
+      await screen.findByRole("main", { name: "Design" });
+      fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Channel files" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Open attachment first.pdf",
+        }),
+      );
+      trigger = await screen.findByRole("button", { name: "Go to message" });
+    } else {
+      const results = await search();
+      trigger = await results.findByRole("button", {
+        name: "Search root snippet",
+      });
+      if (source === "next result") {
+        fireEvent.click(trigger);
+        trigger = await screen.findByRole("button", { name: "Next result" });
+      }
+    }
+    let fail!: (reason: unknown) => void;
+    account.readPostAnchor.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    fireEvent.click(trigger);
+    await waitFor(() => expect(fail).toBeTypeOf("function"));
+    const signal = account.readPostAnchor.mock.lastCall?.[1];
+    expect(signal?.aborted).toBe(false);
+    const finish = await selectChannel(drawerRow);
+    expect(signal?.aborted).toBe(true);
+    await act(async () =>
+      fail(new ResponseError(new Response(null, { status: 401 }))),
+    );
+    expect(account.signOutOnDevice).not.toHaveBeenCalled();
+    await act(async () => finish(true));
+    await screen.findByRole("main", { name: destination });
+  },
+);
+
+test.skipIf(!isAndroid).each([true, false])(
+  "a newer result read keeps its source when a retained channel write resolves (%s)",
+  async (accepted) => {
+    const { account, selectChannel } =
+      await retainedChannelPicker("Third channel");
+    const results = await search();
+    const match = await results.findByRole("button", {
+      name: "Search reply snippet",
+    });
+    const finish = await selectChannel();
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing signed post fixture");
+    let deliver!: () => void;
+    account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+      await new Promise<void>((resolve) => {
+        deliver = resolve;
+      });
+      return read(id, signal);
+    });
+    fireEvent.click(match);
+    await waitFor(() => expect(deliver).toBeTypeOf("function"));
+    const signal = account.readPostAnchor.mock.lastCall?.[1];
+    await act(async () => finish(accepted));
+    expect(signal?.aborted).toBe(false);
+    expect(match.isConnected).toBe(true);
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
+    await act(async () => deliver());
+    await screen.findByText(reply.message);
+  },
+);
+
+test.skipIf(!isAndroid).each(["refused", "accepted", "superseded"])(
+  "a keyboard channel choice retains its thread until the selection resolves (%s)",
+  async (outcome) => {
+    const { row, motion, selectChannel } = await retainedChannelPicker();
+    fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    const thread = await screen.findByRole("complementary", {
+      name: /Thread/,
+    });
+    const finish = await selectChannel();
+    expect(thread.isConnected).toBe(true);
+    expect(thread.closest(".channels-panes")?.getAttribute("data-page")).toBe(
+      "thread",
+    );
+    expect(motion.mock.calls).toEqual([]);
+    const newerMenu = outcome === "superseded";
+    if (newerMenu) {
+      fireEvent.click(
+        within(thread).getAllByRole("button", { name: "Message actions" })[0],
+      );
+      await screen.findByRole("dialog", { name: "Message actions" });
+    }
+    await act(async () => finish(outcome !== "refused"));
+    if (newerMenu) {
+      const menu = screen.getByRole("dialog", { name: "Message actions" });
+      expect(thread.isConnected).toBe(true);
+      fireEvent(menu, new Event("cancel", { cancelable: true }));
+      expect(thread.isConnected).toBe(true);
+    }
+    if (outcome !== "accepted") {
+      expect(thread.isConnected).toBe(true);
+      expect(motion.mock.calls).toEqual([]);
+      return;
+    }
+    const designPane = await screen.findByRole("main", { name: "Design" });
+    expect(motion.mock.calls).toEqual([
+      [designPane.querySelector(".channel-timeline"), "switch"],
+    ]);
+  },
+);
+
+test.skipIf(!isAndroid).each([
+  ["original", home, "Home"],
+  ["earlier commit", other, "Third channel"],
+  ["later commit", design, "Design"],
+])(
+  "a superseded channel selection opens the %s saved choice after restart",
+  async (owner, channelId, name) => {
+    const { account, view, row, selectChannel } = await retainedChannelPicker();
+    const finish = await selectChannel();
+    fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+    await screen.findByRole("complementary", { name: "Thread" });
+    if (owner === "earlier commit")
+      await account.selectSidebarChannel(winter, other);
+    if (owner === "later commit") {
+      const restore = account.replaceSidebarSelection.getMockImplementation();
+      if (!restore) throw Error("Missing conditional selection write");
+      account.replaceSidebarSelection.mockImplementationOnce(
+        async (...args) => {
+          // A second window can choose even the same destination with a new version.
+          await account.selectSidebarChannel(winter, design);
+          return restore(...args);
+        },
+      );
+    }
+    await act(async () => finish(true));
+    expect(account.replaceSidebarSelection).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      expect.any(String),
+      { kind: "channel", channelId: owner === "earlier commit" ? other : home },
+      "restorePrevious",
+    );
+    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(
+      channelId,
+    );
+    view.unmount();
+    render(<App language="en" />);
+    await screen.findByRole("main", { name });
+  },
+);
+
+test.skipIf(!isAndroid).each(["Channel actions", "Channel menu, Home"])(
+  "opening %s during a retained selection keeps the current channel menu",
+  async (name) => {
+    const { selectChannel } = await retainedChannelPicker();
+    const finish = await selectChannel();
+    fireEvent.click(screen.getByRole("button", { name }));
+    const menu = await screen.findByRole("dialog", { name: "Home" });
+    await act(async () => finish(true));
+    expect(screen.getByRole("dialog", { name: "Home" })).toBe(menu);
+    expect(
+      screen.getByRole("main", { name: "Home", hidden: true }),
+    ).toBeTruthy();
+  },
+);
+
+test.skipIf(!isAndroid).each(["Thread", "About this channel"])(
+  "opening %s during a retained selection keeps the new page through acknowledgement",
+  async (name) => {
+    const { row, motion, selectChannel } = await retainedChannelPicker();
+    const finish = await selectChannel();
+    const button =
+      name === "Thread"
+        ? within(row).getByRole("button", { name: /Open thread/ })
+        : screen.getByRole("button", { name: "Channel info" });
+    fireEvent.click(button);
+    const pane = await screen.findByRole("complementary", { name });
+    await act(async () => finish(true));
+    expect(screen.getByRole("complementary", { name })).toBe(pane);
+    expect(screen.getByRole("main", { name: "Home" })).toBeTruthy();
+    expect(motion.mock.calls).toEqual([[pane, "forward"]]);
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "the channel switcher animates a return on cancel and only a fade on channel selection",
+  async () => {
+    const { account } = fixture();
+    account.readChannelWindow.mockImplementation(async (query) => ({
+      posts: [
+        {
+          ...root,
+          channelId: query.channelId,
+          message: "Retained channel message",
+        },
+      ],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    const bear = await screen.findByRole("button", { name: "Open channels" });
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockReturnValue(390);
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.classList.contains("timeline-scroll") ? 600 : 0;
+      });
+    const motion = vi
+      .spyOn(androidMotion, "animateAndroidScreen")
+      .mockImplementation(() => undefined);
+    try {
+      await screen.findByText("Retained channel message");
+      fireEvent.click(bear);
+      const open = async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+        return await screen.findByRole("dialog", { name: "Find a channel" });
+      };
+      const dialog = await open();
+      motion.mockClear();
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      await waitFor(() =>
+        expect(motion.mock.calls.map(([, direction]) => direction)).toEqual([
+          "back",
+        ]),
+      );
+      for (const name of ["Design", "Home"]) {
+        const picker = within(await open());
+        fireEvent.change(picker.getByRole("combobox"), {
+          target: { value: name },
+        });
+        const room = await picker.findByRole("option", {
+          name: new RegExp(name, "i"),
+        });
+        let commit: (() => void) | undefined;
+        if (name === "Home") {
+          account.selectSidebarChannel.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                commit = () =>
+                  resolve({
+                    version: "2".repeat(32),
+                    previous: { kind: "channel", channelId: design },
+                  });
+              }),
+          );
+        }
+        motion.mockClear();
+        fireEvent.click(room);
+        if (name === "Home") {
+          await waitFor(() => expect(commit).toBeTypeOf("function"));
+          expect(
+            screen.queryByRole("dialog", { name: "Find a channel" }),
+          ).toBeNull();
+          expect(
+            document
+              .querySelector(".channels-panes")
+              ?.getAttribute("data-page"),
+          ).toBe("navigation");
+          expect(bear.getAttribute("aria-expanded")).toBe("true");
+          expect(motion).not.toHaveBeenCalled();
+          await act(async () => commit?.());
+        }
+        await screen.findByRole("main", { name });
+        expect(motion.mock.calls.map(([, direction]) => direction)).toEqual([
+          "switch",
+        ]);
+        if (name === "Design") fireEvent.click(bear);
+      }
+    } finally {
+      motion.mockRestore();
+      height.mockRestore();
+      width.mockRestore();
+    }
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "selecting the open Directory from the bear drawer reveals the same search",
+  async () => {
+    fixture();
+    const directory = await screen.findByRole("button", { name: "Directory" });
+    fireEvent.click(directory);
+    const search = await screen.findByRole<HTMLInputElement>("searchbox", {
+      name: "Find a channel",
+    });
+    fireEvent.change(search, { target: { value: "Des" } });
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(directory);
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("searchbox", { name: "Find a channel" })).toBe(
+      search,
+    );
+    expect(search.value).toBe("Des");
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "opening a channel info section moves forward and its Back control returns to the overview",
+  async () => {
+    fixture();
+    const info = await screen.findByRole("button", { name: "Channel info" });
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockReturnValue(390);
+    const motion = vi
+      .spyOn(androidMotion, "animateAndroidScreen")
+      .mockImplementation(() => undefined);
+    try {
+      fireEvent.click(info);
+      for (const name of [
+        /^Members/,
+        "Channel files",
+        "Channel bookmarks",
+        "Pinned messages",
+      ]) {
+        const overview = await screen.findByRole("complementary", {
+          name: "About this channel",
+        });
+        fireEvent.click(within(overview).getByRole("button", { name }));
+        expect(motion).toHaveBeenLastCalledWith(
+          expect.any(HTMLElement),
+          "forward",
+        );
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Back to channel info" }),
+        );
+        expect(motion).toHaveBeenLastCalledWith(
+          expect.any(HTMLElement),
+          "back",
+        );
+      }
+    } finally {
+      motion.mockRestore();
+      width.mockRestore();
+    }
+  },
+);
+
 test.each([
   ["Pinned messages", "Close collection"],
   ["Channel bookmarks", "Close channel bookmarks"],
@@ -4759,6 +5368,76 @@ test("removing a saved row keeps the next whole row in place through the replace
     vi.unstubAllGlobals();
   }
 });
+
+test.skipIf(!isAndroid).each([
+  { source: "drawer", target: "reply" },
+  { source: "drawer", target: "root" },
+  { source: "keyboard", target: "root" },
+])(
+  "a pasted $target from the $source animates only its accepted destination",
+  async ({ source, target }) => {
+    const post = target === "reply" ? reply : root;
+    const { account } = fixture();
+    vi.mocked(listInstallations).mockResolvedValue(["https://example.test"]);
+    vi.mocked(getCurrentAccountId).mockResolvedValue(user);
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing signed post anchor fixture");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await pending;
+      return read(...args);
+    });
+    const bear = await screen.findByRole("button", { name: "Open channels" });
+    if (post === root) {
+      fireEvent.click(bear);
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      await screen.findByRole("main", { name: "Design" });
+    }
+    const open = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+      return await screen.findByRole("dialog", { name: "Find a channel" });
+    };
+    if (source === "drawer") fireEvent.click(bear);
+    else fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+    const picker = within(
+      source === "drawer"
+        ? await open()
+        : await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(picker.getByRole("combobox"), {
+      target: { value: "https://example.test/_redirect/pl/" + post.id },
+    });
+    const motion = compactScreenMotion();
+    fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledTimes(1),
+    );
+    expect(screen.queryByRole("dialog", { name: "Find a channel" })).toBeNull();
+    expect(motion.mock.calls).toEqual([]);
+    await act(async () => release());
+    const row = await screen.findByText(post.message);
+    expect(motion.mock.calls).toEqual([
+      [
+        row.closest(
+          post === reply ? ".channels-thread" : ".channels-conversation",
+        ),
+        "forward",
+      ],
+    ]);
+    fireEvent.click(bear);
+    const cancel = await open();
+    motion.mockClear();
+    fireEvent(cancel, new Event("cancel", { cancelable: true }));
+    await waitFor(() =>
+      expect(motion.mock.calls).toEqual([
+        [document.querySelector(".channels-sidebar"), "back"],
+      ]),
+    );
+  },
+);
 
 test.each([
   [root, true],

@@ -4,6 +4,7 @@ use crate::history::{
     schema::{MIGRATIONS, Migration},
 };
 use crate::sessions::Account;
+use SidebarSelectionMode::{ChooseActive, RestorePrevious};
 use std::{path::Path, time::Instant};
 use tempfile::tempdir;
 
@@ -102,12 +103,14 @@ fn distinguishes_cold_and_empty_and_preserves_the_latest_committed_choice_per_te
     assert!(
         a.select_sidebar_channel(TEAM, &rows.channels[2].id)
             .unwrap()
+            .is_some()
     );
     assert!(
         b.select_sidebar_channel(OTHER, &rows.channels[1].id)
             .unwrap()
+            .is_some()
     );
-    assert!(!a.select_sidebar_channel(TEAM, USER).unwrap());
+    assert!(a.select_sidebar_channel(TEAM, USER).unwrap().is_none());
     assert!(!a.store_sidebar(earlier, &sidebar(0)).unwrap());
     assert!(b.store_sidebar(latest, &rows).unwrap());
     teams(&mut a, &[OTHER, TEAM]);
@@ -331,6 +334,7 @@ fn scoped_order_and_id_lookups_use_indexes_at_workspace_sizes() {
         assert!(
             db.select_sidebar_channel(TEAM, &data.channels[count / 2].id)
                 .unwrap()
+                .is_some()
         );
         let chosen = began.elapsed();
         assert_eq!(saved.data, data);
@@ -341,10 +345,10 @@ fn scoped_order_and_id_lookups_use_indexes_at_workspace_sizes() {
             (READ_CHANNELS, "sidebar_channel"),
             (READ_CATEGORIES, "sidebar_category"),
             (READ_ITEMS, "sidebar_item"),
-            (KNOWN_CHANNEL, "sidebar_channel"),
+            (PRIOR_SELECTION, "sidebar_channel"),
         ] {
             let mut stmt = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-            let args: Vec<&str> = if sql == KNOWN_CHANNEL {
+            let args: Vec<&str> = if sql == PRIOR_SELECTION {
                 vec![TEAM, USER]
             } else {
                 vec![TEAM]
@@ -355,7 +359,7 @@ fn scoped_order_and_id_lookups_use_indexes_at_workspace_sizes() {
                 .join(" ");
             assert!(steps.contains(&format!("SEARCH {table} USING")), "{steps}");
             assert!(!steps.contains("TEMP B-TREE"), "{steps}");
-            if sql == KNOWN_CHANNEL {
+            if sql == PRIOR_SELECTION {
                 assert!(steps.contains("channel_id=?"), "{steps}");
             }
         }
@@ -561,8 +565,13 @@ fn upgrades_selected_and_initial_v36_teams_and_preserves_new_state_on_downgrade(
     assert_ne!(version(&initial), version(&selected));
     assert_eq!(new.read_sidebar(TEAM).unwrap().unwrap().data, rows);
     assert!(
-        new.replace_sidebar_selection(TEAM, version(&selected), &SidebarSelectionDestination::List)
-            .unwrap()
+        new.replace_sidebar_selection(
+            TEAM,
+            version(&selected),
+            &SidebarSelectionDestination::List,
+            ChooseActive
+        )
+        .unwrap()
     );
     assert_eq!(
         old.read(&owner, |_| Ok(())),
@@ -587,6 +596,58 @@ fn assert_no_foreign_key_errors(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 
 #[test]
+fn superseded_channel_switch_restores_the_destination_stored_before_its_write() {
+    use SidebarSelectionDestination::{Channel, Initial, List};
+    let root = tempdir().unwrap();
+    let mut first = open(root.path());
+    let mut second = open(root.path());
+    teams(&mut first, &[TEAM]);
+    let rows = sidebar(3);
+    save(&mut first, TEAM, &rows);
+    let stale = &rows.channels[0].id;
+    let other = &rows.channels[1].id;
+    for prior in [
+        Initial,
+        List,
+        Channel {
+            channel_id: other.clone(),
+        },
+    ] {
+        let start = selection(&mut second, TEAM);
+        assert!(
+            second
+                .replace_sidebar_selection(TEAM, version(&start), &prior, ChooseActive)
+                .unwrap()
+        );
+        let receipt = first.select_sidebar_channel(TEAM, stale).unwrap().unwrap();
+        assert_eq!(receipt.previous, prior);
+        assert!(
+            first
+                .replace_sidebar_selection(
+                    TEAM,
+                    &receipt.version,
+                    &receipt.previous,
+                    RestorePrevious
+                )
+                .unwrap()
+        );
+        let reopened = selection(&mut open(root.path()), TEAM);
+        assert!(match (prior, reopened) {
+            (Initial, SidebarSelection::Initial { .. }) | (List, SidebarSelection::List { .. }) =>
+                true,
+            (
+                Channel { channel_id },
+                SidebarSelection::Channel {
+                    channel_id: restored,
+                    ..
+                },
+            ) => channel_id == restored,
+            _ => false,
+        });
+    }
+}
+
+#[test]
 fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_independent() {
     use SidebarSelectionDestination::{Channel, List};
     let root = tempdir().unwrap();
@@ -603,23 +664,25 @@ fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_ind
     assert_ne!(version(&first_initial), version(&other_initial));
     assert!(
         !second
-            .replace_sidebar_selection(OTHER, version(&first_initial), &List)
+            .replace_sidebar_selection(OTHER, version(&first_initial), &List, ChooseActive)
             .unwrap()
     );
-    assert!(first.select_sidebar_channel(TEAM, a).unwrap());
+    let receipt = first.select_sidebar_channel(TEAM, a).unwrap().unwrap();
     let old_a = selection(&mut first, TEAM);
+    assert_eq!(receipt.version, version(&old_a));
+    assert_eq!(receipt.previous, SidebarSelectionDestination::Initial);
     save(&mut second, TEAM, &rows);
     assert_eq!(selection(&mut first, TEAM), old_a);
-    assert!(second.select_sidebar_channel(TEAM, b).unwrap());
+    assert!(second.select_sidebar_channel(TEAM, b).unwrap().is_some());
     assert!(
         !first
-            .replace_sidebar_selection(TEAM, version(&old_a), &List)
+            .replace_sidebar_selection(TEAM, version(&old_a), &List, ChooseActive)
             .unwrap()
     );
-    assert!(second.select_sidebar_channel(TEAM, a).unwrap());
+    assert!(second.select_sidebar_channel(TEAM, a).unwrap().is_some());
     assert!(
         !first
-            .replace_sidebar_selection(TEAM, version(&old_a), &List)
+            .replace_sidebar_selection(TEAM, version(&old_a), &List, ChooseActive)
             .unwrap()
     );
 
@@ -628,13 +691,13 @@ fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_ind
     assert_eq!(selection(&mut second, TEAM), newest_a);
     assert!(
         !first
-            .replace_sidebar_selection(OTHER, version(&newest_a), &List)
+            .replace_sidebar_selection(OTHER, version(&newest_a), &List, ChooseActive)
             .unwrap()
     );
     assert_eq!(selection(&mut first, OTHER), other_initial);
     assert!(
         first
-            .replace_sidebar_selection(TEAM, version(&newest_a), &List)
+            .replace_sidebar_selection(TEAM, version(&newest_a), &List, ChooseActive)
             .unwrap()
     );
     let list = selection(&mut second, TEAM);
@@ -642,10 +705,10 @@ fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_ind
     save(&mut second, TEAM, &rows);
     assert!(second.select_team(TEAM).unwrap());
     assert_eq!(selection(&mut open(root.path()), TEAM), list);
-    assert!(second.select_sidebar_channel(TEAM, b).unwrap());
+    assert!(second.select_sidebar_channel(TEAM, b).unwrap().is_some());
     assert!(
         !first
-            .replace_sidebar_selection(TEAM, version(&newest_a), &List)
+            .replace_sidebar_selection(TEAM, version(&newest_a), &List, ChooseActive)
             .unwrap()
     );
     let current = selection(&mut second, TEAM);
@@ -657,7 +720,8 @@ fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_ind
                 version(&current),
                 &Channel {
                     channel_id: USER.into()
-                }
+                },
+                ChooseActive
             )
             .unwrap()
     );
@@ -668,7 +732,8 @@ fn sidebar_selection_compares_versions_for_two_windows_and_keeps_other_teams_ind
                 version(&current),
                 &Channel {
                     channel_id: a.into()
-                }
+                },
+                ChooseActive
             )
             .unwrap()
     );
@@ -693,7 +758,12 @@ fn loss_of_selected_membership_invalidates_replacement_in_refresh_and_confirmed_
         .id
         .as_str();
     save(&mut first, TEAM, &rows);
-    assert!(first.select_sidebar_channel(TEAM, chosen).unwrap());
+    assert!(
+        first
+            .select_sidebar_channel(TEAM, chosen)
+            .unwrap()
+            .is_some()
+    );
     let old = selection(&mut second, TEAM);
     save(&mut first, TEAM, &sidebar(0));
     let empty = selection(&mut first, TEAM);
@@ -701,11 +771,16 @@ fn loss_of_selected_membership_invalidates_replacement_in_refresh_and_confirmed_
     assert_ne!(version(&old), version(&empty));
     assert!(
         !second
-            .replace_sidebar_selection(TEAM, version(&old), &List)
+            .replace_sidebar_selection(TEAM, version(&old), &List, ChooseActive)
             .unwrap()
     );
     save(&mut first, TEAM, &rows);
-    assert!(first.select_sidebar_channel(TEAM, chosen).unwrap());
+    assert!(
+        first
+            .select_sidebar_channel(TEAM, chosen)
+            .unwrap()
+            .is_some()
+    );
     let old = selection(&mut second, TEAM);
     let update = first
         .begin_channel_membership_update(TEAM, chosen)
@@ -721,7 +796,7 @@ fn loss_of_selected_membership_invalidates_replacement_in_refresh_and_confirmed_
     assert_ne!(version(&old), version(&empty));
     assert!(
         !second
-            .replace_sidebar_selection(TEAM, version(&old), &List)
+            .replace_sidebar_selection(TEAM, version(&old), &List, ChooseActive)
             .unwrap()
     );
 }
@@ -738,7 +813,7 @@ fn sidebar_replacement_rejects_archived_targets_and_retired_history_owners() {
     save(&mut stale, TEAM, &rows);
     let initial = selection(&mut stale, TEAM);
     assert_eq!(
-        stale.replace_sidebar_selection(TEAM, "", &List),
+        stale.replace_sidebar_selection(TEAM, "", &List, ChooseActive),
         Err(HistoryError::InvalidDirectory)
     );
     assert!(
@@ -748,18 +823,47 @@ fn sidebar_replacement_rejects_archived_targets_and_retired_history_owners() {
                 version(&initial),
                 &Channel {
                     channel_id: archived.clone()
-                }
+                },
+                ChooseActive
             )
             .unwrap()
     );
-    assert!(stale.select_sidebar_channel(TEAM, archived).unwrap());
+    assert!(
+        stale
+            .select_sidebar_channel(TEAM, archived)
+            .unwrap()
+            .is_some()
+    );
+    let active = &rows.channels[0].id;
+    let switch = stale.select_sidebar_channel(TEAM, active).unwrap().unwrap();
+    assert!(
+        stale
+            .replace_sidebar_selection(TEAM, &switch.version, &switch.previous, RestorePrevious)
+            .unwrap()
+    );
+    assert_eq!(
+        open(root.path())
+            .read_sidebar(TEAM)
+            .unwrap()
+            .unwrap()
+            .selected_channel
+            .as_ref(),
+        Some(archived)
+    );
+    let switch = stale.select_sidebar_channel(TEAM, active).unwrap().unwrap();
+    save(&mut stale, TEAM, &sidebar(1));
+    assert!(
+        !stale
+            .replace_sidebar_selection(TEAM, &switch.version, &switch.previous, RestorePrevious)
+            .unwrap()
+    );
     let chosen = selection(&mut stale, TEAM);
     HistoryDatabase::open(root.path(), URL)
         .unwrap()
         .new_login(&account())
         .unwrap();
     assert_eq!(
-        stale.replace_sidebar_selection(TEAM, version(&chosen), &List),
+        stale.replace_sidebar_selection(TEAM, version(&chosen), &List, ChooseActive),
         Err(HistoryError::StaleOwner)
     );
     assert_eq!(selection(&mut open(root.path()), TEAM), chosen);
@@ -772,7 +876,7 @@ fn replacement_by_team_and_member_uses_existing_indexes() {
         .read(|tx| {
             let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {REPLACE_SELECTION}"))?;
             let operations = plan
-                .query_map(params![TEAM, "0".repeat(32), OTHER], |row| {
+                .query_map(params![TEAM, "0".repeat(32), OTHER, false, false], |row| {
                     row.get::<_, String>(3)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

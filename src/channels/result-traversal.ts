@@ -159,6 +159,9 @@ export function openResultTraversal<Source extends Scope>(
       const id = rows.ids[position.number - 1 + direction];
       return id !== undefined && activate(id, open);
     },
+    cancelPending() {
+      pending?.controller.abort();
+    },
     /** Release the iterator, keeping its live source for the returning pane. */
     async takeOrigin(
       rid: number,

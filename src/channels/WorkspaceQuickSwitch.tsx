@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -125,11 +126,13 @@ type Source = {
 };
 
 function QuickSwitchDialog({
+  dialog,
   source,
   choose,
   openPost,
   dismiss,
 }: {
+  dialog: RefObject<HTMLDialogElement | null>;
   source: Source;
   choose: (id: string) => void;
   openPost: (postId: string) => void;
@@ -146,7 +149,6 @@ function QuickSwitchDialog({
     sessionIssue,
     unavailable,
   } = source;
-  const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const label = useId(),
     list = useId();
@@ -172,7 +174,7 @@ function QuickSwitchDialog({
     node?.showModal();
     field.current?.focus();
     return () => node?.close();
-  }, []);
+  }, [dialog]);
   const profileQuery = useMemo(() => {
     if (!channels) return null;
     const ids = new Set<string>();
@@ -509,6 +511,11 @@ export function useWorkspaceQuickSwitch(
   ) => Promise<void>,
 ) {
   const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  function closeForNavigation() {
+    if (dialog.current) dialog.current.returnValue = "navigate";
+    setOpen(false);
+  }
   const opener = useRef<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
@@ -578,6 +585,7 @@ export function useWorkspaceQuickSwitch(
     ),
     dialog: open && (
       <QuickSwitchDialog
+        dialog={dialog}
         source={source}
         dismiss={dismiss}
         openPost={(id) => {
@@ -587,11 +595,11 @@ export function useWorkspaceQuickSwitch(
           if (!origin) return;
           const controller = new AbortController();
           navigation.current = controller;
-          setOpen(false);
+          closeForNavigation();
           void openPost(id, controller.signal, origin);
         }}
         choose={(id) => {
-          setOpen(false);
+          closeForNavigation();
           choose(id, opener.current);
         }}
       />

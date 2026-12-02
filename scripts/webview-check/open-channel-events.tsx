@@ -18,7 +18,7 @@ import {
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 import { createThreadReadCoordination } from "../../src/mattermost/thread-read-coordination.ts";
 import { checkDesktopBackground } from "./desktop-background.ts";
-import { fixtureStep } from "./fixture-step.ts";
+import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 import { checkFullscreenChrome } from "./fullscreen-chrome.ts";
 import type { FullscreenPointer } from "./macos-fullscreen.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
@@ -75,7 +75,8 @@ export async function checkOpenChannelEvents(
   observe: (step: string, name: string) => Promise<void>,
   scenario?: "fullscreen" | "background",
 ) {
-  const control = (step: string) => observe(`event-window-${step}`, "");
+  const control = (step: string, detail = "") =>
+    observe(`event-window-${step}`, encodeURIComponent(detail));
   const previous = await readInstallationSelection();
   await connectInstallation(base);
   try {
@@ -86,7 +87,7 @@ export async function checkOpenChannelEvents(
         : scenario === "background"
           ? ["background"]
           : ["begin", "unread", "flat", "emoji", "typing"];
-      for (const mode of modes) {
+      async function checkMode(mode: string) {
         await control(mode);
         const host = document.createElement("div");
         host.style.cssText =
@@ -251,12 +252,12 @@ export async function checkOpenChannelEvents(
               (message) => room.findByText(message, {}, options),
             );
             await control("complete");
-            continue;
+            return;
           }
           if (mode === "background") {
             await checkDesktopBackground(host, draft, control);
             await control("complete");
-            continue;
+            return;
           }
           if (mode === "emoji") {
             await control("emoji-content");
@@ -344,7 +345,7 @@ export async function checkOpenChannelEvents(
               }, options);
             }
             await control("complete");
-            continue;
+            return;
           }
           if (item("a") || item("z"))
             throw Error("Event fixture should start with an empty channel.");
@@ -359,7 +360,7 @@ export async function checkOpenChannelEvents(
               fullscreen ? (step) => observe(step, "") : undefined,
             );
             if (!fullscreen) await control("complete");
-            continue;
+            return;
           }
           fireEvent.input(draft, {
             target: { value: "Keep this channel draft" },
@@ -425,7 +426,9 @@ export async function checkOpenChannelEvents(
             throw Error("The live update replaced the channel draft");
           const first = item("a");
           if (!first) throw Error("Published root missing");
-          openThread(first);
+          const body = first.querySelector(".published-post p");
+          if (!body) throw Error("Published root has no message body");
+          fireEvent.click(body, { detail: 1 });
           const pane = await room.findByRole(
               "complementary",
               { name: "Thread" },
@@ -663,6 +666,11 @@ export async function checkOpenChannelEvents(
           await control("end");
         }
       }
+      for (const mode of modes) {
+        await androidFixtureStep(`open-channel-events-${mode}`, () =>
+          checkMode(mode),
+        );
+      }
     });
   } finally {
     await forgetInstallation(base);
@@ -673,13 +681,21 @@ export async function checkOpenChannelEvents(
 async function checkComposerTyping(
   account: TeamWorkspace["connection"],
   draft: HTMLTextAreaElement,
-  control: (step: string) => Promise<void>,
+  control: (step: string, detail?: string) => Promise<void>,
   openThread: () => Promise<{
     reply: HTMLTextAreaElement;
     close: () => Promise<void>;
   }>,
   messageArrived: (message: string) => Promise<HTMLElement>,
 ) {
+  const readCount = account.readChannelMemberCount;
+  const resumeReads: {
+    phase: string;
+    enabled: boolean;
+    caller: string;
+    outcome: string;
+  }[] = [];
+  let resumePhase = "offline";
   const audience = liveChannelAudience(account);
   const channelId = "typingroom0000000000000000";
   const audienceIs = (count: number | undefined, phase: string) =>
@@ -804,11 +820,38 @@ async function checkComposerTyping(
     await control("typing-user-inactive");
     await audienceIs(2, "after replacing the held read on the same socket");
     advance();
+    // The host sees HTTP traffic. Record which WebView call initiated each
+    // reconnect read and whether it was superseded before its answer arrived.
+    account.readChannelMemberCount = (id, signal) => {
+      const probe = {
+        phase: resumePhase,
+        enabled: account.composerTyping.enabled(),
+        caller: (new Error().stack ?? "")
+          .split("\n")
+          .slice(1, 5)
+          .join(" ")
+          .slice(0, 620),
+        outcome: "pending",
+      };
+      resumeReads.push(probe);
+      const result = readCount.call(account, id, signal);
+      void result.then(
+        () => {
+          probe.outcome = signal?.aborted ? "cancelled" : "completed";
+        },
+        () => {
+          probe.outcome = signal?.aborted ? "cancelled" : "failed";
+        },
+      );
+      return result;
+    };
     setOnline(false);
     await control("paused");
     edit(reply, "An offline edit");
+    resumePhase = "resuming";
     setOnline(true);
     await control("typing-online");
+    resumePhase = "socket ready";
     await audienceIs(2, "after reconnect");
     await waitFor(
       () => {
@@ -826,7 +869,8 @@ async function checkComposerTyping(
       throw Error("Reconnect changed the reply draft");
     advance();
     edit(reply, "A fresh online edit");
-    await control("typing-final");
+    await control("typing-final", JSON.stringify(resumeReads));
+    account.readChannelMemberCount = readCount;
     await control("typing-disable");
     if (account.composerTyping.enabled())
       throw Error("A held policy refresh still permits typing");
@@ -840,13 +884,21 @@ async function checkComposerTyping(
       if (!account.composerTyping.enabled())
         throw Error("The signed event did not restore enabled typing");
     });
-    await control("typing-policy-confirmed");
     if (
       String(draft.value) !==
         "Writing to the channel while policy is unconfirmed" ||
       String(reply.value) !== "Writing a reply while policy is unconfirmed"
     )
       throw Error("A policy refresh altered a composer draft");
+    // A wide header can retain the confirmed count while typing is disabled.
+    // Invalidate it on the socket so both layouts exercise a pending read.
+    await audienceIs(2, "after re-enabling typing");
+    await control("typing-policy-audience-held");
+    await audienceIs(undefined, "while the membership refresh is held");
+    advance();
+    edit(draft, "Channel edit while the re-enabled audience is pending");
+    await control("typing-policy-confirmed");
+    await audienceIs(2, "after the re-enabled audience is confirmed");
     advance();
     edit(draft, "New channel edit after confirmed policy");
     await control("typing-policy-edited");
@@ -893,6 +945,7 @@ async function checkComposerTyping(
     edit(reply, "Reply edit after the replacement policy was confirmed");
     await control("typing-lost-policy-confirmed");
   } finally {
+    account.readChannelMemberCount = readCount;
     if (online) Object.defineProperty(navigator, "onLine", online);
     else Reflect.deleteProperty(navigator, "onLine");
     if (clock) Object.defineProperty(performance, "now", clock);

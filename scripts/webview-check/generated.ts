@@ -197,9 +197,7 @@ export async function checkGeneratedRequests(ports: string[]) {
   await fixtureStep("result-traversal", () =>
     checkResultTraversal(`${origin}/collection-window`),
   );
-  await androidFixtureStep("collection-window", () =>
-    checkCollectionWindow(`${origin}/collection-window`, ports[1]),
-  );
+  await checkCollectionWindow(`${origin}/collection-window`, ports[1]);
   await androidFixtureStep("unavailable-history", () =>
     checkUnavailableHistoryServer(origin),
   );
@@ -872,9 +870,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       ),
     );
     // The account responses below retire this disposable second login.
-    await androidFixtureStep("open-channel-events", () =>
-      checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed),
-    );
+    await checkOpenChannelEvents(`${prefixed.basePath}/secondary`, observed);
     await androidFixtureStep("account-responses", () =>
       checkAccountResponses(accountPrefix, userId, observed),
     );

@@ -241,7 +241,7 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let mut other = AccountHistory::open(&root, &peer)?;
     save_text(&mut other, CHANNEL, None, "other account")?;
     seed_sidebar(&mut first)?;
-    assert!(first.select_sidebar_channel(TEAM, CHANNEL)?);
+    assert!(first.select_sidebar_channel(TEAM, CHANNEL)?.is_some());
     for (team, room) in [
         (TEAM, DM),
         (TEAM, GROUP),

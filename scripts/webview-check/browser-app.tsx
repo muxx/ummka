@@ -120,8 +120,16 @@ async function checkTableReturn(
   if (region.clientWidth > grid.getBoundingClientRect().width + 1)
     throw Error("The full table is narrower than its scrolling area");
   inspect(within(grid));
-  if (nativeBack) await nativeBack();
-  else flushSync(() => fireEvent.click(button));
+  if (nativeBack) {
+    try {
+      await nativeBack();
+    } catch (error) {
+      const focused = document.activeElement;
+      throw Error(
+        `Table Back failed (focus=${focused?.tagName}.${focused?.className}, tableFocused=${focused === region}, viewportHeight=${window.innerHeight}): ${error}`,
+      );
+    }
+  } else flushSync(() => fireEvent.click(button));
   await waitFor(() => {
     if (
       dialog.isConnected ||
@@ -934,8 +942,11 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       "browser-workspace",
       () => checkBrowserWorkspace(host, server, controlPort),
     );
-    await fixtureStep("browser-workspace-back", () =>
-      verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+    // This journey drives the native Back button across a sequence of screens.
+    await fixtureStep(
+      "browser-workspace-back",
+      () => verifyWorkspaceBack(host, controlPort, townActions, townDraft),
+      90_000,
     );
     await fixtureStep("browser-thread-reply", () =>
       checkThreadReply(host, townActions, townDraft, server, controlPort),

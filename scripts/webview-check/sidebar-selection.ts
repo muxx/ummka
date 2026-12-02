@@ -108,6 +108,7 @@ export async function seedSidebarSelection(root: string) {
       teamId,
       expectedVersion: sidebar.selection.version,
       destination: list,
+      mode: "chooseActive",
     }).catch((reason: unknown) => reason);
     if (refusal !== "unknown_connection")
       throw Error("A retired connection could write a selection");

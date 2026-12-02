@@ -291,6 +291,17 @@ test("can retry a temporary return error and consumes cancellation from the acco
       throw new TypeError("offline");
     }),
   ).rejects.toThrow("offline");
+  const returning = view.takeOrigin(
+    origin.rid,
+    async (_team, _channel, signal) =>
+      new Promise<boolean>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      }),
+  );
+  view.cancelPending();
+  expect(await returning).toBeNull();
   expect(view.getSnapshot()?.rowId).toBe(first);
   const pending = view.step(
     1,

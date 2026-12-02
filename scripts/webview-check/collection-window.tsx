@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
+import { isAndroid } from "../../src/build-platform.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -9,6 +10,8 @@ import {
   selectInstallation,
 } from "../../src/mattermost/installation-registry.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
+
+import { androidFixtureStep } from "./fixture-step.ts";
 
 const click = (button: HTMLElement) => flushSync(() => fireEvent.click(button));
 
@@ -166,15 +169,18 @@ async function checkBookmarksBack(workspace: HTMLElement) {
 }
 
 export async function checkCollectionWindow(url: string, controlPort: string) {
-  const original = await readInstallationSelection();
+  const original = await androidFixtureStep(
+    "collection-read-selection",
+    readInstallationSelection,
+  );
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host),
     ui = within(host);
   const findPane = async (name: string) =>
     within(await ui.findByRole("complementary", { name }, { timeout: 10000 }));
-  const driver = await openNativeRestConnection(
-    `https://127.0.0.1:${controlPort}`,
+  const driver = await androidFixtureStep("collection-connect-driver", () =>
+    openNativeRestConnection(`https://127.0.0.1:${controlPort}`),
   );
   async function back(step: string) {
     const response = await driver.fetchApi(
@@ -195,7 +201,8 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       await connection.close();
     }
   }
-  try {
+  const originalText = "Unsent collection window draft";
+  async function checkSaved() {
     await connectInstallation(url);
     flushSync(() => root.render(<App language="en" />));
     const town = await ui.findByText(
@@ -206,7 +213,6 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const draft = await ui.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Message #Town Square…",
     });
-    const originalText = "Unsent collection window draft";
     flushSync(() =>
       fireEvent.input(draft, { target: { value: originalText } }),
     );
@@ -243,12 +249,12 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const actionSize = compact ? 44 : 32;
     if (
       Math.abs(action.left - card.right - 6) > 1 ||
-      action.width !== actionSize ||
-      action.height !== actionSize ||
+      Math.abs(action.width - actionSize) > 0.01 ||
+      Math.abs(action.height - actionSize) > 0.01 ||
       getComputedStyle(item).borderBlockEndWidth !== "0px"
     )
       throw Error(
-        "Saved message hover and removal must have separate surfaces",
+        `Saved message hover and removal must have separate surfaces: gap=${action.left - card.right}, action=${action.width}x${action.height} (expected ${actionSize}), border=${getComputedStyle(item).borderBlockEndWidth}, frame=${frame.clientWidth}, scale=${window.devicePixelRatio}`,
       );
     click(row);
     const thread = await findPane("Thread");
@@ -389,6 +395,9 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       if (document.activeElement !== trigger)
         throw Error("Saved control did not regain focus");
     });
+    return { draft, trigger };
+  }
+  async function checkInfo(draft: HTMLTextAreaElement) {
     const info = ui.getByRole("button", { name: "Channel info" });
     host.style.width = "1180px";
     const headerMembers = await ui.findByRole("button", {
@@ -643,6 +652,10 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       },
       { timeout: 10000 },
     );
+    return info;
+  }
+  async function checkPins(info: HTMLElement) {
+    let about = await findPane("About this channel");
     const pinsHeading = (pane: typeof ui) =>
       pane.getByRole("heading", {
         name: "Pinned messages",
@@ -759,12 +772,31 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       throw Error(
         "The channel opener or unsent draft did not survive both collections",
       );
+  }
+  async function checkMentionsAndActions(trigger: HTMLElement) {
     const mentions = ui.getByRole("button", { name: "Mentions" });
     click(mentions);
     const mentionPane = await findPane("Mentions");
     const mentioned = await mentionPane.findByRole("button", {
       name: /for @reader/,
     });
+    if (isAndroid && matchMedia("(width <= 740px)").matches) {
+      const avatar = mentioned.querySelector(".mention-avatar");
+      const heading = mentioned.querySelector(".collection-result__heading");
+      const excerpt = mentioned.querySelector("small");
+      if (
+        !avatar ||
+        !heading ||
+        !excerpt ||
+        getComputedStyle(excerpt).webkitLineClamp !== "3"
+      )
+        throw Error("Missing compact mention preview");
+      checkPixels(
+        "Mention avatar beside author",
+        avatar.getBoundingClientRect().top,
+        heading.getBoundingClientRect().top,
+      );
+    }
     await mentionPane.findByText(/# Outside releases/);
     click(mentioned);
     await (await findPane("Thread")).findByText(
@@ -796,6 +828,17 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const actions = within(timeline).getByRole("button", {
       name: /^Message actions(?: · .+)?$/,
     });
+    if (
+      isAndroid &&
+      matchMedia("(max-width: 740px) and (pointer: coarse)").matches
+    ) {
+      const box = actions.getBoundingClientRect();
+      checkPixels("Message actions width", box.width, 44);
+      checkPixels("Message actions height", box.height, 32);
+      const body = timeline.querySelector(".published-post");
+      if (!body || body.getBoundingClientRect().right <= box.left)
+        throw Error("Message text lost its space below the action");
+    }
     async function toggleBookmark(name: string, notice: string) {
       click(actions);
       const dialog = await within(document.body).findByRole("dialog", {
@@ -816,12 +859,27 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     await (await findPane("Saved messages")).findByRole("button", {
       name: /Town fixture message/,
     });
+  }
+  try {
+    const { draft, trigger } = await androidFixtureStep(
+      "collection-saved",
+      checkSaved,
+    );
+    const info = await androidFixtureStep("collection-channel-info", () =>
+      checkInfo(draft),
+    );
+    await androidFixtureStep("collection-pins", () => checkPins(info));
+    await androidFixtureStep("collection-mentions-actions", () =>
+      checkMentionsAndActions(trigger),
+    );
   } finally {
-    await driver.close();
-    flushSync(() => root.unmount());
-    host.remove();
-    if (!original.installations.includes(url)) await forgetInstallation(url);
-    if (original.selected && original.selected !== url)
-      await selectInstallation(original.selected);
+    await androidFixtureStep("collection-cleanup", async () => {
+      await driver.close();
+      flushSync(() => root.unmount());
+      host.remove();
+      if (!original.installations.includes(url)) await forgetInstallation(url);
+      if (original.selected && original.selected !== url)
+        await selectInstallation(original.selected);
+    });
   }
 }

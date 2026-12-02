@@ -364,9 +364,19 @@ export async function verifyWorkspaceBack(
       throw Error("Returning from the reply attachment lost a composer draft");
     const palette = ui.getByRole("button", { name: "Appearance" });
     flushSync(() => fireEvent.click(palette));
-    const appearance = within(
-      await ui.findByRole("dialog", { name: "Appearance" }),
-    );
+    const appearanceDialog = await ui.findByRole("dialog", {
+      name: "Appearance",
+    });
+    if (
+      appearanceDialog.matches(
+        '[data-platform="android"][data-presentation="screen"]',
+      ) &&
+      getComputedStyle(appearanceDialog).animationName !== "none"
+    )
+      throw Error(
+        "The Android Appearance window moves its system bar and controls on open",
+      );
+    const appearance = within(appearanceDialog);
     const dark = appearance.getByRole("button", { name: "Dark" });
     const light = appearance.getByRole("button", { name: "Light" });
     const initialMode = appearance.getByRole("button", { pressed: true });
@@ -398,6 +408,14 @@ export async function verifyWorkspaceBack(
     });
     const closedHeight = window.visualViewport?.height ?? window.innerHeight;
     const search = ui.getByRole("button", { name: "Search" });
+    const searchDrawer = ui.queryByRole("button", { name: "Open channels" });
+    if (searchDrawer?.getClientRects().length) {
+      flushSync(() => fireEvent.click(searchDrawer));
+      if (searchDrawer.getAttribute("aria-expanded") !== "true")
+        throw Error(
+          "The channel drawer did not open before the toolbar search",
+        );
+    }
     flushSync(() => fireEvent.click(search));
     const form = within(
       await ui.findByRole("dialog", { name: "What are you looking for?" }),
@@ -415,6 +433,13 @@ export async function verifyWorkspaceBack(
       { name: "Search results" },
       { timeout: 10000 },
     );
+    if (
+      !resultsNode.getClientRects().length ||
+      searchDrawer?.getAttribute("aria-expanded") === "true"
+    )
+      throw Error(
+        "Submitting the toolbar search left results behind the drawer",
+      );
     const results = within(resultsNode);
     await results.findByRole("button", {
       name: "Search found this fixture post",
@@ -607,6 +632,22 @@ export async function verifyWorkspaceBack(
       directory.getAttribute("aria-current") !== "page"
     )
       throw Error("The catalog did not take focus from the channel");
+    const bear = ui.queryByRole("button", { name: "Open channels" });
+    if (mobileNav && bear) {
+      flushSync(() => fireEvent.click(bear));
+      if (bear.getAttribute("aria-expanded") !== "true")
+        throw Error(
+          "The bear did not reveal the channel drawer over Directory",
+        );
+      flushSync(() => fireEvent.click(directory));
+      if (
+        bear.getAttribute("aria-expanded") !== "false" ||
+        !title.getClientRects().length
+      )
+        throw Error(
+          "Selecting Directory again did not reveal the open catalog",
+        );
+    }
     await press("directory");
     await waitFor(() => {
       if (

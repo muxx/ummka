@@ -80,10 +80,31 @@ export async function launchWebview(
       const input = await adb("shell", "dumpsys", "input_method");
       const state = /\bmInputShown=(true|false)\b/u.exec(input)?.[1];
       if (state === String(shown)) return;
-      assert(
-        Date.now() < deadline,
-        `Expected the Android IME to be ${shown ? "shown" : "hidden"} ${phase} (mInputShown=${state ?? "missing"})`,
-      );
+      if (Date.now() >= deadline) {
+        const trace = await adb
+          .within(
+            1500,
+            "logcat",
+            "-d",
+            "-t",
+            "32",
+            "-v",
+            "threadtime",
+            "-s",
+            "ImeTracker:I",
+          )
+          .catch(() => "");
+        const events = trace
+          .split("\n")
+          .filter((line) => line.includes("ImeTracker:"))
+          .slice(-12);
+        assert.fail(
+          [
+            `Expected the Android IME to be ${shown ? "shown" : "hidden"} ${phase} (mInputShown=${state ?? "missing"})`,
+            ...events,
+          ].join("\n"),
+        );
+      }
       await delay(50);
     }
   }
@@ -394,8 +415,8 @@ export async function launchWebview(
   const idleBudget = 65_000;
   const viewerRun = expected === "viewer-started";
   const tracksProgress = viewerRun || expected === "browser-checked";
-  // Account requests and the Browser/viewer use one PID but have independent
-  // budgets. The recipient check is the last signed check before Browser.
+  // The channel scenarios, remaining signed account checks and Browser/viewer
+  // share a PID. Each phase gets its own absolute deadline.
   const phaseBudget = viewerRun ? 180_000 : 240_000;
   let phaseDeadline = launched + phaseBudget;
   let deadline = launched + idleBudget;
@@ -462,6 +483,16 @@ export async function launchWebview(
       )
         continue;
       seenStages.add(latest);
+      if (
+        viewerRun &&
+        !browserStarted &&
+        latest === "completed open-channel-events-typing"
+      ) {
+        phaseDeadline = now + phaseBudget;
+        console.log(
+          `Android WebView process ${pid}: channel events completed, remaining signed checks begin after ${now - launched} ms.`,
+        );
+      }
       if (viewerRun && latest === "completed recipient-window") {
         browserStarted = true;
         phaseDeadline = now + phaseBudget;

@@ -12,7 +12,10 @@ import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
-import type { SidebarSelection } from "../mattermost/team-sidebar.ts";
+import type {
+  SidebarSelection,
+  SidebarSelectionDestination,
+} from "../mattermost/team-sidebar.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
@@ -124,10 +127,23 @@ export function fixture({
     },
   ];
   let selectedTeam = initialTeam;
-  const selected = new Map([
-    [winter, home],
-    [summer, other],
+  const selected = new Map<string, SidebarSelection>([
+    [winter, { kind: "channel", channelId: home, version: "0".repeat(32) }],
+    [summer, { kind: "channel", channelId: other, version: "1".repeat(32) }],
   ]);
+  function saveSelection(
+    team: string,
+    destination: SidebarSelectionDestination,
+  ) {
+    const prior = selected.get(team);
+    const previous: SidebarSelectionDestination =
+      prior?.kind === "channel"
+        ? { kind: "channel", channelId: prior.channelId }
+        : { kind: prior?.kind ?? "initial" };
+    const version = crypto.randomUUID().replaceAll("-", "");
+    selected.set(team, { ...destination, version });
+    return { previous, version };
+  }
   const targetTeam = cross ? summer : winter;
   const rows = (team: string) => [
     ...(team === winter
@@ -139,11 +155,12 @@ export function fixture({
     ...(team === targetTeam ? [[design, "Design"]] : []),
   ];
   const readSidebar = async (team: string) => {
-    const selectedChannel = selected.get(team) ?? null;
-    const version = (team === winter ? "0" : "1").repeat(32);
-    const selection: SidebarSelection = selectedChannel
-      ? { kind: "channel", channelId: selectedChannel, version }
-      : { kind: "initial", version };
+    const selection = selected.get(team) ?? {
+      kind: "initial" as const,
+      version: "0".repeat(32),
+    };
+    const selectedChannel =
+      selection.kind === "channel" ? selection.channelId : null;
     return {
       selectedChannel,
       selection,
@@ -314,10 +331,24 @@ export function fixture({
     })),
     refreshTeamSidebar: vi.fn().mockResolvedValue(true),
     changeTeamChannelArchive: vi.fn<Account["changeTeamChannelArchive"]>(),
-    selectSidebarChannel: vi.fn(async (t: string, c: string) => {
-      selected.set(t, c);
-      return true;
-    }),
+    selectSidebarChannel: vi.fn(
+      async (
+        team: string,
+        channelId: string,
+      ): ReturnType<Account["selectSidebarChannel"]> =>
+        saveSelection(team, { kind: "channel", channelId }),
+    ),
+    replaceSidebarSelection: vi.fn(
+      async (
+        team: string,
+        expected: string,
+        destination: SidebarSelectionDestination,
+      ) => {
+        if (selected.get(team)?.version !== expected) return false;
+        saveSelection(team, destination);
+        return true;
+      },
+    ),
     readWorkspaceSettings: vi.fn().mockResolvedValue({
       server: workspaceServerPolicy(
         {

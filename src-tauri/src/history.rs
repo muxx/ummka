@@ -73,7 +73,7 @@ pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, Workspace
 mod sidebar;
 pub use sidebar::{
     SidebarCategory, SidebarChannel, SidebarData, SidebarLoad, SidebarSelectionDestination,
-    SidebarSnapshot,
+    SidebarSelectionMode, SidebarSelectionReceipt, SidebarSnapshot,
 };
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};

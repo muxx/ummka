@@ -7,9 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
+import { isAndroid } from "../build-platform.ts";
 import {
   listInstallations,
   readInstallationSelection,
@@ -33,6 +34,9 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
 }));
@@ -147,8 +151,9 @@ function start(width = 1180, last = false) {
     };
   });
   account.selectSidebarChannel.mockImplementation(async (_team, id) => {
+    const { version: _version, ...previous } = selection;
     selection = { kind: "channel", channelId: id, version: selectionVersion() };
-    return true;
+    return { previous, version: selection.version };
   });
   const operations = {
     closeKnownConversation: vi.fn(
@@ -611,11 +616,85 @@ test("the selected mobile group asks for confirmation and opens the explicit lis
   );
   const list = screen.getByRole("button", { name: "Close channels" });
   expect(document.activeElement).toBe(list);
+  const panes = list.closest(".channels-panes");
+  expect(panes?.getAttribute("data-page")).toBe("navigation");
+  if (isAndroid) {
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+  }
   fireEvent.click(list);
+  expect(panes?.getAttribute("data-page")).toBe("conversation");
   expect(
     screen.getByRole("heading", { name: "No channel selected" }),
   ).toBeTruthy();
 });
+
+test.skipIf(!isAndroid).each([true, false])(
+  "the empty conversation stays visible while selecting a retained channel (accepted=%s)",
+  async (accepted) => {
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockImplementation(function (this: Element) {
+        return this.classList.contains("timeline-scroll") ? 600 : 0;
+      });
+    onTestFinished(() => height.mockRestore());
+    const { account, selected } = start(390);
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts: [{ ...root, channelId, message: "Saved channel post" }],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    for (const name of ["Design", "Home"]) {
+      await screen.findByText("Saved channel post");
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open channels" }),
+      );
+      fireEvent.click(await room(name));
+      await screen.findByRole("main", { name });
+    }
+    await screen.findByText("Saved channel post");
+    fireEvent.click(await quick());
+    fireEvent.click(item(closeGroup));
+    fireEvent.click(item("Close"));
+    await screen.findByText("Conversation closed");
+    fireEvent.click(screen.getByRole("button", { name: "Close channels" }));
+    const empty = await screen.findByRole("heading", {
+      name: "No channel selected",
+    });
+    const save = account.selectSidebarChannel.getMockImplementation();
+    if (!save) throw Error("Missing sidebar storage");
+    const hold = deferred<boolean>();
+    account.selectSidebarChannel
+      .mockClear()
+      .mockImplementationOnce(async (team, id) =>
+        (await hold.promise) ? save(team, id) : null,
+      );
+    fireEvent.keyDown(document, { code: "KeyK", key: "k", ctrlKey: true });
+    const picker = within(
+      await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(picker.getByRole("combobox"), {
+      target: { value: "Design" },
+    });
+    fireEvent.click(await picker.findByRole("option", { name: /Design/ }));
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledWith(winter, design),
+    );
+    expect(empty.isConnected).toBe(true);
+    await act(async () => hold.resolve(accepted));
+    if (accepted) {
+      await screen.findByRole("main", { name: "Design" });
+      expect(selected()).toMatchObject({ kind: "channel", channelId: design });
+    } else {
+      expect(screen.getByRole("heading", { name: "No channel selected" })).toBe(
+        empty,
+      );
+      expect(selected()).toMatchObject({ kind: "list" });
+    }
+  },
+);
 
 test("a fresh offline mobile window respects the saved list and visibility", async () => {
   const account = start(390);

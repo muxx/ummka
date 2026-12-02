@@ -295,6 +295,42 @@ test("signed account and Browser-to-viewer checks each get a bounded phase in th
   );
 });
 
+test("slow channel event checks leave a fresh bounded phase for the remaining signed reads", async (t) => {
+  const eventsDone = trace("completed open-channel-events-typing");
+  const prefix: [number, string][] = [
+    [50_000, trace("completed collection-saved")],
+    [100_000, trace("started open-channel-events-flat")],
+    [129_000, eventsDone],
+    [167_000, trace("started recipient-window")],
+  ];
+  assert.equal(
+    await runBrowserTimeline(
+      t,
+      [
+        ...prefix,
+        [188_000, signedCheckpoint],
+        [230_000, trace("completed seed-offline-registry")],
+        [231_000, viewerReady],
+      ],
+      "viewer-started",
+    ),
+    "125",
+  );
+  await assert.rejects(
+    runBrowserTimeline(
+      t,
+      [
+        ...prefix,
+        [220_000, trace("started recipient-picker")],
+        [275_000, trace("completed recipient-picker")],
+        [309_000, [eventsDone, signedCheckpoint].join("\n")],
+      ],
+      "viewer-started",
+    ),
+    /timed out after 309000 ms/u,
+  );
+});
+
 for (const { limit, timeline, lastStage } of [
   {
     limit: 65_000,
@@ -637,12 +673,22 @@ for (const scenario of [
         return "";
       }
       assert.equal(args[0], "logcat");
+      if (args.includes("ImeTracker:I")) {
+        assert.ok(scenario.error);
+        return "I ImeTracker: app:123: onRequestShow reason SHOW_SOFT_INPUT";
+      }
       async function dismiss() {
         await ime.show(200, 330);
         await ime.back();
       }
-      if (scenario.error) await assert.rejects(dismiss(), scenario.error);
-      else {
+      if (scenario.error) {
+        const expected = scenario.error;
+        await assert.rejects(dismiss(), (error: Error) => {
+          assert.match(error.message, expected);
+          assert.match(error.message, /onRequestShow reason SHOW_SOFT_INPUT/u);
+          return true;
+        });
+      } else {
         await dismiss();
         await appBack("KEYCODE_BACK");
       }

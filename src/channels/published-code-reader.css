@@ -160,7 +160,7 @@
 .post-code-reader .post-reader-screen-bar > h2 {
   font-size: 1rem;
 }
-.post-code-reader .post-reader-screen-origin {
+.post-code-reader:not([data-platform="android"]) .post-reader-screen-origin {
   margin-block-start: 0;
 }
 .post-code-restriction {

@@ -73,7 +73,7 @@ pub enum SidebarSelection {
     List { version: String },
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -81,8 +81,22 @@ pub enum SidebarSelection {
     deny_unknown_fields
 )]
 pub enum SidebarSelectionDestination {
+    Initial,
     Channel { channel_id: String },
     List,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SidebarSelectionMode {
+    ChooseActive,
+    RestorePrevious,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SidebarSelectionReceipt {
+    pub version: String,
+    pub previous: SidebarSelectionDestination,
 }
 
 pub struct SidebarLoad {
@@ -124,13 +138,13 @@ const READ_CATEGORIES: &str =
     WHERE team_id = ?1 ORDER BY position";
 const READ_ITEMS: &str = "SELECT category_position, channel_id FROM sidebar_item
     WHERE team_id = ?1 ORDER BY category_position, position";
-const KNOWN_CHANNEL: &str =
-    "SELECT EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id = ?1 AND channel_id = ?2)";
+const PRIOR_SELECTION: &str = "SELECT selected_channel, explicit_list FROM sidebar_team
+    JOIN sidebar_channel USING (team_id) WHERE team_id = ?1 AND channel_id = ?2";
 const REPLACE_SELECTION: &str = "UPDATE sidebar_team SET
-    selected_channel = ?3, explicit_list = ?3 IS NULL, selection_version = lower(hex(randomblob(16)))
+    selected_channel = ?3, explicit_list = ?4, selection_version = lower(hex(randomblob(16)))
     WHERE team_id = ?1 AND published = 1 AND selection_version = ?2
     AND (?3 IS NULL OR EXISTS(SELECT 1 FROM sidebar_channel
-        WHERE team_id = ?1 AND channel_id = ?3 AND delete_at = 0))";
+        WHERE team_id = ?1 AND channel_id = ?3 AND (delete_at = 0 OR ?5)))";
 
 impl SidebarChannel {
     fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
@@ -370,19 +384,31 @@ impl AccountHistory {
         &mut self,
         team: &str,
         channel: &str,
-    ) -> Result<bool, HistoryError> {
+    ) -> Result<Option<SidebarSelectionReceipt>, HistoryError> {
         if !is_mattermost_id(team) || !is_mattermost_id(channel) {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
-            let known: bool = tx.query_row(KNOWN_CHANNEL, [team, channel], |row| row.get(0))?;
-            if known {
-                tx.execute(
-                    "UPDATE sidebar_team SET selected_channel = ?2, explicit_list = 0, selection_version = lower(hex(randomblob(16))) WHERE team_id = ?1",
-                    [team, channel],
-                )?;
-            }
-            Ok(known)
+            let previous = tx
+                .query_row(PRIOR_SELECTION, [team, channel], |row| {
+                    Ok(match row.get::<_, Option<String>>(0)? {
+                        Some(channel_id) => SidebarSelectionDestination::Channel { channel_id },
+                        None if row.get::<_, bool>(1)? => SidebarSelectionDestination::List,
+                        None => SidebarSelectionDestination::Initial,
+                    })
+                })
+                .optional()?;
+            let Some(previous) = previous else {
+                return Ok(None);
+            };
+            let version = tx.query_row(
+                "UPDATE sidebar_team SET selected_channel = ?2, explicit_list = 0,
+                    selection_version = lower(hex(randomblob(16))) WHERE team_id = ?1
+                    RETURNING selection_version",
+                [team, channel],
+                |row| row.get(0),
+            )?;
+            Ok(Some(SidebarSelectionReceipt { version, previous }))
         })
     }
 
@@ -391,10 +417,11 @@ impl AccountHistory {
         team: &str,
         expected_version: &str,
         destination: &SidebarSelectionDestination,
+        mode: SidebarSelectionMode,
     ) -> Result<bool, HistoryError> {
         let channel = match destination {
             SidebarSelectionDestination::Channel { channel_id } => Some(channel_id.as_str()),
-            SidebarSelectionDestination::List => None,
+            SidebarSelectionDestination::Initial | SidebarSelectionDestination::List => None,
         };
         if !is_mattermost_id(team)
             || channel.is_some_and(|id| !is_mattermost_id(id))
@@ -406,7 +433,17 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
-            Ok(tx.execute(REPLACE_SELECTION, params![team, expected_version, channel])? == 1)
+            let list = matches!(destination, SidebarSelectionDestination::List);
+            Ok(tx.execute(
+                REPLACE_SELECTION,
+                params![
+                    team,
+                    expected_version,
+                    channel,
+                    list,
+                    matches!(mode, SidebarSelectionMode::RestorePrevious)
+                ],
+            )? == 1)
         })
     }
 }

@@ -24,6 +24,36 @@ const typingRoot = "typingroot".padEnd(26, "0"),
   typingHeldArrival = "typingheldarrival".padEnd(26, "0"),
   typingBacklogArrival = "typingbacklogarrival".padEnd(26, "0");
 const finalTypingActions = ["", typingRoot, typingRoot, typingRoot, typingRoot];
+// A superseded WebView request can reach the HTTP server before its abort.
+export function assertTypingResumeReads(
+  beforeResume: number,
+  total: number,
+  attempts: readonly { outcome: string }[],
+) {
+  const arrived = total - beforeResume;
+  const completed = attempts.filter(
+    (read) => read.outcome === "completed",
+  ).length;
+  const context = `typing-final: ${beforeResume} signed reads before resume, ${arrived} on resume, browser outcomes: ${attempts.map((read) => read.outcome).join(", ")}`;
+  // The pre-resume checks include membership changes and may read the header
+  // count as the first policy and the thread take ownership of the editor.
+  assert(beforeResume >= 11 && beforeResume <= 13, context);
+  assert(
+    attempts.length <= 3 && attempts.at(-1)?.outcome === "completed",
+    context,
+  );
+  assert(
+    attempts.every(
+      (read) => read.outcome === "completed" || read.outcome === "cancelled",
+    ),
+    context,
+  );
+  assert(completed <= arrived && arrived <= attempts.length, context);
+  // Keep the original cap on effective reads. Only a documented cancellation
+  // can account for an extra request observed at the transport boundary.
+  assert(beforeResume + completed <= 14, context);
+}
+
 function emoji(id: string, name: string) {
   return {
     id,
@@ -92,6 +122,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     clientTracking: false,
   });
   const typingActions: unknown[] = [];
+  let typingReadsBeforeResume = 0;
   let typingReadsBeforeBacklog = 0;
   let typingReadsAfterActivation = 0;
   let typingMembers = 2,
@@ -148,6 +179,19 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       ),
     );
     socket?.write(frames[frames.length - 1]);
+  }
+  function deactivateGuests() {
+    assert(socket);
+    const changed = eventTextFrame(
+      JSON.stringify({
+        event: "guests_deactivated",
+        seq: ++seq,
+        data: {},
+        broadcast: { user_id: "", team_id: "", channel_id: "" },
+      }),
+    );
+    frames.push(changed);
+    socket.write(changed);
   }
   function typingPolicyChanged(enabled: boolean) {
     typingEnabled = enabled;
@@ -609,16 +653,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         const before = typingReads;
         assert.equal(before, typingReadsAfterActivation);
         typingMembers = 2;
-        const changed = eventTextFrame(
-          JSON.stringify({
-            event: "guests_deactivated",
-            seq: ++seq,
-            data: {},
-            broadcast: { user_id: "", team_id: "", channel_id: "" },
-          }),
-        );
-        frames.push(changed);
-        socket.write(changed);
+        deactivateGuests();
         await until(
           () => typingReads > before,
           "Bulk guest deactivation did not refresh typing stats",
@@ -653,9 +688,11 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           "No typing from a fresh edit after reconnecting",
         );
         assert.deepEqual(typingActions, finalTypingActions);
-        assert(
-          typingReads >= 12 && typingReads <= 14,
-          `${op}: expected 12–14 signed GET channels/:id/stats requests, observed ${typingReads} (connection ${typingConnections}).`,
+        assert(detail, "Missing browser trace for signed audience reads");
+        assertTypingResumeReads(
+          typingReadsBeforeResume,
+          typingReads,
+          JSON.parse(detail),
         );
         console.log(
           "Signed composer typing verified",
@@ -679,10 +716,20 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       } else if (op === "typing-enable") {
         assert.deepEqual(typingActions, finalTypingActions);
         typingPolicyChanged(true);
+      } else if (op === "typing-policy-audience-held") {
+        holdTypingStats = true;
+        deactivateGuests();
+        await until(
+          () => Boolean(releaseTypingStats),
+          "The membership event did not start a signed audience refresh",
+        );
       } else if (op === "typing-policy-confirmed") {
         assert.equal(typingConfigReads, configReadsBeforeChange + 2);
         assert.equal(typingConnections, 2);
         assert.deepEqual(typingActions, finalTypingActions);
+        assert(releaseTypingStats);
+        releaseTypingStats();
+        releaseTypingStats = undefined;
       } else if (op === "typing-policy-edited") {
         await until(
           () => typingActions.length > finalTypingActions.length,
@@ -877,6 +924,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         );
       } else if (op === "paused") {
         await until(() => !socket, "The inactive window kept its WebSocket");
+        if (scenario === "typing") typingReadsBeforeResume = typingReads;
       } else if (op === "offline-edit") {
         assert(!socket);
         const post = rows.get(one);

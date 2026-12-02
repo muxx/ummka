@@ -7,7 +7,11 @@ import {
   useRef,
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
-import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  animateAndroidScreen,
+  visibleAndroidPane,
+} from "../appearance/android-screen-motion.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PanelState } from "./PanelState.tsx";
@@ -48,10 +52,20 @@ type FrameProps = {
   accountMenu?: (status: OwnPresence | undefined) => ReactNode;
   accountRef?: RefObject<HTMLButtonElement | null>;
   channel: { id: string; title: string } | null;
+  workspaceSection?: boolean;
   emptyTitle: string;
   page: "navigation" | "conversation";
-  onNavigation: () => void;
-  conversationBack?: { label: string; run: () => void };
+  onNavigation: (opener: HTMLButtonElement) => void;
+  drawerOpen?: boolean;
+  routePending?: boolean;
+  onPendingSourceChange?: () => void;
+  channelSwitchRequest?: number;
+  addressRequestId?: number;
+  addressFromDialog?: boolean;
+  returningToAddress?: boolean;
+  panelRoute?: string | number;
+  returningToPanel?: boolean;
+  conversationBack?: { destinationId: string; label: string; run: () => void };
   dismissNavigation?: { label: string; run: () => void };
   onTeam: (opener: HTMLButtonElement) => void;
   onAccount: () => void;
@@ -157,9 +171,19 @@ export function ChannelsFrame({
   accountMenu,
   accountRef,
   channel,
+  workspaceSection,
   emptyTitle,
   page,
   onNavigation,
+  drawerOpen,
+  routePending,
+  onPendingSourceChange,
+  channelSwitchRequest,
+  addressRequestId,
+  addressFromDialog,
+  returningToAddress,
+  panelRoute,
+  returningToPanel,
   conversationBack,
   dismissNavigation,
   onTeam,
@@ -203,6 +227,7 @@ export function ChannelsFrame({
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
   const headingId = useId();
+  const navigationId = useId();
   const threadId = useId();
   const threadContextId = thread?.subtitle ? `${threadId}-context` : undefined;
   const overlay = usesMacOSOverlay;
@@ -212,6 +237,129 @@ export function ChannelsFrame({
   const replyRef = thread?.replyRef;
   const retainOpener = thread?.retainOpener;
   const showingPanel = Boolean(sidePanel) && !sidePanelHidden;
+  const contentPage = showingPanel
+    ? "details"
+    : openThread
+      ? "thread"
+      : "conversation";
+  const visiblePage = drawerOpen
+    ? "navigation"
+    : contentPage === "conversation"
+      ? page
+      : contentPage;
+  const routeId =
+    contentPage === "details"
+      ? panelRoute
+      : contentPage === "thread"
+        ? openThread
+        : channelId;
+  const backDestinationId = conversationBack?.destinationId;
+  const priorRoute = useRef({
+    page: visiblePage,
+    contentPage,
+    id: routeId,
+    backDestinationId,
+    addressRequestId,
+    channelSwitchRequest,
+    channelId,
+    drawerOpen,
+  });
+  useLayoutEffect(() => {
+    const old = priorRoute.current;
+    // Keep the drawer's original destination until it closes.
+    if (old.drawerOpen && drawerOpen) return;
+    const enteringAddress =
+      addressRequestId !== undefined &&
+      addressRequestId !== old.addressRequestId;
+    const paneChanged = old.page !== visiblePage || old.id !== routeId;
+    if (routePending) {
+      // A newer route opened in the interactive source takes over a held channel choice.
+      if (paneChanged || enteringAddress) onPendingSourceChange?.();
+      return;
+    }
+    priorRoute.current = {
+      page: visiblePage,
+      contentPage,
+      id: routeId,
+      backDestinationId,
+      addressRequestId,
+      channelSwitchRequest,
+      channelId,
+      drawerOpen,
+    };
+    if (
+      !isAndroid ||
+      (!paneChanged && !(enteringAddress && addressFromDialog)) ||
+      !root.current ||
+      root.current.clientWidth > 740
+    )
+      return;
+    const panes = root.current.querySelector(".channels-panes");
+    if (!panes) return;
+    const openingEditor =
+      backDestinationId !== undefined && old.id === backDestinationId;
+    const restoringEditorSource =
+      old.backDestinationId !== undefined && routeId === old.backDestinationId;
+    const channelSwitch =
+      !enteringAddress &&
+      !openingEditor &&
+      !restoringEditorSource &&
+      Boolean(channelId) &&
+      !workspaceSection &&
+      visiblePage === "conversation" &&
+      (old.page === "navigation" ||
+        old.page === "conversation" ||
+        (channelSwitchRequest !== undefined &&
+          channelSwitchRequest !== old.channelSwitchRequest)) &&
+      old.channelId !== channelId;
+    const returning = enteringAddress
+      ? returningToAddress
+      : old.drawerOpen
+        ? old.contentPage === contentPage &&
+          old.id === routeId &&
+          old.channelId === channelId
+        : restoringEditorSource ||
+          (visiblePage === "navigation" && !drawerOpen) ||
+          (visiblePage === "conversation" && old.page !== "conversation") ||
+          (old.page === "details" && visiblePage === "thread") ||
+          (visiblePage === "details" && returningToPanel);
+    const direction = channelSwitch ? "switch" : returning ? "back" : "forward";
+    let cancel: (() => void) | undefined;
+    const enterVisiblePane = () => {
+      const destination = visibleAndroidPane(panes);
+      if (!destination) return false;
+      const target = channelSwitch
+        ? destination.querySelector<HTMLElement>(".channel-timeline")
+        : null;
+      cancel = animateAndroidScreen(target ?? destination, direction);
+      return true;
+    };
+    if (enterVisiblePane()) return cancel;
+    // The search results pane mounts after its lazy module resolves.
+    const mounted = new MutationObserver(() => {
+      if (enterVisiblePane()) mounted.disconnect();
+    });
+    mounted.observe(panes, { childList: true });
+    return () => {
+      mounted.disconnect();
+      cancel?.();
+    };
+  }, [
+    visiblePage,
+    contentPage,
+    workspaceSection,
+    backDestinationId,
+    routeId,
+    channelId,
+    drawerOpen,
+    returningToPanel,
+    channelSwitchRequest,
+    routePending,
+    onPendingSourceChange,
+    addressRequestId,
+    addressFromDialog,
+    returningToAddress,
+  ]);
   const inboxSplit = !showingPanel && Boolean(inboxPlaceholder);
   const split =
     inboxSplit || (showingPanel ? !standalonePanel : Boolean(openThread));
@@ -286,7 +434,7 @@ export function ChannelsFrame({
       showingPanel,
       inboxSingle,
     };
-    if (showingPanel) return;
+    if (showingPanel && !drawerOpen) return;
     function focusNavigation() {
       const current = sidebar.current?.querySelector<HTMLElement>(
         '[aria-current="page"]',
@@ -294,7 +442,7 @@ export function ChannelsFrame({
       (dismissList.current ?? current ?? team.current)?.focus();
     }
     function focusVisiblePane() {
-      if (!openThread && page === "navigation") {
+      if (drawerOpen || (!openThread && page === "navigation")) {
         focusNavigation();
         return;
       }
@@ -398,6 +546,7 @@ export function ChannelsFrame({
     openThread,
     draftRef,
     focusConversation,
+    drawerOpen,
     focusChannelChange,
     focusChannelHeading,
     replyRef,
@@ -410,6 +559,7 @@ export function ChannelsFrame({
     <div
       ref={root}
       className="channels-frame"
+      data-android={isAndroid || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
       onFocusCapture={(event) => {
@@ -435,6 +585,21 @@ export function ChannelsFrame({
           className="channels-bar-brand"
           data-tauri-drag-region={overlay || undefined}
         >
+          {isAndroid && (
+            <button
+              type="button"
+              className="channels-bear-menu"
+              aria-label={
+                language === "ru" ? "Открыть каналы" : "Open channels"
+              }
+              aria-controls={navigationId}
+              aria-expanded={visiblePage === "navigation"}
+              onClick={(event) => {
+                if (drawerOpen || visiblePage !== "navigation")
+                  onNavigation(event.currentTarget);
+              }}
+            />
+          )}
           {isMobile && (
             <img
               className="channels-brand-mark"
@@ -485,11 +650,18 @@ export function ChannelsFrame({
       </header>
       <div
         className="channels-panes"
-        data-page={showingPanel ? "details" : openThread ? "thread" : page}
+        data-page={visiblePage}
+        data-android-route={
+          isAndroid
+            ? JSON.stringify([routePending ? "pending" : visiblePage, routeId])
+            : undefined
+        }
+        data-drawer-open={drawerOpen || undefined}
         data-inbox-single={inboxSingle || undefined}
       >
         <nav
           ref={sidebar}
+          id={navigationId}
           className="channels-sidebar"
           data-surface="navigation"
           aria-label={labels.navigation}
@@ -562,7 +734,11 @@ export function ChannelsFrame({
               type="button"
               className="channels-mobile-back channels-icon-action"
               aria-label={conversationBack?.label ?? labels.navigation}
-              onClick={conversationBack?.run ?? onNavigation}
+              onClick={(event) =>
+                conversationBack
+                  ? conversationBack.run()
+                  : onNavigation(event.currentTarget)
+              }
             >
               {conversationBack ? (
                 <Chevron direction="back" />

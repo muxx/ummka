@@ -1,4 +1,4 @@
-import { fireEvent, within } from "@testing-library/dom";
+import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 
 export async function checkChannelFavorite(
@@ -16,23 +16,65 @@ export async function checkChannelFavorite(
     ? await ready("Channel menu, Town Square")
     : await ready("Add to favorites");
   const quick = compact ? await ready("Channel actions") : undefined;
-  const activate = async (name: string) => {
-    if (!quick) {
-      const button = await ready(name);
-      button.focus({ preventScroll: true });
-      press(button);
-      return;
-    }
-    press(quick);
-    const sheet = within(ui.getByRole("dialog", { name: "Town Square" }));
-    press(await sheet.findByRole("button", { name }));
-  };
-  await activate("Add to favorites");
-  const added = await ui.findByText(
-    "Channel added to favorites",
-    {},
-    { timeout: 10000 },
-  );
+  function state() {
+    const controls = Array.from(
+      host.querySelectorAll<HTMLElement>(
+        ".channel-favorite-star, [data-favorite-action]",
+      ),
+      (item) => ({
+        label: item.getAttribute("aria-label") ?? item.textContent?.trim(),
+        disabled: item.matches(":disabled, [aria-disabled=true]"),
+        busy: item.getAttribute("aria-busy"),
+        pressed: item.getAttribute("aria-pressed"),
+      }),
+    );
+    const feedback = Array.from(
+      host.querySelectorAll<HTMLElement>(".workspace-feedback, [role='alert']"),
+      (item) => item.textContent?.trim(),
+    ).filter(Boolean);
+    return JSON.stringify({
+      sheet: Boolean(ui.queryByRole("dialog")),
+      controls,
+      feedback,
+    });
+  }
+  async function change(name: string, confirmation: string) {
+    if (quick) press(quick);
+    let before = state();
+    const diagnostic = (step: string) =>
+      Error(
+        `Favorite ${step} timed out for "${name}": before=${before}, after=${state()}`,
+      );
+    const scope = quick
+      ? within(ui.getByRole("dialog", { name: "Town Square" }))
+      : ui;
+    const button = await waitFor(
+      () => {
+        const button = scope.getByRole<HTMLButtonElement>("button", { name });
+        if (
+          !button.isConnected ||
+          button.disabled ||
+          button.getAttribute("aria-disabled") === "true"
+        )
+          throw Error("Favorite action is not ready");
+        return button;
+      },
+      {
+        container: host,
+        timeout: 10000,
+        onTimeout: () => diagnostic("activation"),
+      },
+    );
+    before = state();
+    if (!quick) button.focus({ preventScroll: true });
+    press(button);
+    return ui.findByText(
+      confirmation,
+      {},
+      { timeout: 10000, onTimeout: () => diagnostic("confirmation") },
+    );
+  }
+  const added = await change("Add to favorites", "Channel added to favorites");
   const notice = added.closest(".workspace-feedback[data-shown='true']");
   const mark = notice?.querySelector("svg[aria-hidden='true']");
   if (!notice || !mark || !notice.closest("[role='status']"))
@@ -53,8 +95,7 @@ export async function checkChannelFavorite(
     draft.value !== text
   )
     throw Error("Favorite changed the workspace focus or draft");
-  await activate("Remove from favorites");
-  await ui.findByText("Channel removed from favorites", {}, { timeout: 10000 });
+  await change("Remove from favorites", "Channel removed from favorites");
   if (
     document.activeElement !== opener ||
     !draft.isConnected ||

@@ -40,7 +40,7 @@ const bodies = [
   ].join("\n"),
   "| Short |\n| --- |\n| Fits |",
   "A short inline `const  value` with an ampersand &amp; text.",
-  "A paragraph with ordinary readable text.\n\n~~~\nlet value;\n~~~",
+  "A paragraph with ordinary readable text.\n\n~~~\nx = 1;\n~~~",
   `| Long |\n| --- |\n| ${"wrap generously ".repeat(140)} |`,
   "| Header only |\n| --- |",
 ];
@@ -817,7 +817,9 @@ function readingActionFrame(
     expected &&
     edges.some((edge, index) => Math.abs(edge - expected[index]) > 1)
   )
-    throw Error("Back moved the post action within the reading viewport");
+    throw Error(
+      `Back moved the post action within the reading viewport: cancel=${expected.join(",")} returned=${edges.join(",")}`,
+    );
   return edges;
 }
 
@@ -859,6 +861,26 @@ async function checkMobileCode(
     panel.getByText("Ada · # Formatting") === null
   )
     throw Error("Wrong full code or initial reading focus");
+  if (isAndroid) {
+    await waitFor(() => {
+      const header = dialog.querySelector("header");
+      const origin = panel.getByText("Ada · # Formatting");
+      if (
+        !header ||
+        Math.abs(
+          origin.getBoundingClientRect().top -
+            header.getBoundingClientRect().bottom -
+            8,
+        ) > 1
+      )
+        throw Error("Code origin spacing");
+      if (
+        dialog.style.getPropertyValue("--status-bar-surface") !==
+        getComputedStyle(header).backgroundColor
+      )
+        throw Error("Status bar does not follow code header");
+    });
+  }
   await checkArrowRight(region, `code-${width}`, pressRight);
   if (physical) {
     const copy = await panel.findByRole("button", { name: "Copy code" });
@@ -929,15 +951,28 @@ async function checkMobileCode(
     returnTarget = disclosure;
   }
   const before = backState();
-  // Scroll anchoring can move the document offset as other posts reflow.
-  const beforeFrame = physical && readingActionFrame(returnTarget, pane);
-  if (physical) await physical.back();
-  else flushSync(() => panel.getByRole("button", { name: "Back" }).click());
+  // adb can deliver Back several frames after rotation has reflowed the feed.
+  // Compare against the actual cancel event, before the reader closes.
+  let dispatchFrame: number[] | undefined;
+  let dispatchError: unknown;
+  const capture = () => {
+    try {
+      dispatchFrame = readingActionFrame(returnTarget, pane);
+    } catch (error) {
+      dispatchError = error;
+    }
+  };
+  if (physical) {
+    readingActionFrame(returnTarget, pane);
+    dialog.addEventListener("cancel", capture, { capture: true, once: true });
+  }
   try {
+    if (physical) await physical.back();
+    else flushSync(() => panel.getByRole("button", { name: "Back" }).click());
     await waitFor(() => {
       if (dialog.isConnected || document.activeElement !== returnTarget)
         throw Error("Back did not restore focus to the post action");
-      if (!beforeFrame) {
+      if (!physical) {
         if (Math.abs(pane.scrollTop - position) > 1)
           throw Error("Back changed the reading scroll offset");
         return;
@@ -951,14 +986,19 @@ async function checkMobileCode(
           .includes(returnTarget)
       )
         throw Error("Back did not restore the available folded post action");
-      readingActionFrame(returnTarget, pane, beforeFrame);
+      if (dispatchError) throw dispatchError;
+      if (!dispatchFrame)
+        throw Error("The reader did not receive Android Back");
+      readingActionFrame(returnTarget, pane, dispatchFrame);
     });
   } catch (cause) {
     const after = backState();
     throw Error(
-      `Code reader Back before=${JSON.stringify(before)} after=${JSON.stringify(after)}`,
+      `Code reader Back before=${JSON.stringify(before)} dispatch=${JSON.stringify(dispatchFrame)} after=${JSON.stringify(after)}`,
       { cause },
     );
+  } finally {
+    dialog.removeEventListener("cancel", capture, true);
   }
   if (physical) await physical.rotateCode("portrait");
 }
@@ -1197,7 +1237,7 @@ export async function checkChannelFormatting(
         );
         const pre = codeBlocks.find((block) => block.textContent === longCode);
         const short = codeBlocks.find(
-          (block) => block.textContent === "let value;",
+          (block) => block.textContent === "x = 1;",
         );
         if (
           !pre ||
