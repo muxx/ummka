@@ -7,7 +7,7 @@ chat.example.com
 messaging.example.net/mm
 ```
 
-Use exact DNS names. The list is readable from the published app packages. Only add hosts whose owners can publish the association files. A hosted Mattermost Cloud workspace normally uses `<workspace>.cloud.mattermost.com`. It requires the hosting provider's cooperation. [Mattermost Cloud URLs](https://support.mattermost.com/hc/en-us/articles/36083308956948-I-Can-t-Login-to-Mattermost)
+Use exact DNS names. Installation prefix segments support letters, digits, underscores, tildes, and hyphens. Older Android versions treat periods in path patterns as wildcards, so CI rejects dotted prefixes. The list is readable from the published app packages. Only add hosts whose owners can publish the association files. A hosted Mattermost Cloud workspace normally uses `<workspace>.cloud.mattermost.com`. It requires the hosting provider's cooperation. [Mattermost Cloud URLs](https://support.mattermost.com/hc/en-us/articles/36083308956948-I-Can-t-Login-to-Mattermost)
 
 ## macOS profile and site association
 
@@ -21,10 +21,27 @@ Use exact DNS names. The list is readable from the published app packages. Only 
      plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -o - -
    ```
 
-3. Use the printed identifier in `/.well-known/apple-app-site-association` on each host. Serve the file publicly over HTTPS as `application/json`, without a redirect. Adjust `components` for any installation prefix and merge with existing association entries. [Apple Universal Links](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+3. Use the printed identifier in `/.well-known/apple-app-site-association` on each host. Serve the file publicly over HTTPS as `application/json`, without a redirect. Adjust the route paths for any installation prefix and merge with existing association entries. Keep the two exclusions before the route paths so links with a nonempty query or fragment stay in the browser. [Apple Universal Links](https://developer.apple.com/documentation/xcode/supporting-associated-domains) · [Component matching](https://developer.apple.com/documentation/bundleresources/applinks/details-swift.dictionary/components-swift.dictionary)
 
    ```json
-   {"applinks":{"details":[{"appIDs":["APP_ID_PREFIX.muxx.ummka"],"components":[{"/":"/*/pl/*"},{"/":"/*/channels/*"},{"/":"/*/messages/*"},{"/":"/*/threads"},{"/":"/*/threads/*"}]}]}}
+   {
+     "applinks": {
+       "details": [
+         {
+           "appIDs": ["APP_ID_PREFIX.muxx.ummka"],
+           "components": [
+             { "?": "?*", "exclude": true },
+             { "#": "?*", "exclude": true },
+             { "/": "/*/pl/*" },
+             { "/": "/*/channels/*" },
+             { "/": "/*/messages/*" },
+             { "/": "/*/threads" },
+             { "/": "/*/threads/*" }
+           ]
+         }
+       ]
+     }
+   }
    ```
 
 ## Android site association
@@ -37,4 +54,4 @@ Publish `/.well-known/assetlinks.json` on each host over HTTPS as `application/j
 
 ## Verify the release
 
-Check that both association endpoints return JSON. After publishing and installing a new tagged release, open a real Mattermost permalink from Notes on macOS and from another app on Android. Repeat with Ummka already running. On Android 12 or later, `adb shell pm get-app-links muxx.ummka` lists verified hosts. [Apple diagnostics](https://developer.apple.com/documentation/technotes/tn3155-debugging-universal-links) · [Android diagnostics](https://developer.android.com/training/app-links/verify-applinks)
+Check that both association endpoints return JSON. After publishing and installing a new tagged release, open a real Mattermost permalink from Notes on macOS and from another app on Android. Repeat with Ummka already running. Add `?action=open_invitation_modal` and then `#anchor` to a channel link and check that each version opens in the browser. On Android 12 or later, `adb shell pm get-app-links muxx.ummka` lists verified hosts. [Apple diagnostics](https://developer.apple.com/documentation/technotes/tn3155-debugging-universal-links) · [Android diagnostics](https://developer.android.com/training/app-links/verify-applinks)

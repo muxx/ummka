@@ -15,10 +15,10 @@ const manifest = readFileSync(
 
 test("accepts one exact host or installation per line and rejects invalid input", () => {
   assert.deepEqual(
-    appLinkSites(" chat.EXAMPLE.test\r\n\r\nchat.example.test/Chat.v2"),
+    appLinkSites(" chat.EXAMPLE.test\r\n\r\nchat.example.test/Chat-v2"),
     [
       { host: "chat.example.test", prefix: "" },
-      { host: "chat.example.test", prefix: "/Chat.v2" },
+      { host: "chat.example.test", prefix: "/Chat-v2" },
     ],
   );
   for (const invalid of [
@@ -35,13 +35,10 @@ test("accepts one exact host or installation per line and rejects invalid input"
   }
 });
 
-test("escapes a dotted installation prefix in Android XML", () => {
-  const updated = withAppLinkFilters(
-    manifest,
-    appLinkSites("chat.example.test/mm.v2"),
-  );
-  assert(
-    updated.includes(String.raw`android:pathPattern="/mm\\.v2/.*/channels/.*"`),
+test("rejects dotted prefixes that older Android versions would broaden", () => {
+  assert.throws(
+    () => appLinkSites("chat.example.test/mattermost.v2"),
+    /Invalid App Link site/u,
   );
 });
 
@@ -65,9 +62,9 @@ ${["pl/.*", "channels/.*", "messages/.*", "threads", "threads/.*"]
   .join("\n")}`;
 
 test("requires each signed MainActivity App Link filter, including flags and paths", () => {
-  const sites = appLinkSites("chat.example.test\nchat.example.test/mm.v2");
+  const sites = appLinkSites("chat.example.test\nchat.example.test/mm-v2");
   const tree = `        E: activity (line=8)
-          A: android:name(0x01010003)="muxx.ummka.MainActivity"${androidFilter("")}${androidFilter(String.raw`/mm\\.v2`)}\n`;
+          A: android:name(0x01010003)="muxx.ummka.MainActivity"${androidFilter("")}${androidFilter("/mm-v2")}\n`;
   verifyAndroidAppLinks(tree, sites);
   assert.throws(() =>
     verifyAndroidAppLinks(tree.replace(androidFilter(""), ""), sites),
@@ -76,10 +73,7 @@ test("requires each signed MainActivity App Link filter, including flags and pat
     verifyAndroidAppLinks(tree.replace("0xffffffff", "0x0"), sites),
   );
   assert.throws(() =>
-    verifyAndroidAppLinks(
-      tree.replace(String.raw`/mm\\.v2/.*/pl`, "/mm.v2/.*/pl"),
-      sites,
-    ),
+    verifyAndroidAppLinks(tree.replace("/mm-v2/.*/pl", "/mmXv2/.*/pl"), sites),
   );
   assert.throws(() =>
     verifyAndroidAppLinks(

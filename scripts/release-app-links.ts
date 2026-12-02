@@ -3,8 +3,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const hostLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+// Older Android Simple Glob matchers treat escaped dots as wildcards.
 const sitePattern = new RegExp(
-  `^(${hostLabel}(?:\\.${hostLabel})*\\.[a-z][a-z0-9-]*)(/[a-zA-Z0-9._~-]+(?:/[a-zA-Z0-9._~-]+)*)?$`,
+  `^(${hostLabel}(?:\\.${hostLabel})*\\.[a-z][a-z0-9-]*)(/[a-zA-Z0-9_~-]+(?:/[a-zA-Z0-9_~-]+)*)?$`,
   "u",
 );
 
@@ -28,9 +29,8 @@ export function appLinkSites(input: string) {
         match[1].length <= 253 &&
         match[1]
           .split(".")
-          .every((label) => label.length <= 63 && !label.endsWith("-")) &&
-        !match[2]?.split("/").some((part) => part === "." || part === ".."),
-      `Invalid App Link site: ${line}`,
+          .every((label) => label.length <= 63 && !label.endsWith("-")),
+      `Invalid App Link site: ${line}. Use a DNS hostname and optional path segments made of letters, digits, underscores, tildes, and hyphens.`,
     );
     return { host: match[1], prefix: match[2] ?? "" };
   });
@@ -44,7 +44,7 @@ const categories = [
 ];
 
 function pathPatterns(prefix: string) {
-  const team = `${prefix.replaceAll(".", "\\.")}/.*`;
+  const team = `${prefix}/.*`;
   return [
     "/pl/.*",
     "/channels/.*",
@@ -70,10 +70,7 @@ export function withAppLinkFilters(
 ${categories.map((name) => `                <category android:name="${name}" />`).join("\n")}
                 <data android:scheme="https" android:host="${host}" />
 ${pathPatterns(prefix)
-  .map(
-    (pattern) =>
-      `                <data android:pathPattern="${pattern.replaceAll("\\", "\\\\")}" />`,
-  )
+  .map((pattern) => `                <data android:pathPattern="${pattern}" />`)
   .join("\n")}
             </intent-filter>`,
   );
@@ -94,9 +91,7 @@ function stringAttributes(tree: string, attribute: string) {
     `^ +A: android:${attribute}\\(0x[0-9a-f]+\\)="([^"]*)"`,
     "gmu",
   );
-  return [...tree.matchAll(field)].map((match) =>
-    match[1].replaceAll("\\\\", "\\"),
-  );
+  return [...tree.matchAll(field)].map((match) => match[1]);
 }
 
 export function verifyAndroidAppLinks(
