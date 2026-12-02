@@ -314,8 +314,9 @@ export function fixture({
       .mockResolvedValue(undefined),
     readConversationRecipients: vi.fn<Account["readConversationRecipients"]>(),
     openRecipientConversation: vi.fn<Account["openRecipientConversation"]>(),
-    readChannelMemberCount: vi
-      .fn<Account["readChannelMemberCount"]>(readMemberCount ?? (async () => 7)),
+    readChannelMemberCount: vi.fn<Account["readChannelMemberCount"]>(
+      readMemberCount ?? (async () => 7),
+    ),
     readChannelMemberDirectory: vi
       .fn<Account["readChannelMemberDirectory"]>()
       .mockResolvedValue({ members: [], nextPage: null }),
