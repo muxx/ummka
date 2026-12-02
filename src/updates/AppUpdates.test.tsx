@@ -191,6 +191,8 @@ test("installation waits for channel and thread drafts, keeping a failed write a
   const pendingWrite = composer.flush();
   click("Установить");
   await waitFor(() => expect(store.saveDraft).toHaveBeenCalledTimes(2));
+  click("Скрыть до следующей проверки");
+  expect(screen.getByText("Устанавливаем обновление…")).toBeTruthy();
   expect(installUpdate).not.toHaveBeenCalled();
   await act(async () => {
     ack();
@@ -219,4 +221,58 @@ test("installation waits for channel and thread drafts, keeping a failed write a
   );
   channel.close();
   thread.close();
+});
+
+test("a daily offline check and a manual check keep the downloaded candidate available", async () => {
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(available)
+    .mockRejectedValue(new Error("offline"));
+  vi.mocked(installUpdate).mockResolvedValue("installer");
+  mount();
+  await screen.findByText("Доступна Ummka 0.1.6");
+  click("Скачать");
+  await screen.findByText("Ummka 0.1.6 загружена");
+  click("Скрыть до следующей проверки");
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await screen.findByRole("button", { name: "Установить" });
+    click("Скрыть до следующей проверки");
+    click("Проверить обновления");
+    click("Установить");
+    await waitFor(() =>
+      expect(installUpdate).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+    );
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("focus moves to Dismiss when a manual retry removes its action", async () => {
+  let finish!: () => void;
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(null);
+        }),
+    );
+  mount();
+  await act(async () => {});
+  click("Проверить обновления");
+  const retry = await screen.findByRole("button", { name: "Повторить" });
+  retry.focus();
+  fireEvent.click(retry);
+  const close = screen.getByRole("button", {
+    name: "Скрыть до следующей проверки",
+  });
+  expect(document.activeElement).toBe(close);
+  await act(async () => finish());
+  await screen.findByText(/Установлена Ummka/);
+  expect(document.activeElement).toBe(close);
 });

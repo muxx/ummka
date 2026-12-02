@@ -126,6 +126,13 @@ export function useInstallingUpdate() {
 }
 export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
   const update = useContext(Updates);
+  const close = useRef<HTMLButtonElement>(null);
+  const actionRef = useCallback((button: HTMLButtonElement | null) => {
+    if (button)
+      return () => {
+        if (document.activeElement === button) close.current?.focus();
+      };
+  }, []);
   if (!update?.notice) return null;
   const { notice } = update;
   const w = words[update.language];
@@ -139,6 +146,7 @@ export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
       {notice.action && (
         <button
           type="button"
+          ref={actionRef}
           aria-disabled={!notice.run || undefined}
           onClick={() => notice.run?.(saveDrafts)}
         >
@@ -146,7 +154,9 @@ export function UpdateNotice({ saveDrafts }: { saveDrafts?: SaveDrafts }) {
         </button>
       )}
       <button
+        ref={close}
         className="update-dismiss"
+        aria-disabled={update.installing || undefined}
         type="button"
         aria-label={w.hide}
         onClick={update.dismiss}
@@ -178,6 +188,7 @@ function UpdateProvider({
   const [phase, setPhase] = useState<Phase>("checking");
   const [visible, setVisible] = useState(false);
   const busy = useRef(false);
+  const downloaded = useRef(false);
   const manualCheck = useRef(false);
   const dismissed = useRef(false);
   const last = useRef(0);
@@ -188,14 +199,20 @@ function UpdateProvider({
       setVisible(true);
     }
     if (busy.current) return;
+    last.current = Date.now();
+    if (downloaded.current) {
+      dismissed.current = false;
+      setVisible(true);
+      return;
+    }
     busy.current = true;
     manualCheck.current = manual;
     dismissed.current = false;
     setVisible(manual);
     setPhase("checking");
-    last.current = Date.now();
     try {
       const result = await checkUpdate();
+      downloaded.current = result?.downloaded ?? false;
       setVersionOffered(result?.version ?? "");
       setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
       setVisible(
@@ -234,6 +251,7 @@ function UpdateProvider({
     };
   }, [check]);
   const dismiss = () => {
+    if (phase === "applying") return;
     dismissed.current = true;
     setVisible(false);
   };
@@ -243,6 +261,7 @@ function UpdateProvider({
     setPhase("downloading");
     try {
       await downloadUpdate(versionOffered);
+      downloaded.current = true;
       setPhase("ready");
     } catch {
       setPhase("failedDownload");
@@ -266,6 +285,7 @@ function UpdateProvider({
           return;
         }
         const status = await installUpdate(versionOffered);
+        if (status === "missingDownload") downloaded.current = false;
         if (status === "installer") setPhase("ready");
         else if (status !== "restarting") setPhase(status);
       }
