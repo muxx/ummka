@@ -154,6 +154,73 @@ test("another pane's newer username refusal withdraws an earlier group candidate
   expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
 });
 
+test.each(["commit", "saved"])(
+  "a %s ambiguity withdraws a group mention across mounted panes until ownership is unique",
+  async (source) => {
+    const name = "ops";
+    const connection = account();
+    connection.readSavedProfiles.mockResolvedValue(empty);
+    const authors = accountProfilesFor(connection.lifetime);
+    const open = () =>
+      renderHook(() =>
+        useWorkspaceProfiles(
+          connection,
+          { ids: [], usernames: [], mentions: [name] },
+          true,
+          sessionIssue,
+        ),
+      );
+    const first = open();
+    const target = () =>
+      publishedMentionTarget(
+        { kind: "mention", handle: name, text: "@ops" },
+        (handle) =>
+          first.result.current.profiles[
+            first.result.current.mentionUsernames?.[handle] ?? ""
+          ],
+        () => ({ id: "g".repeat(26), handle: name }),
+        (handle) =>
+          first.result.current.unmatchedMentions?.has(handle) ?? false,
+      );
+    await waitFor(() => expect(target()?.kind).toBe("group"));
+    const user = { ...member, username: name, nameObservation: "2" };
+    act(() => {
+      if (source === "saved") authors.observeSavedAmbiguities({ ops: "2" });
+      else {
+        const other = { ...user, id: peer.id };
+        const read = authors.begin([user.id, other.id]);
+        read.observeMentionClaims({ ops: null }, 2n, { ops: "2" });
+        read.publish(
+          [user.id, other.id],
+          (id) => (id === user.id ? user : other),
+          "server",
+        );
+        read.stop();
+      }
+    });
+    expect(target()).toBeUndefined();
+    const again = open();
+    await waitFor(() =>
+      expect(again.result.current.unmatchedMentions).toBeDefined(),
+    );
+    expect(again.result.current.unmatchedMentions?.has(name)).toBe(false);
+    act(() => {
+      const read = authors.begin([user.id]);
+      read.observeMentionClaims({ ops: user.id }, 3n);
+      // A rival's rename confirms the surviving, previously observed profile.
+      if (source === "saved")
+        read.publish(
+          [user.id],
+          () => ({ ...user, nameObservation: "3" }),
+          "server",
+        );
+      read.stop();
+    });
+    expect(target()?.kind).toBe("person");
+    expect(again.result.current.mentionUsernames?.[name]).toBe(user.id);
+  },
+);
+
 test.each([true, false])(
   "a crossed 403 withdraws the warm person when the omission finishes first: %s",
   async (omissionFirst) => {

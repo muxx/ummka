@@ -144,6 +144,7 @@ export function createWarmAuthorProfiles() {
     id?: string;
     profile?: ChannelProfile;
     claimFloor?: bigint;
+    ambiguous?: boolean;
     refused?: boolean;
   };
   const mentionOwners = new Map<string, Binding>();
@@ -200,6 +201,29 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
+  function withholdName(name: string, grant: bigint, ambiguous: boolean) {
+    const prior = mentionOwners.get(name);
+    if (
+      (!prior && !isMentionVisible(name)) ||
+      grant < (prior?.claimFloor ?? 0n)
+    )
+      return false;
+    if (
+      prior &&
+      prior.claimFloor === grant &&
+      !prior.profile &&
+      !prior.id &&
+      Boolean(prior.ambiguous) === ambiguous
+    )
+      return false;
+    mentionOwners.set(name, {
+      order: prior?.order ?? 0,
+      claimFloor: grant,
+      refused: prior?.refused,
+      ambiguous,
+    });
+    return true;
+  }
   function recordClaim(
     name: string,
     id: string,
@@ -213,6 +237,7 @@ export function createWarmAuthorProfiles() {
       // A projected profile can arrive before the native ownership receipt.
       if (!committed || !binding || binding.id || binding.refused) return false;
       binding.id = id;
+      binding.ambiguous = false;
       return true;
     }
     if (binding?.id === id) {
@@ -227,6 +252,7 @@ export function createWarmAuthorProfiles() {
     mentionOwners.set(name, {
       order: binding?.order ?? 0,
       id: committed && binding && !binding.refused ? id : undefined,
+      ambiguous: !committed && binding?.ambiguous,
       claimFloor: grant,
       refused: binding?.refused,
     });
@@ -348,7 +374,11 @@ export function createWarmAuthorProfiles() {
       if (trimMentions()) changed();
     },
     selectMentionOwners(names: ReadonlySet<string>) {
-      type Snapshot = { profile: ChannelProfile | null; order: number };
+      type Snapshot = {
+        profile: ChannelProfile | null;
+        order: number;
+        ambiguous: boolean;
+      };
       let selected = new Map<string, Snapshot>();
       let seen = -1;
       return () => {
@@ -360,11 +390,14 @@ export function createWarmAuthorProfiles() {
           if (!binding) continue;
           const previous = selected.get(name);
           const profile = binding.profile ?? null;
+          const ambiguous = Boolean(binding.ambiguous);
           next.set(
             name,
-            previous?.order === binding.order && previous.profile === profile
+            previous?.order === binding.order &&
+              previous.profile === profile &&
+              previous.ambiguous === ambiguous
               ? previous
-              : { profile, order: binding.order },
+              : { profile, order: binding.order, ambiguous },
           );
         }
         if (
@@ -384,6 +417,14 @@ export function createWarmAuthorProfiles() {
         }
       }
       if (removed) changed();
+    },
+    observeSavedAmbiguities(names: Record<string, string>) {
+      if (closed) return;
+      let updated = false;
+      for (const [name, order] of Object.entries(names)) {
+        if (withholdName(name, BigInt(order), true)) updated = true;
+      }
+      if (updated) changed();
     },
     nextMentionOrder: () => ++observationOrder,
     observeMentionMatch(name: string, order: number) {
@@ -431,6 +472,7 @@ export function createWarmAuthorProfiles() {
         profile,
         claimFloor: profile ? wholeProfileOrder(profile) : previous?.claimFloor,
         refused: !profile,
+        ambiguous: !profile && previous?.ambiguous,
       });
       trimMentions();
       changed();
@@ -466,26 +508,20 @@ export function createWarmAuthorProfiles() {
         observeMentionClaims(
           claims: Readonly<Record<string, string | null>>,
           grant: bigint,
+          ambiguousNames: Record<string, string> = {},
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = { order: grant, claims };
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             if (id === null) {
-              const prior = mentionOwners.get(name);
               if (
-                (prior || isMentionVisible(name)) &&
-                grant >= (prior?.claimFloor ?? 0n)
-              ) {
-                mentionOwners.set(name, {
-                  order: prior?.order ?? 0,
-                  claimFloor: grant,
-                  refused: prior?.refused,
-                });
+                withholdName(name, grant, Object.hasOwn(ambiguousNames, name))
+              )
                 replaced = true;
-              }
               continue;
             }
+            const wasAmbiguous = mentionOwners.get(name)?.ambiguous;
             if (recordClaim(name, id, grant, true)) replaced = true;
             const binding = mentionOwners.get(name);
             const accepted = rows.get(id);
@@ -497,7 +533,10 @@ export function createWarmAuthorProfiles() {
               accepted?.profile &&
               accepted.profile.username === name &&
               !accepted.profile.deleteAt &&
-              accepted.grantedThrough === grant &&
+              (accepted.grantedThrough === grant ||
+                (wasAmbiguous &&
+                  accepted.grantedThrough > 0n &&
+                  accepted.grantedThrough < grant)) &&
               binding.profile !== accepted.profile
             ) {
               binding.profile = accepted.profile;

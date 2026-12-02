@@ -173,6 +173,11 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
             &[&a.username, "missing", &a.username],
         ))
         .unwrap();
+    assert_eq!(
+        mixed.ambiguous_usernames,
+        BTreeMap::from([(a.username.clone(), receipt.observation.clone())])
+    );
+    assert_eq!(receipt.ambiguous_usernames, mixed.ambiguous_usernames);
     assert_eq!(mixed.profiles.len(), 1);
     assert_eq!(fields(mixed.profiles[&a.id].clone()), a);
     assert!(mixed.usernames.is_empty());
@@ -184,7 +189,10 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     );
     a.username = "renamed".into();
     a.update_at = Some(301);
-    store(&mut db, &[a.clone()]).unwrap();
+    let load = db.begin_profile_load().unwrap();
+    let renamed = db.store_profiles(load, vec![a.clone()]).unwrap();
+    assert_eq!(renamed.name_claims[&b.username], Some(b.id.clone()));
+    assert!(renamed.ambiguous_usernames.is_empty());
     let next = db
         .read_profiles(&lookup(&[&a.id], &[&b.username, &a.username]))
         .unwrap();

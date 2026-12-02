@@ -906,11 +906,17 @@ export async function openAccountRestConnection(
     const authors = accountProfilesFor(accountLifetime.signal);
     const read = authors.begin(query.usernames.length ? null : query.ids);
     try {
-      const { profiles, usernames, visibility } = await readWhileOpen(() =>
-        invoke<
-          SavedProfiles & { visibility?: Record<string, ProfileVisibility> }
-        >("read_saved_profiles", { rid, query }),
-      );
+      const { profiles, usernames, visibility, ambiguousUsernames } =
+        await readWhileOpen(() =>
+          invoke<
+            SavedProfiles & {
+              visibility?: Record<string, ProfileVisibility>;
+              ambiguousUsernames?: Record<string, string>;
+            }
+          >("read_saved_profiles", { rid, query }),
+        );
+      if (ambiguousUsernames)
+        authors.observeSavedAmbiguities(ambiguousUsernames);
       // Another connection can revoke or restore a profile during this
       // account's lifetime. SQLite reads its row and visibility atomically.
       if (visibility) {
@@ -956,6 +962,7 @@ export async function openAccountRestConnection(
       invoke<{
         observation: string;
         nameClaims?: Record<string, string | null>;
+        ambiguousUsernames?: Record<string, string>;
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {
@@ -985,6 +992,7 @@ export async function openAccountRestConnection(
           const {
             profiles: stored,
             nameClaims,
+            ambiguousUsernames,
             visibility,
             observation,
           } = await profileLoad.store(
@@ -1010,6 +1018,7 @@ export async function openAccountRestConnection(
           publication.observeMentionClaims(
             nameClaims ?? {},
             BigInt(observation),
+            ambiguousUsernames,
           );
           publication.observeVisibility(visibility);
           publication.publish(

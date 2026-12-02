@@ -42,6 +42,11 @@ pub struct ProfileLookup {
     pub usernames: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     visibility: BTreeMap<String, ProfileVisibility>,
+    #[serde(
+        rename = "ambiguousUsernames",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    ambiguous_usernames: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -52,6 +57,11 @@ pub(crate) struct ProfileCommit {
     name_claims: BTreeMap<String, Option<String>>,
     pub(crate) profiles: Vec<ChannelProfile>,
     visibility: BTreeMap<String, ProfileVisibility>,
+    #[serde(
+        rename = "ambiguousUsernames",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    ambiguous_usernames: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -81,18 +91,24 @@ pub(crate) struct ProfileLoad {
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
     delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
     FROM channel_profile WHERE id = ?1";
-const BY_NAME: &str =
-    "SELECT id FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
+const BY_NAME: &str = "SELECT id, COALESCE(name_observation, 0) FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
 fn unique_owner(
     query: &mut rusqlite::Statement<'_>,
     name: &str,
+    ambiguous: &mut BTreeMap<String, String>,
 ) -> rusqlite::Result<Option<String>> {
     let mut matches = query.query([name])?;
     let Some(row) = matches.next()? else {
         return Ok(None);
     };
     let id = row.get(0)?;
-    Ok(matches.next()?.is_none().then_some(id))
+    let first_order: i64 = row.get(1)?;
+    if let Some(other) = matches.next()? {
+        let order: i64 = other.get(1)?;
+        ambiguous.insert(name.to_owned(), first_order.max(order).to_string());
+        return Ok(None);
+    }
+    Ok(Some(id))
 }
 
 const ALLOWED_NAME: &str =
@@ -176,11 +192,18 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
                 .optional()?,
         );
     } else {
-        let named = tx.prepare_cached(ALLOWED_NAME)?.exists([id])?;
-        if named {
-            tx.prepare_cached(RAISE_ALIAS_FLOOR)?.execute([denied])?;
-        }
+        let name: Option<String> = tx
+            .query_row(ALLOWED_NAME, [id], |row| row.get(0))
+            .optional()?;
         tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
+        if let Some(name) = name {
+            tx.prepare_cached(RAISE_ALIAS_FLOOR)?.execute([denied])?;
+            let mut by_name = tx.prepare_cached(BY_NAME)?;
+            let survivor = unique_owner(&mut by_name, &name, &mut result.ambiguous_usernames)?;
+            if survivor.is_some() || result.ambiguous_usernames.contains_key(&name) {
+                result.name_claims.insert(name, survivor);
+            }
+        }
     }
     Ok(result)
 }
@@ -265,6 +288,9 @@ impl AccountHistory {
                     let retained = active && previous.as_deref() == Some(&profile.username);
                     if !active || (previous.is_some() && !retained) {
                         raise_alias_floor.execute([order])?;
+                        if let Some(previous) = previous {
+                            observed.name_claims.insert(previous, None);
+                        }
                     }
                     if active {
                         let rival: Option<i64> = latest_claim
@@ -318,7 +344,7 @@ impl AccountHistory {
             }
             let mut by_name = tx.prepare_cached(BY_NAME)?;
             for (name, owner) in &mut observed.name_claims {
-                *owner = unique_owner(&mut by_name, name)?;
+                *owner = unique_owner(&mut by_name, name, &mut observed.ambiguous_usernames)?;
             }
             Ok(observed)
         })
@@ -334,7 +360,8 @@ impl AccountHistory {
             let mut result = ProfileLookup::default();
             let mut by_name = tx.prepare_cached(BY_NAME)?;
             for name in query.usernames.iter().collect::<HashSet<_>>() {
-                if let Some(id) = unique_owner(&mut by_name, name)? {
+                if let Some(id) = unique_owner(&mut by_name, name, &mut result.ambiguous_usernames)?
+                {
                     result.usernames.insert(name.clone(), id);
                 }
             }

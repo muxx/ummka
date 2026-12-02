@@ -491,6 +491,7 @@ export function useWorkspaceProfiles(
                 observation?.outcome === "omitted" &&
                 observation.id === undefined &&
                 observation.order !== undefined &&
+                !knownOwners.get(name)?.ambiguous &&
                 observation.order >= (knownOwners.get(name)?.order ?? 0) &&
                 !claimedMentions.has(name)
               );
