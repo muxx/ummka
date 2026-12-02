@@ -327,19 +327,8 @@ function confirmVisiblePost(
   }
 }
 
-function confirmVisibleChannel(
-  request: SystemPostRequest,
-  scene: HTMLElement,
-  channelId: string,
-  onVisible?: () => void,
-) {
-  if (
-    request.signal.aborted ||
-    document.visibilityState !== "visible" ||
-    !document.hasFocus() ||
-    document.querySelector("dialog[open]")
-  )
-    return;
+function channelPositionVisible(scene: HTMLElement, channelId: string) {
+  if (document.querySelector("dialog[open]")) return false;
   const feed = scene.querySelector<HTMLElement>(
     '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
   );
@@ -347,18 +336,15 @@ function confirmVisibleChannel(
     feed?.dataset.channelId !== channelId ||
     feed.closest("[inert], [hidden]")
   )
-    return;
+    return false;
   const box = feed.getBoundingClientRect();
   const windowBox = scene.getBoundingClientRect();
-  if (
+  return (
     Math.min(window.innerWidth, box.right, windowBox.right) >
       Math.max(0, box.left, windowBox.left) &&
     Math.min(window.innerHeight, box.bottom, windowBox.bottom) >
       Math.max(0, box.top, windowBox.top)
-  ) {
-    onVisible?.();
-    request.shown(channelId);
-  }
+  );
 }
 
 function signedChannelPage(
@@ -405,9 +391,9 @@ export function ChannelsWorkspace({
     null,
   );
   const host = useRef<HTMLDivElement>(null);
-  const focusedSystemPost = useRef<{
+  const observedLinkDestination = useRef<{
     request: SystemPostRequest;
-    positioned: boolean;
+    visible: boolean;
   }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
@@ -3843,7 +3829,7 @@ export function ChannelsWorkspace({
       request !== workspace.systemPost ||
       request.signal.aborted
     ) {
-      focusedSystemPost.current = null;
+      observedLinkDestination.current = null;
       return;
     }
     if (
@@ -3875,14 +3861,6 @@ export function ChannelsWorkspace({
         request.stop("failed");
         return;
       }
-      if (
-        timeline.status !== "ready" ||
-        chosen !== channelRequest.channelId ||
-        overlayOpen ||
-        search.dialog ||
-        appearanceOpen
-      )
-        return;
     } else if (
       !timeline.focus ||
       (timeline.focus.focusedReply && confirmedThread !== request)
@@ -3891,32 +3869,46 @@ export function ChannelsWorkspace({
     const scene = host.current;
     if (!scene) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
-    const reopenLanded = () => {
-      if (position.reopenConversation && chosen)
-        reopenLandedConversation(chosen);
-    };
-    const check = () => {
+    const destinationId = channelRequest?.channelId ?? request.target.postId;
+    if (!destinationId) return;
+
+    const destinationPosition = (): "absent" | "positioned" | "visible" => {
       if (channelRequest) {
-        confirmVisibleChannel(
-          request,
-          scene,
-          channelRequest.channelId,
-          reopenLanded,
-        );
-        return;
+        return timeline.status === "ready" &&
+          chosen === channelRequest.channelId &&
+          !overlayOpen &&
+          !search.dialog &&
+          !appearanceOpen &&
+          channelPositionVisible(scene, channelRequest.channelId)
+          ? "visible"
+          : "absent";
       }
       const focused = document.activeElement;
-      if (!(focused instanceof HTMLElement)) return;
+      if (!(focused instanceof HTMLElement)) return "absent";
       const row = targetPostRow(request, scene, focused, inThread);
-      const tracked = focusedSystemPost.current;
+      if (!row) return "absent";
+      return postPositionVisible(row, focused) ? "visible" : "positioned";
+    };
+    const check = () => {
       if (
-        tracked?.request === request &&
-        (!row || (tracked.positioned && !postPositionVisible(row, focused)))
-      ) {
-        request.showPendingActions();
+        request.signal.aborted ||
+        document.visibilityState !== "visible" ||
+        !document.hasFocus()
+      )
+        return;
+      const location = destinationPosition();
+      if (location === "visible") {
+        if (position.reopenConversation && chosen)
+          reopenLandedConversation(chosen);
+        request.shown(destinationId);
         return;
       }
-      confirmVisiblePost(request, scene, focused, inThread, reopenLanded);
+      const observed = observedLinkDestination.current;
+      if (
+        observed?.request === request &&
+        (location === "absent" || observed.visible)
+      )
+        request.showPendingActions();
     };
     let frame: number | null = null;
     function cancel() {
@@ -3925,31 +3917,23 @@ export function ChannelsWorkspace({
         frame = null;
       }
     }
-    function schedule() {
-      // The WebView can position the destination before its window has focus.
-      const focused = document.activeElement;
-      if (
-        request &&
-        scene &&
-        !channelRequest &&
-        focused instanceof HTMLElement
-      ) {
-        const row = targetPostRow(request, scene, focused, inThread);
-        if (row) {
-          const previous = focusedSystemPost.current;
-          focusedSystemPost.current = {
-            request,
-            positioned:
-              (previous?.request === request && previous.positioned) ||
-              postPositionVisible(row, focused),
-          };
-        }
+    const schedule = () => {
+      if (request.signal.aborted) {
+        cancel();
+        return;
       }
-      if (
-        document.visibilityState !== "visible" ||
-        !document.hasFocus() ||
-        request?.signal.aborted
-      ) {
+      // The WebView can position the destination before its window has focus.
+      const location = destinationPosition();
+      if (location !== "absent") {
+        const previous = observedLinkDestination.current;
+        observedLinkDestination.current = {
+          request,
+          visible:
+            location === "visible" ||
+            (previous?.request === request && previous.visible),
+        };
+      }
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
         return;
       }
@@ -3958,7 +3942,7 @@ export function ChannelsWorkspace({
           frame = null;
           check();
         });
-    }
+    };
     window.addEventListener("focus", schedule);
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", schedule);
@@ -3985,6 +3969,7 @@ export function ChannelsWorkspace({
     timeline.status,
     confirmedThread,
     channelRequest,
+    page,
     chosen,
     directoryDenied,
     status,

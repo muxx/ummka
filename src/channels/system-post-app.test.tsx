@@ -2500,7 +2500,9 @@ test.each(["composer", "body", "scrolled row"] as const)(
     expect(
       screen.queryByRole("complementary", { name: "Message link" }),
     ).toBeNull();
-    const composer = screen.getByRole("textbox", { name: "Message #Design…" });
+    const composer = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
     if (nextFocus === "composer") {
       act(() => composer.focus());
       nativeFocus.mockReturnValue(true);
@@ -4832,6 +4834,41 @@ test("a warm link opens the main feed after a thread and waits while the window 
     expect(acks.map((row) => row.id)).toEqual(["reply", "same-room"]),
   );
 });
+test.skipIf(process.env.TAURI_ENV_PLATFORM !== "android")(
+  "covering a positioned channel before confirmation lets the next link proceed",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: true }),
+    );
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    queue.push({ id: "room", href: `${base}/winter/channels/design` });
+    const { account } = namedPost();
+    await waitFor(() =>
+      expect(
+        document
+          .querySelector(
+            '.channels-panes[data-page="conversation"] [data-channel-id]',
+          )
+          ?.getAttribute("data-channel-id"),
+      ).toBe(design),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open channels" }),
+    );
+    act(() => enqueue("next", href(root.id)));
+    nativeFocus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await screen.findByText("The channel link is waiting.");
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["room", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+  },
+);
+
 test("a manual sidebar selection pauses an unresolved channel link without redirecting when the lookup completes", async () => {
   const { account } = namedPost();
   await screen.findByRole("textbox", { name: "Message #Home…" });
