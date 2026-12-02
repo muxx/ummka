@@ -84,6 +84,8 @@ test("revalidates an existing selection on return without clearing current chips
   const stop = draft.observe("Design", observer);
   await vi.waitFor(() => expect(draft.snapshot().busy).toBe(false));
   stop();
+  expect(space.hasUnsentAttachments()).toBe(true);
+  expect(space.hasDraftFiles(other)).toBe(false);
   const check = deferred<Awaited<ReturnType<Native["read"]>>>();
   native.read.mockReturnValueOnce(check.promise);
   const count = native.read.mock.calls.length;

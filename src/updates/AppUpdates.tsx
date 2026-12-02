@@ -37,6 +37,7 @@ const words = {
     restart: "Перезапустить",
     install: "Установить",
     applying: "Устанавливаем обновление…",
+    files: "Отправьте или удалите вложения из черновиков",
     editing: "Завершите редактирование сообщения",
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
@@ -61,6 +62,7 @@ const words = {
     restart: "Restart",
     install: "Install",
     applying: "Installing update…",
+    files: "Send or remove the attachments in your drafts",
     editing: "Finish editing the message",
     failedDraft: "Couldn’t save the draft",
     failedCheck: "Couldn’t check for updates",
@@ -80,6 +82,7 @@ type Phase =
   | "downloading"
   | "ready"
   | "applying"
+  | "files"
   | "editing"
   | "failedDraft"
   | "failedCheck"
@@ -87,7 +90,7 @@ type Phase =
   | "missingDownload"
   | "failedInstall"
   | "permission";
-export type SaveUpdateDrafts = () => Promise<"editing" | "ready">;
+export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
 type Notice = {
   text: string;
   action?: string;
@@ -317,8 +320,9 @@ function UpdateProvider({
         setPhase(allowed ? "ready" : "permission");
       } else {
         try {
-          if ((await saveDrafts?.()) === "editing") {
-            setPhase("editing");
+          const drafts = await saveDrafts?.();
+          if (drafts && drafts !== "ready") {
+            setPhase(drafts);
             return;
           }
         } catch {
@@ -350,7 +354,8 @@ function UpdateProvider({
       case "applying":
         return { text: w.applying, action: isAndroid ? w.install : w.restart };
       case "editing":
-        return { text: w.editing, action: w.retry, run: install };
+      case "files":
+        return { text: w[phase], action: w.retry, run: install };
       case "failedDraft":
         return { text: w.failedDraft, action: w.retry, run: install };
       case "ready":

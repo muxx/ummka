@@ -203,6 +203,10 @@ function mount(
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
+    fileActions?: Pick<
+      DraftFileOwner,
+      "choose" | "read" | "startUpload" | "remove"
+    >;
     workingDrafts?: Pick<
       DraftFileOwner,
       "readWorkingDrafts" | "readWorkingDraft" | "adoptWorkingServerDraft"
@@ -326,11 +330,11 @@ function mount(
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
     ...emptyNavigationDrafts(),
-    ...(options.workingDrafts && {
+    ...((options.workingDrafts || options.fileActions) && {
       openDraftFileWorkspace: vi.fn(async () => ({
+        ...(await emptyNavigationDrafts().openDraftFileWorkspace()),
         ...options.workingDrafts,
-        read: async () => ({ files: [], channelDenial: null }),
-        close: async () => {},
+        ...options.fileActions,
       })),
       subscribeToDraftChanges: vi.fn(() => vi.fn()),
       refreshStoredSyncedDrafts: vi.fn(async () => true),
@@ -622,6 +626,11 @@ function mount(
         value: workspaceServerPolicy(
           {
             ...(options.workingDrafts && { AllowSyncedDrafts: "true" }),
+            ...(options.fileActions && {
+              EnableFileAttachments: "true",
+              EnableMobileFileUpload: "true",
+              MaxFileSize: "100",
+            }),
             ...(options.mentionGroups && {
               EnableCustomGroups: "true",
               EnableConfirmNotificationsToChannel: "true",
@@ -10297,7 +10306,36 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
     for (const stub of tearDown) stub.mockRestore();
     installer.mockRestore();
   });
-  mount(true, true, { directoryPermissions: ownPostRights, updateReady: true });
+  const file = {
+    id: "selected-id",
+    document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+    upload: {
+      kind: "ready",
+      id: "server-file-id",
+      name: "notes.txt",
+      size: "16",
+    },
+  } as const;
+  let attached = false;
+  const fileActions = {
+    choose: vi.fn<DraftFileOwner["choose"]>().mockImplementation(async () => {
+      attached = true;
+      return [{ kind: "added", file }];
+    }),
+    startUpload: vi.fn<DraftFileOwner["startUpload"]>().mockResolvedValue(file),
+    read: vi.fn<DraftFileOwner["read"]>().mockImplementation(async () => ({
+      files: attached ? [file] : [],
+      channelDenial: null,
+    })),
+    remove: vi.fn<DraftFileOwner["remove"]>().mockImplementation(async () => {
+      attached = false;
+    }),
+  };
+  mount(true, true, {
+    directoryPermissions: [...ownPostRights, "upload_file"],
+    updateReady: true,
+    fileActions,
+  });
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing root row");
   fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
@@ -10332,6 +10370,16 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
     name: "Reply in thread…",
   });
   fireEvent.change(channelDraft, { target: { value: "Keep this draft" } });
+  fireEvent.click(pane.getByRole("button", { name: "Attach a file" }));
+  const remove = await pane.findByRole("button", { name: "Remove notes.txt" });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Send or remove the attachments in your drafts");
+  expect(installer).not.toHaveBeenCalled();
+  expect(attached).toBe(true);
+  fireEvent.click(remove);
+  await waitFor(() =>
+    expect(pane.queryByRole("button", { name: "Remove notes.txt" })).toBeNull(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
     expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),

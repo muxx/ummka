@@ -4398,7 +4398,7 @@ export function ChannelsWorkspace({
         saveDrafts={async () => {
           if (ownPublished.form?.kind === "edit") return "editing";
           await flushVisibleDrafts(connection);
-          return "ready";
+          return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
         }}
         language={language}
         standalonePanel={
