@@ -1,0 +1,132 @@
+package muxx.ummka
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
+import app.tauri.annotation.Command
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import org.json.JSONObject
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
+
+@TauriPlugin
+class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val releases = "https://github.com/muxx/ummka/releases"
+    private data class Offer(val version: String, val code: Long, val sha256: String, val notes: String)
+    // Read and mutate only on the serial worker. A consented version stays pinned until a new check.
+    private var offer: Offer? = null
+
+    private fun <T> read(url: String, consume: (java.io.InputStream) -> T): T {
+        val connection = URL(url).openConnection() as HttpsURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 30000
+        try {
+            check(connection.responseCode == 200)
+            return connection.inputStream.use(consume)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun perform(invoke: Invoke, action: () -> Unit) {
+        worker.execute {
+            try { action() } catch (_: Exception) { invoke.reject("Update unavailable") }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Command
+    fun check(invoke: Invoke) = perform(invoke) {
+        val manifest = read("$releases/latest/download/latest.json") {
+            JSONObject(it.bufferedReader().readText())
+        }
+        val version = manifest.getString("version")
+        require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(version))
+        val apk = manifest.getJSONObject("android")
+        val hash = apk.getString("sha256")
+        require(Regex("[0-9a-f]{64}").matches(hash))
+        val code = apk.getLong("versionCode")
+        val installed = host.packageManager.getPackageInfo(host.packageName, 0)
+        offer = if (code > PackageInfoCompat.getLongVersionCode(installed))
+            Offer(version, code, hash, manifest.optString("notes")) else null
+        val result = JSObject()
+        offer?.let { result.put("version", it.version); result.put("notes", it.notes) }
+        invoke.resolve(result)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verify(file: File, update: Offer) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        require(digest.digest().joinToString("") { "%02x".format(it) } == update.sha256)
+        val pm = host.packageManager
+        val apk = requireNotNull(pm.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES))
+        val installed = pm.getPackageInfo(host.packageName, PackageManager.GET_SIGNATURES)
+        require(apk.packageName == installed.packageName && apk.versionName == update.version)
+        require(PackageInfoCompat.getLongVersionCode(apk) == update.code && update.code > PackageInfoCompat.getLongVersionCode(installed))
+        val signers = requireNotNull(installed.signatures)
+        require(signers.isNotEmpty() && signers.toSet() == apk.signatures?.toSet())
+    }
+
+    @Command
+    fun install(invoke: Invoke) = perform(invoke) {
+        val update = requireNotNull(offer)
+        require(update.version == invoke.getArgs().getString("version"))
+        val folder = File(host.cacheDir, "app-updates")
+        check(folder.isDirectory || folder.mkdir())
+        val apk = File(folder, "${update.sha256}.apk")
+        folder.listFiles()?.filter { it != apk }?.forEach { check(it.delete()) }
+        if (!apk.exists()) {
+            val part = File.createTempFile("update-", ".part", folder)
+            try {
+                read("$releases/download/v${update.version}/ummka-android-arm64.apk") { input ->
+                    part.outputStream().use { output -> input.copyTo(output) }
+                }
+                verify(part, update)
+                check(part.renameTo(apk))
+            } finally { part.delete() }
+        } else {
+            try { verify(apk, update) } catch (e: Exception) { apk.delete(); throw e }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !host.packageManager.canRequestPackageInstalls()) {
+            invoke.resolve(JSObject().put("status", "permission"))
+        } else {
+            val uri = FileProvider.getUriForFile(host, "${host.packageName}.fileprovider", apk)
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            show(invoke, intent, "installer")
+        }
+    }
+
+    private fun show(invoke: Invoke, intent: Intent, status: String) {
+        host.runOnUiThread {
+            try { host.startActivity(intent); invoke.resolve(JSObject().put("status", status)) }
+            catch (_: RuntimeException) { invoke.reject("System action unavailable") }
+        }
+    }
+
+    @Command
+    fun openSettings(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) { invoke.reject("Unavailable"); return }
+        show(invoke, Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")), "settings")
+    }
+}

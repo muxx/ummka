@@ -1,0 +1,16 @@
+{
+  "identifier": "android-app-updates",
+  "description": "Update the installed release of Ummka from its GitHub repository.",
+  "local": true,
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "android"
+  ],
+  "permissions": [
+    "app-updates:allow-check",
+    "app-updates:allow-install",
+    "app-updates:allow-open-settings"
+  ]
+}

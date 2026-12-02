@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { UpdateEntry } from "../updates/AppUpdates";
 import lockup from "./brand/lockup.svg?no-inline";
 import smallLockup from "./brand/lockup-small.svg?no-inline";
 import "./window.css";
@@ -67,7 +68,10 @@ export function EntryWindow({
           />
           <div className="entry-pane">
             {notice}
-            <div className="entry-card">{children}</div>
+            <div className="entry-card">
+              {children}
+              <UpdateEntry />
+            </div>
           </div>
         </div>
       </main>

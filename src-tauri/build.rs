@@ -45,6 +45,9 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         #[cfg(target_os = "macos")]
         "read_desktop_window_chrome",
+        "enable_update_menu",
+        "check_app_update",
+        "install_app_update",
         "open_external_post_link",
         "pending_channels_link",
         "acknowledge_channels_link",
@@ -205,6 +208,10 @@ fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(manifest)
+            .plugin(
+                "app-updates",
+                tauri_build::InlinedPlugin::new().commands(&["check", "install", "open_settings"]),
+            )
             .plugin(
                 "system-bars",
                 tauri_build::InlinedPlugin::new().commands(&["set_dark_icons"]),
