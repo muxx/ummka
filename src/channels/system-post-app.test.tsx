@@ -5200,6 +5200,50 @@ test("a visible wide channel confirms beside Channel info while a permalink wait
   expect(acks[1]?.row).toBe(root.id);
 });
 
+test("wide Channel info covering a pending reply lets the next link proceed after decline", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("workspace-window") ? 1200 : 0;
+    },
+  );
+  const { account } = publishedConversation("Source message");
+  await openSyntheticDesign();
+  await screen.findByText("Source message");
+  const readChannelWindow = account.readChannelWindow.getMockImplementation();
+  if (!readChannelWindow) throw Error("Missing channel window fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readChannelWindow.mockImplementation(async (query) => {
+    if (!releaseHistory && query.kind === "around" && query.postId === root.id)
+      await new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+      });
+    return readChannelWindow(query);
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("details"),
+  );
+  await act(async () => releaseHistory?.());
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
 test("a manual sidebar selection pauses an unresolved channel link without redirecting when the lookup completes", async () => {
   const { account } = namedPost();
   await screen.findByRole("textbox", { name: "Message #Home…" });

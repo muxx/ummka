@@ -3882,6 +3882,11 @@ export function ChannelsWorkspace({
     const panes = scene?.querySelector<HTMLElement>(".channels-panes");
     if (!scene || !panes) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
+    const expectsThread =
+      inThread ||
+      (settings?.collapsedThreads &&
+        position.request.kind === "focus" &&
+        Boolean(position.request.post.rootId));
     const targetChannel =
       channelRequest?.channelId ??
       (position.request.kind === "focus"
@@ -3916,14 +3921,11 @@ export function ChannelsWorkspace({
       )
         return;
       const page = panes.dataset.page;
-      if (
-        compact &&
-        chosen &&
-        chosen === targetChannel &&
-        (page === "navigation" ||
-          page === "details" ||
-          (channelRequest && page === "thread"))
-      ) {
+      const covered =
+        (page === "details" && (compact || expectsThread)) ||
+        (compact &&
+          (page === "navigation" || (channelRequest && page === "thread")));
+      if (covered && chosen && chosen === targetChannel) {
         request.showPendingActions();
         return;
       }
