@@ -253,10 +253,6 @@
     --timeline-tools-opacity: 1;
     --timeline-tools-pointer: auto;
   }
-  .timeline-post[data-continuation] .timeline-post-tools:not(:empty) {
-    inset-block-start: 0;
-    inset-inline-end: 0;
-  }
   .timeline-post-tools button {
     display: inline-flex;
     align-items: center;
@@ -291,9 +287,6 @@
     min-block-size: 21px;
   }
   .timeline-post[data-continuation] > .timeline-post-body > header {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
     min-block-size: 0;
     padding-inline-end: 0;
   }
