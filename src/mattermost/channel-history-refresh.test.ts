@@ -520,3 +520,32 @@ test("a superseded page publishes the independently confirmed body without movin
   );
   expect(emoji.mock.results[0].value).toEqual([id]);
 });
+
+test("a superseded since page publishes its committed deletion without moving the cursor", async () => {
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id],
+      posts: { [id]: { ...wire(id), update_at: 20, delete_at: 20 } },
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [id] });
+  const committed = vi.fn();
+  await expect(
+    refreshChannelHistory(
+      api,
+      writer,
+      {
+        channelId,
+        collapsedThreads: false,
+        kind: "since",
+        since: 1,
+      },
+      undefined,
+      committed,
+    ),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(committed).toHaveBeenCalledExactlyOnceWith(
+    [{ kind: "remove", id, channelId }],
+    undefined,
+  );
+});

@@ -847,47 +847,145 @@ fn restore_distinct_bodies_in_any_completion_order(dir: &Path) -> Result<(), His
 
 fn superseded_cutoff_page_restores_its_independent_body(dir: &Path) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
-    for (a_first, b_cutoff) in [
-        (true, None),
-        (false, None),
-        (true, Some(20)),
-        (false, Some(20)),
-    ] {
-        let path = dir.join(format!("a-first-{a_first}-b-cutoff-{b_cutoff:?}"));
-        let mut history = AccountHistory::open(&path, &owner)?;
-        apply(
-            &mut history,
-            &page(WindowSource::Latest, &[(C, 160), (A, 100), (B, 40)]),
-        )?;
-        let mut restricted = page(WindowSource::Unread, &[]);
-        restricted.first_inaccessible_post_time = Some(150);
-        apply(&mut history, &restricted)?;
-        let a_ticket = history.begin_channel_load(CHANNEL)?;
-        let b_ticket = history.begin_channel_load(CHANNEL)?;
-        let mut a_page = page(WindowSource::Unread, &[(A, 100)]);
-        a_page.first_inaccessible_post_time = Some(50);
-        let mut b_page = page(WindowSource::Unread, &[(B, 40)]);
-        b_page.first_inaccessible_post_time = b_cutoff;
-        if a_first {
-            history.apply_channel_window(a_ticket, &a_page)?;
-            history.apply_channel_window(b_ticket, &b_page)?;
-        } else {
-            history.apply_channel_window(b_ticket, &b_page)?;
-            let commit = history.commit_channel_window(a_ticket, &a_page)?;
-            assert_eq!(commit.window, PageWrite::Superseded);
-            assert_eq!(commit.confirmed, [A]);
+    for cached_a in [false, true] {
+        for (a_first, b_cutoff) in [
+            (true, None),
+            (false, None),
+            (true, Some(20)),
+            (false, Some(20)),
+        ] {
+            let path = dir.join(format!(
+                "cached-{cached_a}-a-first-{a_first}-b-cutoff-{b_cutoff:?}"
+            ));
+            let mut history = AccountHistory::open(&path, &owner)?;
+            let cached = if cached_a {
+                vec![(C, 160), (A, 100), (B, 40)]
+            } else {
+                vec![(C, 160), (B, 40)]
+            };
+            apply(&mut history, &page(WindowSource::Latest, &cached))?;
+            let mut restricted = page(WindowSource::Unread, &[]);
+            restricted.first_inaccessible_post_time = Some(150);
+            apply(&mut history, &restricted)?;
+            let a_ticket = history.begin_channel_load(CHANNEL)?;
+            let b_ticket = history.begin_channel_load(CHANNEL)?;
+            let mut a_page = page(WindowSource::Unread, &[(A, 100)]);
+            a_page.first_inaccessible_post_time = Some(50);
+            let mut b_page = page(WindowSource::Unread, &[(B, 40)]);
+            b_page.first_inaccessible_post_time = b_cutoff;
+            if a_first {
+                history.apply_channel_window(a_ticket, &a_page)?;
+                history.apply_channel_window(b_ticket, &b_page)?;
+            } else {
+                history.apply_channel_window(b_ticket, &b_page)?;
+                let commit = history.commit_channel_window(a_ticket, &a_page)?;
+                assert_eq!(commit.window, PageWrite::Superseded);
+                assert_eq!(commit.confirmed, [A]);
+            }
+            drop(history);
+            let mut history = AccountHistory::open(&path, &owner)?;
+            assert!(
+                history.read_post(A)?.is_some(),
+                "A missing, a_first={a_first}"
+            );
+            assert!(
+                history.read_post(B)?.is_some(),
+                "B missing, a_first={a_first}"
+            );
         }
-        drop(history);
-        let mut history = AccountHistory::open(&path, &owner)?;
-        assert!(
-            history.read_post(A)?.is_some(),
-            "A missing, a_first={a_first}"
-        );
-        assert!(
-            history.read_post(B)?.is_some(),
-            "B missing, a_first={a_first}"
-        );
     }
+    Ok(())
+}
+
+fn first_seen_body_and_deletion_follow_their_signed_observations(
+    dir: &Path,
+) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for delete in [false, true] {
+        for delayed in [false, true] {
+            let path = dir.join(format!("delete-{delete}-delayed-{delayed}"));
+            let mut view = AccountHistory::open(&path, &owner)?;
+            let initial = if delete {
+                vec![(C, 200), (A, 100)]
+            } else {
+                vec![(C, 200)]
+            };
+            apply(&mut view, &page(WindowSource::Latest, &initial))?;
+            let old = view.begin_channel_load(CHANNEL)?;
+            let newer = view.begin_channel_load(CHANNEL)?;
+            let mut changed = page(WindowSource::Since { since: 1 }, &[(A, 100)]);
+            if delete {
+                changed.changes[0] = PostChange::Remove {
+                    id: A.into(),
+                    channel_id: CHANNEL.into(),
+                };
+            }
+            let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+            limited.first_inaccessible_post_time = Some(50);
+            let receipt = if delayed {
+                view.apply_channel_window(newer, &limited)?;
+                view.commit_channel_window(old, &changed)?
+            } else {
+                let receipt = view.commit_channel_window(old, &changed)?;
+                view.apply_channel_window(newer, &limited)?;
+                receipt
+            };
+            assert_eq!(receipt.confirmed, [A], "delete={delete}, delayed={delayed}");
+            drop(view);
+            let mut view = AccountHistory::open(&path, &owner)?;
+            assert_eq!(view.read_post(A)?.is_some(), !delete);
+            assert!(view.read_post(C)?.is_some());
+        }
+    }
+    Ok(())
+}
+
+fn superseded_deletion_also_removes_its_new_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(C, 200), (A, 100)]),
+    )?;
+    let old = view.begin_channel_load(CHANNEL)?;
+    let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+    limited.first_inaccessible_post_time = Some(50);
+    apply(&mut view, &limited)?;
+    let mut changed = page(WindowSource::Since { since: 1 }, &[(A, 100), (B, 110)]);
+    changed.changes[0] = PostChange::Remove {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+    };
+    if let PostChange::Save(reply) = &mut changed.changes[1] {
+        reply.root_id = Some(A.into());
+    }
+    let receipt = view.commit_channel_window(old, &changed)?;
+    assert_eq!(receipt.confirmed, [A]);
+    drop(view);
+    let mut reopened = AccountHistory::open(dir, &owner)?;
+    assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_none());
+    Ok(())
+}
+
+fn first_seen_body_cannot_cross_an_intervening_denial(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(&mut view, &page(WindowSource::Latest, &[(C, 200)]))?;
+    let old = view.begin_channel_load(CHANNEL)?;
+    let mut high = page(WindowSource::Latest, &[]);
+    high.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &high)?;
+    let mut low = page(WindowSource::Latest, &[(B, 80)]);
+    low.first_inaccessible_post_time = Some(50);
+    apply(&mut view, &low)?;
+    let late = page(WindowSource::Since { since: 1 }, &[(A, 100)]);
+    assert!(view.commit_channel_window(old, &late)?.confirmed.is_empty());
+    drop(view);
+    let mut reopened = AccountHistory::open(dir, &owner)?;
+    assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_some());
+    // A request sent after both denials can independently restore A.
+    apply(&mut reopened, &late)?;
+    assert!(reopened.read_post(A)?.is_some());
     Ok(())
 }
 
@@ -1276,6 +1374,11 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
     restore_distinct_bodies_in_any_completion_order(&root.join("independent-confirmations"))?;
     superseded_cutoff_page_restores_its_independent_body(&root.join("superseded-mixed"))?;
+    first_seen_body_and_deletion_follow_their_signed_observations(
+        &root.join("first-seen-and-deleted"),
+    )?;
+    superseded_deletion_also_removes_its_new_reply(&root.join("removed-root-and-reply"))?;
+    first_seen_body_cannot_cross_an_intervening_denial(&root.join("intervening-denial"))?;
     own_edit_checks_archive_before_publishing_the_body(&root.join("owned-archive"))?;
     lower_positive_cutoff_keeps_the_body_that_came_with_it(&root.join("lower-signed-cutoff"))?;
     signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;

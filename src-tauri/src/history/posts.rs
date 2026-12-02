@@ -995,15 +995,14 @@ impl AccountHistory {
                         let mut accepted = Vec::new();
                         for change in changes {
                             change.checked_id(&load.channel_id, &mut seen)?;
-                            if let PostChange::Save(post) = change
-                                && super::read_access::observe_edit(tx, post, load.observation_order)?
-                            {
-                                let row = std::slice::from_ref(change);
-                                write_changes(tx, &load, row, page.collapsed_threads)?;
-                                super::read_access::confirm_bodies(tx, row, load.observation_order)?;
-                                accepted.push(change);
+                            match change {
+                                PostChange::Save(post) if !super::read_access::observe_edit(tx, post, load.observation_order)? => continue,
+                                _ => accepted.push(change),
                             }
                         }
+                        // Apply the batch together: a root deletion also removes a reply from this page.
+                        write_changes(tx, &load, accepted.iter().copied(), page.collapsed_threads)?;
+                        super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
                         confirm_visible_changes(tx, accepted, confirmed)?;
                         return Ok(PageWrite::Superseded);
                     }
@@ -1100,10 +1099,10 @@ fn confirm_visible_changes<'a>(
     Ok(())
 }
 
-fn write_changes(
+fn write_changes<'a>(
     tx: &Transaction<'_>,
     load: &ChannelPostLoad,
-    changes: &[PostChange],
+    changes: impl IntoIterator<Item = &'a PostChange>,
     collapsed: bool,
 ) -> Result<HashSet<String>, HistoryError> {
     let channel = load.channel_id.as_str();
@@ -1111,7 +1110,7 @@ fn write_changes(
         "SELECT channel_id, update_at, create_at FROM history_post WHERE id = ?1",
     )?;
     let mut save = tx.prepare_cached(SAVE)?;
-    let mut ids = HashSet::with_capacity(changes.len());
+    let mut ids = HashSet::new();
     let mut removals = Vec::new();
     let mut reactions_changed = false;
     for change in changes {

@@ -48,6 +48,20 @@ fn record_denial(
     cutoff: i64,
     observation: i64,
 ) -> rusqlite::Result<bool> {
+    // A later full body may lower the visible boundary for just one ID. Remember
+    // the actual signed limits for other IDs still in flight, even if first-seen.
+    // A later, higher limit subsumes every earlier, lower limit in the same scope.
+    tx.prepare_cached(
+        "DELETE FROM history_signed_cutoff WHERE channel_id=?1 AND thread_id=?2
+        AND observation<=?3 AND cutoff<=?4",
+    )?
+    .execute(params![channel, thread, observation, cutoff])?;
+    tx.prepare_cached(
+        "INSERT INTO history_signed_cutoff(channel_id,thread_id,observation,cutoff)
+        SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM history_signed_cutoff
+        WHERE channel_id=?1 AND thread_id=?2 AND observation>=?3 AND cutoff>=?4)",
+    )?
+    .execute(params![channel, thread, observation, cutoff])?;
     hide_bodies(tx, channel, thread, cutoff, observation)?;
     let newer: bool = if thread.is_empty() {
         tx.prepare_cached(NEWER_CHANNEL_PROOF)?
@@ -132,15 +146,31 @@ fn apply(
             .optional()?;
         let (old, stamp) = saved.unwrap_or_default();
         if stamp > observation {
-            // A later boundary cannot revoke a retained body above it. Its per-post
-            // denial was already checked; the older response must leave the cursor alone.
             if let Observation::Body(post) = source {
-                let subject = if thread.is_empty() { &post.id } else { thread };
-                let outside: bool = tx.prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND create_at>?3)",
-                )?.query_row(params![subject,channel,old], |r| r.get(0))?;
-                if outside && post.create_at > old {
-                    continue;
+                // A signed reply proves its own creation time. Its parent's time must
+                // come from the parent itself when the restriction belongs to the thread.
+                let created = if thread.is_empty() || thread == post.id {
+                    Some(post.create_at)
+                } else {
+                    tx.prepare_cached(
+                        "SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2",
+                    )?
+                    .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
+                    .optional()?
+                };
+                if let Some(created) = created {
+                    let denied_since: bool = tx
+                        .prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
+                         AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
+                        )?
+                        .query_row(
+                            params![channel, thread, observation, created.min(post.create_at)],
+                            |r| r.get(0),
+                        )?;
+                    if !denied_since {
+                        continue;
+                    }
                 }
             }
             return Ok(false);
@@ -241,9 +271,9 @@ pub(super) fn observe(
     )
 }
 
-pub(super) fn confirm_bodies(
+pub(super) fn confirm_bodies<'a>(
     tx: &Transaction<'_>,
-    changes: &[PostChange],
+    changes: impl IntoIterator<Item = &'a PostChange>,
     observation: i64,
 ) -> rusqlite::Result<()> {
     let mut confirm = tx.prepare_cached(
