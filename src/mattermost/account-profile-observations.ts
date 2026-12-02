@@ -148,6 +148,9 @@ export function createWarmAuthorProfiles() {
   };
   const mentionOwners = new Map<string, Binding>();
   const visibleNames = new Map<object, ReadonlySet<string>>();
+  function isMentionVisible(name: string) {
+    return [...visibleNames.values()].some((names) => names.has(name));
+  }
   function trimMentions() {
     if (mentionOwners.size <= retainedProfiles) return false;
     const views = [...visibleNames.values()];
@@ -218,7 +221,7 @@ export function createWarmAuthorProfiles() {
     }
     if (
       grant <= wholeProfileOrder(binding?.profile) ||
-      (!binding && ![...visibleNames.values()].some((names) => names.has(name)))
+      (!binding && !isMentionVisible(name))
     )
       return false;
     mentionOwners.set(name, {
@@ -470,11 +473,14 @@ export function createWarmAuthorProfiles() {
           for (const [name, id] of Object.entries(claims)) {
             if (id === null) {
               const prior = mentionOwners.get(name);
-              if (prior && grant >= (prior.claimFloor ?? 0n)) {
+              if (
+                (prior || isMentionVisible(name)) &&
+                grant >= (prior?.claimFloor ?? 0n)
+              ) {
                 mentionOwners.set(name, {
-                  order: prior.order,
+                  order: prior?.order ?? 0,
                   claimFloor: grant,
-                  refused: prior.refused,
+                  refused: prior?.refused,
                 });
                 replaced = true;
               }

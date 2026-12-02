@@ -277,6 +277,44 @@ test("a unique match restores a refused mention in another pane before the next 
   await act(async () => rest.resolve(Response.json([])));
 });
 
+test("a failed intermediate alias read leaves the next signed username batch independent", async () => {
+  const connection = account();
+  connection.readSavedProfiles
+    .mockResolvedValueOnce(empty)
+    .mockRejectedValueOnce("history_storage_unavailable")
+    .mockResolvedValue(rows);
+  const fetchApi = vi.fn(
+    async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const names: string[] = JSON.parse(String(init?.body));
+      return Response.json(
+        names.includes("member") ? [{ id: member.id, username: "member" }] : [],
+      );
+    },
+  );
+  const config = new Configuration({
+    basePath: "https://example.test",
+    fetchApi,
+  });
+  connection.refreshSavedProfiles = (query, signal, observe) =>
+    loadVisibleProfiles(config, query, signal, undefined, observe);
+  const mentions = [
+    ...Array.from({ length: 100 }, (_, n) => "other" + n),
+    "member",
+  ];
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions },
+      true,
+      sessionIssue,
+    ),
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+});
+
 test("a dormant username refusal survives eviction until a newer signed match", async () => {
   const connection = account();
   const authors = accountProfilesFor(connection.lifetime);

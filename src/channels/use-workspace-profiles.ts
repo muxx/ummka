@@ -262,10 +262,17 @@ export function useWorkspaceProfiles(
               mentionNames.has(name),
             );
             if (!names.length || signal.aborted) return;
-            const rows = await connection.readSavedProfiles({
-              ids: [],
-              usernames: names,
-            });
+            let rows: SavedProfiles;
+            try {
+              rows = await connection.readSavedProfiles({
+                ids: [],
+                usernames: names,
+              });
+            } catch (error) {
+              signal.throwIfAborted();
+              if (workspaceFailure(error, "network") === "storage") return;
+              throw error;
+            }
             if (signal.aborted) return;
             for (const name of names) {
               const id = rows.usernames[name];

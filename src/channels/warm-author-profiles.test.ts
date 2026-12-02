@@ -753,21 +753,28 @@ test.each(["partial", "refused", "superseded", "stopped", "closed"])(
   },
 );
 
-test("an ambiguous stored name withdraws its warm mention while retaining both profiles", () => {
-  const store = createWarmAuthorProfiles();
-  const names = store.selectMentionOwners(new Set([a.username]));
-  store.rememberMention(a.username, store.nextMentionOrder(), a, true);
-  const first = { ...a, nameObservation: "2" };
-  const second = { ...b, username: a.username, nameObservation: "2" };
-  const update = store.begin([a.id, b.id]);
-  update.observeMentionClaims({ [a.username]: null }, 2n);
-  update.publish(
-    [a.id, b.id],
-    (id) => (id === a.id ? first : second),
-    "server",
-  );
-  update.stop();
-  expect(names().get(a.username)?.profile).toBeNull();
-  expect(store.observed(a.id)?.id).toBe(a.id);
-  expect(store.observed(b.id)?.id).toBe(b.id);
-});
+test.each([true, false])(
+  "an ambiguous registered name rejects an older alias snapshot (warm=%s)",
+  (warm) => {
+    const store = createWarmAuthorProfiles();
+    const visible = new Set([a.username]);
+    store.pinMentionNames({}, visible);
+    const names = store.selectMentionOwners(visible);
+    const order = store.nextMentionOrder();
+    if (warm) store.rememberMention(a.username, order, a, true);
+    const first = { ...a, nameObservation: "2" };
+    const second = { ...b, username: a.username, nameObservation: "2" };
+    const update = store.begin([a.id, b.id]);
+    update.observeMentionClaims({ [a.username]: null }, 2n);
+    update.publish(
+      [a.id, b.id],
+      (id) => (id === a.id ? first : second),
+      "server",
+    );
+    update.stop();
+    store.rememberMention(a.username, order, a);
+    expect(names().get(a.username)?.profile).toBeNull();
+    expect(store.observed(a.id)?.id).toBe(a.id);
+    expect(store.observed(b.id)?.id).toBe(b.id);
+  },
+);
