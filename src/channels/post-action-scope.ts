@@ -130,6 +130,7 @@ export function usePostActionScope(
   sessionIssue: (issue: "session" | "unauthorized") => void,
   reportFeedback: ReportWorkspaceFeedback,
   personalUnread?: {
+    surface: "channel" | "thread";
     channelId: string;
     busy: boolean;
     mark(post: LocalPost): void;

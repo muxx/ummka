@@ -407,6 +407,7 @@ function mount(
       .mockRejectedValue(
         new ResponseError(new Response(null, { status: 404 })),
       ),
+    markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
     markFollowedThreadRead: vi.fn<Connection["markFollowedThreadRead"]>(),
     readTeamSidebar: vi
       .fn()
@@ -14040,4 +14041,93 @@ test("checking an unconfirmed channel mark reads the directory without resending
   );
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before + 1);
   expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
+});
+
+test("marking a reply in its mounted thread waits for its own receipt and preserves the channel", async () => {
+  const account = mount(true);
+  const held =
+    deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
+  account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const pane = within(thread);
+  const origin = await rowActions(reply.message, thread);
+  fireEvent.change(pane.getByRole("textbox", { name: "Reply in thread…" }), {
+    target: { value: "Local reply draft" },
+  });
+  fireEvent.click(origin);
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      expect.objectContaining({ id: reply.id, rootId: root.id }),
+      expect.any(AbortSignal),
+      expect.any(Function),
+    ),
+  );
+  expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
+  expect(account.recordChannelUnread).not.toHaveBeenCalled();
+  await act(async () =>
+    held.resolve({
+      id: root.id,
+      lastViewedAt: reply.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  const marker = await pane.findByRole("separator", { name: "Unread replies" });
+  expect(
+    marker
+      .closest(".thread-reply")
+      ?.querySelector("[data-post-id]")
+      ?.getAttribute("data-post-id"),
+  ).toBe(reply.id);
+  fireEvent(window, new Event("focus"));
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(
+    (
+      pane.getByRole("textbox", {
+        name: "Reply in thread…",
+      }) as HTMLTextAreaElement
+    ).value,
+  ).toBe("Local reply draft");
+});
+
+test("checking a lost reply mark reads membership without another thread or channel write", async () => {
+  const account = mount(true);
+  account.markThreadUnreadFromPost.mockImplementationOnce(
+    async (_team, _post, _signal, sent) => {
+      sent?.();
+      throw new Error("Connection lost after dispatch");
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const pane = within(thread);
+  fireEvent.click(await rowActions(reply.message, thread));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  const check = await pane.findByRole("button", { name: "Check read status" });
+  expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
+  const priorReads = account.readFollowedThreadState.mock.calls.length;
+  account.readFollowedThreadState.mockResolvedValueOnce({
+    id: root.id,
+    lastViewedAt: reply.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true,
+  });
+  fireEvent.click(check);
+  await pane.findByText("Checked: the thread is marked unread");
+  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(priorReads + 1);
+  expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(1);
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });

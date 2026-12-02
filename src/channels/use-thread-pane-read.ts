@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { ThreadPost } from "../mattermost/thread-following.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -33,6 +40,18 @@ export function useThreadPaneRead(
         ),
   );
   const [observation, setObservation] = useState<Mark | null>();
+  const [manual, setManual] = useState<{
+    status:
+      | "writing"
+      | "confirmed"
+      | "unknown"
+      | "checked"
+      | "refused"
+      | "offline";
+    postId?: string;
+    mark?: Mark;
+  }>();
+  const manualPending = useRef(false);
   const [denied, setDenied] = useState(false);
   useLayoutEffect(() => {
     if (!inbox || !reads) return;
@@ -101,21 +120,86 @@ export function useThreadPaneRead(
     }
   }
 
+  async function markFromPost(post: ThreadPost) {
+    if (
+      !visit ||
+      !inbox ||
+      manualPending.current ||
+      inbox.isRootUnavailable(rootId)
+    )
+      return;
+    if (!online) {
+      setManual((old) => ({ ...old, status: "offline" }));
+      return;
+    }
+    const previous = visit.getUncertainty();
+    if (
+      previous &&
+      manual?.status !== "checked" &&
+      visit.getAutoReview()?.kind !== "observed"
+    ) {
+      setManual((old) => ({ ...old, status: "unknown" }));
+      return;
+    }
+    manualPending.current = true;
+    setManual((old) => ({ ...old, status: "writing" }));
+    try {
+      const result = await visit.manual(
+        { kind: "unread", lastPost: async () => post },
+        previous,
+      );
+      if (inbox.isRootUnavailable(rootId)) return;
+      if (result.kind === "confirmed") {
+        setManual({ status: "confirmed", mark: result.mark, postId: post.id });
+        await inbox.confirmRead(result.mark);
+        return true;
+      }
+      if (
+        result.kind === "unknown" ||
+        (result.kind === "not-sent" && result.reason === "previous-unknown")
+      ) {
+        setManual((old) => ({ ...old, status: "unknown" }));
+      } else {
+        setManual((old) => ({ ...old, status: "refused" }));
+        if ("error" in result && result.error) {
+          const issue = workspaceFailure(result.error, "network");
+          if (issue === "session" || issue === "unauthorized")
+            sessionIssue(issue);
+        }
+      }
+    } finally {
+      manualPending.current = false;
+    }
+  }
+
   async function checkView(signal: AbortSignal, onRevoked: () => void) {
-    if (!visit?.getAutoReview() || !inbox || inbox.isRootUnavailable(rootId))
+    if (
+      !visit ||
+      (!visit.getUncertainty() && !visit.getAutoReview()) ||
+      !inbox ||
+      inbox.isRootUnavailable(rootId)
+    )
       return;
     try {
       const { following: _following, ...mark } = await visit.observe(signal);
-      if (!signal.aborted && !inbox.isRootUnavailable(rootId))
+      if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
+        if (
+          manual?.status === "unknown" ||
+          visit.getUncertainty()?.action !== "auto"
+        )
+          setManual({ status: "checked", mark });
         inbox.observeRead(mark);
+      }
     } catch (error) {
       if (!signal.aborted) handleError(error, visit, onRevoked);
     }
   }
-  const mark = listed ?? observation;
+  const mark = manual?.mark ?? listed ?? observation;
   return {
     visit,
     denied,
+    manual,
+    markFromPost,
     pending: Boolean(
       inbox &&
         online &&

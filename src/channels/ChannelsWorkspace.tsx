@@ -3876,6 +3876,7 @@ export function ChannelsWorkspace({
     channelVisible && channel?.deleteAt === 0 && !historyDenied
       ? {
           channelId: channel.id,
+          surface: "channel",
           busy: ["writing", "unknown", "checking"].includes(
             channelVisit.manual?.status ?? "",
           ),
@@ -5728,6 +5729,7 @@ export function ChannelsWorkspace({
                       account: workspace.threadReads,
                       inbox: inbox.model,
                       initial: selectionRow,
+                      messageActions: threadRoom?.deleteAt === 0,
                       visible:
                         (!selection || Boolean(selection.confirmedRoot)) &&
                         !overlayOpen &&

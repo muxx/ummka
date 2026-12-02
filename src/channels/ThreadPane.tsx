@@ -36,6 +36,7 @@ import {
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
+import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
@@ -95,6 +96,11 @@ const copy = {
     limited: "This thread is outside the server’s available history.",
     noRoot: "The original message hasn’t been saved on this device.",
     viewUnconfirmed: "Couldn’t confirm the read status",
+    personalWriting: "Marking the thread unread…",
+    personalConfirmed: "Unread replies start at this message.",
+    personalRefused: "The server refused the unread mark.",
+    personalOffline: "The unread mark couldn’t be sent while offline.",
+    personalLate: "An earlier read request may still mark this thread as read.",
     viewCheck: "Check read status",
     viewChecking: "Checking read status…",
     viewCheckedRead: "Checked: the thread isn’t marked unread",
@@ -116,6 +122,12 @@ const copy = {
     limited: "Обсуждение за пределами доступной истории сервера.",
     noRoot: "Исходное сообщение ещё не сохранено на устройстве.",
     viewUnconfirmed: "Не удалось подтвердить отметку",
+    personalWriting: "Отмечаем обсуждение непрочитанным…",
+    personalConfirmed: "Непрочитанное в треде начинается с этого ответа.",
+    personalRefused: "Сервер отклонил отметку.",
+    personalOffline: "Ручная отметка не отправлена. Нет связи.",
+    personalLate:
+      "Предыдущий просмотр ещё может отметить обсуждение прочитанным.",
     viewCheck: "Проверить отметку",
     viewChecking: "Проверяем отметку…",
     viewCheckedRead: "Проверили: тред не отмечен непрочитанным",
@@ -173,6 +185,7 @@ type Props = {
     account: AccountThreadReads;
     inbox: ThreadInboxModel | null;
     initial?: ThreadInboxRow;
+    messageActions?: boolean;
     visible: boolean;
   };
   inboxWindow?: InboxWindow;
@@ -194,6 +207,7 @@ export function ThreadPane(props: Props) {
     historyByChannel,
   } = props;
   const historyAccess = historyByChannel?.get(post.channelId);
+  const menu = useContext(PostActionScope);
   const selectedWindow = props.readingWindow?.retained;
   const take = props.readingWindow?.take;
   const registerWindow = props.readingWindow?.register;
@@ -361,33 +375,59 @@ export function ThreadPane(props: Props) {
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post, read.denied]);
-  return session ? (
-    <ThreadContent
-      {...props}
-      {...session}
-      post={session.restoredRoot ?? post}
-      inboxWindow={
-        session.restoredRoot && props.inboxWindow
-          ? {
-              ...props.inboxWindow,
-              confirmedRoot: session.restoredRoot,
-            }
-          : props.inboxWindow
-      }
-      lastViewedAt={read.lastViewedAt}
-      confirmView={
-        props.reading?.visible && read.lastViewedAt !== undefined
-          ? read.confirmView
-          : undefined
-      }
-      readVisit={read.visit}
-      checkView={read.checkView}
-      feedRef={feed}
-      focusRef={focus}
-      composerRef={composer}
-    />
-  ) : (
-    <div role="status">{copy[props.locale].loading}</div>
+  if (!session) return <div role="status">{copy[props.locale].loading}</div>;
+  const personalUnread = collapsedThreads
+    ? read.visit &&
+      props.reading?.messageActions &&
+      !removedRoot &&
+      !read.denied
+      ? {
+          surface: "thread" as const,
+          channelId: post.channelId,
+          busy:
+            read.manual?.status === "writing" ||
+            read.manual?.status === "unknown",
+          mark(target: LocalPost) {
+            void read.markFromPost(target).then((confirmed) => {
+              if (confirmed) session.reader.rememberFollowing(true);
+            });
+          },
+        }
+      : undefined
+    : menu?.personalUnread && {
+        ...menu.personalUnread,
+        surface: "thread" as const,
+      };
+  return (
+    <PostActionScope value={menu && { ...menu, personalUnread }}>
+      <ThreadContent
+        {...props}
+        {...session}
+        post={session.restoredRoot ?? post}
+        inboxWindow={
+          session.restoredRoot && props.inboxWindow
+            ? {
+                ...props.inboxWindow,
+                confirmedRoot: session.restoredRoot,
+              }
+            : props.inboxWindow
+        }
+        manual={read.manual}
+        lastViewedAt={read.lastViewedAt}
+        confirmView={
+          props.reading?.visible &&
+          !read.manual &&
+          read.lastViewedAt !== undefined
+            ? read.confirmView
+            : undefined
+        }
+        readVisit={read.visit}
+        checkView={read.checkView}
+        feedRef={feed}
+        focusRef={focus}
+        composerRef={composer}
+      />
+    </PostActionScope>
   );
 }
 
@@ -413,6 +453,7 @@ function ThreadContent({
   readVisit,
   checkView,
   lastViewedAt,
+  manual,
   onUnavailable,
   inboxWindow,
   readingWindow,
@@ -424,6 +465,7 @@ function ThreadContent({
   composerRef,
 }: Props & {
   lastViewedAt?: number;
+  manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: (signal: AbortSignal) => Promise<void>;
   readVisit?: ThreadReadVisit;
   checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
@@ -682,6 +724,30 @@ function ThreadContent({
           );
     target?.focus({ preventScroll: true });
   }, [wantedFocus]);
+  const manualCheck =
+    manual?.status === "unknown" || manual?.status === "checked";
+  const needsCheck = Boolean(review || manualCheck);
+  let statusText: string | undefined = readFailed
+    ? threadInboxCopy[locale].readError
+    : undefined;
+  if (manual?.status === "writing") statusText = text.personalWriting;
+  if (manual?.status === "offline") statusText = text.personalOffline;
+  if (manual?.status === "refused") statusText = text.personalRefused;
+  if (needsCheck) {
+    const checked =
+      manual?.status === "checked"
+        ? manual.mark
+        : review?.kind === "observed"
+          ? review.mark
+          : undefined;
+    statusText = checking
+      ? text.viewChecking
+      : !checked
+        ? text.viewUnconfirmed
+        : checked.unreadReplies
+          ? text.viewCheckedUnread
+          : text.viewCheckedRead;
+  }
   const observed = review?.mark;
   const boundary = observed?.lastViewedAt ?? lastViewedAt;
   const position =
@@ -693,11 +759,12 @@ function ThreadContent({
             : undefined,
         );
   const firstUnread =
-    position?.kind === "found"
+    manual?.postId ??
+    (position?.kind === "found"
       ? position.postId
       : !observed && unseenReply?.reader === reader
         ? unseenReply.id
-        : undefined;
+        : undefined);
   function acceptedReply(postId: string, pendingId?: string) {
     following?.acceptedReply();
     feedRef.current?.showAcceptedReply(postId, pendingId);
@@ -909,6 +976,9 @@ function ThreadContent({
           )}
           {root && (
             <div className="thread-root">
+              {firstUnread === root.id && (
+                <LiveUnreadDivider language={locale} thread />
+              )}
               <TimelinePost
                 post={root}
                 inThread
@@ -991,31 +1061,34 @@ function ThreadContent({
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />
         )}
-        {!deletedRoot && (readFailed || review) && (
+        {!deletedRoot && manual?.status === "confirmed" && (
+          <span className="post-action-announcement" role="status">
+            {text.personalConfirmed}
+          </span>
+        )}
+        {!deletedRoot && statusText && (
           <div className="thread-view-status">
-            <span role={review ? "status" : "alert"}>
-              {review
-                ? checking
-                  ? text.viewChecking
-                  : review.kind === "unconfirmed"
-                    ? text.viewUnconfirmed
-                    : review.mark.unreadReplies > 0
-                      ? text.viewCheckedUnread
-                      : text.viewCheckedRead
-                : threadInboxCopy[locale].readError}
+            <span role={needsCheck || manual ? "status" : "alert"}>
+              <span>{statusText}</span>
+              {review?.kind === "observed" &&
+                readVisit?.getUncertainty()?.action === "auto" && (
+                  <small>{text.personalLate}</small>
+                )}
             </span>
-            <button
-              aria-busy={checking}
-              aria-disabled={checking}
-              ref={readAction}
-              type="button"
-              onClick={() => {
-                if (review) void verifyView();
-                else retryRead.current?.();
-              }}
-            >
-              {review ? text.viewCheck : workspace.retry}
-            </button>
+            {(needsCheck || readFailed) && (
+              <button
+                aria-busy={checking}
+                aria-disabled={checking}
+                ref={readAction}
+                type="button"
+                onClick={() => {
+                  if (needsCheck) void verifyView();
+                  else retryRead.current?.();
+                }}
+              >
+                {needsCheck ? text.viewCheck : workspace.retry}
+              </button>
+            )}
           </div>
         )}
         {canReply && mayOpen && following && controlsHost && (

@@ -568,8 +568,8 @@ function ActionDialog({
             {text.copy}
           </button>
         )}
-        {surface === "channel" &&
-          scope.personalUnread?.channelId === post.channelId && (
+        {scope.personalUnread?.surface === surface &&
+          scope.personalUnread.channelId === post.channelId && (
             <button
               type="button"
               aria-disabled={scope.personalUnread.busy || undefined}
