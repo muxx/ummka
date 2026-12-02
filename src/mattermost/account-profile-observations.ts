@@ -193,9 +193,21 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
-  function recordClaim(name: string, id: string, grant: bigint) {
+  function recordClaim(
+    name: string,
+    id: string,
+    grant: bigint,
+    committed = false,
+  ) {
     const binding = mentionOwners.get(name);
-    if (!grant || grant <= (binding?.claimFloor ?? 0n)) return false;
+    const floor = binding?.claimFloor ?? 0n;
+    if (!grant || grant < floor) return false;
+    if (grant === floor) {
+      // A projected profile can arrive before the native ownership receipt.
+      if (!committed || !binding || binding.id || binding.refused) return false;
+      binding.id = id;
+      return true;
+    }
     if (binding?.id === id) {
       binding.claimFloor = grant;
       return false;
@@ -207,6 +219,7 @@ export function createWarmAuthorProfiles() {
       return false;
     mentionOwners.set(name, {
       order: binding?.order ?? 0,
+      id: committed && binding && !binding.refused ? id : undefined,
       claimFloor: grant,
       refused: binding?.refused,
     });
@@ -424,7 +437,7 @@ export function createWarmAuthorProfiles() {
           if (!reads.has(pending)) return;
           let replaced = false;
           for (const [name, id] of Object.entries(claims))
-            if (recordClaim(name, id, grant)) replaced = true;
+            if (recordClaim(name, id, grant, true)) replaced = true;
           if (replaced) changed();
         },
         publishCard(

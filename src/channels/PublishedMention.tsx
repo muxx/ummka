@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { DisclosureMention } from "./disclosure-mentions.tsx";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
@@ -123,6 +124,14 @@ function MentionLabel({
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
+  return (
+    <DisclosureMention handle={node.handle} literal={node.text}>
+      <PassiveMention node={node} />
+    </DisclosureMention>
+  );
+}
+
+function PassiveMention({ node }: { node: Mention }) {
   const scope = useMentionScope(node.handle, true);
   const label = publishedPersonMentionLabel(node, scope);
   if (!label) return node.text;
@@ -135,6 +144,20 @@ export function PublishedMentionText({ node }: { node: Mention }) {
 }
 
 export function PublishedMention({
+  node,
+  locale,
+}: {
+  node: Mention;
+  locale: EntryLanguage;
+}) {
+  return (
+    <DisclosureMention handle={node.handle} literal={node.text}>
+      <InteractiveMention node={node} locale={locale} />
+    </DisclosureMention>
+  );
+}
+
+function InteractiveMention({
   node,
   locale,
 }: {

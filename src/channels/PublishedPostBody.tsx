@@ -14,7 +14,6 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import {
   CardBodyText,
   IntegrationCardDisclosure,
-  VisibleCardMentions,
 } from "./IntegrationCardDisclosure.tsx";
 import {
   PublishedCardImage,
@@ -129,25 +128,6 @@ function bodyText(text: string, clipText?: boolean) {
   return clipText ? <CardBodyText>{text}</CardBodyText> : text;
 }
 
-function CardMention({
-  node,
-  locale,
-}: {
-  node: Extract<Inline, { kind: "mention" }>;
-  locale: Locale;
-}) {
-  const handles = useContext(VisibleCardMentions);
-  return (
-    <span data-card-mention={node.handle}>
-      {handles === null || handles.has(node.handle) ? (
-        <PublishedMention node={node} locale={locale} />
-      ) : (
-        node.text
-      )}
-    </span>
-  );
-}
-
 function inlineNode(
   node: Inline,
   locale: Locale,
@@ -157,7 +137,6 @@ function inlineNode(
     case "text":
       return bodyText(node.text, clipText);
     case "mention":
-      if (clipText) return <CardMention node={node} locale={locale} />;
       return <PublishedMention node={node} locale={locale} />;
     case "emoji":
       return <PublishedInlineEmoji name={node.name} literal={node.text} />;

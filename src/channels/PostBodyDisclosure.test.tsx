@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { DisclosureMention } from "./disclosure-mentions.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import * as markdown from "./published-post-document.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
@@ -401,4 +402,36 @@ test("retains a channel row’s choice after edits and keeps the same post in an
   resized();
   expect(channelAction.isConnected).toBe(false);
   expect(threadAction.isConnected).toBe(false);
+});
+
+test("a folded message mounts only readable mentions and restores its tail on expansion", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 600, 1500);
+      return new DOMRect(
+        0,
+        this.dataset.disclosureMention === "tail" ? 1400 : 20,
+        100,
+        18,
+      );
+    },
+  );
+  render(
+    <PostBodyDisclosure locale="en">
+      <DisclosureMention handle="first" literal="@first">
+        First profile
+      </DisclosureMention>
+      <DisclosureMention handle="tail" literal="@tail">
+        Tail profile
+      </DisclosureMention>
+    </PostBodyDisclosure>,
+  );
+  expect(screen.getByText("First profile")).toBeTruthy();
+  expect(screen.getByText("@tail")).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Show full message" }));
+  expect(screen.getByText("Tail profile")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Collapse message" }));
+  expect(screen.getByText("@tail")).toBeTruthy();
 });

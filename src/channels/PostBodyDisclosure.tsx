@@ -10,6 +10,10 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
+import {
   type DisclosurePosition,
   disclosureControls,
   restoreDisclosurePosition,
@@ -143,6 +147,7 @@ export function PostBodyDisclosure({
   locale: EntryLanguage;
 }) {
   const id = useId();
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const viewport = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -170,10 +175,15 @@ export function PostBodyDisclosure({
   });
 
   const publishSize = useEffectEvent((text: HTMLDivElement) => {
-    const { height, width } = text.getBoundingClientRect();
-    // A hidden channel keeps its last measurement until it is visible again.
-    if (!width) return;
+    const { height, width, top } = text.getBoundingClientRect();
+    // A hidden channel keeps the last measured cutoff until it becomes visible.
+    if (!width && lastMeasurement.current.overflow) return;
     const limit = heightLimit();
+    measureMentions(
+      text,
+      width && height > limit && !expanded ? top + limit : undefined,
+    );
+    if (!width) return;
     const overflow = height > limit;
     const previous = lastMeasurement.current;
     if (previous.overflow === overflow && previous.limit === limit) {
@@ -193,11 +203,14 @@ export function PostBodyDisclosure({
     setMeasured(next);
   });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new body or expansion can change which handles are readable at the same measured height.
+  useLayoutEffect(() => {
+    if (body.current) publishSize(body.current);
+  }, [children, expanded]);
   useLayoutEffect(() => {
     const text = body.current;
     if (!text) return;
     const measure = () => publishSize(text);
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(text);
     if (isAndroid) window.addEventListener("resize", measure);
@@ -268,7 +281,9 @@ export function PostBodyDisclosure({
         style={!expanded ? { maxBlockSize: measured.limit } : undefined}
       >
         <div className="post-body-disclosure-content" ref={body}>
-          {children}
+          <DisclosureMentionVisibility value={permits}>
+            {children}
+          </DisclosureMentionVisibility>
         </div>
       </div>
       {measured.overflow && (

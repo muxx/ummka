@@ -802,7 +802,15 @@ export function ChannelsFrame({
               : null
           }
         >
-          {sidePanel}
+          <PublishedMentionProfiles
+            value={
+              !sidePanelHidden && (!compact || visiblePage === "details")
+                ? mentions
+                : null
+            }
+          >
+            {sidePanel}
+          </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
             <aside
               className="channels-thread inbox-placeholder"
@@ -884,7 +892,13 @@ export function ChannelsFrame({
                 </button>
               </header>
               {threadReturn ?? (returnInThread && resultReturn)}
-              <div className="channels-pane-body">{thread.content}</div>
+              <div className="channels-pane-body">
+                <PublishedMentionProfiles
+                  value={!compact || visiblePage === "thread" ? mentions : null}
+                >
+                  {thread.content}
+                </PublishedMentionProfiles>
+              </div>
             </aside>
           )}
         </PaneExpansion.Provider>

@@ -1,5 +1,4 @@
 import {
-  createContext,
   type ReactNode,
   useId,
   useLayoutEffect,
@@ -8,6 +7,10 @@ import {
 } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
 import {
   disclosureControls,
   useDisclosureTransition,
@@ -27,9 +30,6 @@ const copy = {
     closeCard: "Свернуть карточку",
   },
 };
-export const VisibleCardMentions = createContext<ReadonlySet<string> | null>(
-  null,
-);
 const clipped = "data-card-disclosure-clipped";
 const textFragment = "data-card-text-fragment";
 const textTail = "data-card-text-tail";
@@ -145,9 +145,7 @@ export function IntegrationCardDisclosure({
   const button = useRef<HTMLButtonElement>(null);
   const focusAfterTrim = useRef(false);
   const [expanded, setExpanded] = useState(false);
-  const [visibleMentions, setVisibleMentions] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const [height, setHeight] = useState<number>();
   const [footerOverflows, setFooterOverflows] = useState(false);
   const folded = height !== undefined && !expanded;
@@ -183,21 +181,13 @@ export function IntegrationCardDisclosure({
         }
         setHeight(limited);
       }
-      if (content) {
-        const handles = new Set<string>();
-        for (const token of content.querySelectorAll<HTMLElement>(
-          "[data-card-mention]",
-        )) {
-          const handle = token.dataset.cardMention;
-          if (handle && !token.closest("[inert]")) handles.add(handle);
-        }
-        setVisibleMentions((previous) =>
-          previous.size === handles.size &&
-          [...handles].every((handle) => previous.has(handle))
-            ? previous
-            : handles,
+      if (content)
+        measureMentions(
+          content,
+          bounds && !expanded && limited !== undefined
+            ? bounds.top + limited
+            : undefined,
         );
-      }
       const footerOverflow = footerNode?.clientWidth
         ? expanded
           ? footerNode.scrollHeight >
@@ -235,7 +225,7 @@ export function IntegrationCardDisclosure({
       observer.disconnect();
       if (isAndroid && content) window.removeEventListener("resize", measure);
     };
-  }, [children, footer, expanded]);
+  }, [children, footer, expanded, measureMentions]);
 
   useLayoutEffect(() => {
     if (height !== undefined && focusAfterTrim.current && button.current) {
@@ -263,9 +253,9 @@ export function IntegrationCardDisclosure({
       style={folded ? { maxBlockSize: height } : undefined}
     >
       <div className="published-card-body" ref={body}>
-        <VisibleCardMentions value={visibleMentions}>
+        <DisclosureMentionVisibility value={permits}>
           {children}
-        </VisibleCardMentions>
+        </DisclosureMentionVisibility>
       </div>
     </div>
   );

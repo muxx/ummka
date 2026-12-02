@@ -219,6 +219,35 @@ test("a committed replacement claim withdraws the alias even after its owner was
   held.stop();
   read.stop();
 });
+test("a delayed committed reclaim restores the ID retained through an exact refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const publish = (user: typeof a, ord: number) => {
+    const row = {
+      ...user,
+      username: a.username,
+      updateAt: ord,
+      nameObservation: String(ord),
+    };
+    const request = store.begin([row.id]);
+    request.observeMentionClaims({ [a.username]: row.id }, BigInt(ord));
+    request.publish([row.id], () => row, "exact");
+    request.stop();
+    return row;
+  };
+  store.rememberMention(a.username, 1, publish(a, 1), true);
+  const denied = store.begin([a.id]);
+  denied.observeVisibility({
+    [a.id]: { deniedThrough: "4", grantedThrough: "3" },
+  });
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  publish(b, 2);
+  publish(a, 3);
+  expect(names().get(a.username)).toBeNull();
+  publish(a, 5);
+  expect(names().get(a.username)?.id).toBe(a.id);
+});
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);

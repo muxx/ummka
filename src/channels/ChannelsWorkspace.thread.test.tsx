@@ -2969,7 +2969,9 @@ test.each(["denied", "refused"] as const)(
     account.searchMentionGroups.mockRejectedValue(
       new ResponseError(new Response(null, { status: 403 })),
     );
-    const row = await screen.findByText("Ask @ops.");
+    const row = await screen.findByText(
+      (_, el) => el?.tagName === "P" && el.textContent === "Ask @ops.",
+    );
     await waitFor(() =>
       expect(
         account.refreshSavedProfiles.mock.calls.some(([query]) =>
@@ -3123,7 +3125,9 @@ test("an omitted shared-DM profile stays linked in the channel and thread until 
     contents: { message },
     viewer: "w".repeat(26),
   });
-  await screen.findByText(message);
+  await screen.findByText(
+    (_, el) => el?.tagName === "P" && el.textContent === message,
+  );
   expect(screen.queryByRole("button", { name: "@fixture-bot" })).toBeNull();
   expect(next.refreshVisiblePerson).not.toHaveBeenCalled();
 });
