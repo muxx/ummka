@@ -795,7 +795,7 @@ export function ChannelTimeline({
         restoredPosition={restoredPosition}
         page={page}
         edgeReads={edgeReads}
-        onAutoPage={offline ? undefined : onReadEdge}
+        onAutoPage={onReadEdge}
         hasRows={ordered.length > 0}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}

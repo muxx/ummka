@@ -1033,9 +1033,10 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   rerender(view(true));
   fireEvent.wheel(pane);
   scroll(10);
+  expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
   rerender(view(false, true));
   scroll(400);
   fireEvent.keyDown(pane, { key: "PageUp" });
   scroll(10);
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(3);
 });
