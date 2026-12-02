@@ -1,6 +1,6 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { publishedPostDocument } from "./published-post-document.ts";
 import {
@@ -70,21 +70,16 @@ export function ChannelFieldText({
   // A modal keeps its scrollable blocks inside its own reading surface.
   inDialog?: boolean;
 }) {
-  const scope = useContext(PublishedMentionProfiles);
-  // A directory or access preview may describe a channel outside the current workspace.
-  const profiles =
-    scope && channelId !== scope.groupChannel
-      ? { ...scope, groupChannel: undefined, group: () => undefined }
-      : scope;
   return (
     <div className="channel-field-text">
-      <PublishedPostBody
-        mentionProfiles={profiles}
-        message={source}
-        locale={locale}
-        authorName={channel}
-        inlineBlocks={inDialog}
-      />
+      <PublishedMentionChannel channelId={channelId}>
+        <PublishedPostBody
+          message={source}
+          locale={locale}
+          authorName={channel}
+          inlineBlocks={inDialog}
+        />
+      </PublishedMentionChannel>
     </div>
   );
 }

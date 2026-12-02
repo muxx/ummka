@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
@@ -28,6 +28,54 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+test.skipIf(isMobile)(
+  "a cold channel at a narrow desktop width fades once after its page arrives",
+  () => {
+    vi.stubGlobal("innerWidth", 650);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: no-preference)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const original = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      const props = {
+        ...view,
+        connection: account([]).connection,
+        viewport: { current: null },
+      };
+      const screen = render(<ConversationTimeline {...props} />);
+      screen.rerender(
+        <ConversationTimeline {...props} channelId="incoming" page={null} />,
+      );
+      expect(animate).not.toHaveBeenCalled();
+      screen.rerender(
+        <ConversationTimeline {...props} channelId="incoming" page={page()} />,
+      );
+      expect(animate).toHaveBeenCalledExactlyOnceWith(
+        [{ opacity: 0.55 }, { opacity: 1 }],
+        { duration: 150, easing: "ease-out" },
+      );
+      screen.rerender(
+        <ConversationTimeline {...props} channelId="incoming" page={page()} />,
+      );
+      expect(animate).toHaveBeenCalledOnce();
+    } finally {
+      if (original)
+        Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
 function pending(n: number, extra: Partial<PendingPost> = {}): PendingPost {
   return {
     sequence: n,

@@ -31,9 +31,8 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
-import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { showPostArrival } from "./post-arrival.ts";
-import { unclaimedGroupMentions } from "./published-mentions.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
@@ -64,7 +63,6 @@ import {
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
-import { usePublishedMentionGroups } from "./use-published-mention-groups.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -616,8 +614,6 @@ function ThreadContent({
           rootId: reader.rootId,
         })
       : outgoing.messages;
-  const mentionScope = useContext(PublishedMentionProfiles);
-  const readMentions = mentionScope !== null && !inaccessible && !deletedRoot;
   const query = {
     ids: inaccessible
       ? []
@@ -649,31 +645,6 @@ function ThreadContent({
       })
     );
   }
-  const sharedGroups = mentionScope?.groupChannel === post.channelId;
-  const groupRequests =
-    readMentions && !sharedGroups
-      ? unclaimedGroupMentions(
-          mentionScope.channelHandles.get(post.channelId) ?? [],
-          mentionScope.unmatched,
-        )
-      : [];
-  const groups = usePublishedMentionGroups(
-    connection,
-    groupRequests.length
-      ? (mentionScope?.groupScope(post.channelId) ?? null)
-      : null,
-    groupRequests,
-  );
-  const mentionProfiles =
-    readMentions && mentionScope
-      ? {
-          ...mentionScope,
-          groupChannel: post.channelId,
-          group: sharedGroups
-            ? mentionScope.group
-            : (name: string) => groups.get(name),
-        }
-      : null;
   const time = useTimelinePostFormat(locale);
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
@@ -770,7 +741,10 @@ function ThreadContent({
     );
   }
   return (
-    <PublishedMentionProfiles value={mentionProfiles}>
+    <PublishedMentionChannel
+      channelId={post.channelId}
+      enabled={!inaccessible && !deletedRoot}
+    >
       <div
         className="thread-window"
         ref={contentRef}
@@ -973,7 +947,7 @@ function ThreadContent({
             replyComposer
           ))}
       </div>
-    </PublishedMentionProfiles>
+    </PublishedMentionChannel>
   );
 }
 

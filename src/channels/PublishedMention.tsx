@@ -1,6 +1,7 @@
 import {
   createContext,
   type PointerEvent,
+  type ReactNode,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -17,24 +18,47 @@ import {
   mentionDisplayName,
   publishedMentionTarget,
 } from "./published-mentions.ts";
-import type { PublishedGroupScope } from "./use-published-mention-groups.ts";
 
 export type MentionProfiles = ProfileTriggerScope & {
   register: (
     handle: string,
     channel: string | undefined,
   ) => undefined | (() => void);
-  channelHandles: ReadonlyMap<string, readonly string[]>;
   unmatched: (name: string) => boolean;
   groupChannel: string | undefined;
-  groupScope: (channelId: string) => PublishedGroupScope | null;
   person: (name: string) => ChannelProfile | undefined;
-  group: (name: string) => { id: string; handle: string } | undefined;
+  group: (
+    name: string,
+    channel: string | undefined,
+  ) => { id: string; handle: string } | undefined;
 };
 export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
 );
 export const PublishedMentionActions = createContext(true);
+
+export function PublishedMentionChannel({
+  channelId,
+  enabled = true,
+  children,
+}: {
+  channelId?: string;
+  enabled?: boolean;
+  children: ReactNode;
+}) {
+  const parent = useContext(PublishedMentionProfiles);
+  const scope =
+    !enabled || !parent
+      ? null
+      : parent.groupChannel === channelId
+        ? parent
+        : { ...parent, groupChannel: channelId };
+  return (
+    <PublishedMentionProfiles value={scope}>
+      {children}
+    </PublishedMentionProfiles>
+  );
+}
 
 function useMentionScope(handle: string, passive = false) {
   const scope = useContext(PublishedMentionProfiles);
@@ -52,7 +76,7 @@ function resolveMention(node: Mention, scope: MentionProfiles | null) {
   const target = publishedMentionTarget(
     node,
     scope.person,
-    scope.group,
+    (name) => scope.group(name, scope.groupChannel),
     scope.unmatched,
   );
   if (!target) return;

@@ -29,9 +29,7 @@ export function ConversationTimeline(props: Props) {
     pending.current = false;
     if (
       isMobile ||
-      !window.matchMedia?.(
-        "(min-width: 741px) and (prefers-reduced-motion: no-preference)",
-      ).matches
+      !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
     )
       return;
     const animation = props.viewport?.current?.animate?.(

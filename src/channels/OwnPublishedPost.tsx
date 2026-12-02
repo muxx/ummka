@@ -42,6 +42,7 @@ import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { postFileIds } from "./own-post-presentation.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
@@ -662,14 +663,16 @@ export function OwnPostDialogs({
   const form = actions?.form;
   if (!actions || !form || form.kind === "edit") return null;
   return (
-    <OwnPostDialog
-      key={form.key}
-      actions={actions}
-      form={form}
-      language={language}
-      connection={connection}
-      hasDraftFiles={hasDraftFiles}
-    />
+    <PublishedMentionChannel channelId={form.post.channelId}>
+      <OwnPostDialog
+        key={form.key}
+        actions={actions}
+        form={form}
+        language={language}
+        connection={connection}
+        hasDraftFiles={hasDraftFiles}
+      />
+    </PublishedMentionChannel>
   );
 }
 

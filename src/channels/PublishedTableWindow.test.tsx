@@ -226,15 +226,14 @@ test("candidate channel fields register people without borrowing the selected ch
       lifetime: new AbortController().signal,
     } as MentionProfiles["account"],
     register,
-    channelHandles: new Map(),
     route: "directory",
     userId: "u".repeat(26),
     online: true,
     unmatched: () => true,
     groupChannel: "selected",
-    groupScope: () => null,
     person: () => undefined,
-    group: () => ({ id: "g".repeat(26), handle: "ops" }),
+    group: (name, channel) =>
+      channel === "selected" ? { id: "g".repeat(26), handle: name } : undefined,
     destination: {
       format: "username",
       directory: { value: null, status: "loading" },
@@ -255,7 +254,7 @@ test("candidate channel fields register people without borrowing the selected ch
       />
     </PublishedMentionProfiles>,
   );
-  expect(register).toHaveBeenCalledWith("ops", undefined);
+  expect(register).toHaveBeenCalledWith("ops", "candidate");
   expect(container.textContent).toBe("Ask @ops");
   expect(container.querySelector('[data-kind="group"]')).toBeNull();
 });
@@ -281,10 +280,8 @@ test("a published table previews mention names passively and uses the live post 
     userId: "b".repeat(26),
     online: true,
     register: vi.fn(),
-    channelHandles: new Map(),
     unmatched: () => false,
     groupChannel: undefined,
-    groupScope: () => null,
     person: (name) => (name === "vera" ? vera : undefined),
     group: () => undefined,
     destination: {

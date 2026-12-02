@@ -3583,14 +3583,27 @@ export function ChannelsWorkspace({
       },
     };
   }
-  const groupRequests = unclaimedGroupMentions(
-    (chosen && mentions.channels.get(chosen)) || [],
-    (name) => saved.unmatchedMentions?.has(name) === true,
-  );
+  const unmatched = (name: string) =>
+    saved.unmatchedMentions?.has(name) === true;
+  function requestsFor(channelId: string | undefined) {
+    return channelId
+      ? unclaimedGroupMentions(
+          mentions.channels.get(channelId) ?? [],
+          unmatched,
+        )
+      : [];
+  }
   const groups = usePublishedMentionGroups(
     connection,
     chosen ? groupScope(chosen) : null,
-    groupRequests,
+    requestsFor(chosen ?? undefined),
+  );
+  const otherRoom =
+    panePost?.channelId !== chosen ? panePost?.channelId : undefined;
+  const threadGroups = usePublishedMentionGroups(
+    connection,
+    otherRoom ? groupScope(otherRoom) : null,
+    requestsFor(otherRoom),
   );
   const [mentionDialog, setMentionDialog] = useState<HTMLDialogElement | null>(
     null,
@@ -3601,12 +3614,15 @@ export function ChannelsWorkspace({
     userId,
     online,
     register: mentions.register,
-    channelHandles: mentions.channels,
-    unmatched: (name) => saved.unmatchedMentions?.has(name) === true,
+    unmatched,
     groupChannel: chosen ?? undefined,
-    groupScope,
     person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
-    group: (name) => groups.get(name),
+    group: (name, room) =>
+      room && room === chosen
+        ? groups.get(name)
+        : room && room === otherRoom
+          ? threadGroups.get(name)
+          : undefined,
     destination: profileDestination,
     dialog: setMentionDialog,
   };
