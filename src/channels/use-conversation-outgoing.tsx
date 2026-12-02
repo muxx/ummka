@@ -5,6 +5,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   conversationRows,
   type OutgoingPlacement,
+  type OutgoingRow,
 } from "./conversation-rows.ts";
 import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
@@ -35,12 +36,19 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  records: PendingPost[];
+  retiredKeys: ReadonlyMap<string, string>;
+  records: OutgoingRow[];
   more: boolean;
   pages: number;
   failed: boolean;
 };
-const emptySlice: Slice = { records: [], more: false, pages: 0, failed: false };
+const emptySlice: Slice = {
+  retiredKeys: new Map(),
+  records: [],
+  more: false,
+  pages: 0,
+  failed: false,
+};
 
 async function readOutgoingPages(
   connection: OutgoingAccount,
@@ -111,12 +119,32 @@ export function useConversationOutgoing({
           );
           if (!result) return;
           if (requested) continue;
-          setSlice(result);
+          // A receipt and its in-flight flag must describe the same read. A
+          // render during the next SQLite read still owns this whole snapshot.
+          const records = result.records.map((post) => ({
+            ...post,
+            state: connection.getOutgoingPostState(post),
+          }));
           const published = currentHistory();
-          if (published.length && result.records.length) {
+          setSlice((previous) => {
+            // Retiring a receipt must not remount the published article, lose
+            // focus, or reset the disclosure of a long message.
+            const retiredKeys = new Map<string, string>();
+            const visibleIds = new Set(published.map((post) => post.id));
+            for (const [id, key] of previous.retiredKeys)
+              if (visibleIds.has(id)) retiredKeys.set(id, key);
+            for (const post of published)
+              if (post.pendingPostId)
+                retiredKeys.set(post.id, post.pendingPostId);
+            for (const post of previous.records)
+              if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
+                retiredKeys.set(post.confirmedPostId, post.pendingId);
+            return { ...result, records, retiredKeys };
+          });
+          if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
-              result.records,
+              records,
               channelId,
               rootId ?? null,
               userId,
@@ -158,6 +186,8 @@ export function useConversationOutgoing({
       changed,
     );
     window.addEventListener("focus", changed);
+    window.addEventListener("online", changed);
+    window.addEventListener("offline", changed);
     document.addEventListener("visibilitychange", visible);
     retry.current = changed;
     changed();
@@ -166,6 +196,8 @@ export function useConversationOutgoing({
       retry.current = null;
       unsubscribe();
       window.removeEventListener("focus", changed);
+      window.removeEventListener("online", changed);
+      window.removeEventListener("offline", changed);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
@@ -180,23 +212,21 @@ export function useConversationOutgoing({
         rootId ?? null,
         userId,
         placement,
+        visible.retiredKeys,
       ),
-    [history, visible.records, channelId, rootId, userId, placement],
+    [history, visible, channelId, rootId, userId, placement],
   );
-  const reconcilePublished = useEffectEvent(() => {
-    if (matched.length) retry.current?.();
-  });
-  // A committed history page can arrive while this same outbox is being read.
-  // A known match needs retirement; other page changes can use the pending read.
+  const hasMatchedReceipt = useEffectEvent(() => matched.length > 0);
   useEffect(() => {
-    if (history.length) reconcilePublished();
+    if (history.length && hasMatchedReceipt()) retry.current?.();
   }, [history]);
   return {
     messages,
     afterGap,
     ownName: copy.you,
-    renderOutgoing(post: PendingPost) {
-      const state = connection.getOutgoingPostState(post);
+    renderOutgoing(post: OutgoingRow) {
+      const { state } = post;
+      if (state.kind === "sending" || state.kind === "delivered") return null;
       const description = outgoingDescription(state, locale);
       return (
         <>

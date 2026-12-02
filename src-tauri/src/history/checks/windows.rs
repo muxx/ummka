@@ -21,6 +21,7 @@ const F: &str = "ffffffffffffffffffffffffff";
 
 fn save(id: &str, stamp: i64) -> PostChange {
     PostChange::Save(Box::new(StoredPost {
+        pending_post_id: None,
         id: id.into(),
         channel_id: CHANNEL.into(),
         user_id: ALICE.into(),

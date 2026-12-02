@@ -42,6 +42,20 @@ const REMOVED: &str = "DELETE FROM pending_post WHERE channel_id=?1 AND pending_
     SELECT pending_id FROM pending_post JOIN post_confirmation USING(pending_id)
     WHERE channel_id=?1 AND root_id=?2)";
 
+pub(super) fn attach(
+    tx: &Transaction<'_>,
+    pending_id: &str,
+    post_id: &str,
+    channel: &str,
+    root: Option<&str>,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        ATTACH,
+        params![pending_id, post_id, channel, root.unwrap_or("")],
+    )?;
+    Ok(())
+}
+
 impl AccountHistory {
     /// Attaches the first authoritative server post ID. Independent posts enter history by their own IDs.
     pub fn confirm_delivery(
@@ -83,7 +97,13 @@ impl AccountHistory {
                 post.channel_id,
                 post.root_id.as_deref().unwrap_or("")
             ];
-            tx.execute(ATTACH, key)?;
+            attach(
+                tx,
+                pending_id,
+                &post.id,
+                &post.channel_id,
+                post.root_id.as_deref(),
+            )?;
             tx.query_row(MATCHED, key, |row| row.get(0))
         })
     }

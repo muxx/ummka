@@ -155,6 +155,8 @@ export function channelPostChange(
       ? readReminderTarget(post.props, id)
       : undefined;
   return {
+    ...(typeof post.pendingPostId === "string" &&
+      post.pendingPostId && { pendingPostId: post.pendingPostId }),
     ...(acknowledgements && { acknowledgements }),
     ...(reminderTarget && { reminderTarget }),
     ...(attachments && { attachments }),

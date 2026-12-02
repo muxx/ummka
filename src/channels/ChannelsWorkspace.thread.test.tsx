@@ -10790,6 +10790,7 @@ test("a matching signed WebSocket edit keeps one submission in progress until it
   const eventSource = new AbortController().signal;
   expect(eventSource).not.toBe(account.editOwnPostMessage.mock.lastCall?.[2]);
   act(() => account.notifyChannelHistoryChanged(general, eventSource, [saved]));
+  expect(form.closest("article")?.querySelector(".timeline-edited")).toBeNull();
   expect(field.readOnly).toBe(true);
   expect(
     screen.queryByText(/The message was edited in another window/),

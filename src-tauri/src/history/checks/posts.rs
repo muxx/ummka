@@ -23,6 +23,7 @@ pub(crate) fn fixture() -> Vec<PostChange> {
 
 fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -> PostChange {
     PostChange::Save(Box::new(StoredPost {
+        pending_post_id: None,
         id: id.into(),
         channel_id: channel.into(),
         user_id: ALICE.into(),

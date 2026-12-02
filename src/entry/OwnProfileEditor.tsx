@@ -464,11 +464,9 @@ export function OwnProfileEditor({
           {fieldContent("position")}
         </div>
         <footer className="own-profile-footer">
-          {notice && (
-            <p className="create-channel-status" role="status">
-              {notice}
-            </p>
-          )}
+          <p className="create-channel-status" role="status">
+            {notice}
+          </p>
           {error && (
             <p className="create-channel-error" role="alert">
               {error}

@@ -364,7 +364,14 @@ function OwnPostEditor({
     >
       <p
         className="own-post-editor__caption"
-        role={form.problem && problems[form.problem] ? "status" : undefined}
+        data-problem={
+          Boolean(form.problem && problems[form.problem]) || undefined
+        }
+        role={
+          form.busy || (form.problem && problems[form.problem])
+            ? "status"
+            : undefined
+        }
       >
         {!form.problem && (
           <svg
@@ -381,7 +388,8 @@ function OwnPostEditor({
             <path d="M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3" />
           </svg>
         )}
-        {(form.problem && problems[form.problem]) || text.editing}
+        {(form.problem && problems[form.problem]) ||
+          (form.busy ? text.saving : text.editing)}
       </p>
       {!unavailable && (
         <ComposerFormatRow
@@ -588,7 +596,7 @@ function OwnPostEditor({
             aria-disabled={locking || blockedByFiles || undefined}
             aria-describedby={held ? description : undefined}
           >
-            {form.busy ? text.saving : conflict ? text.saveMine : text.save}
+            {conflict ? text.saveMine : text.save}
           </button>
         )}
       </div>

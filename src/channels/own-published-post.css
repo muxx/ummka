@@ -43,7 +43,7 @@
 .own-post-editor__caption > svg {
   flex: none;
 }
-.own-post-editor__caption[role="status"],
+.own-post-editor__caption[data-problem],
 .own-post-dialog__problem {
   color: var(--error);
 }

@@ -397,6 +397,7 @@ test("offers no thread action on an outgoing row even after it acquires a server
     createdAt: 1,
     previousLogin: false,
     confirmedPostId: "server",
+    state: { kind: "delivered" as const, postId: "server", actions: {} },
     files: [],
     attempt: 1,
     refusal: null,

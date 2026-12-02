@@ -888,6 +888,7 @@ function ThreadContent({
         )}
         {outgoing.localNotice}
         <TimelineDays
+          surface="thread"
           messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
           locale={locale}
           author={resolve}

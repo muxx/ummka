@@ -180,6 +180,7 @@ test("a local delivery block stays separate from both neighboring published mess
         message: "Not delivered",
         isPinned: false,
         outgoing: {
+          state: { kind: "unconfirmed", retryRefusal: null, actions: {} },
           sequence: 1,
           pendingId: "pending",
           channelId: "channel",

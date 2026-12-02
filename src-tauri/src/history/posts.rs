@@ -13,12 +13,14 @@ use rusqlite::{
     types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The text and identifying fields stored for a channel post, independent of its timeline position.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredPost {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_post_id: Option<String>,
     pub id: String,
     pub channel_id: String,
     pub user_id: String,
@@ -218,6 +220,8 @@ pub(crate) enum CachedPostRead {
 pub enum PageWrite {
     Applied,
     Thread {
+        #[serde(skip_serializing_if = "HashMap::is_empty")]
+        pending_post_ids: HashMap<String, String>,
         cards: Vec<Option<CardSnapshot>>,
         reactions: Vec<Option<ReactionSnapshot>>,
         acknowledgements: Vec<Option<PostAcknowledgements>>,
@@ -238,9 +242,10 @@ pub(super) const READ: &str =
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
               CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT),
               p.acknowledgement_observation, p.acknowledgements,
-              p.reminder_observation, p.reminder_target, p.reminder_update_at
+              p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
+       LEFT JOIN post_confirmation c ON c.post_id=p.id
        WHERE p.id=?1";
 pub(super) const REMOVE: &str =
     "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
@@ -317,6 +322,7 @@ impl StoredPost {
             (None, None, None)
         };
         Ok(Self {
+            pending_post_id: row.get(28)?,
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -842,16 +848,18 @@ impl AccountHistory {
                         let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
-                                    reminder_observation,reminder_target,reminder_update_at
-                               FROM history_post WHERE id=?1 AND channel_id=?2",
+                                    reminder_observation,reminder_target,reminder_update_at,c.pending_id
+                               FROM history_post p LEFT JOIN post_confirmation c ON c.post_id=p.id
+                               WHERE p.id=?1 AND p.channel_id=?2",
                         )?;
+                        let mut pending_post_ids = HashMap::new();
                         let mut cards = Vec::with_capacity(changes.len());
                         let mut reactions = Vec::with_capacity(changes.len());
                         let mut acknowledgements = Vec::with_capacity(changes.len());
                         let mut reminders = Vec::with_capacity(changes.len());
                         for change in changes {
                             let (id, channel) = change.identity()?;
-                            let (card_snapshot, reaction_rows, acknowledgement_state, reminder) =
+                            let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
                                 read.query_row(params![id, channel], |row| {
                                     Ok((
                                         cards::snapshot(row)?,
@@ -859,8 +867,12 @@ impl AccountHistory {
                                             .map(|rows| ReactionSnapshot::at(rows, projection)),
                                         post_acknowledgements::from_row(row, 4, 5)?,
                                         post_reminders::from_row(row, 6, 7, id)?,
+                                        row.get::<_, Option<String>>(9)?,
                                     ))
                                 })?;
+                            if let Some(pending_id) = pending_id {
+                                pending_post_ids.insert(id.to_owned(), pending_id);
+                            }
                             cards.push(card_snapshot);
                             reactions.push(reaction_rows);
                             acknowledgements.push(acknowledgement_state);
@@ -868,6 +880,7 @@ impl AccountHistory {
                         }
                         let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
                         return Ok(PageWrite::Thread {
+                            pending_post_ids,
                             cards,
                             reactions,
                             acknowledgements,
@@ -914,6 +927,17 @@ fn write_changes(
         }
         match change {
             PostChange::Save(p) => {
+                if p.user_id == load.owner.account.user_id()
+                    && let Some(pending_id) = &p.pending_post_id
+                {
+                    super::confirmation::attach(
+                        tx,
+                        pending_id,
+                        &p.id,
+                        channel,
+                        p.root_id.as_deref(),
+                    )?;
+                }
                 if let Some(summary) = &p.thread_summary {
                     if !collapsed || p.root_id.is_some() {
                         return Err(HistoryError::InvalidPost);

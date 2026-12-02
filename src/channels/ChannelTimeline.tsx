@@ -9,12 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
-import type { TimelineMessage } from "./conversation-rows.ts";
+import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
   focusLiveUnread,
@@ -112,7 +111,7 @@ export type TimelineProps = {
   edgeReads?: TimelineEdgeReads;
   onReadEdge?: (direction: TimelineDirection, postId: string) => void;
   messages?: readonly TimelineMessage[];
-  renderOutgoing?: (post: PendingPost) => ReactNode;
+  renderOutgoing?: (post: OutgoingRow) => ReactNode;
   ownName?: string;
   localNotice?: ReactNode;
   waitingMessage?: string;

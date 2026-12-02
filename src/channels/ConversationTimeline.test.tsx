@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
@@ -180,9 +181,13 @@ test("preserves both tie orders and matches only a confirmed post of the same au
     server("tie-first", 1),
     server("tie-second", 1),
   ];
+  const localRows = records.map((post) => ({
+    ...post,
+    state: outgoingRowState(post, false, true),
+  }));
   const shown = conversationRows(
     history,
-    records,
+    localRows,
     "general",
     null,
     "me",
@@ -206,7 +211,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   expect(
     conversationRows(
       history,
-      records,
+      localRows,
       "general",
       null,
       "me",
@@ -215,7 +220,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   ).toEqual(history.map((p) => p.id).reverse());
   const sameText = conversationRows(
     [server("different", 1)],
-    [pending(1)],
+    [{ ...pending(1), state: outgoingRowState(pending(1), false, true) }],
     "general",
     null,
     "me",
@@ -255,6 +260,119 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
+test.each([true, false])(
+  "preserves the sending row through receipt refresh (accepted=%s)",
+  async (accepted) => {
+    const local = pending(2, { message: "Next message" });
+    const previous = server("previous", 1, {
+      displayPriority: "standard",
+      fromWebhook: false,
+      aiAttribution: { kind: "none" },
+    });
+    const store = account([local], true);
+    let sending = true;
+    store.connection.getOutgoingPostState = (post) =>
+      outgoingRowState(post, sending, true);
+    const props = {
+      ...view,
+      author: () => ({ name: "Ada", isBot: false }),
+      page: page(previous),
+      connection: store.connection,
+    };
+    const rendered = render(<ConversationTimeline {...props} />);
+    const indicator = await screen.findByText("Sending…");
+    const row = indicator.closest("article");
+    expect(row?.hasAttribute("data-continuation")).toBe(true);
+    expect(indicator.closest(".timeline-sending")?.parentElement).toBe(row);
+
+    // The request finished but the database read for that event is still in flight.
+    let finish!: (records: PendingPost[]) => void;
+    store.connection.readPendingPosts.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    sending = false;
+    act(() => store.changed());
+    rendered.rerender(<ConversationTimeline {...props} />);
+    expect(screen.getByText("Sending…")).toBe(indicator);
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+
+    const receipt = { ...local, confirmedPostId: accepted ? "accepted" : null };
+    store.saved[0] = receipt;
+    await act(async () => finish([receipt]));
+    if (!accepted) {
+      expect(
+        screen.getByRole("button", { name: "Send again" }).closest("article"),
+      ).toBe(row);
+      expect(row?.hasAttribute("data-continuation")).toBe(false);
+      return;
+    }
+    expect(row?.hasAttribute("data-continuation")).toBe(true);
+    expect(screen.queryByText("Sending…")).toBeNull();
+    rendered.rerender(
+      <ConversationTimeline
+        {...props}
+        page={page(
+          { ...previous, id: "accepted", message: local.message, createAt: 2 },
+          previous,
+        )}
+      />,
+    );
+    expect(screen.getByText(local.message).closest("article")).toBe(row);
+    expect(row?.hasAttribute("data-continuation")).toBe(true);
+  },
+);
+
+test("joins an own history update to its receipt before painting it beside the local row", async () => {
+  const local = pending(2, { message: "Same message" });
+  const store = account([local], true);
+  let saving = true;
+  store.connection.getOutgoingPostState = (post) =>
+    outgoingRowState(post, saving, true);
+  const props = {
+    ...view,
+    page: page(server("first", 1)),
+    connection: store.connection,
+  };
+  const rendered = render(<ConversationTimeline {...props} />);
+  const outgoing = (await screen.findByText("Sending…")).closest("article");
+  let finish!: (records: PendingPost[]) => void;
+  store.connection.readPendingPosts.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const canonical = server("receipt", 2, {
+    message: local.message,
+    pendingPostId: local.pendingId,
+  });
+  const other = server("other", 3, { userId: "peer", message: "Peer message" });
+  const own = server("second-device", 4, { message: "Another device" });
+  const older = server("older", 0, { message: "Older own post" });
+  rendered.rerender(
+    <ConversationTimeline
+      {...props}
+      page={page(own, other, canonical, ...props.page.posts, older)}
+    />,
+  );
+  expect(screen.getByText("Peer message")).toBeTruthy();
+  expect(screen.getByText("Another device")).toBeTruthy();
+  expect(screen.getByText("Older own post")).toBeTruthy();
+  expect(screen.getByText(local.message).closest("article")).toBe(outgoing);
+  await act(async () => finish([local]));
+  expect(screen.getByText(local.message).closest("article")).toBe(outgoing);
+  saving = false;
+  store.saved[0] = { ...local, confirmedPostId: canonical.id };
+  await act(async () => store.changed());
+  expect(
+    screen.getByText(local.message).closest("article")?.dataset.postId,
+  ).toBe(canonical.id);
+  expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+});
+
 test("restores native status, retires only a matched canonical post and ignores a late response from the previous room", async () => {
   const store = account([
     pending(3, { message: "**local copy**", confirmedPostId: "canonical" }),
@@ -290,6 +408,8 @@ test("restores native status, retires only a matched canonical post and ignores 
       false,
     ),
   );
+  await act(async () => store.changed());
+  expect(screen.getByText("server copy").closest("article")).toBe(outgoing);
   expect(screen.queryByText("**local copy**")).toBeNull();
   expect(store.connection.retireDeliveredPosts).toHaveBeenCalledWith([
     "canonical",
@@ -361,26 +481,42 @@ test("distinguishes an active send, a definite refusal, an uncertain retry and a
   expect(label(pending(1, { confirmedPostId: "server" }))).toBe("");
 });
 
-test("copies the shown text including line breaks from an earlier login without network", async () => {
-  const message = "first line\n**second** 🐻";
-  const clipboard = {
-    writeText: vi
-      .fn()
-      .mockRejectedValueOnce(new Error("system clipboard"))
-      .mockResolvedValue(undefined),
-  };
-  vi.stubGlobal("navigator", { clipboard, onLine: false });
-  const store = account([pending(7, { message, previousLogin: true })]);
-  render(<ConversationTimeline {...view} connection={store.connection} />);
-  const button = await screen.findByRole("button", { name: "Copy text" });
-  fireEvent.click(button);
-  await screen.findByText("Couldn’t copy the text.");
-  fireEvent.click(button);
-  await screen.findByText("Text copied.");
-  expect(clipboard.writeText).toHaveBeenCalledWith(message);
-  expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
-  expect(store.saved).toHaveLength(1);
-});
+test.skipIf(isAndroid)(
+  "copies the shown text on desktop including line breaks from an earlier login without network",
+  async () => {
+    const message = "first line\n**second** 🐻";
+    const clipboard = {
+      writeText: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("system clipboard"))
+        .mockResolvedValue(undefined),
+    };
+    vi.stubGlobal("navigator", { clipboard, onLine: false });
+    const store = account([pending(7, { message, previousLogin: true })]);
+    render(<ConversationTimeline {...view} connection={store.connection} />);
+    const button = await screen.findByRole("button", { name: "Copy text" });
+    fireEvent.click(button);
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(button);
+    await screen.findByText("Text copied.");
+    expect(clipboard.writeText).toHaveBeenCalledWith(message);
+    expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
+    expect(store.saved).toHaveLength(1);
+  },
+);
+
+test.runIf(isAndroid)(
+  "keeps an earlier-login attempt visible without offering copy before a clipboard grant",
+  async () => {
+    const store = account([
+      pending(7, { message: "Previous login", previousLogin: true }),
+    ]);
+    render(<ConversationTimeline {...view} connection={store.connection} />);
+    await screen.findByText("Previous login");
+    expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  },
+);
 
 test("removes just the observed attempt, refreshes offline and returns keyboard focus to this timeline", async () => {
   const store = account([pending(8, { message: "local only" })]);
