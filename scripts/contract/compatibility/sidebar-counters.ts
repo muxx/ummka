@@ -69,6 +69,7 @@ export async function checkSidebarCounters(
   assert.deepEqual(member, await api.getChannelMember({ channelId, userId }));
   assert.equal(member.channelId, channelId);
   assert.equal(member.userId, userId);
+  const older = await post("Older than the requested window");
   const predecessor = await post("Already read context for the unread window");
   const baseline = await counts();
   assert.equal(member.msgCount, baseline.seen);
@@ -114,6 +115,8 @@ export async function checkSidebarCounters(
     rootMentions: 0,
     urgent: 0,
   });
+  const nextRoot = await post("First root after the unread reply");
+  const newest = await post("Root beyond the collapsed window");
   const unread = await views.markPostUnread(channelId, root.id);
   const marked = await counts();
   const markedMember = await getOwn();
@@ -149,15 +152,14 @@ export async function checkSidebarCounters(
     ...query,
     collapsedThreads: true,
   });
-  assert.ok(flat.order);
-  assert.ok(flat.order.includes(root.id));
-  assert.equal(flat.order.at(-1), predecessor.id);
-  assert.ok(flat.order.includes(reply.id));
-  assert.ok(flat.order.indexOf(reply.id) < flat.order.indexOf(root.id));
+  assert.deepEqual(flat.order, [reply.id, root.id, predecessor.id]);
+  assert.equal(flat.prevPostId, older.id);
+  assert.equal(flat.nextPostId, nextRoot.id);
   assert.equal(flat.posts?.[root.id]?.channelId, channelId);
-  assert.ok(collapsed.order);
-  assert.ok(collapsed.order.includes(root.id));
-  assert.ok(!collapsed.order.includes(reply.id));
+  assert.deepEqual(collapsed.order, [nextRoot.id, root.id, predecessor.id]);
+  assert.equal(collapsed.prevPostId, older.id);
+  assert.equal(collapsed.nextPostId, newest.id);
+  assert.deepEqual(await getOwn(), markedMember);
   await assert.rejects(
     posts.getPostsAroundLastUnread({ ...query, limitAfter: 0 }),
     (error: unknown) =>
