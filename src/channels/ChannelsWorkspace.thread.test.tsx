@@ -2253,6 +2253,30 @@ test("a denied visit remains open when its confirmed account uses a different us
   ).toBeNull();
 });
 
+test("losing profile access while copying email keeps focus on the unavailable card", async () => {
+  const person = {
+    ...channelProfile({ id: foreign, username: "vera", firstName: "Vera" }),
+    cardDetails: {
+      email: "vera@example.org",
+      systemAdmin: false,
+      showLastActive: false,
+    },
+  };
+  const account = mount(true, true, {
+    contents: { message: "Review @vera." },
+    additionalProfiles: [person],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  (await card.findByRole("button", { name: "Copy email address" })).focus();
+  const read = accountProfilesFor(account.lifetime).begin([person.id]);
+  act(() => read.publish([person.id], () => undefined, "exact"));
+  read.stop();
+  expect(document.activeElement).toBe(
+    await card.findByRole("heading", { name: "Profile unavailable" }),
+  );
+});
 test("denying a confirmed mention cannot open a shorter username", async () => {
   const exact = channelProfile({
     id: foreign,
@@ -3954,13 +3978,36 @@ test("a device policy change hides both copy actions while the channel thread ac
   }
 });
 
-function inboxRow(connection: ReturnType<typeof mount>, direct = false) {
+test("a retained hidden inbox drops its mention registrations until reopened", async () => {
+  const account = mount(true);
+  inboxRow(account, false, "Review @inbox_only");
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+      query.usernames.includes("inbox_only"),
+    ).length;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(1));
+  const row = await screen.findByRole("button", { name: /Review @inbox_only/ });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await waitFor(() => expect(row.closest("[hidden]")).toBeTruthy());
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  expect(lookups()).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(2));
+});
+
+function inboxRow(
+  connection: ReturnType<typeof mount>,
+  direct = false,
+  message = "Review **this** build",
+) {
   const source = {
     ...secondRoot,
     channelId: design,
     rootId: null,
     messageSource: null,
-    message: "Review **this** build",
+    message,
     userId: foreign,
   };
   const thread = {

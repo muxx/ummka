@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   lazy,
+  type ReactNode,
   type RefObject,
   Suspense,
   useCallback,
@@ -226,6 +227,35 @@ type AccountOverlay =
   | { kind: "account"; focusTeamChoice?: boolean }
   | { kind: "team-from-account" }
   | { kind: "team"; opener: HTMLButtonElement };
+
+function ConversationRoute({
+  hidden,
+  paneVisible,
+  className = "",
+  style,
+  children,
+}: {
+  hidden: boolean;
+  paneVisible: boolean;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const mentions = useContext(PublishedMentionProfiles);
+  return (
+    <div
+      hidden={hidden}
+      className={("workspace-conversation-route " + className).trimEnd()}
+      style={style}
+    >
+      <PublishedMentionProfiles
+        value={hidden || !paneVisible ? null : mentions}
+      >
+        {children}
+      </PublishedMentionProfiles>
+    </div>
+  );
+}
 
 function roomHeading(name: string, kind?: string) {
   return kind === "O" || kind === "P" ? `# ${name}` : name;
@@ -4329,6 +4359,7 @@ export function ChannelsWorkspace({
         {savedLinkButton}
       </CollectionReturnBar>
     ) : null;
+  const conversationPaneVisible = !compact || page === "conversation";
   const content = (
     <div
       ref={host}
@@ -5337,8 +5368,9 @@ export function ChannelsWorkspace({
         }
         composer={
           !draftVisible && (
-            <div
-              className="workspace-conversation-route channel-composer"
+            <ConversationRoute
+              paneVisible={conversationPaneVisible}
+              className="channel-composer"
               hidden={directoryOpen || inbox.visible}
               style={
                 returningComposerHeight
@@ -5353,15 +5385,18 @@ export function ChannelsWorkspace({
                 language={language}
               />
               {composer()}
-            </div>
+            </ConversationRoute>
           )
         }
       >
         {inbox.opened && inbox.model && inbox.state && (
-          <div hidden={!inbox.visible} className="workspace-conversation-route">
+          <ConversationRoute
+            hidden={!inbox.visible}
+            paneVisible={conversationPaneVisible}
+          >
             <ThreadInboxPane
               online={online}
-              visible={inbox.visible && (!compact || page === "conversation")}
+              visible={inbox.visible && conversationPaneVisible}
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
@@ -5382,7 +5417,7 @@ export function ChannelsWorkspace({
               author={author}
               channel={inboxRoomName}
             />
-          </div>
+          </ConversationRoute>
         )}
         {draftVisible && (
           <WorkingDraftsPane
@@ -5396,7 +5431,10 @@ export function ChannelsWorkspace({
             open={openWorkingDraft}
           />
         )}
-        <div hidden={!directoryOpen} className="workspace-conversation-route">
+        <ConversationRoute
+          hidden={!directoryOpen}
+          paneVisible={conversationPaneVisible}
+        >
           <TeamChannelDirectory
             key={directoryScope}
             ref={directoryReturn}
@@ -5420,9 +5458,9 @@ export function ChannelsWorkspace({
             refresh={directory.retry}
             sessionIssue={sessionIssue}
           />
-        </div>
-        <div
-          className="workspace-conversation-route"
+        </ConversationRoute>
+        <ConversationRoute
+          paneVisible={conversationPaneVisible}
           hidden={directoryOpen || inbox.visible || draftVisible}
         >
           {intentionalList && !inbox.visible && (
@@ -5520,7 +5558,7 @@ export function ChannelsWorkspace({
                 collapsedThreads={settings.collapsedThreads}
               />
             )}
-        </div>
+        </ConversationRoute>
       </ChannelsFrame>
       {quickSwitch.dialog}
       {activeRecipient && settings && (

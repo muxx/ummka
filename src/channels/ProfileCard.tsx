@@ -2,8 +2,10 @@ import {
   createContext,
   type ReactNode,
   type Ref,
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -79,6 +81,14 @@ export function ProfileCard({
   children: ReactNode;
 }) {
   const text = labels[language];
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retainFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button)
+        heading.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const hourCycle = useAccountHourCycle();
   const lastSeen =
     lastActiveTime &&
@@ -116,7 +126,7 @@ export function ProfileCard({
           </span>
         </span>
         <div>
-          <h3>
+          <h3 ref={heading} tabIndex={-1}>
             {title}
             {name && profile?.isBot && (
               <>
@@ -157,6 +167,7 @@ export function ProfileCard({
       {name && profile?.cardDetails?.email && (
         <ProfileEmail
           key={profile.cardDetails.email}
+          buttonRef={retainFocus}
           address={profile.cardDetails.email}
           language={language}
         />
@@ -177,9 +188,11 @@ export function ProfileCard({
 }
 
 function ProfileEmail({
+  buttonRef,
   address,
   language,
 }: {
+  buttonRef: Ref<HTMLButtonElement>;
   address: string;
   language: EntryLanguage;
 }) {
@@ -209,6 +222,7 @@ function ProfileEmail({
       {allowed && (
         <button
           type="button"
+          ref={buttonRef}
           className="post-code-copy-button"
           title={text.copyEmail}
           aria-label={text.copyEmail}
