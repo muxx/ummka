@@ -586,6 +586,23 @@ export function createWarmAuthorProfiles() {
                 : deliveredDenial;
             const committed = receipts.get(id);
             const grant = wholeProfileOrder(candidate);
+            // The alias decision belongs to this write even when an older
+            // bridge response already published the same body by ID.
+            if (
+              candidate &&
+              aliasReceipt?.order === grant &&
+              aliasReceipt.claims[candidate.username] !== id
+            ) {
+              const binding = mentionOwners.get(candidate.username);
+              if (binding?.id === id && grant >= (binding.claimFloor ?? 0n)) {
+                mentionOwners.set(candidate.username, {
+                  order: binding.order,
+                  claimFloor: grant,
+                  refused: binding.refused,
+                });
+                replaced = true;
+              }
+            }
             const previousGrant = previous?.grantedThrough ?? 0n;
             const crossedGrant = pending.confirmedDuringRead.get(id) ?? 0n;
             const observedSource =
@@ -710,27 +727,12 @@ export function createWarmAuthorProfiles() {
               for (const [name, binding] of mentionOwners) {
                 if (binding.id === id) {
                   const value = next?.profile;
-                  // SQLite can accept a body by ID while rejecting its username.
-                  const claimed = aliasReceipt?.claims[name] === id;
                   if (
-                    value &&
+                    value?.username === name &&
                     aliasReceipt &&
-                    !claimed &&
-                    value.username === name
-                  ) {
-                    if (
-                      grant === aliasReceipt.order &&
-                      grant >= (binding.claimFloor ?? 0n)
-                    ) {
-                      mentionOwners.set(name, {
-                        order: binding.order,
-                        claimFloor: grant,
-                        refused: binding.refused,
-                      });
-                      replaced = true;
-                    }
+                    aliasReceipt.claims[name] !== id
+                  )
                     continue;
-                  }
                   if (grant > (binding.claimFloor ?? 0n))
                     binding.claimFloor = grant;
                   if (value && (value.username !== name || value.deleteAt)) {
