@@ -4905,9 +4905,10 @@ export function webviewServers(
           `live-posts-${"c".repeat(26)}`,
           "live-search-destination",
           "live-search-post-anchor",
+          // Reopening this reply window refreshes forward from its last saved reply.
           "live-window-thread",
-          "live-window-thread",
-          "live-window-thread",
+          "live-thread-from-reply-down",
+          "live-thread-from-reply-down",
         );
       if (platform === "android")
         expected.push(
@@ -4980,9 +4981,10 @@ export function webviewServers(
           "search-step-pending-back",
           "browser-action-confirmed",
           "live-search-posts",
-          "live-window-thread",
-          "live-window-thread",
-          "live-window-thread",
+          // The channel, search and Back reuse the thread already opened above.
+          "live-thread-from-reply-down",
+          "live-thread-from-reply-down",
+          "live-thread-from-reply-down",
           "live-window-send-reply",
           "live-window-follow-source",
           "own-reply-patch-lost",
@@ -4999,8 +5001,7 @@ export function webviewServers(
           "live-search-post-anchor",
           "live-search-reply-destination",
           "live-search-reply-anchor",
-          "live-search-thread-up",
-          "live-search-thread-down",
+          "live-thread-from-reply-down",
           "live-posts-" + "c".repeat(26),
           "live-search-destination",
           "live-search-post-anchor",

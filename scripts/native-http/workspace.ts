@@ -1195,7 +1195,7 @@ export async function respondToWorkspace(
         { ...page, has_next: false },
         systemLinks
           ? "live-window-thread"
-          : "live-search-thread-" + query.direction,
+          : "live-thread-from-reply-" + query.direction,
       );
     }
     const focusedHistory = systemLinks && !ordinaryReadingThread;
