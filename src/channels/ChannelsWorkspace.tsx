@@ -3858,6 +3858,10 @@ export function ChannelsWorkspace({
       request.stop("failed");
       return;
     }
+    if (!settings && (policyIssue || status === "network")) {
+      request.stop("failed");
+      return;
+    }
     if (channelRequest) {
       if (directoryDenied || (status === "ready" && !chosen)) {
         request.stop("unavailable");
@@ -3865,8 +3869,7 @@ export function ChannelsWorkspace({
       }
       if (
         (timeline.status === "ready" && !timeline.page) ||
-        status === "storage" ||
-        (!settings && (policyIssue || status === "network"))
+        status === "storage"
       ) {
         request.stop("failed");
         return;

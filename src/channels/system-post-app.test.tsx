@@ -1596,6 +1596,28 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
 });
 
+test("a workspace settings failure lets the pending permalink queue advance", async () => {
+  queue.push({ id: "first", href: href(root.id) });
+  const { account } = boot();
+  account.readWorkspaceSettings.mockRejectedValue(
+    new TypeError("storage unavailable"),
+  );
+  await screen.findByText(/Couldn’t open the linked message/);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    root.id,
+  ]);
+  act(() => enqueue("next", href(reply.id)));
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() =>
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      root.id,
+      reply.id,
+    ]),
+  );
+  expect(acks.map(({ id }) => id)).toEqual(["first"]);
+});
+
 test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();

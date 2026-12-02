@@ -13,15 +13,6 @@
   background: var(--topbar);
   color: var(--text);
 }
-/* Keep the editors and the feedback controls in separate scrollable areas. */
-:root[data-actionable-feedback] .channels-conversation > .channel-composer,
-:root[data-actionable-feedback]
-  .thread-window
-  > :is(.thread-composer-frame, .draft-wrap) {
-  min-height: 0;
-  flex-shrink: 1;
-  overflow-y: auto;
-}
 .channels-frame[data-android] {
   --bar-safe-top: env(safe-area-inset-top);
   padding-block-start: 0;
@@ -664,4 +655,10 @@
   .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
     display: none;
   }
+}
+
+/* Keep overflowing pane content above the reserved footer. */
+:root[data-actionable-feedback] .channels-panes {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
