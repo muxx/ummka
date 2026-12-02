@@ -154,6 +154,60 @@ test("another pane's newer username refusal withdraws an earlier group candidate
   expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
 });
 
+test("an exact refusal keeps a known person literal while an older group recheck is pending", async () => {
+  const name = "ops";
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue(empty);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: [name] },
+      true,
+      sessionIssue,
+    ),
+  );
+  const resolve = () =>
+    publishedMentionTarget(
+      { kind: "mention", handle: name, text: "@ops" },
+      (key) =>
+        view.result.current.profiles[
+          view.result.current.mentionUsernames?.[key] ?? ""
+        ],
+      () => ({ id: "g".repeat(26), handle: name }),
+      (key) => view.result.current.unmatchedMentions?.has(key) ?? false,
+    );
+  await waitFor(() => expect(resolve()?.kind).toBe("group"));
+  const stale = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(stale.promise);
+  const user = { ...member, username: name, nameObservation: "2" };
+  const authors = accountProfilesFor(connection.lifetime);
+  act(() => {
+    const read = authors.begin([user.id]);
+    read.observeMentionClaims({ ops: user.id }, 2n, [], 3n);
+    read.publish([user.id], () => user, "exact");
+    read.stop();
+  });
+  expect(resolve()?.kind).toBe("person");
+  act(() => {
+    const read = authors.begin([user.id]);
+    read.observeVisibility({
+      [user.id]: { deniedThrough: "4", grantedThrough: "2" },
+    });
+    read.observeMentionClaims({ ops: null }, 4n, [], 5n);
+    read.publish([user.id], () => undefined, "exact");
+    read.stop();
+  });
+  expect(resolve()).toBeUndefined();
+  await act(async () =>
+    stale.resolve({
+      profiles: { [user.id]: user },
+      usernames: { ops: user.id },
+      ownershipRevision: "3",
+    }),
+  );
+  expect(resolve()).toBeUndefined();
+});
+
 test.each(["commit", "saved"])(
   "a %s ambiguity withdraws a group mention across mounted panes until ownership is unique",
   async (source) => {

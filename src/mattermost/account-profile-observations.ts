@@ -201,7 +201,12 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
-  function withholdName(name: string, grant: bigint, ambiguous: boolean) {
+  function withholdName(
+    name: string,
+    grant: bigint,
+    ambiguous: boolean,
+    deniedId?: string,
+  ) {
     const prior = mentionOwners.get(name);
     if (
       (!prior && !isMentionVisible(name)) ||
@@ -212,13 +217,14 @@ export function createWarmAuthorProfiles() {
       prior &&
       prior.claimFloor === grant &&
       !prior.profile &&
-      !prior.id &&
+      prior.id === deniedId &&
       Boolean(prior.ambiguous) === ambiguous
     )
       return false;
     mentionOwners.set(name, {
       order: prior?.order ?? 0,
       claimFloor: grant,
+      id: deniedId,
       refused: prior?.refused,
       ambiguous,
     });
@@ -503,9 +509,7 @@ export function createWarmAuthorProfiles() {
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
       const receipts = new Map<string, ProfileVisibility>();
-      let aliasReceipt:
-        | { order: bigint; claims: Readonly<Record<string, string | null>> }
-        | undefined;
+      let aliasReceipt: Readonly<Record<string, string | null>> | undefined;
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
@@ -516,15 +520,27 @@ export function createWarmAuthorProfiles() {
           revision = grant,
         ) {
           if (!reads.has(pending)) return;
-          aliasReceipt = { order: grant, claims };
+          aliasReceipt = claims;
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             if (id === null) {
-              if (withholdName(name, revision, ambiguousNames.includes(name)))
+              const previousId = mentionOwners.get(name)?.id;
+              const visibility = previousId && receipts.get(previousId);
+              const denied =
+                visibility &&
+                BigInt(visibility.deniedThrough) >
+                  BigInt(visibility.grantedThrough);
+              if (
+                withholdName(
+                  name,
+                  revision,
+                  ambiguousNames.includes(name),
+                  denied ? previousId : undefined,
+                )
+              )
                 replaced = true;
               continue;
             }
-            const wasAmbiguous = mentionOwners.get(name)?.ambiguous;
             if (recordClaim(name, id, revision, true)) replaced = true;
             const binding = mentionOwners.get(name);
             const accepted = rows.get(id);
@@ -536,10 +552,7 @@ export function createWarmAuthorProfiles() {
               accepted?.profile &&
               accepted.profile.username === name &&
               !accepted.profile.deleteAt &&
-              (accepted.grantedThrough === grant ||
-                (wasAmbiguous &&
-                  accepted.grantedThrough > 0n &&
-                  accepted.grantedThrough < grant)) &&
+              accepted.grantedThrough > 0n &&
               binding.profile !== accepted.profile
             ) {
               binding.profile = accepted.profile;
@@ -661,23 +674,6 @@ export function createWarmAuthorProfiles() {
                 : deliveredDenial;
             const committed = receipts.get(id);
             const grant = wholeProfileOrder(candidate);
-            // The alias decision belongs to this write even when an older
-            // bridge response already published the same body by ID.
-            if (
-              candidate &&
-              aliasReceipt?.order === grant &&
-              aliasReceipt.claims[candidate.username] !== id
-            ) {
-              const binding = mentionOwners.get(candidate.username);
-              if (binding?.id === id && grant >= (binding.claimFloor ?? 0n)) {
-                mentionOwners.set(candidate.username, {
-                  order: binding.order,
-                  claimFloor: grant,
-                  refused: binding.refused,
-                });
-                replaced = true;
-              }
-            }
             const previousGrant = previous?.grantedThrough ?? 0n;
             const crossedGrant = pending.confirmedDuringRead.get(id) ?? 0n;
             const observedSource =
@@ -805,7 +801,7 @@ export function createWarmAuthorProfiles() {
                   if (
                     value?.username === name &&
                     aliasReceipt &&
-                    aliasReceipt.claims[name] !== id
+                    aliasReceipt[name] !== id
                   )
                     continue;
                   if (grant > (binding.claimFloor ?? 0n))

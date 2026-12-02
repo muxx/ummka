@@ -253,6 +253,37 @@ fn surviving_name_revisions_follow_commit_order_when_rivals_rename_in_reverse_re
 }
 
 #[test]
+fn displaced_profile_bodies_and_echoes_report_the_actual_owner() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let a = person(1, Some(1));
+    let mut b = person(2, Some(1));
+    b.username.clone_from(&a.username);
+    store(&mut db, std::slice::from_ref(&a)).unwrap();
+    let echo = db.begin_profile_load().unwrap();
+    let displaced = db.begin_profile_load().unwrap();
+    let winner = db.begin_profile_load().unwrap();
+    let saved = db.read_profiles(&lookup(&[], &[&a.username])).unwrap();
+    assert_eq!(saved.usernames[&a.username], a.id);
+    db.store_profiles(winner, vec![b.clone()]).unwrap();
+    for ticket in [displaced, echo] {
+        let receipt = db.store_profiles(ticket, vec![a.clone()]).unwrap();
+        assert_eq!(receipt.profiles[0].id, a.id);
+        assert_eq!(receipt.name_claims[&a.username], Some(b.id.clone()));
+        assert_eq!(fields(receipt.surviving_profiles[&b.id].clone()), b);
+        assert!(
+            receipt.ownership_revision.unwrap().parse::<u64>().unwrap()
+                > saved
+                    .ownership_revision
+                    .as_ref()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+        );
+    }
+}
+
+#[test]
 fn names_follow_dispatch_order_per_author_across_two_connections_and_restarts() {
     let root = tempdir().unwrap();
     let mut a = open(root.path());

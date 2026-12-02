@@ -304,16 +304,17 @@ test("a body-only receipt withdraws the warm alias even after the same body was 
   const initial = store.begin([a.id]);
   initial.observeMentionClaims({ [a.username]: a.id }, 1n);
   initial.publish([a.id], () => first, "exact");
-  store.rememberMention(a.username, initial.order, first, true);
+  store.rememberMention(a.username, initial.order, first, true, "5");
   initial.stop();
   const echo = store.begin([a.id]);
   const bodyOnly = store.begin([a.id]);
   const winning = store.begin([b.id]);
-  for (const [read, order] of [
-    [echo, 2n],
-    [bodyOnly, 3n],
+  for (const [read, order, revision] of [
+    [echo, 2n, 8n],
+    [bodyOnly, 3n, 7n],
   ] as const) {
-    read.observeMentionClaims({}, order);
+    read.observeMentionClaims({ [a.username]: b.id }, order, [], revision);
+    read.publish([b.id], () => winner, "saved");
     read.observeVisibility({
       [a.id]: { deniedThrough: "0", grantedThrough: "3" },
     });
@@ -321,8 +322,8 @@ test("a body-only receipt withdraws the warm alias even after the same body was 
     read.stop();
   }
   expect(store.observed(a.id)?.nameObservation).toBe("3");
-  expect(names().get(a.username)?.profile).toBeNull();
-  winning.observeMentionClaims({ [a.username]: b.id }, 4n);
+  expect(names().get(a.username)?.profile?.id).toBe(b.id);
+  winning.observeMentionClaims({ [a.username]: b.id }, 4n, [], 6n);
   winning.publish([b.id], () => winner, "exact");
   winning.stop();
   expect(names().get(a.username)?.profile?.id).toBe(b.id);

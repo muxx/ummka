@@ -80,17 +80,24 @@ struct ProfileVisibility {
 impl ProfileCommit {
     // A rename or removal can settle a name without updating its surviving owner.
     fn finish_name_claims(&mut self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        for profile in &self.profiles {
+            self.name_claims.insert(profile.username.clone(), None);
+        }
         if self.name_claims.is_empty() {
             return Ok(());
         }
-        // Name ownership describes the completed transaction. Profile visibility
-        // and fields retain the order reserved before the network request.
+        // Every returned body's username is resolved in this transaction,
+        // including bodies echoed by a superseded request.
         self.ownership_revision = Some(reserve_observation(tx)?.to_string());
+        let mut by_name = tx.prepare_cached(BY_NAME)?;
         let mut by_id = tx.prepare_cached(BY_ID)?;
-        for id in self.name_claims.values().flatten() {
-            if !self.visibility.contains_key(id) {
-                let profile = by_id.query_row([id], ChannelProfile::from_row)?;
-                self.surviving_profiles.insert(id.clone(), profile);
+        for (name, owner) in &mut self.name_claims {
+            *owner = unique_owner(&mut by_name, name, &mut self.ambiguous_usernames)?;
+            if let Some(id) = owner.as_ref()
+                && !self.visibility.contains_key(id)
+            {
+                self.surviving_profiles
+                    .insert(id.clone(), by_id.query_row([id], ChannelProfile::from_row)?);
             }
         }
         Ok(())
@@ -221,9 +228,7 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
         tx.execute("DELETE FROM channel_profile WHERE id = ?1", [id])?;
         if let Some(name) = name {
             tx.prepare_cached(RAISE_ALIAS_FLOOR)?.execute([denied])?;
-            let mut by_name = tx.prepare_cached(BY_NAME)?;
-            let survivor = unique_owner(&mut by_name, &name, &mut result.ambiguous_usernames)?;
-            result.name_claims.insert(name, survivor);
+            result.name_claims.insert(name, None);
         }
     }
     result.finish_name_claims(tx)?;
@@ -327,7 +332,6 @@ impl AccountHistory {
                     }
                     if alias_allowed || !active {
                         clear_claims.execute(params![profile.username, profile.id, order])?;
-                        observed.name_claims.insert(profile.username.clone(), None);
                     }
                 }
                 let written = can_write
@@ -363,10 +367,6 @@ impl AccountHistory {
                 {
                     observed.profiles.push(current);
                 }
-            }
-            let mut by_name = tx.prepare_cached(BY_NAME)?;
-            for (name, owner) in &mut observed.name_claims {
-                *owner = unique_owner(&mut by_name, name, &mut observed.ambiguous_usernames)?;
             }
             observed.finish_name_claims(tx)?;
             Ok(observed)
