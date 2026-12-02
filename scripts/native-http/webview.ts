@@ -4985,6 +4985,13 @@ export function webviewServers(
           "search-step-pending-back",
           "browser-action-confirmed",
           "live-search-posts",
+          // Each return checks thread membership, even when the replies are cached.
+          // The later visit after publishing a reply observes the followed thread.
+          "unfollowed-town-thread",
+          "unfollowed-town-thread",
+          "unfollowed-town-thread",
+          "unfollowed-town-thread",
+          "followed-town-thread",
           // The channel, search and Back reuse the thread already opened above.
           "live-thread-from-reply-down",
           "live-thread-from-reply-down",
