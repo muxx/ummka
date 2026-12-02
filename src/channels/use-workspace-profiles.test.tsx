@@ -153,6 +153,59 @@ test("another pane's newer username refusal withdraws an earlier group candidate
   expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
 });
 
+test.each([true, false])(
+  "a crossed 403 withdraws the warm person when the omission finishes first: %s",
+  async (omissionFirst) => {
+    const connection = account();
+    connection.readSavedProfiles.mockResolvedValue(rows);
+    const deny = deferred<void>();
+    const omit = deferred<(typeof member)[]>();
+    connection.profileReads
+      .mockResolvedValueOnce([member])
+      .mockImplementationOnce(async () => {
+        await deny.promise;
+        throw new ForbiddenProfileBatch(
+          new ResponseError(new Response(null, { status: 403 })),
+          [],
+          ["member"],
+        );
+      })
+      .mockReturnValueOnce(omit.promise)
+      .mockResolvedValueOnce([member]);
+    const query = { ids: [], usernames: [], mentions: ["member"] };
+    const open = () =>
+      renderHook(() =>
+        useWorkspaceProfiles(connection, query, true, sessionIssue),
+      );
+    const warm = open();
+    await waitFor(() =>
+      expect(warm.result.current.mentionUsernames?.member).toBe(member.id),
+    );
+    const denying = open();
+    await waitFor(() =>
+      expect(connection.profileReads).toHaveBeenCalledTimes(2),
+    );
+    const omitting = open();
+    await waitFor(() =>
+      expect(connection.profileReads).toHaveBeenCalledTimes(3),
+    );
+    if (omissionFirst) {
+      await act(async () => omit.resolve([]));
+      expect(omitting.result.current.mentionUsernames?.member).toBe(member.id);
+    }
+    await act(async () => deny.resolve());
+    if (!omissionFirst) await act(async () => omit.resolve([]));
+    for (const pane of [warm, denying, omitting])
+      expect(pane.result.current.mentionUsernames?.member).toBeUndefined();
+    const recovery = open();
+    await waitFor(() =>
+      expect(recovery.result.current.mentionUsernames?.member).toBe(member.id),
+    );
+    for (const pane of [warm, denying, omitting])
+      expect(pane.result.current.mentionUsernames?.member).toBe(member.id);
+  },
+);
+
 test("a refusal issued after a held storage read withdraws another pane's intervening match", async () => {
   const connection = account();
   const storage = deferred<SavedProfiles>();

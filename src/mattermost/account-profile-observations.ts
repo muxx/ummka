@@ -388,6 +388,8 @@ export function createWarmAuthorProfiles() {
       if (closed) return;
       const previous = mentionOwners.get(name);
       if (previous && previous.order > order) return;
+      // Reusing a saved alias keeps its label but adds no signed evidence.
+      const signedOrder = !profile || matched ? order : (previous?.order ?? 0);
       if (profile) {
         const current = rows.get(profile.id);
         if (
@@ -401,11 +403,12 @@ export function createWarmAuthorProfiles() {
         if (wholeProfileOrder(profile) < (previous?.claimFloor ?? 0n)) return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
-        if (previous?.profile === profile && previous.order === order) return;
+        if (previous?.profile === profile && previous.order === signedOrder)
+          return;
       }
       mentionOwners.delete(name);
       mentionOwners.set(name, {
-        order,
+        order: signedOrder,
         id: profile?.id,
         profile,
         claimFloor: profile ? wholeProfileOrder(profile) : previous?.claimFloor,

@@ -25,6 +25,7 @@ type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
 type AliasObservation = {
   outcome: "matched" | "omitted" | "refused";
   order?: number;
+  matchedId?: string;
   id?: string;
 };
 export function useWorkspaceProfiles(
@@ -219,7 +220,7 @@ export function useWorkspaceProfiles(
             name,
             match.order,
             profile,
-            match.outcome === "matched" && match.id === id,
+            match.matchedId === id,
           );
         return [profile];
       });
@@ -267,6 +268,7 @@ export function useWorkspaceProfiles(
               seen.observed.set(name, {
                 order,
                 outcome: id === null ? "omitted" : "matched",
+                matchedId: id ?? undefined,
                 id: id ?? previous?.id,
               });
             }
