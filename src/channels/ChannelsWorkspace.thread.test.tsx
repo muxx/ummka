@@ -9842,6 +9842,51 @@ function localRoot(): LocalPost {
   };
 }
 
+test("a profile opened from an edit history mention can edit the signed-in user", async () => {
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    firstName: "Morgan",
+  });
+  const edited = {
+    ...localRoot(),
+    id: secondRoot.id,
+    message: "An edited note",
+    editAt: 300,
+    updateAt: 300,
+  };
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    additionalProfiles: [own],
+    additionalPosts: [edited],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(own);
+  account.readOwnProfileEditability.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readOwnProfileEditability"]>>>()
+      .promise,
+  );
+  account.readPostEditHistory.mockResolvedValue([
+    {
+      id: "1",
+      message: "Earlier note from @reader.",
+      timestamp: 100,
+      fileIds: [],
+    },
+  ]);
+  await invokeOwnAction(edited.message, "Edit history");
+  const history = await screen.findByRole("dialog", { name: "Edit history" });
+  fireEvent.click(
+    await within(history).findByRole("button", { name: "@reader" }),
+  );
+  const card = await screen.findByRole("dialog", { name: "Profile" });
+  const edit = within(card).getByRole("button", { name: "Edit profile" });
+  await waitFor(() => expect(edit.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(edit);
+  expect(
+    await screen.findByRole("dialog", { name: "Edit profile" }),
+  ).toBeTruthy();
+});
+
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
   vi.stubGlobal(
     "IntersectionObserver",

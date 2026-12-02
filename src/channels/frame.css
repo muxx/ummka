@@ -140,7 +140,10 @@
   .channels-account-glyph,
   .profile-card-portrait
 )[data-presence="away"]::after {
-  background: #ddac42;
+  background: conic-gradient(
+    var(--presence-edge, var(--topbar)) 0 25%,
+    #ddac42 25% 100%
+  );
 }
 :is(
   .channels-account-glyph,

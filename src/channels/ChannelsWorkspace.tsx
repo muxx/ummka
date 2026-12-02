@@ -5711,66 +5711,61 @@ export function ChannelsWorkspace({
     </div>
   );
   return (
-    <PublishedMentionProfiles value={mentionProfiles}>
-      <PublishedLinkNavigation.Provider value={linkNavigation}>
-        <PublishedEmojiAccount value={connection}>
-          <AttachmentWindow value={attachments}>
-            <PublishedReaderWindow value={reader.value}>
-              <SearchPostHighlight value={searchHighlight}>
-                <ComposerEmojiModal value={setComposerEmoji}>
-                  <DisplayPreferences value={policy.user?.display}>
-                    <OwnPublishedPost value={ownPublished}>
-                      <PublishedReactions value={publishedReactions}>
-                        <CardImageConnection value={cardImages}>
-                          <PostActionScope value={actions}>
-                            <ProfileAvatars
-                              account={connection}
-                              online={online}
-                            >
-                              <ProfileCardSettings
-                                value={{ workspace, readerZone: own?.timeZone }}
-                              >
+    <ProfileAvatars account={connection} online={online}>
+      <ProfileCardSettings value={{ workspace, readerZone: own?.timeZone }}>
+        <PublishedMentionProfiles value={mentionProfiles}>
+          <PublishedLinkNavigation.Provider value={linkNavigation}>
+            <PublishedEmojiAccount value={connection}>
+              <AttachmentWindow value={attachments}>
+                <PublishedReaderWindow value={reader.value}>
+                  <SearchPostHighlight value={searchHighlight}>
+                    <ComposerEmojiModal value={setComposerEmoji}>
+                      <DisplayPreferences value={policy.user?.display}>
+                        <OwnPublishedPost value={ownPublished}>
+                          <PublishedReactions value={publishedReactions}>
+                            <CardImageConnection value={cardImages}>
+                              <PostActionScope value={actions}>
                                 {content}
-                              </ProfileCardSettings>
-                            </ProfileAvatars>
-                          </PostActionScope>
-                        </CardImageConnection>
-                        <div role="status">
-                          {publishedReactions.notice && (
-                            <span className="post-action-notice workspace-feedback">
-                              {publishedReactions.notice}
-                            </span>
-                          )}
-                        </div>
-                      </PublishedReactions>
-                      <OwnPostDialogs
-                        language={language}
-                        connection={connection}
-                        hasDraftFiles={(post) =>
-                          composerFiles?.hasDraftFiles({
-                            channelId: post.channelId,
-                            rootId: post.id,
-                          }) ?? false
-                        }
-                      />
-                      <span className="draft-announcement" role="status">
-                        {ownNotice}
-                      </span>
-                    </OwnPublishedPost>
-                  </DisplayPreferences>
-                </ComposerEmojiModal>
-              </SearchPostHighlight>
-              {composerFiles && (
-                <span className="draft-announcement" role="status">
-                  {fileAnnouncement}
-                </span>
-              )}
-              <PublishedTableScreen reader={reader} />
-              <PublishedCodeReader reader={reader} />
-            </PublishedReaderWindow>
-          </AttachmentWindow>
-        </PublishedEmojiAccount>
-      </PublishedLinkNavigation.Provider>
-    </PublishedMentionProfiles>
+                              </PostActionScope>
+                            </CardImageConnection>
+                            <div role="status">
+                              {publishedReactions.notice && (
+                                <span className="post-action-notice workspace-feedback">
+                                  {publishedReactions.notice}
+                                </span>
+                              )}
+                            </div>
+                          </PublishedReactions>
+                          <OwnPostDialogs
+                            language={language}
+                            connection={connection}
+                            hasDraftFiles={(post) =>
+                              composerFiles?.hasDraftFiles({
+                                channelId: post.channelId,
+                                rootId: post.id,
+                              }) ?? false
+                            }
+                          />
+                          <span className="draft-announcement" role="status">
+                            {ownNotice}
+                          </span>
+                        </OwnPublishedPost>
+                      </DisplayPreferences>
+                    </ComposerEmojiModal>
+                  </SearchPostHighlight>
+                  {composerFiles && (
+                    <span className="draft-announcement" role="status">
+                      {fileAnnouncement}
+                    </span>
+                  )}
+                  <PublishedTableScreen reader={reader} />
+                  <PublishedCodeReader reader={reader} />
+                </PublishedReaderWindow>
+              </AttachmentWindow>
+            </PublishedEmojiAccount>
+          </PublishedLinkNavigation.Provider>
+        </PublishedMentionProfiles>
+      </ProfileCardSettings>
+    </ProfileAvatars>
   );
 }
