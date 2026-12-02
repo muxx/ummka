@@ -125,6 +125,7 @@ test("a signed sidebar username restores a refused mention before the channel re
     ownershipRevision: "6",
   };
   connection.readSavedProfiles.mockResolvedValue(lookup);
+  const omitted = deferred<(typeof member)[]>();
   const held = deferred<(typeof member)[]>();
   connection.profileReads
     .mockRejectedValueOnce(
@@ -134,6 +135,7 @@ test("a signed sidebar username restores a refused mention before the channel re
         ["member"],
       ),
     )
+    .mockReturnValueOnce(omitted.promise)
     .mockResolvedValueOnce([profile])
     .mockReturnValueOnce(held.promise);
   const open = (mentions: string[]) =>
@@ -151,14 +153,20 @@ test("a signed sidebar username restores a refused mention before the channel re
   );
   expect(channel.result.current.mentionUsernames?.member).toBeUndefined();
   channel.unmount();
-  const sidebar = open([]);
+  const newTeam = open([]);
   await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(newTeam.result.current.usernames.member).toBeUndefined();
+  await act(async () => omitted.resolve([]));
+  expect(newTeam.result.current.usernames.member).toBeUndefined();
+  newTeam.unmount();
+  const sidebar = open([]);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(3));
   await waitFor(() =>
     expect(sidebar.result.current.usernames.member).toBe(profile.id),
   );
   sidebar.unmount();
   const returned = open(["member"]);
-  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(4));
   expect(returned.result.current.mentionUsernames?.member).toBe(profile.id);
   await act(async () => held.resolve([profile]));
 });
@@ -309,6 +317,60 @@ test.each(["grant first", "refusal first", "empty first"])(
     expect(resolve()?.kind).toBe("person");
   },
 );
+
+test("a fresh omission can identify a group after the former person renames", async () => {
+  const connection = account();
+  const person = {
+    ...member,
+    username: "ops",
+    updateAt: 1,
+    nameObservation: "2",
+  };
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [person.id]: person },
+    usernames: { ops: person.id },
+    ownershipRevision: "3",
+  });
+  const held = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockResolvedValueOnce([person])
+    .mockReturnValueOnce(held.promise);
+  const pane = renderHook(
+    (mentions: string[]) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions },
+        true,
+        sessionIssue,
+      ),
+    { initialProps: ["ops"] },
+  );
+  await waitFor(() =>
+    expect(pane.result.current.mentionUsernames?.ops).toBe(person.id),
+  );
+  const authors = accountProfilesFor(connection.lifetime);
+  connection.readSavedProfiles.mockResolvedValue({
+    ...empty,
+    ownershipRevision: "5",
+  });
+  act(() => {
+    const read = authors.begin([person.id]);
+    read.observeMentionClaims({ ops: null, renamed: person.id }, 5n);
+    read.publish(
+      [person.id],
+      () => ({ ...person, username: "renamed", nameObservation: "4" }),
+      "exact",
+    );
+    read.stop();
+  });
+  pane.rerender([]);
+  pane.rerender(["ops"]);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(pane.result.current.unmatchedMentions?.has("ops")).not.toBe(true);
+  await act(async () => held.resolve([]));
+  expect(pane.result.current.mentionUsernames?.ops).toBeUndefined();
+  expect(pane.result.current.unmatchedMentions?.has("ops")).toBe(true);
+});
 
 test.each(["commit", "saved"])(
   "a %s ambiguity withdraws a group mention across mounted panes until ownership is unique",

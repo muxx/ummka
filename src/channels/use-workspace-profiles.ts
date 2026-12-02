@@ -41,19 +41,21 @@ export function useWorkspaceProfiles(
     query.usernames,
     query.mentions ?? [],
   ]);
-  const { keys, labelNames, mentionNames } = useMemo(() => {
+  const { keys, labelNames, mentionNames, visibleNames } = useMemo(() => {
     const [ids, usernames, mentions]: [string[], string[], string[]] =
       JSON.parse(key);
+    const visibleNames = new Set([...usernames, ...mentions]);
     return {
-      keys: { ids, usernames: [...new Set([...usernames, ...mentions])] },
+      visibleNames,
+      keys: { ids, usernames: [...visibleNames] },
       labelNames: new Set(usernames),
       mentionNames: new Set(mentions),
     };
   }, [key]);
   const authors = authorsFor(connection);
   const selectOwners = useMemo(
-    () => authors.selectMentionOwners(mentionNames),
-    [authors, mentionNames],
+    () => authors.selectMentionOwners(visibleNames),
+    [authors, visibleNames],
   );
   const knownOwners = useSyncExternalStore(authors.subscribe, selectOwners);
   const [owner] = useState(() => ({}));
@@ -65,8 +67,8 @@ export function useWorkspaceProfiles(
     [authors, owner],
   );
   useLayoutEffect(() => {
-    authors.pinMentionNames(owner, mentionNames);
-  }, [authors, owner, mentionNames]);
+    authors.pinMentionNames(owner, visibleNames);
+  }, [authors, owner, visibleNames]);
   const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
     cycle: typeof cycle;
@@ -200,11 +202,18 @@ export function useWorkspaceProfiles(
       if (order !== aliasRead) return;
       const aliases = usernames.flatMap((name) => {
         const match = seen.observed.get(name);
-        if (
-          match?.outcome === "refused" ||
-          !Object.hasOwn(rows.usernames, name)
-        )
+        if (match?.outcome === "refused") return [];
+        if (!Object.hasOwn(rows.usernames, name)) {
+          if (
+            match?.outcome === "omitted" &&
+            match.id !== undefined &&
+            match.ownershipAtRequest !== undefined &&
+            rows.ownershipRevision !== undefined &&
+            BigInt(rows.ownershipRevision) >= match.ownershipAtRequest
+          )
+            seen.observed.set(name, { ...match, id: undefined });
           return [];
+        }
         // A body read by ID can remain visible after its username binding is
         // displaced. The same saved lookup owns the published name mapping.
         const id = rows.usernames[name];
@@ -471,10 +480,18 @@ export function useWorkspaceProfiles(
         continue;
       profiles[profile.id] = profile;
       usernames[name] = profile.id;
-      mentionUsernames[name] = profile.id;
-      claimedMentions.add(name);
+      if (mentionNames.has(name)) {
+        mentionUsernames[name] = profile.id;
+        claimedMentions.add(name);
+      }
     }
     for (const alias of aliases) {
+      const owner = knownOwners.get(alias.username);
+      if (
+        owner?.withholdsAlias ||
+        (owner?.profile && owner.profile.id !== alias.id)
+      )
+        continue;
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
       if (profile?.username !== alias.username || profile.deleteAt) continue;
