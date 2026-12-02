@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import { DisclosureMentionVisibility } from "./disclosure-mentions.tsx";
 import {
   CardBodyText,
   IntegrationCardDisclosure,
@@ -318,10 +319,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
           <path d="M14 5h5v5m0-5-6 6m-3 8H5v-5m0 5 6-6" />
         </svg>
       </button>
-      {/* The expanded cells keep the context of their originating message. */}
+      {/* The reader keeps the originating account and channel, with its own visible area. */}
       {target &&
         createPortal(
-          <TableGrid table={table} locale={locale} />,
+          <DisclosureMentionVisibility value={null}>
+            <TableGrid table={table} locale={locale} />
+          </DisclosureMentionVisibility>,
           target.element,
         )}
     </div>

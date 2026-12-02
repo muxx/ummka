@@ -1,7 +1,14 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { DisclosureMention } from "./disclosure-mentions.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
@@ -434,4 +441,38 @@ test("a folded message mounts only readable mentions and restores its tail on ex
   expect(screen.getByText("Tail profile")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Collapse message" }));
   expect(screen.getByText("@tail")).toBeTruthy();
+});
+
+test("a resize moves focus to the disclosure before replacing the clipped mention", () => {
+  let height = 500;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 500, height);
+      if (this.classList.contains(viewportClass))
+        return new DOMRect(0, 0, 500, Math.min(720, height));
+      return new DOMRect(0, height - 30, 110, 18);
+    },
+  );
+  const scroll = vi.fn();
+  const previous = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  onTestFinished(() => {
+    HTMLElement.prototype.scrollIntoView = previous;
+  });
+  render(
+    <PostBodyDisclosure locale="en">
+      <DisclosureMention handle="tail" literal="@tail">
+        <button type="button">Tail profile</button>
+      </DisclosureMention>
+    </PostBodyDisclosure>,
+  );
+  screen.getByRole("button", { name: "Tail profile" }).focus();
+  height = 800;
+  resized();
+  expect(screen.getByText("@tail")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Show full message" }),
+  );
+  expect(scroll).toHaveBeenCalledOnce();
 });

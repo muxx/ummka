@@ -179,10 +179,10 @@ export function PostBodyDisclosure({
     // A hidden channel keeps the last measured cutoff until it becomes visible.
     if (!width && lastMeasurement.current.overflow) return;
     const limit = heightLimit();
-    measureMentions(
-      text,
-      width && height > limit && !expanded ? top + limit : undefined,
-    );
+    if (!width || height <= limit || expanded) measureMentions(text);
+    // Keep focused controls mounted until the disclosure action is in the DOM.
+    else if (folded && measured.limit === limit)
+      measureMentions(text, top + limit);
     if (!width) return;
     const overflow = height > limit;
     const previous = lastMeasurement.current;
@@ -203,10 +203,6 @@ export function PostBodyDisclosure({
     setMeasured(next);
   });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new body or expansion can change which handles are readable at the same measured height.
-  useLayoutEffect(() => {
-    if (body.current) publishSize(body.current);
-  }, [children, expanded]);
   useLayoutEffect(() => {
     const text = body.current;
     if (!text) return;
@@ -256,6 +252,11 @@ export function PostBodyDisclosure({
   useLayoutEffect(() => {
     if (clippingHeight !== null) reconcileClippedControls();
   }, [clippingHeight]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new body or expansion can change which handles are readable at the same measured height.
+  useLayoutEffect(() => {
+    if (body.current) publishSize(body.current);
+  }, [children, expanded, folded, measured.limit]);
 
   useLayoutEffect(() => {
     const place = position.current;

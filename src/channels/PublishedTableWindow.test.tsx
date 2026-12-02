@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
+import { DisclosureMentionVisibility } from "./disclosure-mentions.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -293,8 +294,25 @@ test("a published table previews mention names passively and uses the live post 
     },
     dialog: vi.fn(),
   };
-  const text = "| Owner |\n| --- |\n| **@vera** confirmed |";
-  const { rerender } = render(<Workspace message={text} mentions={mentions} />);
+  const text =
+    "| Owner |\n| --- |\n| **@vera** confirmed |" +
+    "\n| filler |".repeat(12) +
+    "\n| @reader |";
+  const { rerender } = render(
+    <Workspace message={text} mentions={mentions} />,
+    {
+      wrapper: ({ children }) => (
+        <DisclosureMentionVisibility value={(name) => name === "vera"}>
+          {children}
+        </DisclosureMentionVisibility>
+      ),
+    },
+  );
+  expect(mentions.register).not.toHaveBeenCalledWith(
+    "reader",
+    mentions.groupChannel,
+  );
+  expect(screen.queryByText("@reader")).toBeNull();
   const opener = screen.getByRole("button", { name: /^Open table:/u });
   const table = screen.getByRole("table");
   const mini = within(table);
@@ -312,6 +330,10 @@ test("a published table previews mention names passively and uses the live post 
   expect(
     dialog.getByRole("button", { name: "@Vera North" }).closest("strong"),
   ).toBeTruthy();
+  expect(mentions.register).toHaveBeenCalledWith(
+    "reader",
+    mentions.groupChannel,
+  );
   const cell = dialog.getByRole("cell", { name: "@Vera North confirmed" });
   const selection = document.getSelection();
   if (!selection) throw Error("Missing document selection");
