@@ -5,8 +5,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { isAndroid } from "../build-platform.ts";
+import { PromptDialog } from "../controls/WindowDialog.tsx";
 import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
+import {
+  type ChannelMembership,
+  ChannelMembershipChanged,
+} from "../mattermost/own-channel-membership.ts";
 import { conversationLimits } from "../mattermost/sidebar-display-settings.ts";
 import {
   channelUnreadCounts,
@@ -14,14 +20,23 @@ import {
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { copyToClipboard } from "./post-action-scope.ts";
-import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
+import {
+  SidebarActionIcon,
+  SidebarActionMenu,
+  SidebarMenuItem,
+} from "./SidebarActionMenu.tsx";
 import {
   categoryNameLimit,
   sidebarCategoryCopy,
 } from "./sidebar-category-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
-import { categoryNameTaken } from "./use-custom-sidebar-categories.ts";
-import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { categoryNameKey } from "./use-custom-sidebar-categories.ts";
+import {
+  previewCategory,
+  previewChannel,
+  previewRead,
+  type SidebarActions,
+} from "./use-sidebar-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 
@@ -30,7 +45,10 @@ export type SidebarCommandContext = {
   team: JoinedTeam;
   serverUrl: string;
   online: boolean;
+  catalogReady: boolean;
   collapsedThreads: boolean;
+  actions: SidebarActions;
+  categoryNameTaken: (name: string, exceptId?: string) => boolean;
   snapshot: TeamSidebar | null;
   limit: number;
   report: ReportWorkspaceFeedback;
@@ -40,12 +58,11 @@ export type SidebarCommandContext = {
 type Category = TeamSidebar["data"]["categories"][number];
 type Channel = TeamSidebar["data"]["channels"][number];
 type Change = Parameters<WorkspaceConnection["updateSidebarCategory"]>[2];
-type Readback = (signal: AbortSignal) => Promise<unknown>;
+type Action = Parameters<SidebarActions["run"]>[0];
 type Page = "sort" | "show" | "rename" | "readAll" | "leave";
 
 export function SidebarCommands({
   context,
-  catalog,
   category,
   channel,
   unread,
@@ -56,7 +73,6 @@ export function SidebarCommands({
 }: Omit<ComponentProps<typeof SidebarActionMenu>, "children"> & {
   children?: ReactNode;
   context: SidebarCommandContext;
-  catalog: SidebarCategoryCatalog;
   category?: Category;
   channel?: Channel;
   unread: boolean;
@@ -68,90 +84,154 @@ export function SidebarCommands({
   const [page, setPage] = useState<Page>();
   const [focus, setFocus] = useState<string>();
   const [name, setName] = useState(category?.displayName ?? "");
-  const [failure, setFailure] = useState(false);
-  const [retryRead, setRetryRead] = useState<Readback>();
-  const [busy, setBusy] = useState(false);
-  const running = useRef<AbortController | null>(null);
-  const receipt = useRef<LocalPending | null>(null);
-  const [checkLeave, setCheckLeave] = useState(false);
-  useLayoutEffect(
-    () => () => {
-      running.current?.abort();
-      void receipt.current?.release().catch(() => {});
-    },
-    [],
-  );
+  const dialog = useRef<HTMLDialogElement>(null);
+  const confirming = page === "leave" || page === "readAll";
+  const safeAction = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!confirming) return;
+    const modal = dialog.current;
+    modal?.showModal();
+    safeAction.current?.focus({ preventScroll: true });
+    return () => modal?.close();
+  }, [confirming]);
   function close() {
+    dialog.current?.close();
     menu.dismiss();
     menu.anchor()?.focus({ preventScroll: true });
   }
-  async function save(
-    write: ((signal: AbortSignal) => Promise<unknown>) | undefined,
-    read: Readback = catalog.refresh,
-  ) {
-    if (!online || running.current) return;
-    const owner = new AbortController();
-    running.current = owner;
-    setBusy(true);
-    setFailure(false);
-    let confirmed = !write;
-    try {
-      if (write) await write(owner.signal);
-      confirmed = true;
-      owner.signal.throwIfAborted();
-      if (!(await read(owner.signal)))
-        throw Error("Sidebar refresh was superseded");
-      if (!owner.signal.aborted) close();
-    } catch (error) {
-      if (catalog.failure(error, owner.signal) !== "closed") {
-        if (confirmed) setRetryRead(() => read);
-        setFailure(true);
-      }
-    } finally {
-      running.current = null;
-      if (!owner.signal.aborted) setBusy(false);
-    }
+  function save(action: Action) {
+    if (online && context.actions.run(action)) close();
+  }
+  function categoryKeys(change: Change["field"]) {
+    if (!category) return [];
+    return [
+      category.id + ":" + change,
+      ...(change === "muted"
+        ? category.channelIds.map((id) => "mute:" + id)
+        : []),
+    ];
   }
   function edit(change: Change) {
-    if (category)
-      void save((signal) =>
+    if (!category) return;
+    const project = previewCategory(category.id, {
+      [change.field]: change.value,
+    });
+    const members = new Set(category.channelIds);
+    save({
+      target: "team",
+      keys:
+        change.field === "displayName"
+          ? [
+              ...categoryKeys(change.field),
+              categoryNameKey(category.displayName),
+              categoryNameKey(change.value),
+            ]
+          : categoryKeys(change.field),
+      preview: (data) => {
+        const next = project(data);
+        return change.field !== "muted"
+          ? next
+          : {
+              ...next,
+              channels: next.channels.map((room) =>
+                members.has(room.id) ? { ...room, muted: change.value } : room,
+              ),
+            };
+      },
+      write: (signal) =>
         connection.updateSidebarCategory(team.id, category.id, change, signal),
-      );
+    });
   }
-  async function leaveChannel(signal: AbortSignal) {
+  function leaveChannel() {
     if (!channel) return;
-    if (!checkLeave) {
-      const result = await connection.changeOwnMembership(
-        { kind: "channel", id: channel.id, teamId: team.id },
-        "leave",
-        signal,
-      );
-      signal.throwIfAborted();
-      if (result.kind === "unauthorized") {
-        context.sessionIssue("unauthorized");
+    const id = channel.id;
+    let local: LocalPending | undefined;
+    let departed = false;
+    let confirmedAbsent = false;
+    save({
+      target: "team",
+      keys: ["leave:" + id],
+      departure: { channelId: id, confirmed: () => confirmedAbsent },
+      preview: (data) => ({
+        ...data,
+        channels: data.channels.filter((row) => row.id !== id),
+      }),
+      async write(signal) {
+        const result = await connection.changeOwnMembership(
+          { kind: "channel", id, teamId: team.id },
+          "leave",
+          signal,
+        );
+        if (result.kind === "unauthorized")
+          context.sessionIssue("unauthorized");
+        if (result.kind === "refused" || result.kind === "unauthorized")
+          return false;
+        confirmedAbsent =
+          result.kind === "applied" || result.kind === "localPending";
+        departed = result.kind === "applied" && !("local" in result);
+        if (result.kind === "localPending") local = result;
+        return true;
+      },
+      async verify(signal, { catalog, report, language }, publish) {
+        const membership = await connection.readOwnChannelMembership(
+          team.id,
+          id,
+          signal,
+        );
         signal.throwIfAborted();
-        throw Error("Session expired");
-      }
-      if (result.kind === "refused") throw Error("Membership change refused");
-      setCheckLeave(true);
-      if (result.kind === "localPending") {
-        receipt.current = result;
-        throw Error("Local membership receipt pending");
-      }
-    } else if (receipt.current) {
-      const local = receipt.current;
-      if ((await local.retryLocal()).kind === "localPending")
-        throw Error("Local membership receipt pending");
-      await local.release();
-      receipt.current = null;
-    }
-    const membership = await connection.readOwnChannelMembership(
-      team.id,
-      channel.id,
-      signal,
-    );
-    signal.throwIfAborted();
-    if (membership === "member") report(text.membershipActive);
+        async function publishMembership(observed: ChannelMembership) {
+          if (observed === "absent" && !confirmedAbsent) {
+            confirmedAbsent = true;
+            publish();
+          }
+          if (local) {
+            const receipt = local;
+            if (observed === "absent") {
+              try {
+                const result = await receipt.retryLocal();
+                if (result.kind === "localPending") return false;
+                departed = result.kind === "applied";
+              } catch (error) {
+                local = undefined; // retryLocal releases terminal receipts.
+                throw error;
+              }
+            }
+            await receipt.release();
+            local = undefined;
+          }
+          if (observed === "member" || !departed) {
+            if (
+              !(await connection.reconcileChannelMembership(
+                team.id,
+                id,
+                observed,
+                signal,
+              ))
+            )
+              return false;
+            departed = observed === "absent";
+          }
+          if (
+            !(await catalog.refresh(signal, undefined, {
+              channelId: id,
+              state: observed,
+            }))
+          )
+            return false;
+          return observed === "member"
+            ? () => report(sidebarCategoryCopy[language].membershipActive)
+            : true;
+        }
+        try {
+          return await publishMembership(membership);
+        } catch (error) {
+          if (!(error instanceof ChannelMembershipChanged)) throw error;
+          // The signed catalog saw a change since the preceding membership read.
+          // Reconcile it before issuing a new sidebar ticket.
+          return publishMembership(error.observed);
+        }
+      },
+    });
   }
   const direct = category?.kind === "direct_messages";
   const sort =
@@ -174,12 +254,37 @@ export function SidebarCommands({
           )
           .map((room) => room.id)
       : [];
-  const blocked = busy || !online;
+  const rooms = context.snapshot?.data.channels ?? [];
+  const readIds = channel ? [channel.id] : categoryUnreads;
+  const readKeys = [
+    ...readIds.map((id) => "read:" + id),
+    ...(category ? ["read-category:" + category.id] : []),
+  ];
+  const pendingRead = context.actions.blocked(readKeys);
+  const pendingLeave =
+    channel && context.actions.blocked(["leave:" + channel.id]);
+  const check = (op: NonNullable<typeof pendingRead>) => {
+    context.actions.retry(op);
+    close();
+  };
+  const sharedRead = rooms.some(
+    (room) =>
+      readIds.includes(room.id) && (room.kind === "D" || room.kind === "G"),
+  );
+  const readTarget = sharedRead ? "conversation" : "team";
+  const readBlocked = !context.catalogReady || !online;
+  function markRead() {
+    save({
+      target: readTarget,
+      keys: readKeys,
+      preview: previewRead(rooms.filter((row) => readIds.includes(row.id))),
+      write: (signal) => connection.markChannelsRead(readIds, signal),
+    });
+  }
+  const blocked = !online;
   const returnToMenu = () => {
-    if (!busy) {
-      setFocus(page);
-      setPage(undefined);
-    }
+    setFocus(page);
+    setPage(undefined);
   };
   const titles = {
     sort: text.sort,
@@ -206,18 +311,88 @@ export function SidebarCommands({
       />
     );
   }
-  let actions: ReactNode;
-  if (retryRead) {
-    actions = (
-      <SidebarMenuItem
-        icon="check"
-        option="check"
-        label={text.check}
-        disabled={blocked}
-        onClick={() => void save(undefined, retryRead)}
-      />
+  if (confirming) {
+    const leaving = page === "leave";
+    const privateChannel = channel?.kind === "P";
+    const title = leaving
+      ? privateChannel
+        ? text.privateLeaveTitle
+        : text.leaveTitle
+      : text.readAllTitle;
+    const pending = leaving ? pendingLeave : pendingRead;
+    return (
+      <PromptDialog
+        ref={dialog}
+        presentation={leaving ? "alert" : "task"}
+        className="directory-join-dialog archive-channel-dialog"
+        aria-labelledby={menu.id + "-title"}
+        aria-describedby={menu.id + "-detail"}
+        heading={
+          <>
+            {isAndroid && !leaving && (
+              <button
+                type="button"
+                className="directory-join-close"
+                aria-label={text.back}
+                onClick={returnToMenu}
+              >
+                <SidebarActionIcon name="back" />
+              </button>
+            )}
+            <h2 id={menu.id + "-title"}>{title}</h2>
+          </>
+        }
+        close={
+          isAndroid &&
+          !leaving && (
+            <button
+              type="button"
+              className="directory-join-close"
+              aria-label={text.close}
+              onClick={close}
+            >
+              <SidebarActionIcon name="close" />
+            </button>
+          )
+        }
+        onCancel={(event) => {
+          event.preventDefault();
+          returnToMenu();
+        }}
+        cancel={
+          <button type="button" ref={safeAction} onClick={returnToMenu}>
+            {text.cancel}
+          </button>
+        }
+        action={
+          <button
+            type="button"
+            className={leaving && !pending ? "archive-action" : undefined}
+            disabled={
+              blocked ||
+              (!leaving && !pending && readBlocked) ||
+              Boolean(pending && pending.phase !== "retry")
+            }
+            onClick={() =>
+              pending ? check(pending) : leaving ? leaveChannel() : markRead()
+            }
+          >
+            {pending ? text.check : leaving ? text.leave : text.confirmRead}
+          </button>
+        }
+      >
+        <p id={menu.id + "-detail"} className="archive-channel-note">
+          {leaving
+            ? privateChannel
+              ? text.privateLeave
+              : text.publicLeave
+            : menu.title}
+        </p>
+      </PromptDialog>
     );
-  } else if (page === "sort") {
+  }
+  let actions: ReactNode;
+  if (page === "sort") {
     actions = (["alpha", "recent", "manual"] as const)
       .filter((mode) => mode !== "manual" || !direct)
       .map((mode) => (
@@ -226,7 +401,9 @@ export function SidebarCommands({
           icon={mode}
           label={text[mode]}
           current={sort === mode}
-          disabled={blocked}
+          disabled={
+            blocked || !!context.actions.blocked([category?.id + ":sorting"])
+          }
           onClick={() =>
             sort === mode ? close() : edit({ field: "sorting", value: mode })
           }
@@ -239,27 +416,27 @@ export function SidebarCommands({
         icon="group"
         label={String(value)}
         current={limit === value}
-        disabled={blocked}
-        onClick={() => {
-          void save(
-            (signal) =>
+        disabled={blocked || !!context.actions.blocked(["limit"])}
+        onClick={() =>
+          save({
+            target: "preferences",
+            keys: ["limit"],
+            limit: value,
+            write: (signal) =>
               connection.updateSidebarDisplaySetting(
                 { kind: "conversationLimit", value },
                 signal,
               ),
-            (signal) => connection.refreshJoinedTeams(signal),
-          );
-        }}
+            verify: async (signal, runtime) =>
+              (await connection.refreshJoinedTeams(signal)) &&
+              runtime.reloadPreferences(),
+          })
+        }
       />
     ));
   } else if (page === "rename" && category) {
     const value = name.trim();
-    const taken = categoryNameTaken(
-      context.snapshot?.data.categories ?? [],
-      value,
-      menu.language,
-      category.id,
-    );
+    const taken = context.categoryNameTaken(value, category.id);
     actions = (
       <form
         className="sidebar-rename"
@@ -277,59 +454,49 @@ export function SidebarCommands({
             onChange={(event) => setName(event.target.value)}
             required
             maxLength={categoryNameLimit}
-            disabled={busy}
           />
         </label>
         {taken && <small role="alert">{text.unique}</small>}
         <button
           type="submit"
           disabled={
-            blocked || !value || taken || value.length > categoryNameLimit
+            blocked ||
+            !!context.actions.blocked([category.id + ":displayName"]) ||
+            !value ||
+            taken ||
+            value.length > categoryNameLimit
           }
         >
           {text.done}
         </button>
       </form>
     );
-  } else if (
-    (page === "readAll" && category) ||
-    (page === "leave" && channel)
-  ) {
-    actions = (
-      <>
-        {page === "leave" && channel?.kind === "P" && (
-          <p className="sidebar-confirm-note">{text.privateLeave}</p>
-        )}
-        <SidebarMenuItem
-          icon="back"
-          label={text.cancel}
-          onClick={returnToMenu}
-          disabled={busy}
-        />
-        <SidebarMenuItem
-          icon={page === "leave" ? "logout" : "check"}
-          label={page === "leave" && checkLeave ? text.check : titles[page]}
-          disabled={blocked}
-          onClick={() => {
-            if (page === "readAll" && category)
-              void save((signal) =>
-                connection.markChannelsRead(categoryUnreads, signal),
-              );
-            if (page === "leave" && channel) void save(leaveChannel);
-          }}
-        />
-      </>
-    );
   } else if (category) {
     actions = (
       <>
         {!direct &&
-          next("readAll", "check", undefined, !categoryUnreads.length)}
+          (pendingRead?.phase === "retry" ? (
+            <SidebarMenuItem
+              icon="check"
+              label={text.check}
+              disabled={blocked}
+              onClick={() => check(pendingRead)}
+            />
+          ) : (
+            next(
+              "readAll",
+              "check",
+              undefined,
+              readBlocked || !!pendingRead || !categoryUnreads.length,
+            )
+          ))}
         {!direct && (
           <SidebarMenuItem
             icon="bell"
             label={category.muted ? text.unmuteCategory : text.muteCategory}
-            disabled={blocked}
+            disabled={
+              blocked || !!context.actions.blocked(categoryKeys("muted"))
+            }
             onClick={() => edit({ field: "muted", value: !category.muted })}
           />
         )}
@@ -355,21 +522,39 @@ export function SidebarCommands({
     const read = (
       <SidebarMenuItem
         icon="check"
-        label={unread ? text.read : text.unread}
-        disabled={blocked}
-        onClick={() =>
-          void save(async (signal) => {
-            if (unread)
-              return connection.markChannelsRead([channel.id], signal);
-            const postId = await connection.readLatestChannelPostId(
-              channel.id,
-              context.collapsedThreads,
-              signal,
-            );
-            if (!postId) throw Error("No accessible post to mark unread");
-            return connection.markPostUnread(channel.id, postId, signal);
-          })
+        label={
+          pendingRead?.phase === "retry"
+            ? text.check
+            : unread
+              ? text.read
+              : text.unread
         }
+        disabled={
+          blocked ||
+          (!pendingRead && readBlocked) ||
+          Boolean(pendingRead && pendingRead.phase !== "retry")
+        }
+        onClick={() => {
+          if (pendingRead) return check(pendingRead);
+          if (unread) return markRead();
+          save({
+            target: readTarget,
+            keys: readKeys,
+            preview: previewChannel(channel.id, {
+              msgCount: Math.max(0, (channel.totalMsgCount ?? 0) - 1),
+              msgCountRoot: Math.max(0, (channel.totalMsgCountRoot ?? 0) - 1),
+            }),
+            async write(signal) {
+              const postId = await connection.readLatestChannelPostId(
+                channel.id,
+                context.collapsedThreads,
+                signal,
+              );
+              if (!postId) return false;
+              return connection.markPostUnread(channel.id, postId, signal);
+            },
+          });
+        }}
       />
     );
     const mute = (
@@ -377,15 +562,19 @@ export function SidebarCommands({
         icon="bell"
         tile={Boolean(quickActions)}
         label={channel.muted ? text.unmute : text.mute}
-        disabled={blocked}
+        disabled={blocked || !!context.actions.blocked(["mute:" + channel.id])}
         onClick={() =>
-          void save((signal) =>
-            connection.updateChannelNotifications(
-              channel.id,
-              { markUnread: channel.muted ? "all" : "mention" },
-              signal,
-            ),
-          )
+          save({
+            target: teamChannel ? "team" : "conversation",
+            keys: ["mute:" + channel.id],
+            preview: previewChannel(channel.id, { muted: !channel.muted }),
+            write: (signal) =>
+              connection.updateChannelNotifications(
+                channel.id,
+                { markUnread: channel.muted ? "all" : "mention" },
+                signal,
+              ),
+          })
         }
       />
     );
@@ -418,7 +607,16 @@ export function SidebarCommands({
       teamChannel &&
       channel.name !== "town-square" &&
       !channel.groupConstrained &&
-      next("leave", "logout");
+      (pendingLeave?.phase === "retry" ? (
+        <SidebarMenuItem
+          icon="check"
+          label={text.check}
+          disabled={blocked}
+          onClick={() => check(pendingLeave)}
+        />
+      ) : (
+        next("leave", "logout", undefined, !!pendingLeave)
+      ));
     actions = quickActions ? (
       quickActions(
         <>
@@ -443,12 +641,10 @@ export function SidebarCommands({
   return (
     <SidebarActionMenu
       {...menu}
-      busy={busy}
+      dialogRef={dialog}
       title={page ? titles[page] : menu.title}
       subtitle={page ? menu.title : menu.subtitle}
-      dismiss={() => {
-        if (!busy) menu.dismiss();
-      }}
+      dismiss={menu.dismiss}
       focus={
         page
           ? page === "rename"
@@ -456,19 +652,10 @@ export function SidebarCommands({
             : undefined
           : (focus ?? menu.focus ?? (channel ? "favorite" : undefined))
       }
-      back={retryRead ? undefined : page ? returnToMenu : menu.back}
-      key={retryRead ? "check" : (page ?? "menu")}
+      back={page ? returnToMenu : menu.back}
+      key={page ?? "menu"}
     >
       {actions}
-      {failure && (
-        <p className="sidebar-category-editor__error" role="alert">
-          {retryRead
-            ? text.checkFailed
-            : checkLeave
-              ? text.checkMembership
-              : text.commandFailed}
-        </p>
-      )}
     </SidebarActionMenu>
   );
 }

@@ -1,12 +1,21 @@
-import type {
-  ChannelsApi,
-  SidebarCategoryWithChannels,
+import {
+  type ChannelsApi,
+  ResponseError,
+  type SidebarCategoryWithChannels,
 } from "../../vendor/mattermost/index.js";
-import { isMattermostId } from "./model-fields.ts";
+import { isMattermostId, normalizedCategoryName } from "./model-fields.ts";
 import {
   checkedSidebarCategory,
   orderedSidebarCategories,
 } from "./navigation-data.ts";
+
+export class TeamCategoryReadDenied extends ResponseError {
+  readonly teamId: string;
+  constructor(teamId: string, error: ResponseError) {
+    super(error.response, error.message);
+    this.teamId = teamId;
+  }
+}
 
 type Category = Required<SidebarCategoryWithChannels>;
 type Change =
@@ -107,6 +116,13 @@ export function accountCategoryEdits(
           if (response.raw.status !== 200)
             throw new TypeError("Incomplete Mattermost sidebar catalog.");
           return response.value();
+        }).catch((error: unknown) => {
+          if (
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          )
+            throw new TeamCategoryReadDenied(teamId, error);
+          throw error;
         });
         const ordered = orderedSidebarCategories(userId, teamId, full).map(
           checkedPersonal,
@@ -162,6 +178,17 @@ export function accountCategoryEdits(
         const original = existing(ordered, categoryId);
         if (!validChange(original, edit))
           throw new TypeError("Unsupported sidebar category change.");
+        if (
+          edit.field === "displayName" &&
+          ordered.some(
+            (row) =>
+              row.id !== categoryId &&
+              row.type === "custom" &&
+              normalizedCategoryName(row.displayName) ===
+                normalizedCategoryName(edit.value),
+          )
+        )
+          throw new TypeError("Sidebar category name is already in use.");
         const updated = { ...original, [edit.field]: edit.value };
         const response = await send((scope, options) =>
           channels.updateSidebarCategoryForTeamForUserRaw(

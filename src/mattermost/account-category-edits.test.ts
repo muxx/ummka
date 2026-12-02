@@ -59,6 +59,26 @@ function setup() {
 const echo: typeof fetch = async (_url, init) =>
   Response.json(JSON.parse(String(init?.body)));
 
+test("rechecks a rename against the custom names in the serialized signed read", async () => {
+  const { fetchApi, account } = setup();
+  fetchApi.mockResolvedValueOnce(
+    response([
+      ...fixture,
+      {
+        ...category("p".repeat(26), "custom", []),
+        display_name: "Проекты Ёлки",
+      },
+    ]),
+  );
+  await expect(
+    account.updateSidebarCategory(teamId, custom, {
+      field: "displayName",
+      value: "проекты елки",
+    }),
+  ).rejects.toThrow("name");
+  expect(fetchApi.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+});
+
 test("uses the complete server category for a one-field update", async () => {
   const { fetchApi, account } = setup();
   fetchApi.mockResolvedValueOnce(response()).mockImplementationOnce(echo);

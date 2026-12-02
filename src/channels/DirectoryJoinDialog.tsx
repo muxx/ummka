@@ -26,7 +26,10 @@ export function DirectoryJoinDialog({
   close,
   sessionIssue,
 }: {
-  account: Pick<WorkspaceConnection, "changeOwnMembership">;
+  account: Pick<
+    WorkspaceConnection,
+    "changeOwnMembership" | "needsChannelJoinCheck"
+  >;
   channel: DirectoryChannel;
   teamId: string;
   state: WorkspaceRead<TeamSidebar>;
@@ -52,7 +55,9 @@ export function DirectoryJoinDialog({
     | "notPublished"
     | "localPending"
     | "storage"
-  >("confirm");
+  >(() =>
+    account.needsChannelJoinCheck(teamId, channel.id) ? "unknown" : "confirm",
+  );
   const [reason, setReason] = useState<string | null>(null);
   const previous = useRef<WorkspaceRead<TeamSidebar> | null>(null),
     sending = useRef(false),
@@ -122,6 +127,14 @@ export function DirectoryJoinDialog({
       )
     ) {
       choose(channel.id);
+      return;
+    }
+    if (
+      !local &&
+      phase !== "absent" &&
+      account.needsChannelJoinCheck(teamId, channel.id)
+    ) {
+      check();
       return;
     }
     sending.current = true;

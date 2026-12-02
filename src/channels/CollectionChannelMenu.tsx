@@ -242,6 +242,7 @@ export function CollectionChannelMenu({
   const titleLabel = useRef<HTMLElement>(null);
   const selected = useRef("info");
   const quick = open === "quick";
+  const showDialog = compact || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
   const actions = [
@@ -292,7 +293,7 @@ export function CollectionChannelMenu({
     },
   ] as const;
   useLayoutEffect(() => {
-    if (compact || !open) return;
+    if (showDialog || !open) return;
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
@@ -316,10 +317,10 @@ export function CollectionChannelMenu({
       observer.disconnect();
       window.removeEventListener("resize", position);
     };
-  }, [compact, open]);
+  }, [showDialog, open]);
   useLayoutEffect(() => {
     if (!open) return;
-    const modal = compact ? sheet.current : null;
+    const modal = showDialog ? sheet.current : null;
     modal?.showModal();
     const items = Array.from(
       actionList.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
@@ -339,9 +340,9 @@ export function CollectionChannelMenu({
           items[0]);
     item?.focus({ preventScroll: true });
     return () => modal?.close();
-  }, [compact, open, quick]);
+  }, [showDialog, open, quick]);
   useLayoutEffect(() => {
-    if (!open || compact) return;
+    if (!open || showDialog) return;
     const opener = open === "title" ? headingRef : menuTrigger;
     function outside(event: Event) {
       if (
@@ -357,10 +358,13 @@ export function CollectionChannelMenu({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("focusin", outside);
     };
-  }, [compact, headingRef, menuTrigger, open, setOpen]);
-  function dismissMenu() {
-    sheet.current?.close();
+  }, [showDialog, headingRef, menuTrigger, open, setOpen]);
+  function closeSheet() {
+    actionList.current?.closest("dialog")?.close();
     setOpen(null);
+  }
+  function dismissMenu() {
+    closeSheet();
     menuTrigger.current?.focus({ preventScroll: true });
   }
   const menu = open && (
@@ -435,8 +439,7 @@ export function CollectionChannelMenu({
                 tile
                 action={favorite}
                 use={() => {
-                  sheet.current?.close();
-                  setOpen(null);
+                  closeSheet();
                   trigger.current?.focus({ preventScroll: true });
                   favorite.activate();
                 }}
@@ -584,9 +587,9 @@ export function CollectionChannelMenu({
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}
-      {quick && compact && renderQuick ? (
+      {quick && renderQuick ? (
         renderQuick(quickActions)
-      ) : open && compact ? (
+      ) : open && showDialog ? (
         <WindowDialog
           presentation="actions"
           ref={sheet}

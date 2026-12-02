@@ -24,12 +24,14 @@ export function useObserveWorkingDrafts(
     online,
     catalog,
     confirmedCatalog,
+    departed,
     installation,
     recheckCatalog,
   }: {
     online: boolean;
     catalog: TeamSidebar | null;
     confirmedCatalog?: number;
+    departed?: ReadonlySet<string>;
     installation?: boolean | null;
     recheckCatalog: () => void;
   },
@@ -40,8 +42,8 @@ export function useObserveWorkingDrafts(
     [account, teamId, files, recheckCatalog],
   );
   const current = useMemo(
-    () => ({ online, catalog, confirmedCatalog, installation }),
-    [online, catalog, confirmedCatalog, installation],
+    () => ({ online, catalog, confirmedCatalog, departed, installation }),
+    [online, catalog, confirmedCatalog, departed, installation],
   );
   const availability = useEffectEvent(() => current);
   useLayoutEffect(() => {

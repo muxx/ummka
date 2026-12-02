@@ -7,8 +7,16 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  ChannelsApi,
+  Configuration,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { accountCategoryEdits } from "../mattermost/account-category-edits.ts";
+import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
+import { ChannelMembershipChanged } from "../mattermost/own-channel-membership.ts";
 import "../empty-link-inbox.test-utils.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
@@ -24,6 +32,9 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
 }));
@@ -53,6 +64,7 @@ function start({
   partial = false,
   group = false,
   unreadHome = false,
+  separateUnreads = false,
   extra: initialCategories = [] as Category[],
 } = {}) {
   let resizeWorkspace: (() => void) | undefined;
@@ -75,19 +87,27 @@ function start({
   );
   const { account, view } = fixture({
     group,
-    preferences: sidebarPreferences(
-      user,
-      group
-        ? [
-            {
-              userId: user,
-              category: "group_channel_show",
-              name: design,
-              value: "true",
-            },
-          ]
-        : [],
-    ),
+    preferences: {
+      ...sidebarPreferences(
+        user,
+        group
+          ? [
+              {
+                userId: user,
+                category: "group_channel_show",
+                name: design,
+                value: "true",
+              },
+            ]
+          : [],
+      ),
+      separateUnreads,
+    },
+  });
+  Object.assign(account, {
+    markChannelsRead: vi.fn(async (ids: string[]) => {
+      if (ids.includes(home)) unreadHome = false;
+    }),
   });
   const first = category(studio, "Studio", [home]);
   const remote = new Map<string, Category[]>([
@@ -1590,31 +1610,481 @@ test("the direct message menu saves the account limit, and custom sorting follow
   ).toBeTruthy();
 });
 
-test("adjacent row actions wait for a confirmed write to finish reading the sidebar", async () => {
+test("a delayed mark as read closes the menu and leaves unrelated commands available", async () => {
   const { account } = start({ unreadHome: true });
-  const mark = vi.fn().mockResolvedValue(undefined);
+  const held = deferred();
+  const mark = vi.fn(async () => {
+    await held.promise;
+  });
   Object.assign(account, { markChannelsRead: mark });
   await draft();
-  const actions = await menu("Home");
-  const move = actions.getByRole<HTMLButtonElement>("button", {
-    name: "Move to…",
-  });
-  const held = deferred();
-  account.refreshTeamSidebar.mockClear().mockImplementationOnce(async () => {
-    await held.promise;
-    return true;
-  });
-  fireEvent.click(actions.getByRole("button", { name: "Mark as read" }));
-  await waitFor(() =>
-    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+  fireEvent.click(
+    (await menu("Home")).getByRole("button", { name: "Mark as read" }),
   );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const reopened = await menu("Home");
+  expect(
+    reopened.getByRole<HTMLButtonElement>("button", { name: "Mark as unread" })
+      .disabled,
+  ).toBe(true);
+  expect(
+    reopened.getByRole<HTMLButtonElement>("button", { name: "Move to…" })
+      .disabled,
+  ).toBe(false);
   expect(mark).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
-  expect(move.matches(":disabled")).toBe(true);
-  await userEvent.click(move);
-  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
-  expect(account.refreshTeamSidebar.mock.calls[0][1].aborted).toBe(false);
-  held.release();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await act(async () => held.release());
+});
+
+test.each(["GET", "PUT"])(
+  "a refused category %s retires only the scope denied by the server",
+  async (deniedMethod) => {
+    const { account } = start();
+    await draft();
+    const methods: string[] = [];
+    const categories = {
+      order: [studio],
+      categories: [
+        {
+          id: studio,
+          user_id: user,
+          team_id: winter,
+          type: "custom",
+          display_name: "Studio",
+          channel_ids: [home],
+          sort_order: 0,
+          sorting: "manual",
+          muted: false,
+          collapsed: false,
+        },
+      ],
+    };
+    const signed = new ChannelsApi(
+      new Configuration({
+        basePath: "https://chat.example.test",
+        fetchApi: async (_input, options) => {
+          const method = options?.method ?? "GET";
+          methods.push(method);
+          return method === deniedMethod
+            ? new Response(null, { status: 403 })
+            : Response.json(categories);
+        },
+      }),
+    );
+    const edits = accountCategoryEdits(signed, user, (_team, run, signal) =>
+      run(signal ?? new AbortController().signal),
+    );
+    Object.assign(account, {
+      updateSidebarCategory: edits.updateSidebarCategory,
+    });
+    fireEvent.click(
+      (await menu("Studio")).getByRole("button", { name: /^Sort by/ }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Most recent activity",
+      }),
+    );
+    if (deniedMethod === "GET") {
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Actions for Studio" }),
+        ).toBeNull(),
+      );
+      expect(methods).toEqual(["GET"]);
+    } else {
+      await waitFor(() => expect(methods).toEqual(["GET", "PUT"]));
+      expect(
+        (await menu("Studio")).getByRole("button", { name: /Sort by.*Manual/ }),
+      ).toBeTruthy();
+    }
+  },
+);
+
+test("a pending rename reserves its former and proposed names for other categories", async () => {
+  const { account } = start({ extra: [category("p".repeat(26), "Projects")] });
+  const reply = deferred();
+  const write = vi.fn(async () => {
+    await reply.promise;
+    throw new ResponseError(new Response(null, { status: 403 }));
+  });
+  Object.assign(account, { updateSidebarCategory: write });
+  await draft();
+  async function rename(label: string) {
+    fireEvent.click(
+      (await menu(label)).getByRole("button", { name: "Rename" }),
+    );
+    return within(screen.getByRole("dialog"));
+  }
+  const first = await rename("Studio");
+  fireEvent.change(first.getByRole("textbox"), {
+    target: { value: "Design studio" },
+  });
+  fireEvent.click(first.getByRole("button", { name: "Done" }));
+  const second = await rename("Projects");
+  for (const value of ["studio", "Design studio"]) {
+    fireEvent.change(second.getByRole("textbox"), { target: { value } });
+    expect(
+      second.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled,
+    ).toBe(true);
+    expect(second.getByRole("alert").textContent).toBe("Enter a unique name.");
+  }
+  await act(async () => reply.release());
+  await screen.findByRole("heading", { name: "Studio" });
+  expect(
+    second.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled,
+  ).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])(
+  "a confirmed leave retires its editor through a failed refresh, newer navigation %s",
+  async (navigate) => {
+    const { account } = start();
+    await draft();
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    const composer = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
+    fireEvent.change(composer, { target: { value: "local draft" } });
+    const held = deferred();
+    account.changeOwnMembership.mockImplementation(async () => {
+      await held.promise;
+      return { kind: "applied" as const };
+    });
+    Object.assign(account, {
+      readOwnChannelMembership: vi
+        .fn()
+        .mockResolvedValueOnce("absent")
+        .mockResolvedValue("member"),
+      reconcileChannelMembership: vi.fn().mockResolvedValue(true),
+    });
+    fireEvent.click(
+      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+    );
+    account.refreshTeamSidebar.mockRejectedValueOnce(Error("offline"));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    const destination = navigate ? "Message #Third channel…" : "Message #Home…";
+    if (navigate)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Third channel" }),
+      );
+    await act(async () => held.release());
+    const retry = await screen.findByRole("button", { name: "Check the list" });
+    expect(
+      screen.queryByRole("button", { name: "Actions for Design" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("textbox", { name: "Message #Design…" }),
+    ).toBeNull();
+    const next = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: destination,
+    });
+    expect(next.value).not.toBe("local draft");
+    fireEvent.click(retry);
+    await screen.findByRole("button", { name: "Actions for Design" });
+    expect(screen.getByRole("textbox", { name: destination })).toBe(next);
+    expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["acknowledged", "dialog", "sidebar", "reopened"] as const)(
+  "joining from Available opens the channel after leave verification failed, recovery via %s",
+  async (path) => {
+    const { account } = start();
+    const changes = createChannelMembershipChanges();
+    account.watchChannelLeave = changes.watchLeave;
+    account.needsChannelJoinCheck.mockImplementation(changes.needsJoinCheck);
+    let member = true;
+    let locallyJoined = true;
+    Object.assign(account, {
+      reconcileChannelMembership: async () => {
+        locallyJoined = member;
+        return true;
+      },
+      readOwnChannelMembership: async () => (member ? "member" : "absent"),
+    });
+    account.readSavedTeamRoles.mockResolvedValue({
+      systemRoles: "",
+      definitions: [
+        {
+          name: "writer",
+          permissions: [
+            "create_post",
+            "read_channel_content",
+            "list_team_channels",
+            "join_public_channels",
+          ],
+        },
+      ],
+    });
+    account.readChannelDirectoryPage.mockResolvedValue({
+      items: [
+        {
+          id: design,
+          name: "design",
+          displayName: "Design",
+          kind: "O",
+          deleteAt: 0,
+          header: "",
+          purpose: "",
+        },
+      ],
+      hasMore: false,
+    });
+    account.changeOwnMembership.mockImplementation(async (target, action) => {
+      member = action === "join";
+      if (target.kind !== "channel") throw Error("Expected channel");
+      const write = changes.beginWrite(target.teamId, target.id);
+      if (member && path !== "acknowledged") {
+        write.requireJoinCheck();
+        write.finish();
+        return { kind: "unconfirmed" };
+      }
+      locallyJoined = member;
+      if (member) write.markJoined();
+      write.finish();
+      return { kind: "applied" };
+    });
+    const previousRead = account.readTeamSidebar.getMockImplementation();
+    account.readTeamSidebar.mockImplementation(async (team) => {
+      const saved = await previousRead?.(team);
+      if (!saved || locallyJoined) return saved ?? null;
+      return {
+        ...saved,
+        data: {
+          ...saved.data,
+          channels: saved.data.channels.filter((room) => room.id !== design),
+        },
+      };
+    });
+    await draft();
+    const refresh = account.refreshTeamSidebar.getMockImplementation();
+    account.refreshTeamSidebar.mockImplementation(async (...args) => {
+      const checks = await changes.verifyPendingJoins(args[0], async () => {
+        locallyJoined = member;
+        return member ? "member" : "absent";
+      });
+      const publish = changes.beginCatalog(args[0], args[1]);
+      if (args[2]?.state === "absent") throw Error("offline");
+      const ok = await refresh?.(...args);
+      const readStored = () => account.readTeamSidebar(args[0]);
+      const snapshot = await readStored();
+      if (ok && snapshot) {
+        checks.validate(snapshot.data.channels);
+        await checks.stored(readStored);
+        if (locallyJoined) await publish(snapshot.data.channels, readStored);
+      }
+      return ok;
+    });
+    fireEvent.click(
+      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    await screen.findByRole("button", { name: "Check the list" });
+    expect(
+      screen.queryByRole("button", { name: "Actions for Design" }),
+    ).toBeNull();
+    if (path === "sidebar") {
+      const before = account.refreshTeamSidebar.mock.calls.length;
+      fireEvent.click(
+        (await menu("Studio")).getByRole("button", { name: "Mute category" }),
+      );
+      await waitFor(() =>
+        expect(account.refreshTeamSidebar.mock.calls.length).toBeGreaterThan(
+          before,
+        ),
+      );
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Available" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Join",
+      }),
+    );
+    if (path === "sidebar") {
+      await screen.findByRole("button", { name: "Check membership" });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Check the list" }),
+      );
+      await screen.findByRole("button", { name: "Actions for Design" });
+      const nav = within(
+        screen.getByRole("region", { name: "Channel categories" }),
+      );
+      fireEvent.click(nav.getByRole("button", { name: "Design" }));
+    } else if (path === "dialog" || path === "reopened") {
+      if (path === "reopened") {
+        await screen.findByRole("button", { name: "Check membership" });
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+        expect(
+          within(await screen.findByRole("dialog")).queryByRole("button", {
+            name: "Join",
+          }),
+        ).toBeNull();
+      }
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Check membership" }),
+      );
+    }
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    expect(
+      screen.getByRole("button", { name: "Actions for Design" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check the list" })).toBeNull();
+    expect(
+      account.changeOwnMembership.mock.calls.map(([, change]) => change),
+    ).toEqual(["leave", "join"]);
+  },
+);
+
+test("the directory and drafts share a confirmed leave while its local receipt is pending", async () => {
+  const { account } = start();
+  const openFiles = account.openDraftFileWorkspace;
+  account.openDraftFileWorkspace = async () => {
+    const files = await openFiles();
+    files.readWorkingDrafts.mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts: [home, design].map((channelId) => ({
+        channelId,
+        rootId: null,
+        origin: "local" as const,
+        message:
+          channelId === design ? "Unsent Design draft" : "Unsent Home draft",
+        editedAt: 100,
+        fileCount: 0,
+        serverAlternative: null,
+      })),
+    });
+    return files;
+  };
+  account.changeOwnMembership.mockResolvedValue({
+    kind: "localPending",
+    release: vi.fn(),
+    retryLocal: vi.fn().mockResolvedValue({ kind: "localPending" }),
+  });
+  Object.assign(account, {
+    readOwnChannelMembership: vi.fn().mockResolvedValue("absent"),
+  });
+  await draft();
+  const supportsDraftList = isAndroid || usesMacOSOverlay;
+  if (supportsDraftList)
+    await screen.findByRole("button", { name: /Drafts.*2/ });
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  await screen.findByRole("button", { name: "Check the list" });
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+  const joined = within(
+    await screen.findByRole("list", { name: "My channels" }),
+  );
+  expect(joined.queryByRole("button", { name: /Design, / })).toBeNull();
+  expect(joined.getByRole("button", { name: /Home, / })).toBeTruthy();
+  if (supportsDraftList) {
+    fireEvent.click(await screen.findByRole("button", { name: /Drafts.*1/ }));
+    await screen.findByText("Unsent Home draft");
+    expect(screen.queryByText("Unsent Design draft")).toBeNull();
+  }
+  expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+});
+
+test("a refreshed read boundary preserves mentions received during mark-read", async () => {
+  const { account } = start({ unreadHome: true });
+  const held = deferred();
+  let advanced = false;
+  const snapshot = account.readTeamSidebar.getMockImplementation();
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const saved = await snapshot?.(team);
+    if (!saved) return null;
+    return {
+      ...saved,
+      data: {
+        ...saved.data,
+        channels: saved.data.channels.map((room) =>
+          room.id === home
+            ? {
+                ...room,
+                msgCount: advanced ? 10 : 9,
+                msgCountRoot: advanced ? 10 : 9,
+                totalMsgCount: advanced ? 11 : 10,
+                totalMsgCountRoot: advanced ? 11 : 10,
+              }
+            : room,
+        ),
+      },
+    };
+  });
+  Object.assign(account, {
+    markChannelsRead: vi.fn(() => held.promise),
+    updateChannelNotifications: vi.fn(async () => {
+      advanced = true;
+    }),
+  });
+  await draft();
+  await screen.findByRole("button", { name: /Home.*Mentions: 1/i });
+  fireEvent.click(
+    (await menu("Home")).getByRole("button", { name: "Mark as read" }),
+  );
+  expect(
+    screen.queryByRole("button", { name: /Home.*Mentions: 1/i }),
+  ).toBeNull();
+  fireEvent.click((await menu("Design")).getByRole("button", { name: "Mute" }));
+  await screen.findByRole("button", { name: /Home.*Mentions: 1/i });
+  await act(async () => held.release());
+});
+
+test("rejecting an optimistic rename preserves a pending mute and the latest category data", async () => {
+  const { account } = start();
+  const rename = deferred(),
+    mute = deferred();
+  const change = vi.fn(
+    async (_team: string, _id: string, patch: { field: string }) => {
+      if (patch.field === "displayName") {
+        await rename.promise;
+        throw new ResponseError(new Response(null, { status: 403 }), "refused");
+      }
+      await mute.promise;
+    },
+  );
+  Object.assign(account, { updateSidebarCategory: change });
+  await draft();
+  fireEvent.click(
+    (await menu("Studio")).getByRole("button", { name: "Rename" }),
+  );
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
+    target: { value: "Project" },
+  });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Done" }),
+  );
+  expect(screen.getByRole("heading", { name: "Project" })).toBeTruthy();
+  fireEvent.click(
+    (await menu("Project")).getByRole("button", { name: "Mute category" }),
+  );
+  await act(async () => rename.release());
+  await screen.findByText("Could not confirm the change.");
+  expect(
+    (await menu("Studio")).getByRole("button", { name: "Unmute category" }),
+  ).toBeTruthy();
+  await act(async () => mute.release());
 });
 
 test("marking a whole category read requests confirmation and muting a row addresses only that channel", async () => {
@@ -1630,11 +2100,15 @@ test("marking a whole category read requests confirmation and muting a row addre
     (await menu("Studio")).getByRole("button", { name: "Mark all as read" }),
   );
   expect(read).not.toHaveBeenCalled();
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Mark all as read",
-    }),
-  );
+  const confirmation = screen.getByRole("dialog");
+  const confirm = within(confirmation).getByRole("button", {
+    name: "Mark read",
+  });
+  if (isMobile) {
+    expect(confirmation.dataset.presentation).toBe("task");
+    expect(Boolean(confirm.closest("header"))).toBe(!isAndroid);
+  }
+  fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
   fireEvent.click((await menu("Home")).getByRole("button", { name: "Mute" }));
@@ -1646,6 +2120,59 @@ test("marking a whole category read requests confirmation and muting a row addre
   );
 });
 
+test("marking a row read restores focus to its new action button outside Unreads", async () => {
+  start({ unreadHome: true, separateUnreads: true });
+  await draft();
+  const opener = await screen.findByRole("button", {
+    name: "Actions for Home",
+  });
+  expect(opener.closest("section")?.querySelector("h2")?.textContent).toBe(
+    "Unreads",
+  );
+  fireEvent.click(opener);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Mark as read",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const replacement = screen.getByRole("button", { name: "Actions for Home" });
+  expect(replacement.closest("section")?.querySelector("h2")?.textContent).toBe(
+    "Studio",
+  );
+  expect(document.activeElement).toBe(replacement);
+});
+
+test.each([true, false])(
+  "read rollback restores only focus that stayed on the row, moved focus %s",
+  async (moved) => {
+    const { account } = start({ unreadHome: true, separateUnreads: true });
+    const held = deferred();
+    Object.assign(account, {
+      markChannelsRead: vi.fn(async () => {
+        await held.promise;
+        throw new ResponseError(new Response(null, { status: 403 }));
+      }),
+    });
+    const input = await draft();
+    fireEvent.click(
+      (await menu("Home")).getByRole("button", { name: "Mark as read" }),
+    );
+    const optimistic = screen.getByRole("button", { name: "Actions for Home" });
+    expect(
+      optimistic.closest("section")?.querySelector("h2")?.textContent,
+    ).toBe("Studio");
+    expect(document.activeElement).toBe(optimistic);
+    if (moved) input.focus();
+    await act(async () => held.release());
+    const restored = screen.getByRole("button", { name: "Actions for Home" });
+    expect(restored.closest("section")?.querySelector("h2")?.textContent).toBe(
+      "Unreads",
+    );
+    expect(document.activeElement).toBe(moved ? input : restored);
+  },
+);
+
 test("retrying the list after marking a category read preserves later unreads", async () => {
   const { account } = start({ unreadHome: true });
   const read = vi.fn().mockResolvedValue(undefined);
@@ -1656,47 +2183,503 @@ test("retrying the list after marking a category read preserves later unreads", 
   );
   account.refreshTeamSidebar.mockClear().mockResolvedValueOnce(false);
   const dialog = () => within(screen.getByRole("dialog"));
-  fireEvent.click(dialog().getByRole("button", { name: "Mark all as read" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Mark read" }));
   await screen.findByText("Could not read the list. Try checking again.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const reopened = await menu("Studio");
   expect(
-    dialog().queryByRole("button", { name: "Mark all as read" }),
+    reopened.queryByRole("button", { name: "Mark all as read" }),
   ).toBeNull();
-  fireEvent.click(dialog().getByRole("button", { name: "Check the list" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(reopened.getByRole("button", { name: "Check the list" }));
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
+  );
   expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
 });
 
-test("a newer membership closes the confirmed leave and refreshes the list without leaving again", async () => {
+test("switching teams checks a pending group read before allowing another write", async () => {
+  const { account } = start({ group: true });
+  const base = account.readTeamSidebar.getMockImplementation();
+  const original = await base?.(winter);
+  const channel = original?.data.channels.find((room) => room.id === design);
+  if (!channel) throw Error("Missing shared conversation");
+  account.readTeamSidebar.mockImplementation(async (team) => {
+    const saved = await base?.(team);
+    if (!saved) return null;
+    return {
+      ...saved,
+      data: {
+        ...saved.data,
+        channels: [
+          ...saved.data.channels.filter((room) => room.id !== design),
+          { ...channel, mentionCount: 1, mentionCountRoot: 1 },
+        ],
+      },
+    };
+  });
+  const mark = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, { markChannelsRead: mark });
+  await draft();
+  const openRow = async () => {
+    const trigger = await waitFor(() => {
+      const row = document.querySelector<HTMLButtonElement>(
+        `[data-sidebar-favorite="${design}"]`,
+      );
+      if (!row) throw Error("Waiting for shared conversation");
+      return row;
+    });
+    fireEvent.click(trigger);
+    return within(screen.getByRole("dialog"));
+  };
+  const action = (await openRow()).getByRole("button", {
+    name: "Mark as read",
+  });
+  account.refreshTeamSidebar.mockResolvedValue(false);
+  fireEvent.click(action);
+  await screen.findByText("Could not read the list. Try checking again.");
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Summer" }),
+  );
+  await screen.findByRole("button", { name: "Team menu, Summer" });
+  const reopened = await openRow();
+  fireEvent.click(
+    await reopened.findByRole("button", { name: "Check the list" }),
+  );
+  expect(mark).toHaveBeenCalledExactlyOnceWith(
+    [design],
+    expect.any(AbortSignal),
+  );
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenLastCalledWith(
+      summer,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+test("a team-menu recipient picker returns to its visible opener after resize", async () => {
+  const { resize } = start();
+  await draft();
+  const team = screen.getByRole("button", { name: "Team menu, Winter" });
+  fireEvent.click(team);
+  fireEvent.click(screen.getByRole("button", { name: "Direct message" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "New direct message" }),
+  );
+  resize(700);
+  expect(team.closest("[data-page]")?.getAttribute("data-page")).toBe(
+    "navigation",
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(team);
+});
+
+test("denial reading team membership during leave retires its cached sidebar", async () => {
   const { account } = start();
   account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
   Object.assign(account, {
-    readOwnChannelMembership: vi.fn().mockResolvedValue("member"),
+    readOwnChannelMembership: vi
+      .fn()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      ),
   });
   await draft();
   fireEvent.click(
     (await menu("Design")).getByRole("button", { name: "Leave channel" }),
   );
-  account.refreshTeamSidebar.mockClear().mockResolvedValueOnce(false);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Actions for Studio" }),
+    ).toBeNull(),
+  );
+  expect(screen.queryByRole("button", { name: "Check the list" })).toBeNull();
+});
+
+test("a catalog read started before membership denial cannot restore team controls", async () => {
+  const { account } = start({ unreadHome: true });
+  await draft();
+  const reading = deferred(),
+    held = deferred();
+  account.refreshTeamSidebar.mockImplementationOnce(async () => {
+    reading.release();
+    await held.promise;
+    return true;
+  });
+  account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+  Object.assign(account, {
+    readOwnChannelMembership: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      )
+      .mockRejectedValue(new Error("offline")),
+  });
+  fireEvent.click(
+    (await menu("Home")).getByRole("button", { name: "Mark as read" }),
+  );
+  await reading.promise;
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  const controls = () =>
+    screen.queryByRole("button", { name: "Actions for Studio" });
+  await waitFor(() => expect(controls()).toBeNull());
+  await act(async () => held.release());
+  expect(controls()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Check the list" })).toBeNull();
+  const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    await act(async () => onlineChange(false));
+    expect(controls()).toBeNull();
+    const refreshing = deferred(),
+      restored = deferred();
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      refreshing.release();
+      await restored.promise;
+      return true;
+    });
+    network.mockReturnValue(true);
+    onlineChange(true);
+    await refreshing.promise;
+    expect(controls()).toBeNull();
+    await act(async () => restored.release());
+    await screen.findByRole("button", { name: "Actions for Studio" });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test.each([false, true])(
+  "returning to a denied team hides its cache, denial after switch %s",
+  async (afterSwitch) => {
+    const { account } = start();
+    await draft();
+    const membershipRead = deferred(),
+      deny = deferred();
+    account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+    Object.assign(account, {
+      readOwnChannelMembership: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          membershipRead.release();
+          await deny.promise;
+          throw new ResponseError(new Response(null, { status: 403 }));
+        })
+        .mockRejectedValue(new Error("offline")),
+    });
+    const switchTeam = async (from: string, to: string) => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Team menu, " + from }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: to }),
+      );
+      await screen.findByRole("button", { name: "Team menu, " + to });
+    };
+    fireEvent.click(
+      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    await membershipRead.promise;
+    if (afterSwitch) await switchTeam("Winter", "Summer");
+    await act(async () => deny.release());
+    if (!afterSwitch) {
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Actions for Studio" }),
+        ).toBeNull(),
+      );
+      await switchTeam("Winter", "Summer");
+    }
+    const returning = deferred(),
+      response = deferred();
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      returning.release();
+      await response.promise;
+      throw new Error("offline");
+    });
+    await switchTeam("Summer", "Winter");
+    await returning.promise;
+    const studio = () =>
+      screen.queryByRole("button", { name: "Actions for Studio" });
+    expect(studio()).toBeNull();
+    await act(async () => response.release());
+    expect(studio()).toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "a narrower desktop retains the team-menu return route, nested %s",
+  async (nested) => {
+    const { resize } = start();
+    await draft();
+    const opener = screen.getByRole("button", { name: "Team menu, Winter" });
+    fireEvent.click(opener);
+    if (nested)
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
+      );
+    resize(700);
+    expect(opener.closest("[data-page]")?.getAttribute("data-page")).toBe(
+      "navigation",
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: nested ? "Close team picker" : "Close",
+      }),
+    );
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+test.each([403, 404])(
+  "denial %s reading the team catalog after mark-read retires the sidebar",
+  async (status) => {
+    const { account } = start({ unreadHome: true });
+    await draft();
+    const action = (await menu("Home")).getByRole("button", {
+      name: "Mark as read",
+    });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    fireEvent.click(action);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Actions for Studio" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("button", { name: "Check the list" })).toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "a proven rejoin repairs an applied native leave, rejoined during catalog refresh %s",
+  async (duringRefresh) => {
+    const { account } = start();
+    await draft();
+    let departed = false;
+    const snapshot = account.readTeamSidebar.getMockImplementation();
+    account.readTeamSidebar.mockImplementation(async (team) => {
+      const saved = await snapshot?.(team);
+      if (!saved || !departed) return saved ?? null;
+      return {
+        ...saved,
+        data: {
+          ...saved.data,
+          channels: saved.data.channels.filter((room) => room.id !== design),
+        },
+      };
+    });
+    const reading = deferred(),
+      finishRead = deferred();
+    if (duringRefresh) {
+      const refresh = account.refreshTeamSidebar.getMockImplementation();
+      account.refreshTeamSidebar.mockImplementationOnce(async (...args) => {
+        reading.release();
+        await finishRead.promise;
+        if (args[2]?.state === "absent")
+          throw new ChannelMembershipChanged("member");
+        return refresh?.(...args);
+      });
+    }
+    const reconcile = vi.fn(async () => {
+      departed = false;
+      return true;
+    });
+    Object.assign(account, {
+      readOwnChannelMembership: vi
+        .fn()
+        .mockResolvedValue(duringRefresh ? "absent" : "member"),
+      reconcileChannelMembership: reconcile,
+    });
+    account.changeOwnMembership.mockImplementation(async () => {
+      departed = true;
+      return { kind: "applied" as const };
+    });
+    fireEvent.click(
+      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    if (duringRefresh) {
+      await reading.promise;
+      await act(async () => finishRead.release());
+    }
+    await screen.findByText("You’re currently a member of this channel.");
+    expect(account.refreshTeamSidebar).toHaveBeenLastCalledWith(
+      winter,
+      expect.any(AbortSignal),
+      { channelId: design, state: "member" },
+    );
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      design,
+      "member",
+      expect.any(AbortSignal),
+    );
+    expect(
+      (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+    ).toBeTruthy();
+    expect(account.changeOwnMembership).toHaveBeenCalledOnce();
+  },
+);
+
+test("narrowing the desktop sidebar preserves the leave alert and its return route", async () => {
+  const { resize, account } = start();
+  await draft();
+  const opener = await screen.findByRole("button", {
+    name: "Actions for Design",
+  });
+  fireEvent.click(opener);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  const prompt = screen.getByRole("dialog");
+  resize(700);
+  expect(screen.getByRole("dialog")).toBe(prompt);
+  fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+  expect(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  ).toBe(document.activeElement);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(document.activeElement).toBe(opener);
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("widening a compact header keeps its leave alert and a visible return button", async () => {
+  const { resize, account } = start();
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  resize(700);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Channel actions" }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  const alert = screen.getByRole("dialog");
+  resize(1180);
+  expect(screen.getByRole("dialog")).toBe(alert);
+  fireEvent.click(within(alert).getByRole("button", { name: "Cancel" }));
+  const menu = within(screen.getByRole("dialog"));
+  expect(document.activeElement).toBe(
+    menu.getByRole("button", { name: "Leave channel" }),
+  );
+  fireEvent.click(menu.getByRole("button", { name: "Close" }));
+  const opener = screen.getByRole("button", {
+    name: isMobile ? "Channel actions" : "Channel menu, Design",
+  });
+  expect(document.activeElement).toBe(opener);
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("leave hides the channel immediately and restores it when the server refuses", async () => {
+  const { account } = start();
+  const reply = deferred();
+  account.changeOwnMembership.mockImplementation(async () => {
+    await reply.promise;
+    return {
+      kind: "refused" as const,
+      refusal: { status: 403, code: "denied", message: null },
+    };
+  });
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const composer = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.change(composer, { target: { value: "Keep on refusal" } });
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Actions for Design" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Actions for Design" }),
+  ).toBeNull();
+  await act(async () => reply.release());
+  await screen.findByRole("button", { name: "Actions for Design" });
+  expect(screen.getByRole("textbox", { name: "Message #Design…" })).toBe(
+    composer,
+  );
+  expect(composer.value).toBe("Keep on refusal");
+  expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+});
+
+test("a newer membership closes the confirmed leave and refreshes the list without leaving again", async () => {
+  const { account } = start();
+  const receipt = {
+    kind: "localPending" as const,
+    release: vi.fn().mockResolvedValue(undefined),
+    retryLocal: vi.fn(),
+  };
+  account.changeOwnMembership.mockResolvedValue(receipt);
+  Object.assign(account, {
+    reconcileChannelMembership: vi.fn().mockResolvedValue(true),
+    readOwnChannelMembership: vi
+      .fn()
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValue("member"),
+  });
+  await draft();
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  account.refreshTeamSidebar.mockClear();
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: "Leave channel",
     }),
   );
   await screen.findByText("Could not read the list. Try checking again.");
+  expect(receipt.release).not.toHaveBeenCalled();
   expect(
-    within(screen.getByRole("dialog")).queryByRole("button", {
-      name: "Leave channel",
-    }),
+    screen.queryByRole("button", { name: "Actions for Design" }),
   ).toBeNull();
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Check the list",
-    }),
-  );
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Check the list" }));
+  await screen.findByText("You’re currently a member of this channel.");
   expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
-  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(1);
+  expect(receipt.release).toHaveBeenCalledOnce();
+  expect(receipt.retryLocal).not.toHaveBeenCalled();
 });
 
 test("rename rejects the localized heading of a built-in category", async () => {
@@ -1723,7 +2706,10 @@ test("a channel leave retries a confirmed local receipt without repeating the se
   const local = {
     kind: "localPending" as const,
     release: vi.fn().mockResolvedValue(undefined),
-    retryLocal: vi.fn().mockResolvedValue({ kind: "applied" }),
+    retryLocal: vi
+      .fn()
+      .mockResolvedValueOnce({ kind: "localPending" })
+      .mockResolvedValue({ kind: "applied" }),
   };
   const membership = vi.fn().mockResolvedValue("absent");
   Object.assign(account, { readOwnChannelMembership: membership });
@@ -1738,19 +2724,23 @@ test("a channel leave retries a confirmed local receipt without repeating the se
       name: "Leave channel",
     }),
   );
-  const check = await within(screen.getByRole("dialog")).findByRole("button", {
-    name: "Check the list",
-  });
-  fireEvent.click(check);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await screen.findByText("Could not read the list. Try checking again.");
+  expect(local.release).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "Actions for Design" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Check the list" }));
+  await waitFor(() => expect(local.release).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
     { kind: "channel", id: design, teamId: winter },
     "leave",
     expect.any(AbortSignal),
   );
-  expect(local.retryLocal).toHaveBeenCalledOnce();
+  expect(local.retryLocal).toHaveBeenCalledTimes(2);
   expect(local.release).toHaveBeenCalledOnce();
-  expect(membership).toHaveBeenCalledExactlyOnceWith(
+  expect(membership).toHaveBeenCalledTimes(2);
+  expect(membership).toHaveBeenLastCalledWith(
     winter,
     design,
     expect.any(AbortSignal),
@@ -1814,7 +2804,7 @@ test.each([root.id, null])(
         ),
       );
     else {
-      await within(screen.getByRole("dialog")).findByRole("alert");
+      await screen.findByText("Could not confirm the change.");
       expect(mark).not.toHaveBeenCalled();
     }
     expect(account.readChannelWindow).not.toHaveBeenCalled();

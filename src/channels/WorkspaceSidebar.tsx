@@ -30,6 +30,7 @@ import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { useChannelFavorites } from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
+import { previewCategory } from "./use-sidebar-actions.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import { useSidebarDrag } from "./use-sidebar-drag.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -49,6 +50,7 @@ export function WorkspaceSidebar({
   sections,
   choose,
   startConversation,
+  onMenuOpenChange,
   currentRoomIn,
   favorite,
   closeConversation,
@@ -69,6 +71,7 @@ export function WorkspaceSidebar({
   catalog: SidebarCategoryCatalog;
   compact: boolean;
   choose: (id: string) => void;
+  onMenuOpenChange: (open: boolean) => void;
   startConversation: (opener: HTMLButtonElement) => void;
   currentRoomIn: (categoryId: string) => string | undefined;
   language: EntryLanguage;
@@ -78,13 +81,20 @@ export function WorkspaceSidebar({
   const root = useRef<HTMLElement>(null);
   const finishFocus = useRef<{
     category?: string;
-    move?: MoveMenu;
+    menu?: Menu;
     room?: string;
     opener: HTMLButtonElement;
   }>(null);
   const waitingMoveMenu = useRef<MoveMenu | null>(null);
   const headingTargets = useRef(new Map<string, HTMLHeadingElement>());
   const [menu, setMenu] = useState<Menu | null>(null);
+  const menuOpen = menu !== null;
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    onMenuOpenChange(true);
+    return () => onMenuOpenChange(false);
+  }, [menuOpen, onMenuOpenChange]);
+  const lastRowMenu = useRef<string>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [announcement, announce] = useState("");
   const lastPicked = useRef<string>(null);
@@ -107,10 +117,9 @@ export function WorkspaceSidebar({
     menu && menu.kind !== "category"
       ? rows.find((item) => item.id === menu.id && !item.archived)
       : undefined;
-  const rowAction =
-    !compact && row && favorite.action(row.id, row.kind, row.archived);
+  const rowAction = row && favorite.action(row.id, row.kind, row.archived);
   const closeAction =
-    !compact && row && closeConversation?.(row.id, row.kind, row.archived);
+    row && closeConversation?.(row.id, row.kind, row.archived);
   const targetIds =
     menu?.kind === "move"
       ? menu.rooms
@@ -227,48 +236,54 @@ export function WorkspaceSidebar({
   const dragRoom = rows.find(({ id }) => id === drag?.source.id);
   const dragTarget = drag?.candidate?.destination;
 
-  const headingWrite = useRef<AbortController | null>(null);
-  const [headingBusy, setHeadingBusy] = useState(false);
-  useLayoutEffect(() => () => headingWrite.current?.abort(), []);
-  async function changeHeading(section: Sections[number], offset = 0) {
-    if (!context.online || headingWrite.current) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    headingWrite.current = controller;
-    setHeadingBusy(true);
-    try {
-      if (offset) {
-        const ids =
-          context.snapshot?.data.categories
-            .filter((item) => item.kind !== "managed")
-            .map((item) => item.id) ?? [];
-        const at = ids.indexOf(section.id);
-        const to = at + offset;
-        if (at < 0 || to < 0 || to >= ids.length) return;
-        ids.splice(at, 1);
-        await context.connection.moveSidebarCategory(
+  function changeHeading(section: Sections[number], offset = 0) {
+    if (!context.online) return;
+    if (!offset) {
+      const change = { field: "collapsed", value: !section.collapsed } as const;
+      context.actions.run({
+        target: "team",
+        keys: [section.id + ":collapsed"],
+        preview: previewCategory(section.id, { collapsed: change.value }),
+        write: (signal) =>
+          context.connection.updateSidebarCategory(
+            context.team.id,
+            section.id,
+            change,
+            signal,
+          ),
+      });
+      return;
+    }
+    const ids =
+      context.snapshot?.data.categories
+        .filter((row) => row.kind !== "managed")
+        .map((row) => row.id) ?? [];
+    const at = ids.indexOf(section.id);
+    const to = at + offset;
+    if (at < 0 || to < 0 || to >= ids.length) return;
+    const neighbour = ids[to];
+    ids.splice(at, 1);
+    context.actions.run({
+      target: "team",
+      keys: ["category-order"],
+      preview: (data) => {
+        const moving = data.categories.find((row) => row.id === section.id);
+        const categories = data.categories.filter(
+          (row) => row.id !== section.id,
+        );
+        const index = categories.findIndex((row) => row.id === neighbour);
+        if (!moving || index < 0) return data;
+        categories.splice(index + Number(offset > 0), 0, moving);
+        return { ...data, categories };
+      },
+      write: (signal) =>
+        context.connection.moveSidebarCategory(
           context.team.id,
           section.id,
           ids[to - 1] ?? null,
           signal,
-        );
-      } else {
-        await context.connection.updateSidebarCategory(
-          context.team.id,
-          section.id,
-          { field: "collapsed", value: !section.collapsed },
-          signal,
-        );
-      }
-      if (!(await catalog.refresh(signal)))
-        throw Error("Category list unavailable");
-    } catch (error) {
-      if (catalog.failure(error, signal) !== "closed")
-        context.report(text.updateFailed);
-    } finally {
-      headingWrite.current = null;
-      if (!signal.aborted) setHeadingBusy(false);
-    }
+        ),
+    });
   }
   function canLift(id: string) {
     return (
@@ -289,28 +304,23 @@ export function WorkspaceSidebar({
       ) ?? null
     );
   }
-  const closeMove = useCallback((move: MoveMenu) => {
-    finishFocus.current = { move, opener: move.opener };
+  const closeMenu = useCallback((menu: Menu) => {
+    finishFocus.current = { menu, opener: menu.opener };
     setMenu(null);
   }, []);
   useLayoutEffect(() => {
     if (menu?.kind === "move" && !categories.editor) {
-      if (
-        !row ||
-        compact ||
-        (!movePending && waitingMoveMenu.current === menu)
-      ) {
+      if (!row || (!movePending && waitingMoveMenu.current === menu)) {
         waitingMoveMenu.current = null;
-        closeMove(menu);
+        closeMenu(menu);
         return;
       }
       waitingMoveMenu.current = movePending ? menu : null;
     } else {
       waitingMoveMenu.current = null;
-      if (menu && (!section || (menu.kind === "row" && (!row || compact))))
-        setMenu(null);
+      if (menu && (!section || (menu.kind === "row" && !row))) closeMenu(menu);
     }
-  }, [menu, section, row, compact, movePending, categories.editor, closeMove]);
+  }, [menu, section, row, movePending, categories.editor, closeMenu]);
   useLayoutEffect(() => {
     const pending = finishFocus.current;
     if (!pending || menu || categories.editor) return;
@@ -326,15 +336,20 @@ export function WorkspaceSidebar({
     else if (heading) heading.focus();
     else if (pending.opener.isConnected)
       pending.opener.focus({ preventScroll: true });
-    else if (pending.move) {
-      const { id, section: source } = pending.move;
+    else if (pending.menu) {
+      const { id, section: source } = pending.menu;
       const opener = root.current?.querySelector<HTMLButtonElement>(
         `[data-sidebar-favorite="${CSS.escape(id)}"]`,
       );
       const rowSection = shown.find((item) =>
         item.rows.some((row) => row.id === id),
       );
-      const target = rowSection && headingTargets.current.get(rowSection.id);
+      const category =
+        rowSection ??
+        context.snapshot?.data.categories.find((item) =>
+          item.channelIds.includes(id),
+        );
+      const target = category && headingTargets.current.get(category.id);
       (
         opener ??
         target ??
@@ -501,7 +516,10 @@ export function WorkspaceSidebar({
                     className="workspace-category__toggle"
                     aria-label={`${section.collapsed ? text.expand : text.collapse} · ${section.title}`}
                     aria-expanded={!section.collapsed}
-                    aria-disabled={!context.online || headingBusy}
+                    aria-disabled={
+                      !context.online ||
+                      !!context.actions.blocked([section.id + ":collapsed"])
+                    }
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                     data-tooltip={text.headingHelp}
                     onClick={() => void changeHeading(section)}
@@ -577,12 +595,13 @@ export function WorkspaceSidebar({
             </div>
             <ul>
               {section.rows.map((item) => {
+                const hasRowMenu = !compact || lastRowMenu.current === item.id;
                 const action =
-                  !compact &&
+                  hasRowMenu &&
                   favorite.action(item.id, item.kind, item.archived);
                 const hasActions =
                   action ||
-                  (!compact &&
+                  (hasRowMenu &&
                     closeConversation?.(item.id, item.kind, item.archived));
                 return (
                   <li
@@ -625,6 +644,7 @@ export function WorkspaceSidebar({
                         }
                         menuId={`${prefix}-menu`}
                         show={(opener) => {
+                          lastRowMenu.current = item.id;
                           setMenu({
                             id: item.id,
                             section: section.id,
@@ -686,7 +706,6 @@ export function WorkspaceSidebar({
         <SidebarCommands
           key={menu.kind + menu.id}
           context={context}
-          catalog={catalog}
           category={
             menu.kind === "category"
               ? context.snapshot?.data.categories.find(
@@ -730,7 +749,7 @@ export function WorkspaceSidebar({
           compact={compact}
           anchor={anchor}
           focus={menu.focus}
-          dismiss={() => setMenu(null)}
+          dismiss={() => closeMenu(menu)}
           back={
             menu.kind === "move"
               ? () => setMenu({ ...menu, kind: "row", focus: "move" })
@@ -825,7 +844,7 @@ export function WorkspaceSidebar({
                             },
                           )
                         )
-                          closeMove(menu);
+                          closeMenu(menu);
                       }}
                     >
                       <SidebarActionIcon

@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "../App.tsx";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -546,6 +547,10 @@ export function fixture({
       rootId: postId === reply.id ? root.id : null,
       post: postId === reply.id ? reply : root,
     })),
+    needsChannelJoinCheck: vi
+      .fn<Account["needsChannelJoinCheck"]>()
+      .mockReturnValue(false),
+    watchChannelLeave: createChannelMembershipChanges().watchLeave,
     changeOwnMembership: vi
       .fn<Account["changeOwnMembership"]>()
       .mockResolvedValue({ kind: "applied" }),

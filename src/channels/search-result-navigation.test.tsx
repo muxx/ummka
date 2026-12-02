@@ -1380,42 +1380,45 @@ test("repeated activation shares one request and a different result supersedes a
   expect(document.activeElement).toBe(row.closest("article"));
   expect(account.signOutOnDevice).not.toHaveBeenCalled();
 });
-test("the destination adopts newly published membership while the source sidebar still lacks the joined channel", async () => {
-  const { account, targetInfo } = fixture();
-  const original = account.readTeamSidebar.getMockImplementation();
-  if (!original) throw Error("Fixture sidebar required");
-  let published = false;
-  account.readTeamSidebar.mockImplementation(async (team) => {
-    const snapshot = await original(team);
-    return published || !snapshot
-      ? snapshot
-      : {
-          ...snapshot,
-          data: {
-            ...snapshot.data,
-            channels: snapshot.data.channels.filter(
-              (item) => item.id !== design,
-            ),
-          },
-        };
-  });
-  const results = await search();
-  const refreshes = account.refreshTeamSidebar.mock.calls.length;
-  account.readPostDestination.mockResolvedValueOnce({
-    ...targetInfo,
-    channel: { ...targetInfo.channel, joined: false },
-  });
-  account.refreshTeamSidebar.mockImplementationOnce(async () => {
-    published = true;
-    return true;
-  });
-  fireEvent.click(
-    await results.findByRole("button", { name: "Search root snippet" }),
-  );
-  await screen.findByText(root.message);
-  expect(await screen.findByText("You joined the channel.")).toBeTruthy();
-  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(refreshes + 1);
-});
+test.each([false, true])(
+  "the destination publishes a fresh signed catalog after joining, cached row %s",
+  async (cached) => {
+    const { account, targetInfo } = fixture();
+    const original = account.readTeamSidebar.getMockImplementation();
+    if (!original) throw Error("Fixture sidebar required");
+    let published = false;
+    account.readTeamSidebar.mockImplementation(async (team) => {
+      const snapshot = await original(team);
+      return cached || published || !snapshot
+        ? snapshot
+        : {
+            ...snapshot,
+            data: {
+              ...snapshot.data,
+              channels: snapshot.data.channels.filter(
+                (item) => item.id !== design,
+              ),
+            },
+          };
+    });
+    const results = await search();
+    const refreshes = account.refreshTeamSidebar.mock.calls.length;
+    account.readPostDestination.mockResolvedValueOnce({
+      ...targetInfo,
+      channel: { ...targetInfo.channel, joined: false },
+    });
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      published = true;
+      return true;
+    });
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search root snippet" }),
+    );
+    await screen.findByText(root.message);
+    expect(await screen.findByText("You joined the channel.")).toBeTruthy();
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(refreshes + 1);
+  },
+);
 
 test("an accepted team join followed by a server refusal reports both outcomes without switching teams", async () => {
   const { account, targetInfo } = fixture({ cross: true });
@@ -4149,6 +4152,49 @@ function resizeWorkspace(initialWidth: number) {
   };
 }
 
+test.skipIf(!isAndroid)(
+  "rotating the phone preserves the leave alert and both levels of system Back",
+  async () => {
+    const resize = resizeWorkspace(390);
+    const { account } = fixture();
+    const opener = await screen.findByRole("button", {
+      name: "Channel actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    const alert = screen.getByRole("dialog", { name: "Leave channel?" });
+    expect(alert.dataset.presentation).toBe("alert");
+    expect(
+      within(alert).getByText(
+        "You can rejoin this public channel at any time.",
+      ),
+    ).toBeTruthy();
+    expect(within(alert).getByRole("button", { name: "Cancel" })).toBe(
+      document.activeElement,
+    );
+    resize(844);
+    expect(screen.getByRole("dialog", { name: "Leave channel?" })).toBe(alert);
+    expect(
+      screen.getByRole("button", { name: "Channel actions", hidden: true }),
+    ).toBe(opener);
+    expect(nativeBack).toBeTypeOf("function");
+    await act(async () => nativeBack?.());
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    ).toBe(document.activeElement);
+    await act(async () => nativeBack?.());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
 test("the title menu keeps the keyboard choice when switching between the desktop popover and mobile sheet", async () => {
   const resize = resizeWorkspace(820);
   const { account } = fixture();
@@ -4560,6 +4606,43 @@ test.skipIf(!isAndroid)(
     const results = await search();
     await results.findByRole("button", { name: "Search reply snippet" });
     expect(bear.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test.skipIf(!isAndroid)(
+  "system Back returns from category sorting to the menu and then to its opener",
+  async () => {
+    fixture({ collapsed: true });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open channels" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+    await screen.findByRole("main", { name: "Directory" });
+    async function pressBack() {
+      expect(nativeBack).toBeTypeOf("function");
+      await act(async () => nativeBack?.());
+    }
+    await pressBack();
+    const opener = await screen.findByRole("button", {
+      name: "Actions for Channels",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^Sort by/,
+      }),
+    );
+    await screen.findByRole("dialog", { name: "Sort by" });
+    await pressBack();
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^Sort by/,
+      }),
+    ).toBe(document.activeElement);
+    await pressBack();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   },
 );
 

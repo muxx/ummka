@@ -23,6 +23,7 @@ type Availability = {
   online: boolean;
   catalog: TeamSidebar | null;
   confirmedCatalog?: number;
+  departed?: ReadonlySet<string>;
   installation?: boolean | null;
 };
 type Status =
@@ -95,6 +96,10 @@ export function createWorkingDraftList(
     for (const listener of listeners) listener();
   }
 
+  function channelDenied(list: OpenList, id: string) {
+    return observation?.channels.has(id) || list.availability.departed?.has(id);
+  }
+
   function publish(list: OpenList) {
     if (active !== list) return;
     if (observation?.teams.has(list.scope.teamId)) {
@@ -103,11 +108,11 @@ export function createWorkingDraftList(
       notify();
       return;
     }
-    const denied = observation?.channels;
     const drafts = list.value;
-    const visible = denied?.size
-      ? drafts?.drafts.filter((row) => !denied.has(row.channelId))
-      : drafts?.drafts;
+    const visible =
+      observation?.channels.size || list.availability.departed?.size
+        ? drafts?.drafts.filter((row) => !channelDenied(list, row.channelId))
+        : drafts?.drafts;
     const value =
       drafts && visible && (drafts.server.kind !== "unloaded" || visible.length)
         ? { ...drafts, drafts: visible }
@@ -342,6 +347,14 @@ export function createWorkingDraftList(
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
+      if (
+        previous.departed !== availability.departed &&
+        (previous.departed?.size || availability.departed?.size)
+      ) {
+        if (list.selection && channelDenied(list, list.selection.channelId))
+          list.selection.controller.abort();
+        publish(list);
+      }
       if (previous.catalog !== availability.catalog) readAgain(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
         const { selection } = list;
@@ -427,10 +440,7 @@ export function createWorkingDraftList(
       const list = selected(account, teamId);
       if (!list || signal.aborted) return { kind: "cancelled" };
       list.selection?.controller.abort();
-      if (
-        observation?.teams.has(teamId) ||
-        observation?.channels.has(row.channelId)
-      )
+      if (observation?.teams.has(teamId) || channelDenied(list, row.channelId))
         return { kind: "unavailable" };
       const controller = new AbortController();
       list.selection = {

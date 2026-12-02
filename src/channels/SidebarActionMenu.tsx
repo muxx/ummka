@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -23,6 +23,7 @@ const paths = {
   create: "M3 19h18V7h-9l-2-2H3zM12 10v6m-3-3h6",
   move: "M4 12h15m-6-6 6 6-6 6",
   back: "M19 12H5m7-7-7 7 7 7",
+  close: "m6 6 12 12M18 6 6 18",
   logout: "M10 4H4v16h6m4-4 4-4-4-4m4 4H8",
   trash: "M3 6h18M8 6V3h8v3m3 0-1 15H6L5 6m5 4v7m4-7v7",
   chat: "M3 6h18v12H7l-4 3z",
@@ -66,6 +67,7 @@ export function SidebarActionMenu({
   language,
   anchor,
   focus,
+  dialogRef,
   dismiss,
   back,
   children,
@@ -80,11 +82,13 @@ export function SidebarActionMenu({
   language: EntryLanguage;
   anchor: () => HTMLButtonElement | null;
   focus?: string;
+  dialogRef?: RefObject<HTMLDialogElement | null>;
   dismiss: () => void;
   back?: () => void;
   children: ReactNode;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const localDialog = useRef<HTMLDialogElement>(null);
+  const dialog = dialogRef ?? localDialog;
   const lastFocused = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -114,7 +118,7 @@ export function SidebarActionMenu({
       preventScroll: true,
     });
     return () => box.close();
-  }, [focus]);
+  }, [dialog, focus]);
   useLayoutEffect(() => {
     const box = dialog.current;
     if (!box) return;
@@ -152,7 +156,7 @@ export function SidebarActionMenu({
       window.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("resize", position);
     };
-  }, [anchor, mobileSheet]);
+  }, [anchor, dialog, mobileSheet]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;

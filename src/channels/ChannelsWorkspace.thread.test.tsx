@@ -32,6 +32,7 @@ import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type {
@@ -430,6 +431,8 @@ function mount(
     searchChannelDirectory: vi
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
+    needsChannelJoinCheck: () => false,
+    watchChannelLeave: createChannelMembershipChanges().watchLeave,
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({

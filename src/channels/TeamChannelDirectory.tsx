@@ -25,6 +25,7 @@ export type DirectoryProps = {
     | "readChannelDirectoryPage"
     | "searchChannelDirectory"
     | "changeOwnMembership"
+    | "needsChannelJoinCheck"
   >;
   teamId: string;
   state: WorkspaceRead<TeamSidebar>;

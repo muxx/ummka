@@ -29,12 +29,59 @@ export function useDeviceOnline() {
   return useSyncExternalStore(listenNetwork, () => navigator.onLine);
 }
 
+type AccessLoss = "forbidden" | "unauthorized" | "session";
+function createAccess() {
+  let denied: AccessLoss | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    revision: 0,
+    snapshot: () => denied,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    observe(next: AccessLoss | null) {
+      if (next) this.revision++;
+      if (next === denied) return;
+      denied = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+const accountAccess = new WeakMap<
+  Pick<WorkspaceConnection, "rid">,
+  Map<string | null, ReturnType<typeof createAccess>>
+>();
+function workspaceAccess(
+  account: Pick<WorkspaceConnection, "rid">,
+  scope: string | null,
+) {
+  let scopes = accountAccess.get(account);
+  if (!scopes) {
+    scopes = new Map();
+    accountAccess.set(account, scopes);
+  }
+  let access = scopes.get(scope);
+  if (!access) {
+    access = createAccess();
+    scopes.set(scope, access);
+  }
+  return access;
+}
 export function useWorkspaceRead<T, Confirmation>(
+  account: Pick<WorkspaceConnection, "rid">,
   scope: string | null,
   online: boolean,
   read: () => Promise<T | null>,
   refresh: (signal: AbortSignal) => Promise<Confirmation>,
 ) {
+  const access = useMemo(
+    () => workspaceAccess(account, scope),
+    [account, scope],
+  );
+  const denied = useSyncExternalStore(access.subscribe, access.snapshot);
   const [attempt, setAttempt] = useState(0);
   const request = useMemo(
     () => ({ scope, online, attempt }),
@@ -49,54 +96,83 @@ export function useWorkspaceRead<T, Confirmation>(
     state: WorkspaceRead<T>;
     confirmation?: Confirmation;
   } | null>(null);
+  const record = useCallback(
+    (
+      state: WorkspaceRead<T>,
+      confirmed: boolean,
+      confirmation?: Confirmation,
+    ) => {
+      if (
+        state.status === "forbidden" ||
+        state.status === "unauthorized" ||
+        state.status === "session"
+      ) {
+        access.observe(state.status);
+      } else if (confirmed && state.status === "ready") {
+        access.observe(null);
+      }
+      setResult({
+        request,
+        state,
+        confirmation,
+      });
+    },
+    [access, request],
+  );
   useEffect(() => {
     if (request.scope === null) return;
     const controller = new AbortController();
     observer.current = { request, controller };
+    const revision = access.revision;
     void observeWorkspaceRead({
       signal: controller.signal,
       online: request.online,
       read,
       refresh,
-      publish: (state, confirmation) =>
-        setResult({ request, state, confirmation }),
+      publish: (state, confirmation) => {
+        if (revision === access.revision)
+          record(state, Boolean(confirmation), confirmation);
+      },
     });
     return () => {
       controller.abort();
       observer.current = null;
     };
-  }, [request, read, refresh]);
+  }, [request, read, refresh, record, access]);
   // Reuse a fresh snapshot stored by another request for this workspace. The
   // ordinary observer may still be reading a snapshot from before that write.
-  const replace = useCallback(
-    (state: WorkspaceRead<T>) => {
+  const publish = useCallback(
+    (value: T) => {
       const active = observer.current;
       if (!active || active.request !== request) return;
       active.controller.abort();
-      setResult({
-        request,
-        state,
-      });
+      record({ value, status: "ready" }, true);
     },
-    [request],
+    [request, record],
   );
-  const publish = useCallback(
-    (value: T) => replace({ value, status: "ready" }),
-    [replace],
-  );
-  const deny = useCallback(
-    () => replace({ value: null, status: "forbidden" }),
-    [replace],
-  );
+  const deny = useCallback(() => {
+    // An account-owned verification can finish after its original team unmounts.
+    access.observe("forbidden");
+    const active = observer.current;
+    if (active?.request === request) active.controller.abort();
+  }, [access, request]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const scoped = result?.request.scope === scope ? result : null;
   const current = scoped?.request === request ? scoped : null;
-  const state: WorkspaceRead<T> =
-    current?.state ??
-    (scoped
-      ? { ...scoped.state, status: "refreshing" }
-      : { value: null, status: "loading" });
-  return { state, confirmation: current?.confirmation, retry, publish, deny };
+  const state: WorkspaceRead<T> = denied
+    ? { value: null, status: denied }
+    : (current?.state ??
+      (scoped
+        ? { ...scoped.state, status: "refreshing" }
+        : { value: null, status: "loading" }));
+  return {
+    state,
+    confirmation: denied ? undefined : current?.confirmation,
+    retry,
+    publish,
+    deny,
+    access,
+  };
 }
 
 type AccountSettings = Awaited<
@@ -140,7 +216,7 @@ export function useAccountPolicy(
   } | null>(null);
   const preferences = useRef<{
     connection: PolicyConnection;
-    reload: () => void;
+    reload: () => Promise<AccountSettings | null>;
   } | null>(null);
   useEffect(() => {
     const { connection, online } = request;
@@ -261,9 +337,11 @@ export function useAccountPolicy(
         return null;
       }
     }
-    const reload = () => void read(true);
+    const reload = () => read(true);
     preferences.current = { connection: account, reload };
-    const unsubscribe = account.subscribeToWorkspacePreferences(reload);
+    const unsubscribe = account.subscribeToWorkspacePreferences(() => {
+      void reload();
+    });
     void observeWorkspaceRead({
       signal,
       online,
@@ -289,7 +367,9 @@ export function useAccountPolicy(
   }, [request]);
   const reloadUser = useCallback(() => {
     const active = preferences.current;
-    if (active?.connection === connection) active.reload();
+    return active?.connection === connection
+      ? active.reload()
+      : Promise.resolve(null);
   }, [connection]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const scoped = result?.request.connection === connection ? result : null;
@@ -335,6 +415,7 @@ export function useTeamRoles(
     [connection, team.id],
   );
   return useWorkspaceRead(
+    connection,
     JSON.stringify([connection.rid, team.id, team.roles]),
     refreshDirectoryComplete,
     read,

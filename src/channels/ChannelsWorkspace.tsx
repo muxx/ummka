@@ -159,6 +159,7 @@ import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { searchResultPatterns } from "./search-result-text.ts";
+import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import {
   type DirectoryFocus,
   TeamChannelDirectory,
@@ -183,7 +184,10 @@ import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
-import { useCustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
+import {
+  categoryNameKey,
+  useCustomSidebarCategories,
+} from "./use-custom-sidebar-categories.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import {
@@ -201,6 +205,7 @@ import {
 import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
+import { useSidebarActions } from "./use-sidebar-actions.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import {
   useObserveWorkingDrafts,
@@ -470,6 +475,7 @@ export function ChannelsWorkspace({
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
+  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [accountOverlay, setAccountOverlay] = useState<AccountOverlay | null>(
     null,
   );
@@ -649,12 +655,10 @@ export function ChannelsWorkspace({
     "compact",
   );
   const compact = widthClass === "compact";
-  useLayoutEffect(() => {
-    if (!compact && channelMenuOpen === "quick") {
-      setChannelMenuOpen(null);
-      infoButton.current?.focus({ preventScroll: true });
-    }
-  }, [compact, channelMenuOpen]);
+  const hasQuickActions = compact || isMobile;
+  const quickMenuReturn = hasQuickActions
+    ? quickActionsButton
+    : channelMenuButton;
 
   // Keep the visible page and its opener while a retained channel awaits SQLite.
   type ContentPage = "navigation" | "conversation";
@@ -689,6 +693,17 @@ export function ChannelsWorkspace({
       : visibleMobilePage.covering;
   const page =
     typeof visibleMobilePage === "string" ? visibleMobilePage : "navigation";
+  const returnOpener =
+    recipientDialog?.opener ??
+    (accountOverlay && "opener" in accountOverlay
+      ? accountOverlay.opener
+      : null);
+  const sidebarReturn =
+    sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
+  useLayoutEffect(() => {
+    if (compact && sidebarReturn && page === "conversation")
+      setPage("navigation");
+  }, [compact, sidebarReturn, page, setPage]);
   const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const opener = restoreDrawerFocus.current;
@@ -793,11 +808,17 @@ export function ChannelsWorkspace({
     },
     [connection, team.id, workingDrafts],
   );
-  const directory = useWorkspaceRead(directoryScope, online, read, refresh);
+  const storedDirectory = useWorkspaceRead(
+    connection,
+    directoryScope,
+    online,
+    read,
+    refresh,
+  );
   const roles = useTeamRoles(
     connection,
     team,
-    online && directory.state.status === "ready",
+    online && storedDirectory.state.status === "ready",
   );
   const permission = useMemo(
     () => savedChannelPermissions(roles.state.value, team.roles),
@@ -806,11 +827,100 @@ export function ChannelsWorkspace({
   const { createPublic, createPrivate } = channelManagementAccess(permission);
   // The verified sidebar may contain a newly joined channel. Yield to the next
   // publication from the team's existing observer, including loss of access.
-  const published = directory.state.value;
-  const status = directory.state.status;
+  const stored = storedDirectory.state.value;
+  const status = storedDirectory.state.status;
   const directoryDenied = ["forbidden", "session", "unauthorized"].includes(
     status,
   );
+  const positionRequest = position?.request;
+  const focusRequest =
+    positionRequest?.kind === "focus" ? positionRequest : undefined;
+  const channelRequest =
+    positionRequest?.kind === "latest" ? positionRequest : undefined;
+  const readingInbox = position?.readingReturn?.origin.inbox;
+  const [handoff, setHandoff] = useState({
+    positionRequest,
+    stored,
+    status,
+  });
+  if (positionRequest !== handoff.positionRequest) {
+    setHandoff({ positionRequest, stored, status });
+    if (positionRequest) {
+      setDirectoryOpen(false);
+      setPage("conversation");
+      if (channelRequest) setThread(null);
+    }
+  }
+  const storedSnapshot =
+    position &&
+    (positionRequest !== handoff.positionRequest ||
+      (handoff.stored === stored && handoff.status === status)) &&
+    !["forbidden", "unauthorized", "session"].includes(status)
+      ? position.sidebar
+      : stored;
+  const favoriteFocus = useRef<{ channel: string; opener: HTMLElement } | null>(
+    null,
+  );
+  const publishSidebar = storedDirectory.publish;
+  const captureSidebarFocus = useCallback(() => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      host.current?.contains(active) &&
+      active.dataset.sidebarFavorite
+    )
+      favoriteFocus.current = {
+        channel: active.dataset.sidebarFavorite,
+        opener: active,
+      };
+  }, []);
+  const publishFavoriteSidebar = useCallback(
+    (sidebar: TeamSidebar) => {
+      captureSidebarFocus();
+      publishSidebar(sidebar);
+    },
+    [publishSidebar, captureSidebarFocus],
+  );
+  const sidebarCatalog = useSidebarCategoryCatalog({
+    connection,
+    teamId: team.id,
+    online,
+    snapshot: storedSnapshot,
+    unavailable: !["ready", "loading", "refreshing"].includes(status),
+    publish: publishFavoriteSidebar,
+    deny: storedDirectory.deny,
+    access: storedDirectory.access,
+    sessionIssue,
+  });
+  const sidebarActions = useSidebarActions(
+    connection,
+    team.id,
+    online && !directoryDenied,
+    {
+      catalog: sidebarCatalog,
+      captureFocus: captureSidebarFocus,
+      report: reportFeedback,
+      language,
+      reloadPreferences: policy.reloadUser,
+    },
+    storedSnapshot,
+  );
+  const { available, departed } = sidebarActions;
+  const snapshot = useMemo(
+    () => available(storedSnapshot),
+    [available, storedSnapshot],
+  );
+  const published = useMemo(() => available(stored), [available, stored]);
+  const directory = {
+    ...storedDirectory,
+    state: useMemo(
+      () =>
+        published === stored
+          ? storedDirectory.state
+          : { ...storedDirectory.state, value: published },
+      [published, stored, storedDirectory.state],
+    ),
+  };
   useObserveWorkingDrafts(
     connection,
     team.id,
@@ -818,6 +928,7 @@ export function ChannelsWorkspace({
     {
       online,
       catalog: published,
+      departed,
       confirmedCatalog: directory.confirmation,
       installation:
         policy.server.status === "ready"
@@ -843,62 +954,7 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const positionRequest = position?.request;
-  const focusRequest =
-    positionRequest?.kind === "focus" ? positionRequest : undefined;
-  const channelRequest =
-    positionRequest?.kind === "latest" ? positionRequest : undefined;
-  const readingInbox = position?.readingReturn?.origin.inbox;
-  const [handoff, setHandoff] = useState({
-    positionRequest,
-    published,
-    status,
-  });
-  if (positionRequest !== handoff.positionRequest) {
-    setHandoff({ positionRequest, published, status });
-    if (positionRequest) {
-      setDirectoryOpen(false);
-      setPage("conversation");
-      if (channelRequest) setThread(null);
-    }
-  }
-  const snapshot =
-    position &&
-    (positionRequest !== handoff.positionRequest ||
-      (handoff.published === published && handoff.status === status)) &&
-    !["forbidden", "unauthorized", "session"].includes(status)
-      ? position.sidebar
-      : published;
-  const favoriteFocus = useRef<{ channel: string; opener: HTMLElement } | null>(
-    null,
-  );
-  const publishSidebar = directory.publish;
-  const publishFavoriteSidebar = useCallback(
-    (sidebar: TeamSidebar) => {
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        host.current?.contains(active) &&
-        active.dataset.sidebarFavorite
-      )
-        favoriteFocus.current = {
-          channel: active.dataset.sidebarFavorite,
-          opener: active,
-        };
-      publishSidebar(sidebar);
-    },
-    [publishSidebar],
-  );
-  const sidebarCatalog = useSidebarCategoryCatalog({
-    connection,
-    teamId: team.id,
-    online,
-    snapshot,
-    unavailable: !["ready", "loading", "refreshing"].includes(status),
-    publish: publishFavoriteSidebar,
-    deny: directory.deny,
-    sessionIssue,
-  });
+  const displaySidebar = sidebarActions.display;
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,
@@ -914,6 +970,7 @@ export function ChannelsWorkspace({
     teamId: team.id,
     online,
     denied: directoryDenied,
+    renamePending: (name) => !!sidebarActions.blocked([categoryNameKey(name)]),
     sidebar: published,
     confirmed: status === "ready" ? published : null,
     readRevision: directory.confirmation ?? 0,
@@ -1000,6 +1057,38 @@ export function ChannelsWorkspace({
     directoryScope,
     explicitList,
   ]);
+  // The native leave receipt already retired the selection and editors. Keep a
+  // newer user choice, even if the signed catalog has not caught up yet.
+  const addressedRoom =
+    channelRequest?.channelId ?? focusRequest?.post.channelId;
+  useLayoutEffect(() => {
+    if (
+      addressedRoom &&
+      departed.has(addressedRoom) &&
+      positionRequest?.requestId === workspace.messages.requestId
+    )
+      workspace.messages.clear();
+    if (draftAddress && departed.has(draftAddress.channelId))
+      setDraftSection(null);
+    const previous = selectedChannelId ?? storedSnapshot?.selectedChannel;
+    if (!snapshot || !previous || !departed.has(previous)) return;
+    if (!selectedChannelId && explicitList === directoryScope) return;
+    const next = openingChannel(snapshot, language);
+    setSelected(next ? { id: next.id, focus: "heading" } : null);
+    if (!next) setExplicitList(directoryScope);
+  }, [
+    addressedRoom,
+    departed,
+    directoryScope,
+    draftAddress,
+    explicitList,
+    language,
+    positionRequest,
+    selectedChannelId,
+    snapshot,
+    storedSnapshot,
+    workspace.messages,
+  ]);
   const chosen = channel?.id ?? null;
   const intentionalList =
     !chosen &&
@@ -1015,12 +1104,20 @@ export function ChannelsWorkspace({
       recent.current.add(chosen);
     }
   }, [chosen, draftAddress]);
-  const settings = useMemo(
+  const baseSettings = useMemo(
     () =>
       policy.user && policy.server.value
         ? effectiveWorkspacePreferences(policy.user, policy.server.value)
         : null,
     [policy.user, policy.server.value],
+  );
+  const pendingLimit = sidebarActions.limit;
+  const settings = useMemo(
+    () =>
+      baseSettings && pendingLimit !== undefined
+        ? { ...baseSettings, limit: pendingLimit }
+        : baseSettings,
+    [baseSettings, pendingLimit],
   );
   const historyAccessScope = useMemo(
     () => ({
@@ -1391,16 +1488,19 @@ export function ChannelsWorkspace({
   );
   const sections = useMemo(
     () =>
-      current && settings
-        ? visibleSidebar(current, {
-            userId,
-            preferences: settings,
-            profiles,
-            locale: language,
-            compact,
-          })
+      current && settings && displaySidebar
+        ? visibleSidebar(
+            { ...current, data: displaySidebar.data },
+            {
+              userId,
+              preferences: settings,
+              profiles,
+              locale: language,
+              compact,
+            },
+          )
         : [],
-    [current, settings, userId, profiles, language, compact],
+    [current, displaySidebar, settings, userId, profiles, language, compact],
   );
   useLayoutEffect(() => {
     const pending = favoriteFocus.current;
@@ -2416,6 +2516,10 @@ export function ChannelsWorkspace({
     inbox.close();
     setDirectoryOpen(true);
   }
+  const sidebarChannel =
+    channel &&
+    (displaySidebar?.data.channels.find((room) => room.id === channel.id) ??
+      channel);
   const teamIcon = {
     account: connection,
     id: team.id,
@@ -2428,8 +2532,11 @@ export function ChannelsWorkspace({
     team,
     serverUrl,
     online: online && !directoryDenied,
+    catalogReady: status === "ready",
     collapsedThreads: settings.collapsedThreads,
-    snapshot,
+    snapshot: displaySidebar,
+    actions: sidebarActions,
+    categoryNameTaken: customCategories.nameTaken,
     limit: visibleConversationLimit(settings, compact),
     report: reportFeedback,
   };
@@ -2492,6 +2599,14 @@ export function ChannelsWorkspace({
       {workingDraftsView.state.status === "failed" &&
         !workingDraftsView.state.value?.drafts.length &&
         notice(draftsText.failed, workingDraftsView.reopen, true)}
+      {!directoryDenied && sidebarActions.needsCheck && (
+        <Notice
+          message={sidebarCategoryCopy[language].checkFailed}
+          label={sidebarCategoryCopy[language].check}
+          alert
+          retry={online ? sidebarActions.retryAll : undefined}
+        />
+      )}
       {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
       {!snapshot &&
@@ -2511,6 +2626,7 @@ export function ChannelsWorkspace({
         <WorkspaceSidebar
           key={directoryScope}
           {...sidebarContext}
+          onMenuOpenChange={setSidebarMenuOpen}
           categories={customCategories}
           catalog={sidebarCatalog}
           sections={sections}
@@ -3478,7 +3594,7 @@ export function ChannelsWorkspace({
       return () => {
         setChannelMenuOpen(null);
         (channelMenuOpen === "quick"
-          ? quickActionsButton
+          ? quickMenuReturn
           : channelMenuButton
         ).current?.focus();
       };
@@ -3866,6 +3982,7 @@ export function ChannelsWorkspace({
   const overlayOpen =
     Boolean(closePrompt) ||
     accountOverlay !== null ||
+    sidebarMenuOpen ||
     activeRecipient !== null ||
     Boolean(quickSwitch.dialog) ||
     Boolean(editingChannel) ||
@@ -4623,7 +4740,7 @@ export function ChannelsWorkspace({
                   if (infoButton.current) openChannelInfo(infoButton.current);
                 }}
               />
-              {compact && (
+              {hasQuickActions && (
                 <ChannelQuickActionsButton
                   kind={channel.kind}
                   language={language}
@@ -4696,17 +4813,18 @@ export function ChannelsWorkspace({
                       compact={compact}
                       trigger={channelMenuButton}
                       renderQuick={
-                        sidebarContext && channel.deleteAt === 0
+                        sidebarContext &&
+                        sidebarChannel &&
+                        channel.deleteAt === 0
                           ? (quickActions) => (
                               <SidebarCommands
                                 key={channel.id}
                                 quickActions={quickActions}
                                 context={sidebarContext}
-                                catalog={sidebarCatalog}
-                                channel={channel}
+                                channel={sidebarChannel}
                                 unread={
                                   channelUnreadCounts(
-                                    channel,
+                                    sidebarChannel,
                                     sidebarContext.collapsedThreads,
                                   ).unread
                                 }
@@ -4715,13 +4833,13 @@ export function ChannelsWorkspace({
                                 language={language}
                                 icon="chat"
                                 compact={compact}
-                                anchor={() => quickActionsButton.current}
+                                anchor={() => quickMenuReturn.current}
                                 dismiss={() => setChannelMenuOpen(null)}
                               />
                             )
                           : undefined
                       }
-                      quickTrigger={quickActionsButton}
+                      quickTrigger={quickMenuReturn}
                       favorite={channelFavorite}
                       closeConversation={closing.action(
                         channel.id,
@@ -5956,7 +6074,7 @@ export function ChannelsWorkspace({
           )}
           dismiss={() => {
             setConfirmClose(null);
-            quickActionsButton.current?.focus({ preventScroll: true });
+            quickMenuReturn.current?.focus({ preventScroll: true });
           }}
           cancel={() => {
             setConfirmClose(null);
@@ -5964,7 +6082,7 @@ export function ChannelsWorkspace({
           }}
           submit={() => {
             setConfirmClose(null);
-            quickActionsButton.current?.focus({ preventScroll: true });
+            quickMenuReturn.current?.focus({ preventScroll: true });
             closing
               .action(channel.id, channel.kind, channel.deleteAt > 0)
               ?.activate();

@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { normalizedCategoryName } from "../mattermost/model-fields.ts";
 import { sidebarCategoryName } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
@@ -93,26 +94,26 @@ type Operation = {
   phase: "sending" | "confirming" | "unknown" | "checking";
   receipt?: Awaited<ReturnType<Connection["createCustomCategory"]>> | "removed";
 };
-function normalized(name: string) {
-  return name.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+export function categoryNameKey(name: string) {
+  return "name:" + normalizedCategoryName(name);
 }
 
-export function categoryNameTaken(
+function categoryNameTaken(
   categories: readonly Category[],
   name: string,
   language: EntryLanguage,
   exceptId?: string,
 ) {
-  const wanted = normalized(name.trim());
+  const wanted = normalizedCategoryName(name);
   return categories.some(
     (row) =>
       row.id !== exceptId &&
-      normalized(sidebarCategoryName(row, language).trim()) === wanted,
+      normalizedCategoryName(sidebarCategoryName(row, language)) === wanted,
   );
 }
 
 function operationKey(form: CategoryEdit, name: string) {
-  return form.kind === "create" ? `name:${normalized(name)}` : `id:${form.id}`;
+  return form.kind === "create" ? categoryNameKey(name) : `id:${form.id}`;
 }
 
 function categoryWithId(sidebar: TeamSidebar | null, id: string) {
@@ -126,6 +127,7 @@ export function useCustomSidebarCategories({
   teamId,
   online,
   denied,
+  renamePending,
   sidebar,
   confirmed,
   readRevision,
@@ -138,6 +140,7 @@ export function useCustomSidebarCategories({
   teamId: string;
   online: boolean;
   denied: boolean;
+  renamePending: (name: string) => boolean;
   sidebar: TeamSidebar | null;
   confirmed: TeamSidebar | null;
   readRevision: number;
@@ -259,7 +262,8 @@ export function useCustomSidebarCategories({
     const found = saved.data.categories.find(
       (row) =>
         row.kind === "custom" &&
-        normalized(row.displayName) === normalized(name),
+        normalizedCategoryName(row.displayName) ===
+          normalizedCategoryName(name),
     );
     const note = found ? t.listFound(name) : t.listMissing(name);
     if (open) {
@@ -640,12 +644,25 @@ export function useCustomSidebarCategories({
     void verify(operation, signal);
   }
 
+  function nameTaken(name: string, exceptId?: string) {
+    return (
+      renamePending(name) ||
+      owner.operations.has(categoryNameKey(name)) ||
+      categoryNameTaken(
+        sidebar?.data.categories ?? [],
+        name,
+        language,
+        exceptId,
+      )
+    );
+  }
+
   function submit(value: string) {
     const editor = owner.editor;
     const signal = owner.controller?.signal;
     if (!editor || !signal || signal.aborted) return;
     const { form, phase } = editor;
-    const { sidebar, catalog, online, text, language } = context.current;
+    const { sidebar, catalog, online, text } = context.current;
     if (phase === "sending" || phase === "checking") return;
     if (phase === "found") {
       finish(editor, editor.found);
@@ -681,11 +698,7 @@ export function useCustomSidebarCategories({
           : text.pendingDelete(name),
       );
     if (form.kind === "create") {
-      if (
-        !name ||
-        categoryNameTaken(sidebar?.data.categories ?? [], name, language)
-      )
-        return fail(text.unique);
+      if (!name || nameTaken(name)) return fail(text.unique);
       if (name.length > categoryNameLimit)
         return fail(text.tooLong(name.length - categoryNameLimit));
     } else if (!categoryWithId(sidebar, form.id)) {
@@ -724,6 +737,7 @@ export function useCustomSidebarCategories({
   }
 
   return {
+    nameTaken,
     editor: owner.editor,
     destinations: (origin: string, ids: readonly string[]) =>
       destinations(origin, ids, sidebar, language),

@@ -5,6 +5,19 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 
+export type ChannelMembership = "member" | "absent";
+export type ExpectedChannelMembership = {
+  channelId: string;
+  state: ChannelMembership;
+};
+export class ChannelMembershipChanged extends Error {
+  readonly observed: ChannelMembership;
+  constructor(observed: ChannelMembership) {
+    super("Channel membership changed during the sidebar refresh");
+    this.observed = observed;
+  }
+}
+
 export async function loadOwnChannelMemberships(
   config: Configuration,
   userId: string,
@@ -44,7 +57,7 @@ export async function readOwnChannelMembership(
   teamId: string,
   channelId: string,
   signal?: AbortSignal,
-): Promise<"member" | "absent"> {
+): Promise<ChannelMembership> {
   if (!isMattermostId(channelId))
     throw new TypeError("Invalid Mattermost channel ID.");
   const members = await loadOwnChannelMemberships(

@@ -419,6 +419,11 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     publish_sidebar(&mut reopened)?;
     check_scope(&mut reopened, true, false)?;
 
+    drop(reopened);
+    let mut reopened = AccountHistory::open(&root, &identity)?;
+    check_scope(&mut reopened, true, false)?;
+    assert!(reopened.read_post(ROOT)?.is_some());
+
     let previous_login = reopened
         .begin_channel_membership_update(TEAM, CHANNEL)?
         .unwrap();

@@ -665,6 +665,22 @@ export async function verifyWorkspaceBack(
           "Directory Back did not restore focus to its visible sidebar entry",
         );
     });
+    const category = ui.getByRole("button", { name: "Actions for Channels" });
+    flushSync(() => fireEvent.click(category));
+    const sort = () =>
+      within(ui.getByRole("dialog")).getByRole("button", { name: /^Sort by/ });
+    flushSync(() => fireEvent.click(sort()));
+    await ui.findByRole("dialog", { name: "Sort by" });
+    await press("category-sort");
+    await waitFor(() => {
+      if (document.activeElement !== sort())
+        throw Error("Back from sorting did not focus the category menu action");
+    });
+    await press("category-menu");
+    await waitFor(() => {
+      if (ui.queryByRole("dialog") || document.activeElement !== category)
+        throw Error("Back from the category menu did not return to its opener");
+    });
     flushSync(() => fireEvent.click(directory));
     flushSync(() =>
       fireEvent.click(ui.getByRole("button", { name: "Channel directory" })),
@@ -689,6 +705,14 @@ export async function verifyWorkspaceBack(
       );
       const direct = ui.getByRole("dialog", { name: "Teams and servers" });
       await press("team-choice-direct");
+      await waitFor(() => {
+        if (
+          document.activeElement !==
+          ui.getByRole("button", { name: "Teams and servers" })
+        )
+          throw Error("Team choice Back did not focus the team menu action");
+      });
+      await press("team-menu");
       await waitFor(() => {
         if (
           direct.isConnected ||

@@ -678,12 +678,22 @@ export function useMessageNavigation(
         reportDestination("unavailable");
         return;
       }
-      let sidebar = await connection.readTeamSidebar(team.id);
+      const joinedRoom =
+        connection.needsChannelJoinCheck(team.id, target.channelId) ||
+        joined.some(
+          (item) => item.kind === "channel" && item.id === target.channelId,
+        );
+      let sidebar = joinedRoom
+        ? null
+        : await connection.readTeamSidebar(team.id);
       signal.throwIfAborted();
       if (!sidebar?.data.channels.some((row) => row.id === target.channelId)) {
-        await connection.refreshTeamSidebar(team.id, signal);
+        const refreshed = await connection.refreshTeamSidebar(team.id, signal);
         signal.throwIfAborted();
-        sidebar = await connection.readTeamSidebar(team.id);
+        sidebar =
+          !joinedRoom || refreshed
+            ? await connection.readTeamSidebar(team.id)
+            : null;
         signal.throwIfAborted();
       }
       if (!sidebar) {
