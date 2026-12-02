@@ -159,33 +159,51 @@ test.each([403, 503])(
   },
 );
 
-test("unreadable JSON in a successful username response leaves later batches eligible", async () => {
-  const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
-  const { config, visits } = fixture((_path, keys) =>
-    keys.length === 100
-      ? new Response("<html>Unavailable</html>", { status: 200 })
-      : Response.json([row(100)]),
-  );
-  const matched = vi.fn();
-  const refused = vi.fn();
-  await expect(
-    loadVisibleProfiles(
-      config,
-      { ids: [], usernames },
-      undefined,
-      undefined,
-      () => ({ matched, refused }),
-    ),
-  ).rejects.toBeInstanceOf(SyntaxError);
-  expect(visits.map((v) => v.keys)).toEqual([
-    usernames.slice(0, 100),
-    [usernames[100]],
-  ]);
-  expect(matched).toHaveBeenCalledExactlyOnceWith(
-    new Map([[usernames[100], id(100)]]),
-  );
-  expect(refused).not.toHaveBeenCalled();
-});
+test.each([
+  [
+    "unreadable JSON",
+    () => new Response("<html>Unavailable</html>"),
+    SyntaxError,
+  ],
+  [
+    "unexpected JSON object",
+    () => Response.json({ message: "Unavailable" }),
+    TypeError,
+  ],
+  [
+    "invalid profile",
+    () => Response.json([{ ...row(1), id: "broken" }]),
+    TypeError,
+  ],
+  ["incomplete response", () => new Response(null, { status: 206 }), TypeError],
+] as const)(
+  "%s in a username response leaves later batches eligible",
+  async (_label, firstResponse, errorType) => {
+    const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+    const { config, visits } = fixture((_path, keys) =>
+      keys.length === 100 ? firstResponse() : Response.json([row(100)]),
+    );
+    const matched = vi.fn();
+    const refused = vi.fn();
+    await expect(
+      loadVisibleProfiles(
+        config,
+        { ids: [], usernames },
+        undefined,
+        undefined,
+        () => ({ matched, refused }),
+      ),
+    ).rejects.toBeInstanceOf(errorType);
+    expect(visits.map((v) => v.keys)).toEqual([
+      usernames.slice(0, 100),
+      [usernames[100]],
+    ]);
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
+      new Map([[usernames[100], id(100)]]),
+    );
+    expect(refused).not.toHaveBeenCalled();
+  },
+);
 
 test("a native body-stream network failure leaves later username chunks eligible", async () => {
   const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);

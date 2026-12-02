@@ -27,6 +27,8 @@ export class ForbiddenProfileBatch extends ResponseError {
   }
 }
 
+class InvalidUsernameResponse extends Error {}
+
 export type ObserveProfileAliases = () => {
   matched(aliases: ReadonlyMap<string, string | null>): void;
   refused(names: readonly string[]): void;
@@ -85,22 +87,29 @@ export async function loadVisibleProfiles(
         }
         throw error;
       });
-      if (response.raw.status !== 200) {
-        void response.raw.body?.cancel().catch(() => {});
-        throw TypeError("Incomplete Mattermost profile batch.");
+      try {
+        if (response.raw.status !== 200) {
+          void response.raw.body?.cancel().catch(() => {});
+          throw TypeError("Incomplete Mattermost profile batch.");
+        }
+        const rows = await response.value();
+        signal?.throwIfAborted();
+        const expected = new Set(batch);
+        const received = new Set<string>();
+        return rows.map((row) => {
+          const profile = channelProfile(row);
+          if (!expected.delete(profile[kind]) || received.has(profile.id))
+            throw new TypeError("Unexpected identity in the profile response.");
+          received.add(profile.id);
+          receivedAliases.set(profile.username, profile.id);
+          return profile;
+        });
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (kind === "username" && error instanceof Error)
+          throw new InvalidUsernameResponse(error.message, { cause: error });
+        throw error;
       }
-      const rows = await response.value();
-      signal?.throwIfAborted();
-      const expected = new Set(batch);
-      const received = new Set<string>();
-      return rows.map((row) => {
-        const profile = channelProfile(row);
-        if (!expected.delete(profile[kind]) || received.has(profile.id))
-          throw new TypeError("Unexpected identity in the profile response.");
-        received.add(profile.id);
-        receivedAliases.set(profile.username, profile.id);
-        return profile;
-      });
     });
     signal?.throwIfAborted();
     const committed = new Map(
@@ -144,7 +153,13 @@ export async function loadVisibleProfiles(
         signal?.throwIfAborted();
         if (kind !== "username") throw error;
         if (
-          error instanceof SyntaxError ||
+          error instanceof InvalidUsernameResponse &&
+          error.cause instanceof Error
+        ) {
+          failure ??= error.cause;
+          continue;
+        }
+        if (
           (error instanceof TypeError && error.cause === "network") ||
           (error instanceof FetchError &&
             error.cause instanceof TypeError &&
