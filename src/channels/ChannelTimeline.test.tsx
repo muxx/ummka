@@ -987,3 +987,55 @@ test.each([
     expect(scrollWrites).toBe(afterLayout);
   },
 );
+
+test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
+  const history = page(post("first", 10), post("last", 20));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  const view = (offline = false, failed = false) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      offline={offline}
+      onReadEdge={load}
+      edgeReads={
+        failed
+          ? { older: { status: "error", reason: "server", postId: "before" } }
+          : {}
+      }
+    />
+  );
+  const { rerender } = render(view());
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  const scroll = (y: number) => {
+    pane.scrollTop = y;
+    fireEvent.scroll(pane);
+  };
+  scroll(400);
+  scroll(10);
+  expect(load).not.toHaveBeenCalled();
+  scroll(400);
+  fireEvent.wheel(pane, { deltaY: -300 });
+  scroll(60);
+  scroll(20);
+  expect(load.mock.calls).toEqual([["older", "before"]]);
+  fireEvent.touchMove(pane);
+  scroll(780);
+  expect(load.mock.calls).toEqual([
+    ["older", "before"],
+    ["newer", "after"],
+  ]);
+  rerender(view(true));
+  fireEvent.wheel(pane);
+  scroll(10);
+  rerender(view(false, true));
+  scroll(400);
+  fireEvent.keyDown(pane, { key: "PageUp" });
+  scroll(10);
+  expect(load).toHaveBeenCalledTimes(2);
+});

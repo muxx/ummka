@@ -128,6 +128,7 @@ type ScrollProps = {
   historical: boolean;
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
+  onAutoPage?: TimelineProps["onReadEdge"];
   hasRows: boolean;
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
@@ -147,6 +148,32 @@ type ScrollSnapshot = ReadingSnapshot & {
 
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
+  private userScrollTop?: number;
+  private startUserScroll = () => {
+    // On a compositor scroll the wheel event can already see the new DOM offset.
+    this.userScrollTop = this.readingPlace?.top ?? this.pane.current?.scrollTop;
+  };
+
+  private readOnScroll(pane: HTMLElement) {
+    const previous = this.userScrollTop;
+    if (previous === undefined || previous === pane.scrollTop) return;
+    this.userScrollTop = pane.scrollTop;
+    const direction = pane.scrollTop < previous ? "older" : "newer";
+    const distance =
+      direction === "older"
+        ? pane.scrollTop
+        : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+    const edge = this.props.page?.[direction];
+    if (
+      distance > pane.clientHeight / 2 ||
+      edge?.kind !== "more" ||
+      this.props.edgeReads[direction] ||
+      edgeLoading(this.props.edgeReads)
+    )
+      return;
+    this.userScrollTop = undefined;
+    this.props.onAutoPage?.(direction, edge.postId);
+  }
   private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
@@ -596,6 +623,28 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
+          onWheelCapture={this.startUserScroll}
+          onTouchMoveCapture={this.startUserScroll}
+          onPointerDownCapture={(event) => {
+            if (event.target === event.currentTarget) this.startUserScroll();
+          }}
+          onKeyDownCapture={(event) => {
+            if (
+              [
+                "ArrowDown",
+                "ArrowUp",
+                "PageUp",
+                "PageDown",
+                "Home",
+                "End",
+                " ",
+              ].includes(event.key)
+            )
+              this.startUserScroll();
+          }}
+          onScrollEnd={() => {
+            this.userScrollTop = undefined;
+          }}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
@@ -608,6 +657,7 @@ class TimelineScroller extends Component<ScrollProps> {
               top === Math.max(0, pane.scrollHeight - pane.clientHeight)
             )
               return;
+            this.readOnScroll(pane);
             if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
@@ -745,6 +795,7 @@ export function ChannelTimeline({
         restoredPosition={restoredPosition}
         page={page}
         edgeReads={edgeReads}
+        onAutoPage={offline ? undefined : onReadEdge}
         hasRows={ordered.length > 0}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
