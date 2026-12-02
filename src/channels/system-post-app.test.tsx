@@ -1351,6 +1351,42 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
+test("blurring a focused reply during its history check lets the next link proceed", async () => {
+  const { account } = publishedConversation("Source message");
+  const readThreadPage = account.readThreadPage.getMockImplementation();
+  if (!readThreadPage) throw Error("Missing thread history fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readThreadPage.mockImplementation(async (query) => {
+    await new Promise<void>((resolve) => {
+      releaseHistory = resolve;
+    });
+    return readThreadPage(query);
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => {
+    expect(releaseHistory).toBeTypeOf("function");
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      reply.id,
+    );
+  });
+  act(() => (document.activeElement as HTMLElement).blur());
+  act(() => enqueue("next", href(root.id)));
+  await act(async () => releaseHistory?.());
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
 test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -1500,14 +1536,6 @@ test.skipIf(isMobile)(
     const opener = await screen.findAllByRole("button", {
       name: /^Message actions/,
     });
-    const draft = screen.getByRole("textbox", { name: "Message #Home…" });
-    const composer = draft.closest(".draft-wrap");
-    if (!composer) throw Error("Missing composer layout");
-    const bounds = new DOMRect(200, 600, 400, 100);
-    Object.defineProperties(composer, {
-      getClientRects: { value: () => [bounds] },
-      getBoundingClientRect: { value: () => bounds },
-    });
     account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
     act(() => enqueue("failed", href(root.id)));
     await screen.findByText(/Couldn’t open the linked message/);
@@ -1523,10 +1551,8 @@ test.skipIf(isMobile)(
       ),
     ).toBe("512px");
     expect(
-      document.documentElement.style.getPropertyValue(
-        "--feedback-bottom-clearance",
-      ),
-    ).toBe(`${window.innerHeight - 600 + 12}px`);
+      document.documentElement.hasAttribute("data-actionable-feedback"),
+    ).toBe(true);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
     expect(
@@ -1557,21 +1583,12 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Reply in thread…",
   });
-  const composer = draft.closest(".draft-wrap");
-  if (!composer) throw Error("Missing reply composer layout");
-  const bounds = new DOMRect(30, 600, 470, 115);
-  Object.defineProperties(composer, {
-    getClientRects: { value: () => [bounds] },
-    getBoundingClientRect: { value: () => bounds },
-  });
   account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
   act(() => enqueue("failed", href(root.id)));
   await screen.findByText(/Couldn’t open the linked message/);
   expect(
-    document.documentElement.style.getPropertyValue(
-      "--feedback-bottom-clearance",
-    ),
-  ).toBe(`${window.innerHeight - 600 + 12}px`);
+    document.documentElement.hasAttribute("data-actionable-feedback"),
+  ).toBe(true);
   fireEvent.change(draft, { target: { value: "Keep typing a reply" } });
   expect(draft.value).toBe("Keep typing a reply");
   expect(acks).toEqual([]);

@@ -3871,11 +3871,7 @@ export function ChannelsWorkspace({
         request.stop("failed");
         return;
       }
-    } else if (
-      !timeline.focus ||
-      (timeline.focus.focusedReply && confirmedThread !== request)
-    )
-      return;
+    } else if (!timeline.focus) return;
     const scene = host.current;
     if (!scene) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
@@ -3909,6 +3905,7 @@ export function ChannelsWorkspace({
         return;
       const location = destinationPosition();
       if (location === "visible") {
+        if (inThread && confirmedThread !== request) return;
         if (position.reopenConversation && chosen)
           reopenLandedConversation(chosen);
         request.shown(destinationId);

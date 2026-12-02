@@ -568,7 +568,7 @@ function DraftField({
     if (!deletedMessage) return null;
     // Keep the same box and textarea as the writable branch while its controls retire.
     return (
-      <div className="draft-wrap" data-feedback-clearance>
+      <div className="draft-wrap">
         <div className="draft-box" key="draft-box">
           <textarea
             key="draft-input"
@@ -597,7 +597,6 @@ function DraftField({
   return (
     <div
       className="draft-wrap"
-      data-feedback-clearance
       data-thread-attachments={
         attachments && editor.location.rootId ? "" : undefined
       }

@@ -1,13 +1,22 @@
+:root {
+  --feedback-bottom: max(16px, env(safe-area-inset-bottom));
+}
+@supports (height: 100dvh) {
+  :root {
+    --feedback-viewport-height: 100dvh;
+  }
+}
+:root[data-actionable-feedback] {
+  --actionable-feedback-space: calc(
+    var(--feedback-bottom) +
+    var(--actionable-feedback-offset)
+  );
+}
 .workspace-feedback {
   position: fixed;
   z-index: 2;
   left: 50%;
   transform: translateX(-50%);
-  --feedback-bottom: max(
-    16px,
-    env(safe-area-inset-bottom),
-    var(--feedback-bottom-clearance, 0px)
-  );
   bottom: var(--feedback-bottom);
   pointer-events: none;
 }
@@ -64,6 +73,9 @@
   z-index: 4;
   flex-wrap: wrap;
   max-width: min(32rem, calc(100vw - 32px));
+  max-height: 45vh;
+  overflow: auto;
+  pointer-events: auto;
 }
 .workspace-feedback[data-actionable] p {
   flex: 1 1 12rem;
@@ -76,7 +88,6 @@
   gap: 4px 8px;
 }
 .workspace-feedback__actions button {
-  pointer-events: auto;
   min-height: 44px;
   padding-inline: 8px;
   border: 0;
