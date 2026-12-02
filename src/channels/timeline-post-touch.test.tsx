@@ -97,7 +97,9 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
             if (!event.detail && event.target === event.currentTarget) thread();
           }}
         >
-          <p className="published-post">Body</p>
+          <p className="published-post">
+            Body <a href="#target">Linked post</a>
+          </p>
           <button
             type="button"
             className="timeline-open-thread"
@@ -120,14 +122,13 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
       value: () => body,
       configurable: true,
     });
-    fireEvent.click(body, { detail: 1 });
+    const link = screen.getByRole("link", { name: "Linked post" });
+    fireEvent.click(link, { detail: 1 });
     expect(thread).not.toHaveBeenCalled();
+    fireEvent.click(body, { detail: 1 });
+    expect(thread).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(body);
     fireEvent.click(body, { detail: 2 });
-    vi.advanceTimersByTime(600);
-    expect(thread).not.toHaveBeenCalled();
-    fireEvent.click(body, { detail: 1 });
-    vi.advanceTimersByTime(500);
     expect(thread).toHaveBeenCalledTimes(1);
     touchSequence(body, 10, 10);
     expect(thread).toHaveBeenCalledTimes(2);
@@ -164,7 +165,6 @@ test("channel body opens its thread, while a touch hold opens actions exactly on
     pointer("pointermove", 43, "mouse", row);
     pointer("pointerup", 10, "mouse", row);
     fireEvent.click(row, { detail: 1 });
-    vi.advanceTimersByTime(600);
     expect(thread).toHaveBeenCalledTimes(2);
     body.closest("article")?.removeAttribute("data-body-opens-thread");
     touchSequence(body, 10, 10);
