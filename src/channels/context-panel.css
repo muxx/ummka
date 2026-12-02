@@ -188,6 +188,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.context-panel-group__row > [data-inline-detail] {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
 .context-panel-group__row strong {
   font-size: 0.87rem;
   font-weight: 620;

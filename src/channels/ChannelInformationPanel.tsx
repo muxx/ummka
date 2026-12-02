@@ -282,6 +282,7 @@ export function ChannelInformationPanel({
           <ContextPanelRow
             icon={<MembersIcon />}
             title={t.members}
+            inlineDetail={count.value.status === "ready"}
             ref={members}
             onClick={openMembers}
             detail={

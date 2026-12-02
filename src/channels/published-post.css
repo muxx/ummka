@@ -104,14 +104,13 @@
   border: 1px solid var(--divider);
   border-radius: 7px;
   background: var(--surface);
-  font-size: 0.86rem;
+  font-size: inherit;
 }
 .published-post pre code {
   display: block;
   inline-size: max-content;
   padding: 0;
   border: 0;
-  font-size: 1em;
   white-space: pre;
   overflow-wrap: normal;
 }
