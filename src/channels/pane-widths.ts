@@ -83,19 +83,24 @@ export function paneGeometry(
       },
     };
   }
-  const expanded = Math.round(
-    Math.min(
-      width * 0.6,
-      1536,
-      available - Math.min(240, minConversation - 48),
-    ),
-  );
+  const paneLimit = 1536;
+  const expansionGap = 48;
   const fixedMax = width > 1680 ? 776 : width > 1200 ? 464 : 400;
   const normalLimit = Math.max(fixedMax, Math.floor(available / 2));
   const maxRight = Math.max(
     minRight,
-    Math.min(normalLimit, expanded - 48, available - minConversation),
+    Math.min(
+      normalLimit,
+      paneLimit - expansionGap,
+      available - minConversation,
+    ),
   );
+  const expandedMin = maxRight + expansionGap;
+  const expandedMax = Math.min(paneLimit, available - minConversation);
+  const expanded =
+    expandedMin <= expandedMax
+      ? clamp(Math.round(available * 0.6), expandedMin, expandedMax)
+      : maxRight;
   const defaultRight = width > 1680 ? 500 : width > 900 ? 400 : 300;
   const right = clamp(preferences.right ?? defaultRight, minRight, maxRight);
   return {

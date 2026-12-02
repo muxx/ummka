@@ -56,12 +56,16 @@ test("uses the prototype breakpoints and fits a conversation between the panels"
       expect(width - left.width - right.width).toBeGreaterThanOrEqual(
         Math.min(352, width - 168 - right.min),
       );
-      expect(right.expanded).toBeLessThanOrEqual(Math.round(width * 0.6));
+      expect(width - left.width - right.expanded).toBeGreaterThanOrEqual(
+        Math.min(352, width - 168 - right.min),
+      );
+      if (right.expanded !== right.max)
+        expect(right.expanded - right.max).toBeGreaterThanOrEqual(48);
     }
   }
   expect(paneGeometry(1440, {}, "right")).toEqual({
     navigation: { width: 244, min: 168, max: 420 },
-    right: { width: 400, min: 304, max: 598, expanded: 864 },
+    right: { width: 400, min: 304, max: 598, expanded: 718 },
   });
   expect(paneGeometry(901, {}, "right")?.navigation.width).toBe(216);
   expect(paneGeometry(900, {}, "right")?.navigation.width).toBe(180);
@@ -105,6 +109,23 @@ test("uses the actual navigation width and preserves earlier limits", () => {
     expanded: 1536,
   });
 });
+
+test.each([
+  [820, 180, 288, 288],
+  [1024, 216, 404, 456],
+  [1180, 244, 468, 562],
+  [1440, 260, 590, 708],
+  [1681, 420, 776, 824],
+  [2560, 244, 1158, 1390],
+])(
+  "fits the channel expansion at %i px",
+  (width, navigation, max, expanded) => {
+    expect(paneGeometry(width, { navigation }, "right")?.right).toMatchObject({
+      max,
+      expanded,
+    });
+  },
+);
 
 test("a temporary resize leaves the user's preferred width intact", () => {
   const stored = { right: 560, thread: 375, navigation: 320 };

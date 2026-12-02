@@ -373,6 +373,11 @@ export function ChannelsFrame({
     split &&
     geometry &&
     (!inboxSplit || geometry.right.min !== geometry.right.max);
+  const canTogglePane =
+    adjustable &&
+    (inboxSplit ||
+      panes.expanded ||
+      geometry.right.expanded > geometry.right.max);
   const threadCloseLabel = inboxSingle
     ? language === "ru"
       ? "К тредам"
@@ -419,7 +424,7 @@ export function ChannelsFrame({
       ? (sidebar.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
         team.current)
       : (root.current?.querySelector<HTMLElement>(
-          ".channels-panes > aside :is(.channels-pane-head, .context-panel-header) h2",
+          ".channels-panes > aside:not([hidden]) :is(.channels-pane-head, .context-panel-header) h2",
         ) ?? heading.current);
     target?.focus({ preventScroll: true });
   });
@@ -774,7 +779,7 @@ export function ChannelsFrame({
           )}
         <PaneExpansion.Provider
           value={
-            adjustable
+            canTogglePane
               ? {
                   language,
                   expanded: panes.expanded,
