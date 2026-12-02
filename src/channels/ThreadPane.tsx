@@ -123,11 +123,14 @@ type InboxWindow = {
   confirmedRoot?: LocalPost;
   replyCount?: number;
   opening?: boolean;
-  retained?: ParkedThreadWindow;
   selectionOffset?: number;
   restoreFocus?: boolean;
-  park?: (window: ParkedThreadWindow) => void;
-  register?: (id: string, capture: () => void) => () => void;
+};
+type ReadingWindow = {
+  take?: (channelId: string, rootId: string) => ParkedThreadWindow | undefined;
+  retained?: ParkedThreadWindow;
+  park: (window: ParkedThreadWindow) => void;
+  register: (id: string, capture: () => void) => () => void;
 };
 type Props = {
   connection: WorkspaceConnection;
@@ -163,6 +166,7 @@ type Props = {
   readVisit?: ThreadReadVisit;
   checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
   inboxWindow?: InboxWindow;
+  readingWindow?: ReadingWindow;
 };
 const noReview = () => undefined;
 const noSubscription = () => () => {};
@@ -181,9 +185,10 @@ export function ThreadPane(props: Props) {
     historyByChannel,
   } = props;
   const historyAccess = historyByChannel?.get(post.channelId);
-  const retained = props.inboxWindow?.retained;
-  const registerWindow = props.inboxWindow?.register;
-  const park = props.inboxWindow?.park;
+  const selectedWindow = props.readingWindow?.retained;
+  const take = props.readingWindow?.take;
+  const registerWindow = props.readingWindow?.register;
+  const park = props.readingWindow?.park;
   const removedRoot = "deleted" in post ? post : undefined;
   const published = "deleted" in post ? undefined : post;
   const preview = published?.rootId === null ? published : undefined;
@@ -194,9 +199,18 @@ export function ThreadPane(props: Props) {
     reader: Reader;
     following?: Following;
     restoredRoot?: LocalPost;
+    retained?: ParkedThreadWindow;
   } | null>(null);
   useLayoutEffect(() => {
     const rootId = post.rootId ?? post.id;
+    const window =
+      selectedWindow ??
+      (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
+    const retained =
+      !post.rootId ||
+      window?.replies.replies.some((reply) => reply.id === post.id)
+        ? window
+        : undefined;
     const scope = { channelId: post.channelId, rootId, collapsedThreads };
     let reader =
       prepared ??
@@ -224,12 +238,14 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    setSession({ reader, following });
+    setSession({ reader, following, retained });
     eventReader.current = reader;
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
-      (_source, changes, _order, _dispatch, reaction) => {
+      (_source, changes, _order, _dispatch, reaction, access) => {
         if (connection.lifetime.aborted) return;
+        for (const restriction of access ?? [])
+          reader.restrictHistory(restriction);
         const restored = changes && reader.restoredWindow(changes);
         if (restored && !historyByChannel?.get(post.channelId)?.revoked) {
           following?.close();
@@ -285,7 +301,8 @@ export function ThreadPane(props: Props) {
     preview,
     published,
     removedRoot,
-    retained,
+    selectedWindow,
+    take,
     registerWindow,
     park,
     historyByChannel,
@@ -313,7 +330,6 @@ export function ThreadPane(props: Props) {
         session.restoredRoot && props.inboxWindow
           ? {
               ...props.inboxWindow,
-              retained: undefined,
               confirmedRoot: session.restoredRoot,
             }
           : props.inboxWindow
@@ -348,6 +364,8 @@ function ThreadContent({
   checkView,
   onUnavailable,
   inboxWindow,
+  readingWindow,
+  retained,
   historyByChannel,
   liveUnread,
   feedRef,
@@ -356,6 +374,7 @@ function ThreadContent({
 }: Props & {
   reader: Reader;
   following?: Following;
+  retained?: ParkedThreadWindow;
   feedRef: { current: ThreadFeed | null };
   focusRef: { current: ThreadReadingPlace["focus"] };
   composerRef: { current: HTMLDivElement | null };
@@ -592,7 +611,7 @@ function ThreadContent({
   const history = useMemo(() => [...state.replies].reverse(), [state.replies]);
   const contentRef = useRef<HTMLDivElement>(null);
   const wantedFocus = inboxWindow?.restoreFocus
-    ? inboxWindow.retained?.place.focus
+    ? retained?.place.focus
     : undefined;
   useLayoutEffect(() => {
     const field = contentRef.current;
@@ -684,9 +703,7 @@ function ThreadContent({
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
   const playedSelectionMotion = useRef(false);
-  const offset = inboxWindow?.retained
-    ? undefined
-    : inboxWindow?.selectionOffset;
+  const offset = retained ? undefined : inboxWindow?.selectionOffset;
   const firstReplyPageIds = state.firstReplyPageIds;
   const checkedBoundaries =
     state.up.status !== "loading" && state.down.status !== "loading";
@@ -723,7 +740,7 @@ function ThreadContent({
   const waitingForReplies =
     !deletedRoot &&
     online &&
-    !inboxWindow?.retained &&
+    !retained &&
     state.replies.length === 0 &&
     (inboxWindow?.opening ||
       state.up.status === "loading" ||
@@ -786,7 +803,7 @@ function ThreadContent({
         className="thread-window"
         ref={contentRef}
         onFocusCapture={
-          inboxWindow
+          readingWindow
             ? ({ target }) => {
                 if (!(target instanceof HTMLElement)) return;
                 const id = target.closest<HTMLElement>(
@@ -808,7 +825,7 @@ function ThreadContent({
           firstUnread={firstUnread}
           placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
           liveUnread={liveUnread}
-          retainedPlace={inboxWindow?.retained?.place}
+          retainedPlace={post.rootId ? undefined : retained?.place}
           replyCount={replyCount}
           state={state}
           label={text.replies}
@@ -967,14 +984,14 @@ function ThreadContent({
           />
         )}
         {(canReply || deletedRoot) &&
-          (inboxWindow ? (
+          (readingWindow ? (
             <div
               className="thread-composer-frame"
               ref={composerRef}
               style={
-                inboxWindow.retained?.place.composerHeight
+                retained?.place.composerHeight
                   ? ({
-                      "--retained-composer-height": `${inboxWindow.retained.place.composerHeight}px`,
+                      "--retained-composer-height": `${retained.place.composerHeight}px`,
                     } as CSSProperties)
                   : undefined
               }

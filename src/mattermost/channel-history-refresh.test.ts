@@ -218,23 +218,30 @@ test.each([
           : channelCutoff,
       }),
     );
+    const rootId = parentId ?? id;
+    const committed = vi.fn();
     writer.store.mockResolvedValueOnce({
       kind: "inaccessible",
       confirmed: [],
       firstInaccessiblePostTime: 120,
     });
     await expect(
-      refreshChannelHistory(api, writer, {
-        ...request,
-        kind: "focused",
-        postId: id,
-        parentId,
-      }),
+      refreshChannelHistory(
+        api,
+        writer,
+        { ...request, kind: "focused", postId: id, parentId },
+        undefined,
+        committed,
+      ),
     ).resolves.toEqual({
       kind: "inaccessible",
       firstInaccessiblePostTime: 120,
       channelCutoff,
     });
+    expect(committed).toHaveBeenCalledWith([], undefined, [
+      ...(channelCutoff ? [{ kind: "cutoff", time: channelCutoff }] : []),
+      { kind: "cutoff", rootId, time: 120 },
+    ]);
     expect(writer.store).toHaveBeenCalledWith(
       17,
       expect.objectContaining({

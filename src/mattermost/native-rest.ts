@@ -1592,13 +1592,20 @@ export async function openAccountRestConnection(
               changes: [],
               firstInaccessiblePostTime: page.firstInaccessiblePostTime,
             });
+            const access = withheldBodies(result.withheld) ?? [];
+            if (result.kind !== "superseded")
+              access.push({
+                kind: "cutoff",
+                rootId,
+                time: page.firstInaccessiblePostTime,
+              });
             historyChanges.notify(
               channelId,
               signal,
               undefined,
               undefined,
               undefined,
-              withheldBodies(result.withheld),
+              access.length ? access : undefined,
             );
             if (result.kind === "superseded")
               throw new PostObservationSuperseded();

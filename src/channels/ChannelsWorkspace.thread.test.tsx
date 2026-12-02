@@ -1415,6 +1415,132 @@ test("a missing root keeps the reply editor closed and a later history limit ove
   ).toBe(false);
 });
 
+test.each([true, false])(
+  "restores A immediately on a channel A → B → A switch (collapsed %s)",
+  async (collapsed) => {
+    const account = mount(collapsed, true, { second: true });
+    const main = within(await screen.findByRole("main"));
+    async function openPost(message: string) {
+      const row = (await main.findByText(message)).closest("article");
+      if (!row) throw Error("Missing channel post");
+      fireEvent.click(
+        within(row).getByRole("button", { name: /^Open thread/ }),
+      );
+      return within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+    }
+    const first = await openPost(root.message);
+    await first.findByText(reply.message);
+    const second = await openPost(secondRoot.message);
+    await second.findByText(secondRoot.message);
+    const refresh = deferred<typeof page>();
+    account.readThreadPage.mockReturnValueOnce(refresh.promise);
+    const reopened = await openPost(root.message);
+    expect(reopened.getByText(reply.message)).toBeTruthy();
+    expect(reopened.queryByText("Loading replies…")).toBeNull();
+    await waitFor(() =>
+      expect(account.readThreadPage.mock.results.at(-1)?.value).toBe(
+        refresh.promise,
+      ),
+    );
+    const incoming = {
+      ...reply,
+      id: "n".repeat(26),
+      createAt: 300,
+      updateAt: 300,
+      message: "New reply during revisit",
+    };
+    await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+    expect(await reopened.findByText(incoming.message)).toBeTruthy();
+    expect(reopened.getByText(reply.message)).toBeTruthy();
+
+    await openPost(secondRoot.message);
+    const denied = deferred<{
+      kind: "inaccessible";
+      firstInaccessiblePostTime: number;
+    }>();
+    await act(async () => account.setOnline(false));
+    const readsBeforeOfflineReturn = account.readThreadPage.mock.calls.length;
+    const last = await openPost(root.message);
+    expect(last.getByText(incoming.message)).toBeTruthy();
+    expect(account.readThreadPage).toHaveBeenCalledTimes(
+      readsBeforeOfflineReturn,
+    );
+    account.readThreadPage.mockReturnValueOnce(denied.promise);
+    await act(async () => account.setOnline(true));
+    await waitFor(() =>
+      expect(account.readThreadPage.mock.results.at(-1)?.value).toBe(
+        denied.promise,
+      ),
+    );
+    await act(async () =>
+      denied.resolve({ kind: "inaccessible", firstInaccessiblePostTime: 300 }),
+    );
+    await waitFor(() => expect(last.queryByText(incoming.message)).toBeNull());
+    expect(last.queryByText(reply.message)).toBeNull();
+  },
+);
+
+test("Threads shows the replies read in the channel while its own root verification is pending", async () => {
+  const account = mount(true);
+  const post = { ...root, rootId: null, messageSource: null };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      {
+        id: post.id,
+        post,
+        participantIds: [],
+        replyCount: 1,
+        lastReplyAt: reply.createAt,
+        lastViewedAt: 0,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        isUrgent: false,
+      },
+    ],
+    nextBefore: null,
+  });
+  const main = within(await screen.findByRole("main"));
+  const row = (await main.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing channel root");
+  fireEvent.click(within(row).getByRole("button", { name: /^Open thread/ }));
+  await within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  ).findByText(reply.message);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const verification =
+    deferred<Awaited<ReturnType<Connection["readPostDestination"]>>>();
+  account.readPostDestination.mockReturnValueOnce(verification.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Original question/ }),
+  );
+  const reopened = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  expect(reopened.getByText(reply.message)).toBeTruthy();
+  expect(account.readPostDestination).toHaveBeenCalled();
+  account.readPostAnchor.mockResolvedValue({
+    postId: root.id,
+    channelId: general,
+    post,
+    rootId: null,
+  });
+  await act(async () =>
+    verification.resolve({
+      postId: root.id,
+      channel: { id: general, displayName: "General", kind: "O", joined: true },
+      team: {
+        id: team.id,
+        displayName: team.displayName,
+        kind: "O",
+        joined: true,
+      },
+    }),
+  );
+  expect(reopened.getByText(reply.message)).toBeTruthy();
+});
+
 test("two thread drafts and the channel stay separate when the platform sends a reply to its root", async () => {
   const connection = mount(false, true, { second: true });
   connection.submitDraft.mockResolvedValue({

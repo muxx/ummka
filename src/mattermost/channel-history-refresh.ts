@@ -203,13 +203,30 @@ export async function refreshChannelHistory(
         page.source.kind === "after" ||
         ((page.source.kind === "focused" || page.source.kind === "unread") &&
           page.nextPostId === ""));
-    const order = forward
-      ? page.order.filter((id) => accepted.has(id))
-      : undefined;
-    if (withheld?.length) {
-      committed?.(changes, order, withheldBodies(withheld));
-    } else if (result.kind !== "superseded" || changes.length) {
-      committed?.(changes, order);
+    if (result.kind !== "superseded" || changes.length || withheld?.length) {
+      const order = forward
+        ? page.order.filter((id) => accepted.has(id))
+        : undefined;
+      const access: LiveHistoryAccess[] = withheldBodies(withheld) ?? [];
+      if (result.kind !== "superseded" && page.firstInaccessiblePostTime)
+        access.push({ kind: "cutoff", time: page.firstInaccessiblePostTime });
+      if (
+        result.kind !== "superseded" &&
+        page.source.kind === "focused" &&
+        page.source.threadCutoff
+      ) {
+        if (!page.source.threadRootId)
+          throw new TypeError(
+            "Focused history restriction is missing its thread root.",
+          );
+        access.push({
+          kind: "cutoff",
+          time: page.source.threadCutoff,
+          rootId: page.source.threadRootId,
+        });
+      }
+      if (access.length) committed?.(changes, order, access);
+      else committed?.(changes, order);
     } else if (
       result.retainedOrder?.length ||
       page.firstInaccessiblePostTime ||
