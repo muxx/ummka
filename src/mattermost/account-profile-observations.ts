@@ -643,14 +643,24 @@ export function createWarmAuthorProfiles() {
                     binding.profile = value ?? undefined;
                     replaced = true;
                   }
-                } else if (
-                  binding.id &&
-                  next?.profile?.username === name &&
-                  grant > wholeProfileOrder(binding.profile)
+                }
+              }
+              const claimedName = next?.profile?.username;
+              if (claimedName && grant > 0n) {
+                const binding = mentionOwners.get(claimedName);
+                if (
+                  binding?.id !== id &&
+                  grant > (binding?.claimFloor ?? 0n) &&
+                  grant > wholeProfileOrder(binding?.profile) &&
+                  (binding ||
+                    [...visibleNames.values()].some((names) =>
+                      names.has(claimedName),
+                    ))
                 ) {
-                  mentionOwners.set(name, {
-                    order: binding.order,
+                  mentionOwners.set(claimedName, {
+                    order: binding?.order ?? 0,
                     claimFloor: grant,
+                    refused: binding?.refused,
                   });
                   replaced = true;
                 }

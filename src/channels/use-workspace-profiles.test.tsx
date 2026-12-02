@@ -190,6 +190,55 @@ test("reconnect drops the previously confirmed mention identity until the curren
   );
 });
 
+test("a first omitted lookup cannot expose an older SQLite owner after a new exact claim", async () => {
+  const connection = account();
+  const old = { ...member, updateAt: 1, nameObservation: "1" };
+  const winner = {
+    ...member,
+    id: "n".repeat(26),
+    updateAt: 3,
+    nameObservation: "3",
+  };
+  const held = deferred<SavedProfiles>();
+  connection.profileReads.mockResolvedValue([]);
+  connection.readSavedProfiles
+    .mockResolvedValueOnce(empty)
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue({
+      profiles: { [winner.id]: winner },
+      usernames: { member: winner.id },
+    });
+  const targets: (string | undefined)[] = [];
+  const view = renderHook(() => {
+    const result = useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member"] },
+      true,
+      sessionIssue,
+    );
+    targets.push(result.mentionUsernames?.member);
+    return result;
+  });
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(2),
+  );
+  act(() => {
+    const read = accountProfilesFor(connection.lifetime).begin([winner.id]);
+    read.publish([winner.id], () => winner, "exact");
+    read.stop();
+  });
+  await act(async () =>
+    held.resolve({
+      profiles: { [old.id]: old },
+      usernames: { member: old.id },
+    }),
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(winner.id),
+  );
+  expect(targets).not.toContain(old.id);
+});
+
 test("an omitted alias stays interactive until a confirmed rename or a replacement", async () => {
   const connection = account();
   const pending = deferred<(typeof member)[]>();

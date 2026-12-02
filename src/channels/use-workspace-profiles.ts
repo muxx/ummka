@@ -333,7 +333,8 @@ export function useWorkspaceProfiles(
         if (!profile?.nameObservation || !names.has(profile.username)) return;
         if (online && !seen.names.has(profile.username)) return;
         const previous = seen.observed.get(profile.username);
-        if (!previous?.id || previous.id === id) return;
+        if (!previous || previous.outcome === "refused" || previous.id === id)
+          return;
         // Exact reads in another view may displace a still-visible name. Drop
         // the old target while checking the committed SQLite binding.
         setResult(

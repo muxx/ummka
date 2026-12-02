@@ -135,28 +135,33 @@ test("a refusal between the card and the winning bulk body withdraws only the ol
   for (const observation of [read, old, receipt]) observation.stop();
 });
 
-test("a displaced username rejects a late saved snapshot until the winning binding is read", () => {
-  const store = createWarmAuthorProfiles();
-  const first = { ...a, updateAt: 1, nameObservation: "1" };
-  const winner = {
-    ...b,
-    username: a.username,
-    updateAt: 2,
-    nameObservation: "3",
-  };
-  const names = store.selectMentionOwners(new Set([a.username]));
-  const older = store.begin(null);
-  older.publish([a.id], () => first, "server");
-  store.rememberMention(a.username, older.order, first, true);
-  const newer = store.begin([b.id]);
-  newer.publish([b.id], () => winner, "exact");
-  store.rememberMention(a.username, older.order, first);
-  expect(names().get(a.username)).toBeNull();
-  store.rememberMention(a.username, newer.order, winner, true);
-  expect(names().get(a.username)?.id).toBe(b.id);
-  older.stop();
-  newer.stop();
-});
+test.each([true, false])(
+  "a displaced username rejects a late saved snapshot (previously bound: %s)",
+  (previouslyBound) => {
+    const store = createWarmAuthorProfiles();
+    const first = { ...a, updateAt: 1, nameObservation: "1" };
+    const winner = {
+      ...b,
+      username: a.username,
+      updateAt: 2,
+      nameObservation: "3",
+    };
+    const names = store.selectMentionOwners(new Set([a.username]));
+    const older = store.begin(null);
+    older.publish([a.id], () => first, "server");
+    store.pinMentionNames({}, new Set([a.username]));
+    if (previouslyBound)
+      store.rememberMention(a.username, older.order, first, true);
+    const newer = store.begin([b.id]);
+    newer.publish([b.id], () => winner, "exact");
+    store.rememberMention(a.username, older.order, first);
+    expect(names().get(a.username)).toBeNull();
+    store.rememberMention(a.username, newer.order, winner, true);
+    expect(names().get(a.username)?.id).toBe(b.id);
+    older.stop();
+    newer.stop();
+  },
+);
 
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
