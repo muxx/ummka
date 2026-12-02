@@ -17,7 +17,8 @@ Use exact DNS names. The list is readable from the published app packages. Only 
    ```sh
    profile="$HOME/Downloads/Ummka_App_Links.provisionprofile"
    base64 -i "$profile" | gh secret set APPLE_APP_LINKS_PROFILE_BASE64 --repo muxx/ummka
-   security cms -D -i "$profile" | /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' /dev/stdin
+   security cms -D -i "$profile" |
+     plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -o - -
    ```
 
 3. Use the printed identifier in `/.well-known/apple-app-site-association` on each host. Serve the file publicly over HTTPS as `application/json`, without a redirect. Adjust `components` for any installation prefix and merge with existing association entries. [Apple Universal Links](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
