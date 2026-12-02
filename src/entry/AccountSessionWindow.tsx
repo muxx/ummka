@@ -268,7 +268,7 @@ export function AccountSessionWindow({
             >
               {ownProfileCopy[language].mine}
             </button>
-            <UpdateEntry account />
+            <UpdateEntry account onSelect={onDismiss} />
             {presenceAllowed && (
               <button
                 ref={presenceButton}

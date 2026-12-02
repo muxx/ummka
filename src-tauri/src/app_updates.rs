@@ -9,12 +9,17 @@ use tokio::sync::Mutex;
 const MENU_ID: &str = "ummka_check_for_updates";
 
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Update>>);
+pub struct PendingUpdate(Mutex<Option<Candidate>>);
+
+struct Candidate {
+    update: Update,
+    archive: Option<Vec<u8>>,
+}
 
 #[derive(serde::Serialize)]
 pub struct Offer {
     version: String,
-    notes: Option<String>,
+    downloaded: bool,
 }
 
 pub fn menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
@@ -56,18 +61,49 @@ pub async fn check_app_update<R: Runtime>(
     let mut slot = pending.0.lock().await;
     let update = app
         .updater_builder()
-        .timeout(Duration::from_secs(30))
+        .configure_client(|client| {
+            client
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(30))
+        })
         .build()
         .map_err(|e| e.to_string())?
         .check()
         .await
         .map_err(|e| e.to_string())?;
-    let offer = update.as_ref().map(|u| Offer {
-        version: u.version.clone(),
-        notes: u.body.clone(),
+    *slot = update.map(|update| {
+        let archive = slot
+            .take()
+            .filter(|old| {
+                old.update.signature == update.signature && old.update.version == update.version
+            })
+            .and_then(|old| old.archive);
+        Candidate { update, archive }
     });
-    *slot = update;
-    Ok(offer)
+    Ok(slot.as_ref().map(|candidate| Offer {
+        version: candidate.update.version.clone(),
+        downloaded: candidate.archive.is_some(),
+    }))
+}
+
+#[tauri::command]
+pub async fn download_app_update(
+    pending: State<'_, PendingUpdate>,
+    version: String,
+) -> Result<(), String> {
+    let mut slot = pending.0.lock().await;
+    let candidate = slot
+        .as_mut()
+        .filter(|c| c.update.version == version)
+        .ok_or("update changed")?;
+    candidate.archive = Some(
+        candidate
+            .update
+            .download(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?,
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -87,13 +123,12 @@ pub async fn install_app_update<R: Runtime>(
     }
     let update = slot
         .as_ref()
-        .filter(|u| u.version == version)
+        .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
-    app.restart()
+    let archive = update.archive.as_ref().ok_or("download the update first")?;
+    update.update.install(archive).map_err(|e| e.to_string())?;
+    app.request_restart();
+    Ok(())
 }
 
 #[cfg(test)]

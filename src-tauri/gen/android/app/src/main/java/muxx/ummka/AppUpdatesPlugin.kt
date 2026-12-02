@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import app.tauri.annotation.Command
@@ -24,7 +26,7 @@ import javax.net.ssl.HttpsURLConnection
 class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
     private val worker = Executors.newSingleThreadExecutor()
     private val releases = "https://github.com/muxx/ummka/releases"
-    private data class Offer(val version: String, val code: Long, val sha256: String, val notes: String)
+    private data class Offer(val version: String, val code: Long, val sha256: String)
     // Read and mutate only on the serial worker. A consented version stays pinned until a new check.
     private var offer: Offer? = null
 
@@ -60,9 +62,9 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
         val code = apk.getLong("versionCode")
         val installed = host.packageManager.getPackageInfo(host.packageName, 0)
         offer = if (code > PackageInfoCompat.getLongVersionCode(installed))
-            Offer(version, code, hash, manifest.optString("notes")) else null
+            Offer(version, code, hash) else null
         val result = JSObject()
-        offer?.let { result.put("version", it.version); result.put("notes", it.notes) }
+        offer?.let { result.put("version", it.version); result.put("downloaded", packageFile(it).isFile) }
         invoke.resolve(result)
     }
 
@@ -87,13 +89,15 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
         require(signers.isNotEmpty() && signers.toSet() == apk.signatures?.toSet())
     }
 
+    private fun packageFile(update: Offer) = File(File(host.cacheDir, "app-updates"), "${update.sha256}.apk")
+
     @Command
-    fun install(invoke: Invoke) = perform(invoke) {
+    fun download(invoke: Invoke) = perform(invoke) {
         val update = requireNotNull(offer)
         require(update.version == invoke.getArgs().getString("version"))
-        val folder = File(host.cacheDir, "app-updates")
+        val apk = packageFile(update)
+        val folder = requireNotNull(apk.parentFile)
         check(folder.isDirectory || folder.mkdir())
-        val apk = File(folder, "${update.sha256}.apk")
         folder.listFiles()?.filter { it != apk }?.forEach { check(it.delete()) }
         if (!apk.exists()) {
             val part = File.createTempFile("update-", ".part", folder)
@@ -107,6 +111,15 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
         } else {
             try { verify(apk, update) } catch (e: Exception) { apk.delete(); throw e }
         }
+        invoke.resolve()
+    }
+
+    @Command
+    fun install(invoke: Invoke) = perform(invoke) {
+        val update = requireNotNull(offer)
+        require(update.version == invoke.getArgs().getString("version"))
+        val apk = packageFile(update)
+        try { verify(apk, update) } catch (e: Exception) { apk.delete(); throw e }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !host.packageManager.canRequestPackageInstalls()) {
             invoke.resolve(JSObject().put("status", "permission"))
         } else {
@@ -127,6 +140,17 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
     @Command
     fun openSettings(invoke: Invoke) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) { invoke.reject("Unavailable"); return }
-        show(invoke, Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}")), "settings")
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}"))
+        host.runOnUiThread {
+            try { startActivityForResult(invoke, intent, "returnedFromSettings") }
+            catch (_: RuntimeException) { invoke.reject("Settings unavailable") }
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    @ActivityCallback
+    fun returnedFromSettings(invoke: Invoke, result: ActivityResult) {
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || host.packageManager.canRequestPackageInstalls()
+        invoke.resolve(JSObject().put("allowed", allowed))
     }
 }

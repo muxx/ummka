@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
-import { UpdateEntry } from "../updates/AppUpdates";
+import { UpdateEntry, UpdateNotice } from "../updates/AppUpdates";
 import lockup from "./brand/lockup.svg?no-inline";
 import smallLockup from "./brand/lockup-small.svg?no-inline";
 import "./window.css";
@@ -57,6 +57,7 @@ export function EntryWindow({
           height="24"
         />
       </header>
+      <UpdateNotice />
       <main className="entry-body">
         <div className="entry-layout">
           <img

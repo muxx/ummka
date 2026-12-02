@@ -15,7 +15,7 @@ import {
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
-import { useUpdateAvailable } from "../updates/AppUpdates";
+import { UpdateNotice } from "../updates/AppUpdates";
 import { PanelState } from "./PanelState.tsx";
 import {
   PaneExpansion,
@@ -216,7 +216,6 @@ export function ChannelsFrame({
   thread,
   inboxPlaceholder,
 }: FrameProps) {
-  const updateAvailable = useUpdateAvailable();
   const presence = useOwnPresence(accountPresence);
   const accountReady = accountName.trim();
   const status = accountReady ? presence : undefined;
@@ -634,7 +633,6 @@ export function ChannelsFrame({
             ref={accountRef}
             aria-haspopup={accountRef ? "dialog" : undefined}
             className="channels-account"
-            data-update-available={updateAvailable || undefined}
             data-profile={accountReady ? "ready" : "pending"}
             type="button"
             onClick={onAccount}
@@ -666,6 +664,7 @@ export function ChannelsFrame({
           </button>
         </div>
       </header>
+      <UpdateNotice />
       <div
         className="channels-panes"
         data-page={visiblePage}

@@ -2,15 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAndroid } from "../build-platform";
 
-export type Offer = { version: string; notes?: string | null };
+export type Offer = { version: string; downloaded: boolean };
 export async function checkUpdate(): Promise<Offer | null> {
   if (!isAndroid) return invoke("check_app_update");
   const result = await invoke<Offer | Record<string, never>>(
     "plugin:app-updates|check",
   );
   return result.version
-    ? { version: result.version, notes: result.notes }
+    ? { version: result.version, downloaded: result.downloaded }
     : null;
+}
+export function downloadUpdate(version: string) {
+  return invoke(
+    isAndroid ? "plugin:app-updates|download" : "download_app_update",
+    { version },
+  );
 }
 export async function installUpdate(version: string) {
   if (!isAndroid) {
@@ -24,7 +30,7 @@ export async function installUpdate(version: string) {
   return status;
 }
 export function openInstallSettings() {
-  return invoke("plugin:app-updates|open_settings");
+  return invoke<{ allowed: boolean }>("plugin:app-updates|open_settings");
 }
 export async function nativeUpdateMenu(russian: boolean, open: () => void) {
   const remove = await listen("ummka-check-updates", open);

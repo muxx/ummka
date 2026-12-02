@@ -16,9 +16,9 @@ import {
 import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
+  downloadUpdate,
   installUpdate,
   nativeUpdateMenu,
-  type Offer,
   openInstallSettings,
 } from "./client";
 import "./updates.css";
@@ -27,89 +27,112 @@ const words = {
   ru: {
     entry: "Проверить обновления",
     menu: "Обновления Ummka",
-    badge: "Доступно обновление",
+    area: "Обновления Ummka",
+    current: `Установлена Ummka ${version}`,
     checking: "Проверяем обновления…",
-    current: "Установлена последняя версия",
-    available: (v: string) => `Доступна Ummka ${v}`,
-    later: "Позже",
-    done: "Готово",
-    close: "Закрыть",
-    hide: "Скрыть",
-    install: "Обновить и перезапустить",
-    download: "Скачать обновление",
-    loading: "Загружаем обновление…",
-    failed: "Не удалось проверить обновления",
+    offer: (v: string) => `Доступна Ummka ${v}`,
+    download: "Скачать",
+    downloading: (v: string) => `Загружаем Ummka ${v}…`,
+    ready: (v: string) => `Ummka ${v} загружена`,
+    restart: "Перезапустить",
+    install: "Установить",
+    applying: "Устанавливаем обновление…",
+    failedCheck: "Не удалось проверить обновления",
+    failedDownload: "Не удалось скачать обновление",
     failedInstall: "Не удалось установить обновление",
-    network: "Проверьте подключение к интернету.",
     retry: "Повторить",
-    permission: "Разрешите установку",
-    explain:
-      "В настройках Android разрешите установку приложений из источника Ummka. Затем вернитесь сюда.",
+    permission: "Разрешите установку из Ummka",
     settings: "Открыть настройки",
-    installer: "Обновление загружено",
-    confirm: "Подтвердите установку в системном окне Android.",
-    proceed: "Установить",
+    hide: "Скрыть до следующей проверки",
   },
   en: {
     entry: "Check for updates",
     menu: "Ummka updates",
-    badge: "Update available",
+    area: "Ummka updates",
+    current: `Ummka ${version} is up to date`,
     checking: "Checking for updates…",
-    current: "You’re up to date",
-    available: (v: string) => `Ummka ${v} is available`,
-    later: "Later",
-    done: "Done",
-    close: "Close",
-    hide: "Hide",
-    install: "Update and restart",
-    download: "Download update",
-    loading: "Downloading update…",
-    failed: "Couldn’t check for updates",
+    offer: (v: string) => `Ummka ${v} is available`,
+    download: "Download",
+    downloading: (v: string) => `Downloading Ummka ${v}…`,
+    ready: (v: string) => `Ummka ${v} downloaded`,
+    restart: "Restart",
+    install: "Install",
+    applying: "Installing update…",
+    failedCheck: "Couldn’t check for updates",
+    failedDownload: "Couldn’t download the update",
     failedInstall: "Couldn’t install the update",
-    network: "Check your internet connection.",
     retry: "Retry",
-    permission: "Allow installation",
-    explain:
-      "In Android settings, allow Ummka to install apps from this source. Then return here.",
+    permission: "Allow installs from Ummka",
     settings: "Open settings",
-    installer: "Update downloaded",
-    confirm: "Confirm installation in the Android system window.",
-    proceed: "Install",
+    hide: "Hide until the next check",
   },
 };
-const Updates = createContext<{
-  open: () => void;
-  available: boolean;
-  language: EntryLanguage;
-} | null>(null);
-export function useUpdateAvailable() {
-  return useContext(Updates)?.available ?? false;
-}
-export function UpdateEntry({ account = false }: { account?: boolean }) {
-  const updates = useContext(Updates);
-  if (!updates) return null;
-  const w = words[updates.language];
-  return (
-    <button
-      type="button"
-      className={account ? "entry-secondary" : "update-entry"}
-      onClick={updates.open}
-    >
-      {updates.available ? w.badge : account ? w.menu : w.entry}
-    </button>
-  );
-}
 type Phase =
   | "checking"
   | "current"
-  | "available"
-  | "loading"
-  | "failed"
+  | "offer"
+  | "downloading"
+  | "ready"
+  | "applying"
+  | "failedCheck"
+  | "failedDownload"
   | "failedInstall"
-  | "permission"
-  | "installer";
-const day = 24 * 60 * 60 * 1000;
+  | "permission";
+type Notice = { text: string; action?: string; run?: () => void };
+const Updates = createContext<{
+  manual: () => void;
+  dismiss: () => void;
+  notice: Notice | null;
+  language: EntryLanguage;
+} | null>(null);
 
+export function UpdateEntry({
+  account = false,
+  onSelect,
+}: {
+  account?: boolean;
+  onSelect?: () => void;
+}) {
+  const update = useContext(Updates);
+  if (!update) return null;
+  const w = words[update.language];
+  return (
+    <button
+      type="button"
+      className={account ? "entry-secondary" : "app-update-entry"}
+      onClick={() => {
+        onSelect?.();
+        update.manual();
+      }}
+    >
+      {account ? w.menu : w.entry}
+    </button>
+  );
+}
+export function UpdateNotice() {
+  const update = useContext(Updates);
+  if (!update?.notice) return null;
+  const { notice } = update;
+  const w = words[update.language];
+  return (
+    <section className="app-update-strip" aria-label={w.area}>
+      <p role="status">{notice.text}</p>
+      {notice.action && (
+        <button type="button" onClick={notice.run}>
+          {notice.action}
+        </button>
+      )}
+      <button
+        className="update-dismiss"
+        type="button"
+        aria-label={w.hide}
+        onClick={update.dismiss}
+      >
+        ×
+      </button>
+    </section>
+  );
+}
 export function AppUpdates({
   language,
   children,
@@ -120,7 +143,7 @@ export function AppUpdates({
   if (!updatesFromGitHub || !(usesMacOSOverlay || isAndroid)) return children;
   return <UpdateProvider language={language}>{children}</UpdateProvider>;
 }
-
+const day = 24 * 60 * 60 * 1000;
 function UpdateProvider({
   language,
   children,
@@ -128,35 +151,41 @@ function UpdateProvider({
   language: EntryLanguage;
   children: ReactNode;
 }) {
-  const [offer, setOffer] = useState<Offer | null>(null);
+  const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase>("checking");
   const [visible, setVisible] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const busy = useRef(false);
+  const manualCheck = useRef(false);
+  const dismissed = useRef(false);
   const last = useRef(0);
-  const check = useCallback(async () => {
+  const check = useCallback(async (manual: boolean) => {
+    if (manual) {
+      manualCheck.current = true;
+      dismissed.current = false;
+      setVisible(true);
+    }
     if (busy.current) return;
     busy.current = true;
-    last.current = Date.now();
+    manualCheck.current = manual;
+    dismissed.current = false;
+    setVisible(manual);
     setPhase("checking");
+    last.current = Date.now();
     try {
       const result = await checkUpdate();
-      setOffer(result);
-      setPhase(result ? "available" : "current");
+      setVersionOffered(result?.version ?? "");
+      setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
+      setVisible(
+        !dismissed.current && (result !== null || manualCheck.current),
+      );
     } catch {
-      setPhase("failed");
+      setPhase("failedCheck");
+      setVisible(manualCheck.current && !dismissed.current);
     } finally {
       busy.current = false;
     }
   }, []);
-  const open = useCallback(() => {
-    setVisible(true);
-    if (!offer) void check();
-  }, [offer, check]);
-  const manual = useCallback(() => {
-    setVisible(true);
-    void check();
-  }, [check]);
+  const manual = useCallback(() => void check(true), [check]);
   useEffect(() => {
     if (!usesMacOSOverlay) return;
     const subscription = nativeUpdateMenu(language === "ru", manual);
@@ -170,12 +199,8 @@ function UpdateProvider({
   }, [language, manual]);
   useEffect(() => {
     const tick = () => {
-      if (
-        !document.hidden &&
-        Date.now() - last.current >= day &&
-        !dialog.current?.open
-      )
-        void check();
+      if (!document.hidden && Date.now() - last.current >= day)
+        void check(false);
     };
     tick();
     const timer = window.setInterval(tick, 60000);
@@ -185,21 +210,35 @@ function UpdateProvider({
       document.removeEventListener("visibilitychange", tick);
     };
   }, [check]);
-  useEffect(() => {
-    const panel = dialog.current;
-    if (visible && panel && !panel.open) panel.showModal();
-  }, [visible]);
-  const install = async () => {
-    if (!offer || busy.current) return;
+  const dismiss = () => {
+    dismissed.current = true;
+    setVisible(false);
+  };
+  const download = async () => {
+    if (!versionOffered || busy.current) return;
     busy.current = true;
+    setPhase("downloading");
+    try {
+      await downloadUpdate(versionOffered);
+      setPhase("ready");
+    } catch {
+      setPhase("failedDownload");
+    } finally {
+      busy.current = false;
+    }
+  };
+  const install = async () => {
+    if (!versionOffered || busy.current) return;
+    busy.current = true;
+    setPhase("applying");
     try {
       if (phase === "permission") {
-        await openInstallSettings();
-        setPhase("installer");
+        const { allowed } = await openInstallSettings();
+        setPhase(allowed ? "ready" : "permission");
       } else {
-        setPhase("loading");
-        const result = await installUpdate(offer.version);
-        if (result !== "restarting") setPhase(result);
+        const status = await installUpdate(versionOffered);
+        if (status !== "restarting")
+          setPhase(status === "permission" ? "permission" : "ready");
       }
     } catch {
       setPhase("failedInstall");
@@ -208,80 +247,39 @@ function UpdateProvider({
     }
   };
   const w = words[language];
-  const title =
-    phase === "available" && offer
-      ? w.available(offer.version)
-      : phase === "available"
-        ? w.checking
-        : w[phase];
-  const body =
-    phase === "current"
-      ? `Ummka ${version}`
-      : phase === "available"
-        ? offer?.notes
-        : phase === "failed"
-          ? w.network
-          : phase === "permission"
-            ? w.explain
-            : phase === "installer"
-              ? w.confirm
-              : phase === "loading" && offer
-                ? `Ummka ${offer.version}`
-                : "";
-  const action =
-    phase === "available"
-      ? isAndroid
-        ? w.download
-        : w.install
-      : phase === "failed" || phase === "failedInstall"
-        ? w.retry
-        : phase === "permission"
-          ? w.settings
-          : phase === "installer"
-            ? w.proceed
-            : null;
-  const dismiss =
-    phase === "current"
-      ? w.done
-      : phase === "loading"
-        ? w.hide
-        : offer
-          ? w.later
-          : w.close;
+  function notice(): Notice {
+    switch (phase) {
+      case "offer":
+        return {
+          text: w.offer(versionOffered),
+          action: w.download,
+          run: download,
+        };
+      case "downloading":
+        return { text: w.downloading(versionOffered) };
+      case "ready":
+        return {
+          text: w.ready(versionOffered),
+          action: isAndroid ? w.install : w.restart,
+          run: install,
+        };
+      case "permission":
+        return { text: w.permission, action: w.settings, run: install };
+      case "failedCheck":
+        return { text: w.failedCheck, action: w.retry, run: manual };
+      case "failedDownload":
+        return { text: w.failedDownload, action: w.retry, run: download };
+      case "failedInstall":
+        return { text: w.failedInstall, action: w.retry, run: manual };
+      default:
+        return { text: w[phase] };
+    }
+  }
   return (
-    <Updates.Provider value={{ open, available: !!offer, language }}>
+    <Updates.Provider
+      value={{ manual, dismiss, notice: visible ? notice() : null, language }}
+    >
       {children}
-      {visible && (
-        <dialog
-          ref={dialog}
-          className="update-panel"
-          aria-labelledby="app-update-title"
-          onCancel={(event) => {
-            event.preventDefault();
-            event.currentTarget.close();
-          }}
-          onClose={() => setVisible(false)}
-        >
-          <h2 id="app-update-title" aria-live="polite">
-            {title}
-          </h2>
-          {body && <p>{body}</p>}
-          <footer>
-            <button type="button" onClick={() => dialog.current?.close()}>
-              {dismiss}
-            </button>
-            {action && (
-              <button
-                type="button"
-                data-primary=""
-                onClick={() => void (phase === "failed" ? check() : install())}
-              >
-                {action}
-              </button>
-            )}
-          </footer>
-        </dialog>
-      )}
     </Updates.Provider>
   );
 }

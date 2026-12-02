@@ -10,6 +10,7 @@
   ],
   "permissions": [
     "app-updates:allow-check",
+    "app-updates:allow-download",
     "app-updates:allow-install",
     "app-updates:allow-open-settings"
   ]

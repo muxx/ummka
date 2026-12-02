@@ -47,6 +47,7 @@ fn main() {
         "read_desktop_window_chrome",
         "enable_update_menu",
         "check_app_update",
+        "download_app_update",
         "install_app_update",
         "open_external_post_link",
         "pending_channels_link",
@@ -210,7 +211,12 @@ fn main() {
             .app_manifest(manifest)
             .plugin(
                 "app-updates",
-                tauri_build::InlinedPlugin::new().commands(&["check", "install", "open_settings"]),
+                tauri_build::InlinedPlugin::new().commands(&[
+                    "check",
+                    "download",
+                    "install",
+                    "open_settings",
+                ]),
             )
             .plugin(
                 "system-bars",
