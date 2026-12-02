@@ -56,6 +56,7 @@ export function EntryWindow({
           width="81"
           height="24"
         />
+        <UpdateEntry />
       </header>
       <UpdateNotice />
       <main className="entry-body">
@@ -69,10 +70,7 @@ export function EntryWindow({
           />
           <div className="entry-pane">
             {notice}
-            <div className="entry-card">
-              {children}
-              <UpdateEntry />
-            </div>
+            <div className="entry-card">{children}</div>
           </div>
         </div>
       </main>

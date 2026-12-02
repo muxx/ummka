@@ -52,13 +52,14 @@
   font-weight: 400;
 }
 .app-update-entry {
-  display: block;
+  margin-inline-start: auto;
+  max-width: 55%;
   min-height: 44px;
-  margin: 4px auto 0;
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 13px;
   border-radius: 8px;
-  background: var(--canvas);
+  color: inherit;
+  background: transparent;
 }
 .app-update-strip[data-android] {
   min-height: 48px;
