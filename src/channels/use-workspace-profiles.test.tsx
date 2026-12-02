@@ -171,48 +171,79 @@ test("a signed sidebar username restores a refused mention before the channel re
   await act(async () => held.resolve([profile]));
 });
 
-test("a replacement's exact refusal withdraws the former sidebar name even if its body is still readable", async () => {
-  const connection = account();
-  const first = { ...member, updateAt: 1, nameObservation: "1" };
-  const replacement = { ...first, id: "v".repeat(26), nameObservation: "3" };
-  connection.readSavedProfiles.mockResolvedValue({
-    profiles: { [first.id]: first },
-    usernames: { member: first.id },
-    ownershipRevision: "2",
-  });
-  connection.profileReads.mockResolvedValue([first]);
-  const query = {
-    ids: [first.id],
-    usernames: ["member"],
-    mentions: ["member"],
-  };
-  const view = renderHook(() =>
-    useWorkspaceProfiles(connection, query, true, sessionIssue),
-  );
-  await waitFor(() =>
-    expect(view.result.current.mentionUsernames?.member).toBe(first.id),
-  );
-  const authors = accountProfilesFor(connection.lifetime);
-  const grant = authors.begin([replacement.id]);
-  act(() => {
-    const refusal = authors.begin([replacement.id]);
-    refusal.observeVisibility({
-      [replacement.id]: { deniedThrough: "5", grantedThrough: "3" },
+test.each(["refused", "renamed"])(
+  "a %s replacement cannot restore the former sidebar name while its body stays readable",
+  async (change) => {
+    const connection = account();
+    const first = { ...member, updateAt: 1, nameObservation: "1" };
+    const replacement = { ...first, id: "v".repeat(26), nameObservation: "3" };
+    connection.readSavedProfiles.mockResolvedValue({
+      profiles: { [first.id]: first },
+      usernames: { member: first.id },
+      ownershipRevision: "2",
     });
-    refusal.observeMentionClaims({ member: null }, 6n, [], replacement.id);
-    refusal.publish([replacement.id], () => undefined, "exact");
-    refusal.stop();
-  });
-  expect(view.result.current.usernames.member).toBeUndefined();
-  act(() => {
-    grant.observeMentionClaims({ member: replacement.id }, 4n);
-    grant.publish([replacement.id], () => replacement, "exact");
-    grant.stop();
-  });
-  expect(view.result.current.profiles[first.id]?.id).toBe(first.id);
-  expect(view.result.current.usernames.member).toBeUndefined();
-  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
-});
+    connection.profileReads.mockResolvedValue([first]);
+    const query = {
+      ids: [first.id],
+      usernames: ["member"],
+      mentions: ["member"],
+    };
+    const view = renderHook(() =>
+      useWorkspaceProfiles(connection, query, true, sessionIssue),
+    );
+    await waitFor(() =>
+      expect(view.result.current.mentionUsernames?.member).toBe(first.id),
+    );
+    const authors = accountProfilesFor(connection.lifetime);
+    const grant = authors.begin([replacement.id]);
+    if (change === "refused") {
+      act(() => {
+        const refusal = authors.begin([replacement.id]);
+        refusal.observeVisibility({
+          [replacement.id]: { deniedThrough: "5", grantedThrough: "3" },
+        });
+        refusal.observeMentionClaims({ member: null }, 6n, [], replacement.id);
+        refusal.publish([replacement.id], () => undefined, "exact");
+        refusal.stop();
+      });
+      expect(view.result.current.usernames.member).toBeUndefined();
+    }
+    act(() => {
+      // The former user's profile can still be stored by ID without owning the name.
+      const empty = authors.begin([first.id]);
+      empty.observeMentionClaims({ member: null }, 7n);
+      empty.publish([first.id], () => first, "exact");
+      empty.stop();
+    });
+    expect(view.result.current.usernames.member).toBeUndefined();
+    act(() => {
+      grant.observeMentionClaims({ member: replacement.id }, 4n);
+      grant.publish([replacement.id], () => replacement, "exact");
+      grant.stop();
+    });
+    expect(view.result.current.profiles[first.id]?.id).toBe(first.id);
+    expect(view.result.current.usernames.member).toBeUndefined();
+    expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+    const current = { ...replacement, nameObservation: "8" };
+    connection.readSavedProfiles.mockResolvedValue({
+      profiles: { [current.id]: current },
+      usernames: { member: current.id },
+      ownershipRevision: "9",
+    });
+    act(() => {
+      const restored = authors.begin([current.id]);
+      restored.observeVisibility({
+        [current.id]: { deniedThrough: "5", grantedThrough: "8" },
+      });
+      restored.observeMentionClaims({ member: current.id }, 9n);
+      restored.publish([current.id], () => current, "exact");
+      restored.stop();
+    });
+    await waitFor(() =>
+      expect(view.result.current.usernames.member).toBe(current.id),
+    );
+  },
+);
 
 test("another pane's newer username refusal withdraws an earlier group candidate", async () => {
   const name = "ops";

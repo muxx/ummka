@@ -73,6 +73,7 @@ export function useWorkspaceProfiles(
   const [result, setResult] = useState<{
     cycle: typeof cycle;
     aliases: ChannelProfile[];
+    aliasRevision?: bigint;
     observed: ReadonlyMap<string, AliasObservation>;
     confirmed: ReadonlySet<string>;
   } | null>(null);
@@ -240,7 +241,11 @@ export function useWorkspaceProfiles(
           );
         return [profile];
       });
-      setResult({ ...observation(), aliases });
+      setResult({
+        ...observation(),
+        aliases,
+        aliasRevision: BigInt(rows.ownershipRevision ?? "0"),
+      });
     }
 
     async function load() {
@@ -368,6 +373,10 @@ export function useWorkspaceProfiles(
               confirmed: prior?.cycle === cycle ? prior.confirmed : new Set(),
               aliases:
                 prior?.cycle.connection === connection ? prior.aliases : [],
+              aliasRevision:
+                prior?.cycle.connection === connection
+                  ? prior.aliasRevision
+                  : undefined,
             }));
           }
         }
@@ -489,6 +498,7 @@ export function useWorkspaceProfiles(
       const owner = knownOwners.get(alias.username);
       if (
         owner?.withholdsAlias ||
+        (owner && owner.ownershipRevision > (result?.aliasRevision ?? 0n)) ||
         (owner?.profile && owner.profile.id !== alias.id)
       )
         continue;
