@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform";
+import { AppUpdates } from "../updates/AppUpdates";
+import * as updates from "../updates/client";
 import { EntryWindow } from "./EntryWindow";
 
 test("keeps content in one main landmark and Back outside the drag target", () => {
@@ -32,3 +35,30 @@ test("keeps content in one main landmark and Back outside the drag target", () =
   fireEvent.click(back);
   expect(goBack).toHaveBeenCalledOnce();
 });
+
+test.skipIf(!isAndroid)(
+  "only the GitHub release offers Android updates at first run",
+  async () => {
+    const check = vi.spyOn(updates, "checkUpdate").mockResolvedValue(null);
+    const { unmount } = render(
+      <AppUpdates language="en">
+        <EntryWindow>Connect</EntryWindow>
+      </AppUpdates>,
+    );
+    try {
+      const button = screen.queryByRole("button", {
+        name: "Check for updates",
+      });
+      const release = process.env.UMMKA_RELEASE_UPDATES === "1";
+      expect(Boolean(button)).toBe(release);
+      expect(check).toHaveBeenCalledTimes(release ? 1 : 0);
+      if (button) {
+        fireEvent.click(button);
+        await screen.findByText(/is up to date/);
+      }
+    } finally {
+      unmount();
+      check.mockRestore();
+    }
+  },
+);

@@ -198,6 +198,7 @@ export function UpdateNotice({
             aria-disabled={update.installing || undefined}
             type="button"
             aria-label={w.hide}
+            data-tooltip={w.hide}
             onClick={update.dismiss}
           >
             ×

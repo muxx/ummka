@@ -5,9 +5,6 @@ on:
     branches: [master]
     tags: ["v*"]
 
-env:
-  UMMKA_RELEASE_UPDATES: ${{ github.ref_type == 'tag' && '1' || '0' }}
-
 permissions:
   contents: read
 
@@ -101,6 +98,8 @@ jobs:
           UMMKA_CHECK_EXTERNAL_HANDOFF: "1"
       - name: Compile the production macOS binary for signing
         if: github.ref_type == 'tag'
+        env:
+          UMMKA_RELEASE_UPDATES: "1"
         run: npm run tauri -- build --no-bundle -- --locked
       - name: Sign and notarize the macOS release
         if: github.ref_type == 'tag'
@@ -267,8 +266,10 @@ jobs:
       - name: Build the Android release APK
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         env:
+          UMMKA_RELEASE_UPDATES: "1"
           UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
         run: |
+          TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx
           node scripts/release-app-links.ts android
           npm run tauri -- android build --apk --target aarch64 -- --locked
       - name: Sign the Android release APK
