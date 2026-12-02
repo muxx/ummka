@@ -127,6 +127,10 @@ fn custom_links_canonicalize_to_https_and_preserve_installation_paths() {
             "ummka://[::1]:443/work/team/channels/town-square",
             "https://[::1]/work/team/channels/town-square",
         ),
+        (
+            "ummka://chat.example.test/work/./team/channels/town-square",
+            "https://chat.example.test/work/team/channels/town-square",
+        ),
     ] {
         assert_eq!(inbox.offer(&Url::parse(input).unwrap()), Ok(true));
         let state = inbox.0.lock().unwrap();

@@ -5,6 +5,7 @@ import {
   cp,
   type FileHandle,
   open,
+  readdir,
   readFile,
   realpath,
   writeFile,
@@ -19,7 +20,7 @@ import {
   type SystemPostWindowMode,
   warmLink,
 } from "./link-examples.ts";
-import type { KeyDriver } from "./macos.ts";
+import { isGitHubHostedMac, type KeyDriver } from "./macos.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
 
 const exec = promisify(execFile);
@@ -37,6 +38,42 @@ export function matchMacLinkTrace(
 
 export const macWebviewBundle =
   "src-tauri/target/release/bundle/macos/ummka-http-check.app";
+
+const launchServicesRegister =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+async function registerFixtureHandler(
+  dir: string,
+  bundle: string,
+  href: string,
+) {
+  // The disposable runner has already exercised these bundles explicitly.
+  const previous = (await readdir(dir))
+    .filter((entry) => entry.endsWith(".app"))
+    .map((entry) => join(dir, entry));
+  previous.push(await realpath(join(macWebviewBundle, "../Ummka.app")));
+  for (const app of previous) {
+    await exec(launchServicesRegister, ["-u", app]);
+  }
+  await exec(launchServicesRegister, ["-f", bundle]);
+  const { stdout } = await exec("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    `ObjC.import('AppKit');
+function run(argv) {
+  const url = $.NSURL.URLWithString(argv[0]);
+  const app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(url);
+  return app.isNil() ? '' : ObjC.unwrap(app.URLByResolvingSymlinksInPath.path);
+}`,
+    href,
+  ]);
+  assert.equal(
+    stdout.trim(),
+    bundle,
+    "LaunchServices chose a different scheme handler",
+  );
+}
 
 export async function macWebviewExecutable(bundle: string) {
   const { stdout } = await exec("/usr/libexec/PlistBuddy", [
@@ -88,7 +125,6 @@ export async function stopMacFixtureBundle(
   }
 }
 
-/** Address the disposable bundle explicitly so installed copies cannot intercept the fixture links. */
 export async function checkMacSystemLinks(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -105,17 +141,21 @@ export async function checkMacSystemLinks(
   } = {},
 ) {
   // LaunchServices reports /private/var even when TMPDIR starts with /var.
+  dir = await realpath(dir);
+  const useAssociation = !posts && isGitHubHostedMac(process.platform, env);
   const scenario = rejectInvalid ? "invalid-link" : windowMode;
-  const bundle = join(
-    await realpath(dir),
-    scenario
-      ? `Post link ${scenario} check.app`
-      : posts
-        ? "Post link check.app"
-        : "Link check.app",
-  );
-  // Keep the same code signature as the process that seeded the test Keychain.
-  await cp(macWebviewBundle, bundle, { recursive: true });
+  const bundle = useAssociation
+    ? await realpath(macWebviewBundle)
+    : join(
+        dir,
+        scenario
+          ? `Post link ${scenario} check.app`
+          : posts
+            ? "Post link check.app"
+            : "Link check.app",
+      );
+  // Keep the code signature of the app that seeded the test Keychain.
+  if (!useAssociation) await cp(macWebviewBundle, bundle, { recursive: true });
   await exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
   const bin = await macWebviewExecutable(bundle);
   const log = scenario ? `link-launch-${scenario}` : "link-launch";
@@ -137,6 +177,9 @@ export async function checkMacSystemLinks(
     extra.push("--env", `UMMKA_CHECK_SCENARIO=system-post-${windowMode}`);
   }
   const background = posts ? [] : ["-g"];
+  const receiver = useAssociation ? [] : ["-a", bundle];
+  const first =
+    (windowMode ? posts?.cold : posts?.group) ?? asUmmkaLink(coldLink);
   const interrupted = new AbortController();
   const interrupt = () => interrupted.abort();
   async function trace(pattern: RegExp, occurrence = 1) {
@@ -162,6 +205,10 @@ export async function checkMacSystemLinks(
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
   try {
+    if (useAssociation) {
+      await registerFixtureHandler(dir, bundle, first);
+      assert.deepEqual(await runningMacFixturePids(bin), []);
+    }
     if (registerKey) {
       assert(posts && !windowMode && !rejectInvalid);
       const fifo = join(dir, `${log}.stdin`);
@@ -172,16 +219,15 @@ export async function checkMacSystemLinks(
     }
     await exec("/usr/bin/open", [
       ...background,
-      "-n",
+      ...(useAssociation ? [] : ["-n"]),
       "-F",
-      "-a",
-      bundle,
+      ...receiver,
       "--stdout",
       output,
       "--stderr",
       stderr,
       ...extra,
-      (windowMode ? posts?.cold : posts?.group) ?? asUmmkaLink(coldLink),
+      first,
     ]);
     pid = await acknowledged(1);
     if (registerKey) {
@@ -251,7 +297,7 @@ export async function checkMacSystemLinks(
               asUmmkaLink(warmLink),
           ];
     for (const [index, href] of following.entries()) {
-      await exec("/usr/bin/open", [...background, "-a", bundle, href]);
+      await exec("/usr/bin/open", [...background, ...receiver, href]);
       assert.equal(await acknowledged(index + 2), pid);
     }
     if (posts) await trace(/^UMMKA_WEBVIEW_CHECK system-posts-shown$/mu);
@@ -275,6 +321,7 @@ export async function checkMacSystemLinks(
         process.off("SIGTERM", interrupt);
         process.off("SIGINT", interrupt);
         await stdin?.close();
+        if (useAssociation) await exec(launchServicesRegister, ["-u", bundle]);
       }
     }
   }

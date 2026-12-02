@@ -28,6 +28,7 @@ pub(crate) struct ChannelsLinks(Mutex<Pending>);
 #[cfg(any(test, target_os = "android", target_os = "macos", target_os = "ios"))]
 fn canonical_link(url: &tauri::Url) -> Option<String> {
     const MAX_LINK_BYTES: usize = 8192;
+    // Tauri delivers a parsed URL. Validate the address that can reach the router.
     let href = url.as_str();
     if href.len() > MAX_LINK_BYTES || href.contains("%00") {
         return None;
