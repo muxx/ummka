@@ -283,6 +283,7 @@ test.each([403, 404] as const)(
       .mockResolvedValueOnce(12)
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce({
+        observation: "43",
         profiles: [],
         visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
       });
@@ -477,6 +478,7 @@ test.each(["user-id", "username"] as const)(
     native.mockResolvedValueOnce(12);
     if (kind === "username") native.mockResolvedValueOnce(await saved());
     native.mockResolvedValueOnce(42).mockResolvedValueOnce({
+      observation: "43",
       profiles: [],
       visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
     });

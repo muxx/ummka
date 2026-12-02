@@ -1007,8 +1007,10 @@ export async function openAccountRestConnection(
           );
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
-          if (nameClaims)
-            publication.observeMentionClaims(nameClaims, BigInt(observation));
+          publication.observeMentionClaims(
+            nameClaims ?? {},
+            BigInt(observation),
+          );
           publication.observeVisibility(visibility);
           publication.publish(
             addressed,

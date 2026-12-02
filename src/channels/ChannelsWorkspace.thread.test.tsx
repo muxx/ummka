@@ -2103,6 +2103,8 @@ test("a mention and the published author show the same literal bot description a
 });
 
 test("a profile stays open when a resize folds its source and returns focus to the disclosure", async () => {
+  vi.stubGlobal("innerHeight", 1332);
+  vi.stubGlobal("innerWidth", 1500);
   let height = 500;
   const observed = new Map<Element, () => void>();
   vi.stubGlobal(
@@ -2126,7 +2128,7 @@ test("a profile stays open when a resize folds its source and returns focus to t
       if (this.classList.contains("post-body-disclosure-viewport"))
         return new DOMRect(0, 0, 500, Math.min(720, height));
       if (this.closest("[data-disclosure-mention]"))
-        return new DOMRect(0, height - 25, 100, 18);
+        return new DOMRect(1160, height - 25, 100, 18);
       return original.call(this);
     },
   );
@@ -2159,6 +2161,14 @@ test("a profile stays open when a resize folds its source and returns focus to t
   action.scrollIntoView = vi.fn();
   expect(section.querySelector("[data-mention-clipped]")).toBeTruthy();
   expect(dialog.contains(document.activeElement)).toBe(true);
+  if (!isMobile) {
+    expect(parseFloat(dialog.style.left)).toBeGreaterThan(800);
+    vi.stubGlobal("innerWidth", 800);
+    fireEvent.resize(window);
+    expect(
+      parseFloat(dialog.style.left) + parseFloat(dialog.style.width),
+    ).toBeLessThanOrEqual(800);
+  }
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(dialog.isConnected).toBe(false);
   expect(document.activeElement).toBe(action);

@@ -248,6 +248,48 @@ test("a delayed committed reclaim restores the ID retained through an exact refu
   publish(a, 5);
   expect(names().get(a.username)?.id).toBe(a.id);
 });
+test("a committed body without the username claim restores only ID visibility", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const displaced = { ...a, updateAt: 3, nameObservation: "3" };
+  const winner = {
+    ...b,
+    username: a.username,
+    updateAt: 4,
+    nameObservation: "4",
+  };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 1n);
+  initial.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, initial.order, first, true);
+  initial.stop();
+  const denied = store.begin([a.id]);
+  denied.observeVisibility({
+    [a.id]: { deniedThrough: "2", grantedThrough: "1" },
+  });
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  const held = store.begin([b.id]);
+  const byId = store.begin([a.id]);
+  byId.observeMentionClaims({}, 3n);
+  byId.observeVisibility({
+    [a.id]: { deniedThrough: "2", grantedThrough: "3" },
+  });
+  byId.publish([a.id], () => displaced, "exact");
+  byId.stop();
+  expect(store.observed(a.id)?.id).toBe(a.id);
+  expect(names().get(a.username)).toBeNull();
+  const saved = store.begin([a.id]);
+  saved.publish([a.id], () => displaced, "saved");
+  saved.stop();
+  expect(names().get(a.username)).toBeNull();
+  held.observeMentionClaims({ [a.username]: b.id }, 4n);
+  held.publish([b.id], () => winner, "exact");
+  held.stop();
+  expect(names().get(a.username)?.id).toBe(b.id);
+});
+
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);

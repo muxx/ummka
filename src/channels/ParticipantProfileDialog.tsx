@@ -200,8 +200,9 @@ function ParticipantProfileDialog({
     if (!element || !anchor) return;
     const viewport = window.visualViewport;
     const measure = () => {
-      const target = sourceRef?.current ?? origin;
-      if (target.isConnected) placeCard(element, target);
+      const target =
+        sourceRef?.current ?? (origin.isConnected ? origin : fallback?.current);
+      if (target?.isConnected) placeCard(element, target);
     };
     const size =
       typeof ResizeObserver !== "undefined"
@@ -220,7 +221,7 @@ function ParticipantProfileDialog({
       for (const property of ["width", "left", "top", "bottom", "max-height"])
         element.style.removeProperty(property);
     };
-  }, [origin, anchor, sourceRef]);
+  }, [origin, anchor, sourceRef, fallback]);
 
   function dismiss() {
     restore.current = true;

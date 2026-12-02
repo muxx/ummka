@@ -1093,6 +1093,8 @@ test("a late peer timezone from a retired account cannot reach another account's
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce(52)
       .mockResolvedValueOnce({
+        observation: "52",
+        nameClaims: { [saved.username]: saved.id },
         profiles: [saved],
         visibility: {
           [saved.id]: { grantedThrough: "52", deniedThrough: "0" },
@@ -1138,6 +1140,8 @@ test("reports a native write failure and cancellation after a committed profile 
     .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      observation: "12",
+      nameClaims: { [confirmed.username]: confirmed.id },
       profiles: [confirmed],
       visibility: {
         [record.id]: { grantedThrough: "12", deniedThrough: "0" },
@@ -1157,6 +1161,8 @@ test("reports a native write failure and cancellation after a committed profile 
     ipc.mockResolvedValueOnce(12).mockImplementationOnce(async () => {
       controller.abort(reason);
       return {
+        observation: "12",
+        nameClaims: { [confirmed.username]: confirmed.id },
         profiles: [confirmed],
         visibility: {
           [record.id]: { grantedThrough: "12", deniedThrough: "0" },
@@ -4197,9 +4203,9 @@ test("publishes a complete profile batch against the requested ID scope, indepen
   ipc
     .mockResolvedValueOnce(9)
     .mockResolvedValueOnce(33)
-    .mockResolvedValueOnce({ profiles: [], visibility: {} })
+    .mockResolvedValueOnce({ observation: "33", profiles: [], visibility: {} })
     .mockResolvedValueOnce(34)
-    .mockResolvedValueOnce({ profiles: [], visibility: {} });
+    .mockResolvedValueOnce({ observation: "34", profiles: [], visibility: {} });
   const read = vi
     .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
     .mockResolvedValue({
@@ -4258,6 +4264,8 @@ test("only a committed signed username or an exact omission reaches the alias ob
   }));
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      observation: "12",
+      nameClaims: { [next.username]: next.id },
       profiles: [next],
       visibility: { [next.id]: { grantedThrough: "12", deniedThrough: "0" } },
     });
@@ -4271,6 +4279,8 @@ test("only a committed signed username or an exact omission reaches the alias ob
     ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
       controller.abort(retired);
       return {
+        observation: "13",
+        nameClaims: { [afterCancellation.username]: afterCancellation.id },
         profiles: [afterCancellation],
         visibility: {
           [person.id]: { grantedThrough: "13", deniedThrough: "0" },

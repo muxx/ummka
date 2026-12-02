@@ -427,6 +427,9 @@ export function createWarmAuthorProfiles() {
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
       const receipts = new Map<string, ProfileVisibility>();
+      let aliasReceipt:
+        | { order: bigint; claims: Readonly<Record<string, string>> }
+        | undefined;
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
@@ -435,6 +438,7 @@ export function createWarmAuthorProfiles() {
           grant: bigint,
         ) {
           if (!reads.has(pending)) return;
+          aliasReceipt = { order: grant, claims };
           let replaced = false;
           for (const [name, id] of Object.entries(claims))
             if (recordClaim(name, id, grant, true)) replaced = true;
@@ -677,6 +681,27 @@ export function createWarmAuthorProfiles() {
               for (const [name, binding] of mentionOwners) {
                 if (binding.id === id) {
                   const value = next?.profile;
+                  // SQLite can accept a body by ID while rejecting its username.
+                  const claimed = aliasReceipt?.claims[name] === id;
+                  if (
+                    value &&
+                    aliasReceipt &&
+                    !claimed &&
+                    value.username === name
+                  ) {
+                    if (
+                      grant === aliasReceipt.order &&
+                      grant >= (binding.claimFloor ?? 0n)
+                    ) {
+                      mentionOwners.set(name, {
+                        order: binding.order,
+                        claimFloor: grant,
+                        refused: binding.refused,
+                      });
+                      replaced = true;
+                    }
+                    continue;
+                  }
                   if (grant > (binding.claimFloor ?? 0n))
                     binding.claimFloor = grant;
                   if (value && (value.username !== name || value.deleteAt)) {
@@ -692,6 +717,7 @@ export function createWarmAuthorProfiles() {
                 }
               }
               if (
+                !aliasReceipt &&
                 next?.profile &&
                 recordClaim(next.profile.username, id, grant)
               )
