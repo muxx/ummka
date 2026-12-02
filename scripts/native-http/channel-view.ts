@@ -9,6 +9,30 @@ export async function respondToChannelView(
   teamId: string,
   userId: string,
 ) {
+  if (
+    url.pathname ===
+    `/team/chat/api/v4/users/me/channels/${channel}/posts/unread`
+  ) {
+    assert.equal(request.method, "GET");
+    assert.equal(
+      request.headers.authorization,
+      "Bearer fixture-prefixed-session",
+    );
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      limit_before: "4",
+      limit_after: "6",
+      collapsedThreads: "true",
+    });
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(
+      JSON.stringify({
+        order: [],
+        posts: {},
+        first_inaccessible_post_time: 123,
+      }),
+    );
+    return "unread-channel-page";
+  }
   const single = "/api/v4/channels/members/me/view";
   const bulk = "/team/chat/api/v4/channels/members/me/mark_read";
   const unread = `/team/chat/api/v4/users/me/posts/${"p".repeat(26)}/set_unread`;

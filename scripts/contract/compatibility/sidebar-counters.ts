@@ -5,6 +5,7 @@ import { projectTeamSidebar } from "../../../src/mattermost/team-sidebar.ts";
 import {
   ChannelsApi,
   Configuration,
+  PostsApi,
   ResponseError,
 } from "../../../vendor/mattermost/index.js";
 
@@ -68,6 +69,8 @@ export async function checkSidebarCounters(
   assert.deepEqual(member, await api.getChannelMember({ channelId, userId }));
   assert.equal(member.channelId, channelId);
   assert.equal(member.userId, userId);
+  const older = await post("Older than the requested window");
+  const predecessor = await post("Already read context for the unread window");
   const baseline = await counts();
   assert.equal(member.msgCount, baseline.seen);
   const root = await post(`Root mention @${username}`);
@@ -112,6 +115,8 @@ export async function checkSidebarCounters(
     rootMentions: 0,
     urgent: 0,
   });
+  const nextRoot = await post("First root after the unread reply");
+  const newest = await post("Root beyond the collapsed window");
   const unread = await views.markPostUnread(channelId, root.id);
   const marked = await counts();
   const markedMember = await getOwn();
@@ -134,6 +139,33 @@ export async function checkSidebarCounters(
   assert.equal(unread.mentionCountRoot, marked.rootMentions);
   assert.equal(unread.urgentMentionCount, marked.urgent);
   assert.ok(marked.seen < marked.total && marked.rootMentions > 0);
+  const posts = new PostsApi(session);
+  const query = {
+    userId: "me",
+    channelId,
+    limitBefore: 1,
+    limitAfter: 2,
+    skipFetchThreads: true,
+  };
+  const flat = await posts.getPostsAroundLastUnread(query);
+  const collapsed = await posts.getPostsAroundLastUnread({
+    ...query,
+    collapsedThreads: true,
+  });
+  assert.deepEqual(flat.order, [reply.id, root.id, predecessor.id]);
+  assert.equal(flat.prevPostId, older.id);
+  assert.equal(flat.nextPostId, nextRoot.id);
+  assert.equal(flat.posts?.[root.id]?.channelId, channelId);
+  assert.deepEqual(collapsed.order, [nextRoot.id, root.id, predecessor.id]);
+  assert.equal(collapsed.prevPostId, older.id);
+  assert.equal(collapsed.nextPostId, newest.id);
+  assert.deepEqual(await getOwn(), markedMember);
+  await assert.rejects(
+    posts.getPostsAroundLastUnread({ ...query, limitAfter: 0 }),
+    (error: unknown) =>
+      error instanceof ResponseError && error.response.status === 400,
+  );
+  assert.equal((await getOwn()).lastViewedAt, markedMember.lastViewedAt);
   await prepareBulkRead();
   const batch = { userId: "me", requestBody: [channelId, otherChannelId] };
   const missing = "z".repeat(26);

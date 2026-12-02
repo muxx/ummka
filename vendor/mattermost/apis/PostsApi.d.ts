@@ -57,6 +57,15 @@ export interface GetPostThreadRequest {
     collapsedThreadsExtended?: boolean;
     updatesOnly?: boolean;
 }
+export interface GetPostsAroundLastUnreadRequest {
+    userId: string;
+    channelId: string;
+    limitBefore?: number;
+    limitAfter?: number;
+    skipFetchThreads?: boolean;
+    collapsedThreads?: boolean;
+    collapsedThreadsExtended?: boolean;
+}
 export interface GetPostsForChannelRequest {
     channelId: string;
     page?: number;
@@ -128,6 +137,9 @@ export declare class PostsApi extends runtime.BaseAPI {
     getPostThreadRequestOpts(requestParameters: GetPostThreadRequest): Promise<runtime.RequestOpts>;
     getPostThreadRaw(requestParameters: GetPostThreadRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostList>>;
     getPostThread(requestParameters: GetPostThreadRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostList>;
+    getPostsAroundLastUnreadRequestOpts(requestParameters: GetPostsAroundLastUnreadRequest): Promise<runtime.RequestOpts>;
+    getPostsAroundLastUnreadRaw(requestParameters: GetPostsAroundLastUnreadRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostList>>;
+    getPostsAroundLastUnread(requestParameters: GetPostsAroundLastUnreadRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostList>;
     getPostsForChannelRequestOpts(requestParameters: GetPostsForChannelRequest): Promise<runtime.RequestOpts>;
     getPostsForChannelRaw(requestParameters: GetPostsForChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<PostList>>;
     getPostsForChannel(requestParameters: GetPostsForChannelRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<PostList>;

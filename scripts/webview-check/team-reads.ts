@@ -8,6 +8,7 @@ import {
   EmojiApi,
   GroupFromJSON,
   GroupsApi,
+  PostsApi,
   PreferencesApi,
   ResponseError,
   RolesApi,
@@ -396,6 +397,18 @@ export async function checkTeamReads(
   const single = await rootAccount.viewChannel(channelId);
   const cleared = await rootAccount.viewChannel(null);
   const other = "v".repeat(26);
+  const unreadPage = await new PostsApi(prefixed).getPostsAroundLastUnread({
+    userId: "me",
+    channelId,
+    limitBefore: 4,
+    limitAfter: 6,
+    collapsedThreads: true,
+  });
+  if (
+    unreadPage.firstInaccessiblePostTime !== 123 ||
+    unreadPage.order?.length !== 0
+  )
+    throw Error("Native unread channel page lost its access boundary");
   const bulk = await prefixedAccount.markChannelsRead([channelId, other]);
   if (
     single[channelId] !== 121 ||

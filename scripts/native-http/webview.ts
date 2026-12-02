@@ -4713,6 +4713,7 @@ export function webviewServers(
         "signed-clear-post-files",
         "delete-post",
         "delete-own-root",
+        "unread-channel-page",
         "bulk-channel-view",
         "single-channel-view",
         "clear-channel-view",
