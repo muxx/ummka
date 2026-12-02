@@ -1233,6 +1233,18 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: BODY_ACCESS_OBJECTS,
     },
+    Migration {
+        statements: &[
+            "CREATE TEMP TABLE saved_body_denials AS SELECT post_id,channel_id,observation,min_version FROM history_hidden_body",
+            "DROP VIEW history_visible_post",
+            "DROP TABLE history_hidden_body",
+            BODY_ACCESS,
+            "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version) SELECT post_id,channel_id,observation,min_version FROM saved_body_denials",
+            "DROP TABLE temp.saved_body_denials",
+            VERSIONED_VISIBLE_POSTS,
+        ],
+        objects: VERSIONED_ACCESS_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1272,6 +1284,13 @@ const BODY_ACCESS_OBJECTS: &[&str] = &reaction_event_objects!(
     @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, HIDDEN_BODY, POST_PROOF_LOOKUP, BODY_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER
+);
+const BODY_ACCESS: &str = include_str!("migrations/0072_body_access.sql");
+const VERSIONED_VISIBLE_POSTS: &str = include_str!("migrations/0072_visible_posts.sql");
+const VERSIONED_ACCESS_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER
 );
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();

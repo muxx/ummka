@@ -1,4 +1,4 @@
-use super::{ChannelHistoryPage, PostChange, WindowSource};
+use super::{ChannelHistoryPage, PostChange, PostObservation, WindowSource};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 
@@ -27,20 +27,56 @@ fn hide_bodies(
     observation: i64,
 ) -> rusqlite::Result<()> {
     tx.prepare_cached(
-        "INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version)
+        "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
          SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1
            AND ((?2='' AND p.create_at<=?3) OR (p.id=?2 AND p.create_at<=?3)
                OR (p.root_id=?2 AND (p.create_at<=?3 OR NOT EXISTS(
                    SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3))))
-         ON CONFLICT(post_id) DO UPDATE SET observation=max(observation,excluded.observation),
-              min_version=max(min_version,excluded.min_version)",
+         ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
+              known_version=max(known_version,excluded.known_version)",
     )?
     .execute(params![channel, thread, cutoff, observation])?;
     Ok(())
 }
 
-// Read every applicable scope before updating any. A superseded response must
-// leave the transaction unchanged even if it also names unaffected threads.
+// A later response may confirm one body below a pending cutoff. The signed
+// window is then stale, but the denial still applies to every unconfirmed body.
+fn record_denial(
+    tx: &Transaction<'_>,
+    channel: &str,
+    thread: &str,
+    cutoff: i64,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    hide_bodies(tx, channel, thread, cutoff, observation)?;
+    let newer: bool = if thread.is_empty() {
+        tx.prepare_cached(NEWER_CHANNEL_PROOF)?
+            .query_row(params![channel, observation, cutoff], |r| r.get(0))?
+    } else {
+        tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM signed_post_access WHERE channel_id=?1 AND post_id=?4 AND observation>?2 AND created<=?3)")?
+            .query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?
+    };
+    let effective = if newer {
+        let earliest: Option<i64> = tx.prepare_cached(
+            "SELECT min(s.created) FROM signed_post_access s
+             JOIN history_body_access b ON b.post_id=s.post_id
+             JOIN history_post p ON p.id=s.post_id
+             WHERE s.channel_id=?1 AND s.observation>?2 AND s.created<=?3 AND (?4='' OR s.post_id=?4)
+               AND b.confirmed_at>?2 AND b.body_version=b.known_version AND b.body_version=p.update_at
+               AND (b.denied_at IS NULL OR b.confirmed_at>b.denied_at)",
+        )?.query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?;
+        earliest.map_or(cutoff, |created| created - 1)
+    } else {
+        cutoff
+    };
+    let wrote = tx.prepare_cached(
+        "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=max(history_access.cutoff,excluded.cutoff),observation=excluded.observation
+         WHERE excluded.observation>=history_access.observation",
+    )?.execute(params![channel,thread,effective,observation])?;
+    Ok(wrote != 0 && !newer)
+}
+
 fn apply(
     tx: &Transaction<'_>,
     channel: &str,
@@ -48,35 +84,24 @@ fn apply(
     scopes: &HashMap<&str, Evidence>,
     stores_post_versions: bool,
 ) -> rusqlite::Result<bool> {
+    let mut current = true;
+    for (&thread, evidence) in scopes {
+        if evidence.denied > 0 {
+            current &= record_denial(tx, channel, thread, evidence.denied, observation)?;
+        }
+    }
+    if !current {
+        return Ok(false);
+    }
     let mut read = tx.prepare_cached(
         "SELECT cutoff,observation FROM history_access WHERE channel_id=?1 AND thread_id=?2",
     )?;
     let mut writes = Vec::new();
     for (&thread, evidence) in scopes {
         if !thread.is_empty() && tx.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM history_hidden_body WHERE post_id=?1 AND observation>?2)"
+            "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at>?2)"
         )?.query_row(params![thread,observation], |row| row.get::<_,bool>(0))? {
             return Ok(false);
-        }
-        if evidence.denied > 0 {
-            let query = if thread.is_empty() {
-                NEWER_CHANNEL_PROOF
-            } else {
-                "SELECT EXISTS(SELECT 1 FROM signed_post_access
-                  WHERE channel_id=?1 AND observation>?2 AND created<=?3 AND post_id=?4)"
-            };
-            let mut proof = tx.prepare_cached(query)?;
-            let newer: bool = if thread.is_empty() {
-                proof.query_row(params![channel, observation, evidence.denied], |r| r.get(0))?
-            } else {
-                proof.query_row(
-                    params![channel, observation, evidence.denied, thread],
-                    |r| r.get(0),
-                )?
-            };
-            if newer {
-                return Ok(false);
-            }
         }
         let saved: Option<(i64, i64)> = read
             .query_row(params![channel, thread], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -91,18 +116,15 @@ fn apply(
             .filter(|_| stores_post_versions)
             .map_or(old, |time| old.min(time.saturating_sub(1)));
         let cutoff = evidence.denied.max(accessible);
-        if cutoff != old || evidence.denied > 0 {
-            writes.push((thread, cutoff, evidence.denied, old, stamp));
+        if cutoff != old {
+            writes.push((thread, cutoff, old, stamp));
         }
     }
-    for (thread, cutoff, denied, old, stamp) in writes {
+    for (thread, cutoff, old, stamp) in writes {
         if old > cutoff {
             // A point or event can add a retained row while a boundary is in force.
             // Keep those rows hidden when a full page reopens only one of them.
             hide_bodies(tx, channel, thread, old, stamp)?;
-        }
-        if denied > 0 {
-            hide_bodies(tx, channel, thread, denied, observation)?;
         }
         tx.prepare_cached(
             "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
@@ -185,30 +207,59 @@ pub(super) fn confirm_bodies(
     changes: &[PostChange],
     observation: i64,
 ) -> rusqlite::Result<()> {
-    let mut show = tx.prepare_cached(
-        "DELETE FROM history_hidden_body WHERE post_id=?1
-        AND observation<?2 AND min_version<=?3 AND EXISTS(
-            SELECT 1 FROM history_post WHERE id=?1 AND update_at=?3)",
+    let mut confirm = tx.prepare_cached(
+        "INSERT INTO history_body_access(post_id,channel_id,known_version,body_version,confirmed_at)
+         SELECT id,channel_id,?2,?2,?3 FROM history_post WHERE id=?1 AND update_at=?2
+         ON CONFLICT(post_id) DO UPDATE SET channel_id=excluded.channel_id,
+           known_version=max(known_version,excluded.known_version),
+           body_version=excluded.body_version,confirmed_at=excluded.confirmed_at
+         WHERE excluded.body_version>body_version OR (excluded.body_version=body_version AND excluded.confirmed_at>=confirmed_at)",
     )?;
     for change in changes {
         if let PostChange::Save(post) = change {
-            show.execute(params![post.id, observation, post.update_at])?;
+            confirm.execute(params![post.id, post.update_at, observation])?;
         }
     }
     Ok(())
 }
 
-pub(super) fn observe_point(
+pub(super) fn archive_body(
     tx: &Transaction<'_>,
-    channel: &str,
-    id: &str,
-    root: Option<&str>,
-    created: i64,
+    channel: Option<&str>,
+    post: &str,
     observation: i64,
 ) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
+         VALUES(?1,?2,?3,coalesce((SELECT update_at FROM history_post WHERE id=?1),0))
+         ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
+           known_version=max(known_version,excluded.known_version),channel_id=coalesce(excluded.channel_id,channel_id)",
+    )?.execute(params![post,channel,observation])?;
+    tx.prepare_cached(
+        "SELECT denied_at=?2 AND (confirmed_at<=denied_at OR body_version<known_version OR NOT EXISTS(
+           SELECT 1 FROM history_post p WHERE p.id=?1 AND p.update_at=body_version))
+         FROM history_body_access WHERE post_id=?1",
+    )?
+    .query_row(params![post, observation], |r| r.get(0))
+}
+
+pub(super) fn observe_point(
+    tx: &Transaction<'_>,
+    id: &str,
+    post: &PostObservation,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    // Even when a later denial supersedes this lookup, its newer version
+    // prevents another request from restoring an older retained body.
+    tx.prepare_cached(
+        "INSERT INTO history_body_access(post_id,channel_id,known_version) VALUES(?1,?2,?3)
+         ON CONFLICT(post_id) DO UPDATE SET known_version=max(known_version,excluded.known_version),
+           channel_id=excluded.channel_id",
+    )?
+    .execute(params![id, post.channel_id, post.update_at])?;
     let mut scopes = HashMap::new();
-    confirm_post(&mut scopes, id, root, created);
-    apply(tx, channel, observation, &scopes, false)
+    confirm_post(&mut scopes, id, post.root_id.as_deref(), post.create_at);
+    apply(tx, &post.channel_id, observation, &scopes, false)
 }
 
 pub(super) fn visible(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {

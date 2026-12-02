@@ -140,7 +140,11 @@ pub enum PostChange {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum PostEventWrite {
-    Applied { changes: Vec<PostChange> },
+    Applied {
+        changes: Vec<PostChange>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        archived: Vec<String>,
+    },
     Superseded,
 }
 
@@ -626,23 +630,22 @@ impl AccountHistory {
                     return Ok(CachedPostRead::Superseded);
                 }
             } else if let Some(id) = &channel
-                && last_channel_invalidation(tx, id)?.is_some_and(|order| order > ticket.observation_order)
+                && last_channel_invalidation(tx, id)?
+                    .is_some_and(|order| order > ticket.observation_order)
             {
                 return Ok(CachedPostRead::Superseded);
             }
-            let newer: bool = tx.prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM signed_post_access WHERE post_id=?1 AND observation>?2)"
-            )?.query_row(params![ticket.post_id, ticket.observation_order], |row| row.get(0))?;
-            if newer {
+            if !super::read_access::archive_body(
+                tx,
+                channel.as_deref(),
+                &ticket.post_id,
+                ticket.observation_order,
+            )? {
                 return Ok(CachedPostRead::Superseded);
             }
-            tx.prepare_cached(
-                "INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version)
-                 VALUES(?1,?2,?3,coalesce((SELECT update_at FROM history_post WHERE id=?1),0))
-                 ON CONFLICT(post_id) DO UPDATE SET observation=max(observation,excluded.observation),
-                   min_version=max(min_version,excluded.min_version),channel_id=coalesce(excluded.channel_id,channel_id)"
-            )?.execute(params![ticket.post_id, channel, ticket.observation_order])?;
-            Ok(CachedPostRead::Archived { channel_id: channel })
+            Ok(CachedPostRead::Archived {
+                channel_id: channel,
+            })
         })
     }
 
@@ -698,28 +701,17 @@ impl AccountHistory {
                     last_channel_invalidation(tx, channel_id)?
                         .is_some_and(|order| order > ticket.observation_order)
                 };
-                if invalidated
-                    || !super::read_access::observe_point(
-                        tx,
-                        channel_id,
-                        &ticket.post_id,
-                        observation.root_id.as_deref(),
-                        observation.create_at,
-                        ticket.observation_order,
-                    )?
-                {
+                if invalidated {
                     return Ok(CachedPostRead::Superseded);
                 }
-                tx.prepare_cached(
-                    "UPDATE history_hidden_body SET min_version=max(min_version,?2),channel_id=?4
-                     WHERE post_id=?1 AND observation<?3",
-                )?
-                .execute(params![
-                    ticket.post_id,
-                    observation.update_at,
+                if !super::read_access::observe_point(
+                    tx,
+                    &ticket.post_id,
+                    &observation,
                     ticket.observation_order,
-                    channel_id
-                ])?;
+                )? {
+                    return Ok(CachedPostRead::Superseded);
+                }
                 if current.is_none() {
                     return Ok(CachedPostRead::Uncached);
                 }
@@ -853,6 +845,7 @@ impl AccountHistory {
         &mut self,
         load: ChannelPostLoad,
         changes: Vec<PostChange>,
+        archived: Vec<String>,
     ) -> Result<PostEventWrite, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -861,6 +854,23 @@ impl AccountHistory {
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
                 if !load.is_current(tx)? {
                     return Ok(PostEventWrite::Superseded);
+                }
+                let mut denied = Vec::new();
+                for id in archived {
+                    if !is_mattermost_id(&id)
+                        || cached_channel(tx, &id)?
+                            .is_some_and(|channel| channel != load.channel_id)
+                    {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                    if super::read_access::archive_body(
+                        tx,
+                        Some(&load.channel_id),
+                        &id,
+                        load.observation_order,
+                    )? {
+                        denied.push(id);
+                    }
                 }
                 write_changes(tx, &load, &changes, false)?;
                 let mut read = tx.prepare_cached(READ)?;
@@ -877,7 +887,10 @@ impl AccountHistory {
                         change @ PostChange::Remove { .. } => committed.push(change),
                     }
                 }
-                Ok(PostEventWrite::Applied { changes: committed })
+                Ok(PostEventWrite::Applied {
+                    changes: committed,
+                    archived: denied,
+                })
             })
     }
 

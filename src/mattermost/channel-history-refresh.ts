@@ -177,6 +177,12 @@ export async function refreshChannelHistory(
         ((page.source.kind === "focused" || page.source.kind === "unread") &&
           page.nextPostId === ""));
     committed?.(page.changes, forward ? page.order : undefined);
+  } else if (
+    page.firstInaccessiblePostTime ||
+    (page.source.kind === "focused" && page.source.threadCutoff)
+  ) {
+    // A newer page can supersede this cursor while the denial hides other saved rows.
+    committed?.([]);
   }
   if (
     result.kind === "inaccessible" &&

@@ -8,7 +8,6 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
-  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -116,6 +115,7 @@ import {
 } from "./channel-permissions.ts";
 import {
   applyPostEventHistory,
+  isArchivedPostResponse,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
 import {
@@ -1396,9 +1396,9 @@ export async function openAccountRestConnection(
             changes: [],
             firstInaccessiblePostTime: page.firstInaccessiblePostTime,
           });
+          historyChanges.notify(channelId, signal);
           if (result.kind === "superseded")
             throw new PostObservationSuperseded();
-          historyChanges.notify(channelId, signal);
           return page;
         }
         const stored = await historyWriter.store<
@@ -1504,11 +1504,7 @@ export async function openAccountRestConnection(
         } catch (error) {
           if (!retired) {
             try {
-              const archived =
-                error instanceof ResponseError &&
-                error.response.status === 403 &&
-                error.response.headers.get("first-inaccessible-post-time") ===
-                  "1";
+              const archived = isArchivedPostResponse(error);
               const result = await invoke<
                 | { kind: "archived"; channelId: string | null }
                 | { kind: "superseded" }
@@ -2433,7 +2429,7 @@ export async function openAccountRestConnection(
             {
               begin: historyWriter.begin,
               cancel: historyWriter.cancel,
-              store: (load, changes) =>
+              store: (load, changes, archived) =>
                 historyChanges.publishAfterCommit(channelId, async () => {
                   if (active.aborted) {
                     await historyWriter.cancel(load).catch(() => {});
@@ -2441,10 +2437,18 @@ export async function openAccountRestConnection(
                   }
                   const stored = await invoke<PostEventWrite>(
                     "store_channel_history_changes",
-                    { rid, load, changes },
+                    {
+                      rid,
+                      load,
+                      changes,
+                      ...(archived.length && { archived }),
+                    },
                   );
                   active.throwIfAborted();
-                  if (stored.kind === "applied" && stored.changes.length)
+                  if (
+                    stored.kind === "applied" &&
+                    (stored.changes.length || stored.archived?.length)
+                  )
                     historyChanges.notify(channelId, active, stored.changes);
                   return stored;
                 }),

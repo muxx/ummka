@@ -192,7 +192,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     let own = writer.begin_own_post_change(own_target(ROOT, None))?;
     let event = observer.begin_channel_load(CHANNEL)?;
     assert!(matches!(
-        observer.apply_channel_events(event, vec![remove(ROOT)])?,
+        observer.apply_channel_events(event, vec![remove(ROOT)], vec![])?,
         PostEventWrite::Applied { .. }
     ));
     assert!(observer.read_post(ROOT)?.is_none());
@@ -486,8 +486,9 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
                 update_at,
                 "stale event body",
             )],
+            vec![],
         )?;
-        assert!(matches!(result, PostEventWrite::Applied { changes }
+        assert!(matches!(result, PostEventWrite::Applied { changes, .. }
             if matches!(changes.as_slice(), [PostChange::Save(post)]
                 if post.message == "valid after unrelated removal" && post.update_at == version)));
     }

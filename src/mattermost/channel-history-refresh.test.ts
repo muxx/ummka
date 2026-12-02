@@ -413,6 +413,22 @@ test("the submitted transaction returns its own result after HTTP cancellation",
   );
 });
 
+test("a superseded cutoff asks subscribers to reread SQLite without publishing the stale page", async () => {
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id],
+      posts: { [id]: wire(id) },
+      first_inaccessible_post_time: 20,
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded" });
+  const committed = vi.fn();
+  await expect(
+    refreshChannelHistory(api, writer, request, undefined, committed),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(committed).toHaveBeenCalledExactlyOnceWith([]);
+});
+
 test("keeps a confirmed history cutoff even when an empty recent page leaves SQLite unchanged", async () => {
   const { api, writer } = setup(async () =>
     Response.json({ order: [], posts: {}, first_inaccessible_post_time: 20 }),

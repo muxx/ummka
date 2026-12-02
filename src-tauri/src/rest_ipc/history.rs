@@ -442,18 +442,20 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     changes: serde_json::Value,
+    archived: Option<Vec<String>>,
 ) -> Result<PostEventWrite, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session.take_history_load(load)?;
     session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             let count = changes.as_array().ok_or(HistoryError::InvalidPost)?.len();
-            if count > MAX_POSTS as usize {
+            let archived = archived.unwrap_or_default();
+            if count.saturating_add(archived.len()) > MAX_POSTS as usize {
                 return Err(HistoryError::InvalidPost);
             }
             let changes: Vec<PostChange> =
                 serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_events(ticket, changes)
+            view.apply_channel_events(ticket, changes, archived)
         })
         .await
 }

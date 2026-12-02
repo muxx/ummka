@@ -735,18 +735,18 @@ fn restoring_one_body_does_not_restore_its_neighbors(dir: &Path) -> Result<(), H
         &mut view,
         &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
     )?;
-    let mut deny = page(WindowSource::Unread, &[]);
-    deny.first_inaccessible_post_time = Some(150);
-    apply(&mut view, &deny)?;
-    let late = view.begin_channel_load(CHANNEL)?;
-    let retained = page(WindowSource::Unread, &[(C, 115)]);
-    view.apply_channel_page(late, &retained.changes)?;
     let ticket = view.begin_cached_post_observation(B.into())?;
     let edited = serde_json::from_value(
         serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":210}),
     )
     .unwrap();
     view.observe_cached_post(ticket, edited)?;
+    let mut deny = page(WindowSource::Unread, &[]);
+    deny.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &deny)?;
+    let late = view.begin_channel_load(CHANNEL)?;
+    let retained = page(WindowSource::Unread, &[(C, 115)]);
+    view.apply_channel_page(late, &retained.changes)?;
     apply(&mut view, &page(WindowSource::Unread, &[(A, 100)]))?;
     drop(view);
     let mut view = AccountHistory::open(dir, &owner)?;
@@ -763,6 +763,76 @@ fn restoring_one_body_does_not_restore_its_neighbors(dir: &Path) -> Result<(), H
     drop(view);
     let mut view = AccountHistory::open(dir, &owner)?;
     assert_eq!(view.read_post(B)?.unwrap().message, "Edited B");
+    Ok(())
+}
+
+fn delayed_cutoff_keeps_only_reconfirmed_bodies(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut denied = page(WindowSource::Unread, &[]);
+    denied.first_inaccessible_post_time = Some(150);
+    let partial = page(WindowSource::Unread, &[(A, 100)]);
+    for first in [false, true] {
+        let path = dir.join(if first { "denial-first" } else { "body-first" });
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+        )?;
+        let denial = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        if first {
+            view.apply_channel_window(denial, &denied)?;
+            view.apply_channel_window(newer, &partial)?;
+        } else {
+            view.apply_channel_window(newer, &partial)?;
+            view.apply_channel_window(denial, &denied)?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+        let latest = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+        assert_eq!(ids(&latest), [A]);
+        assert_eq!(latest.first_inaccessible_post_time, 99);
+    }
+    Ok(())
+}
+
+fn signed_edit_denial_preserves_known_version(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let ticket = view.begin_cached_post_observation(B.into())?;
+    let newer = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":210}),
+    )
+    .unwrap();
+    view.observe_cached_post(ticket, newer)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    let edit = view.begin_channel_load(CHANNEL)?;
+    let result = view.apply_channel_events(edit, vec![], vec![B.into()])?;
+    assert!(
+        matches!(result, crate::history::PostEventWrite::Applied { archived, .. } if archived==[B])
+    );
+    apply(&mut view, &page(WindowSource::Latest, &[(A, 100)]))?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut page = page(WindowSource::Unread, &[(B, 110)]);
+    apply(&mut view, &page)?;
+    assert!(view.read_post(B)?.is_none());
+    if let PostChange::Save(post) = &mut page.changes[0] {
+        post.update_at = 210;
+        post.message = "Confirmed edit".into();
+    }
+    apply(&mut view, &page)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Confirmed edit");
+    assert!(view.read_post(A)?.is_some());
     Ok(())
 }
 
@@ -884,6 +954,36 @@ fn empty_neighbors_finish_at_the_readable_edge_of_a_partly_hidden_block() -> Res
 }
 
 #[test]
+fn migrates_a_hidden_body_with_its_last_observed_version() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..71])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version) VALUES(?1,?2,0,210)",params![B,CHANNEL])?;
+        Ok(())
+    })?;
+    drop(previous);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let mut body = page(WindowSource::Unread, &[(B, 110)]);
+    apply(&mut view, &body)?;
+    assert!(view.read_post(B)?.is_none());
+    if let PostChange::Save(post) = &mut body.changes[0] {
+        post.update_at = 210;
+    }
+    apply(&mut view, &body)?;
+    drop(view);
+    assert_eq!(
+        AccountHistory::open(dir.path(), &identity)?
+            .read_post(B)?
+            .unwrap()
+            .update_at,
+        210
+    );
+    Ok(())
+}
+
+#[test]
 fn migrates_confirmed_window_cutoffs_from_existing_databases() -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
     let identity = account(URL, ALICE);
@@ -958,6 +1058,8 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     unread_by_view_time(&root.join("unread"))?;
     scoped_focus_and_point_read(&root.join("access"))?;
     restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
+    delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
+    signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
     archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
