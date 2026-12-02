@@ -590,6 +590,7 @@ export function TimelinePost({
           post.cards && (
             <PublishedPostCards
               cards={post.cards}
+              mentionProfiles={mentionProfiles}
               post={post}
               locale={locale}
               authorName={name}

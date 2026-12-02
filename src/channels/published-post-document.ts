@@ -412,7 +412,8 @@ export function publishedHeadingDocument(message: string): PublishedInline[] {
             { kind: "text", text: text(publishedInlineText(node.children)) },
           ],
         });
-      } else if ("children" in node) readInlines(node.children);
+      } else if (node.kind === "mention" || node.kind === "emoji") heading.push(node);
+      else if ("children" in node) readInlines(node.children);
       else
         appendText(heading, node.kind === "lineBreak" ? " " : text(node.text));
     }

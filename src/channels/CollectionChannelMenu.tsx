@@ -492,7 +492,8 @@ export function CollectionChannelMenu({
     </header>
   );
   const descriptionId = `${id}-description`;
-  const canOpenTopic = !compact && topic && onInfo;
+  const topicHasActions = topic?.runs.some(run => run.link?.target || run.token?.kind === "mention");
+  const canOpenTopic = !compact && topic && onInfo && !topicHasActions;
   const topicLine = canOpenTopic ? (
     <ChannelTopicButton
       id={descriptionId}
@@ -509,7 +510,7 @@ export function CollectionChannelMenu({
       data-tooltip-overflow={topic ? undefined : ""}
     >
       <bdi>
-        {topic ? <PublishedCompactText content={topic} /> : description}
+        {topic ? <PublishedCompactText content={topic} interactive={language} /> : description}
       </bdi>
     </span>
   );

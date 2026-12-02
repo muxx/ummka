@@ -48,6 +48,8 @@ export function useWorkspaceProfiles(
     };
   }, [key]);
   const authors = authorsFor(connection);
+  const selectOwners = useMemo(() => authors.selectMentionOwners(mentionNames), [authors, mentionNames]);
+  const knownOwners = useSyncExternalStore(authors.subscribe, selectOwners);
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
   const cycle = useMemo(() => ({ connection, online }), [connection, online]);
@@ -112,6 +114,7 @@ export function useWorkspaceProfiles(
   } | null>(null);
   useLayoutEffect(() => {
     const seen = checked.current;
+    if (!online && seen?.connection === connection && seen.online) authors.clearMentionOwners();
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
     for (const name of seen.names)
@@ -132,7 +135,7 @@ export function useWorkspaceProfiles(
           }
         : current,
     );
-  }, [connection, online, keys, cycle, mentionNames]);
+  }, [authors, connection, online, keys, cycle, mentionNames]);
   useEffect(() => {
     const previous = checked.current;
     const seen =
@@ -193,6 +196,7 @@ export function useWorkspaceProfiles(
         if (profile?.username !== name || profile.deleteAt) return [];
         if (match?.id !== id)
           seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
+        if (online && seen.mentions.has(name)) authors.rememberMention(name, profile);
         return [profile];
       });
       setResult({ ...observation(), aliases });
@@ -267,6 +271,7 @@ export function useWorkspaceProfiles(
         if (error instanceof ForbiddenProfileBatch) {
           if (error.ids.length)
             setRefusal({ cycle, keys, ids: new Set(error.ids) });
+          for (const name of error.usernames) authors.rememberMention(name);
           for (const name of error.usernames)
             seen.observed.set(name, {
               outcome: "refused",
@@ -376,6 +381,14 @@ export function useWorkspaceProfiles(
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
+    for (const [name, profile] of knownOwners) {
+      if (!online || refused?.has(profile.id) || result?.observed.get(name)?.outcome === "refused" ||
+          (result && result.cycle.connection === connection && result.cycle !== cycle)) continue;
+      profiles[profile.id] = profile;
+      usernames[name] = profile.id;
+      mentionUsernames[name] = profile.id;
+      claimedMentions.add(name);
+    }
     for (const alias of aliases) {
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
@@ -416,6 +429,8 @@ export function useWorkspaceProfiles(
     aliases,
     mentionAliases,
     selected,
+    knownOwners,
+    connection,
     online,
     mentionNames,
     result,

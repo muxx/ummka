@@ -1,3 +1,5 @@
+import type { CardExcerptSource, IntegrationCard } from "../mattermost/integration-cards.ts";
+import { integrationCardBody, integrationCardFields, integrationCardHeading } from "./published-post-summary.ts";
 import {
   type ChannelProfile,
   type NameFormat,
@@ -53,12 +55,24 @@ function* mentions(
   }
 }
 
-export function visibleMentionNames(posts: readonly object[]) {
+type MentionSource = { message?: string; cards?: readonly (CardExcerptSource & Partial<IntegrationCard>)[] };
+
+function* mentionDocuments(post: MentionSource): Generator<readonly PublishedBlock[]> {
+  if (hasPublishedMessage(post) && post.message.includes("@")) yield publishedPostDocument(post);
+  for (const card of post.cards ?? []) {
+    if (card.pretext?.includes("@")) yield publishedPostDocument({ message: card.pretext });
+    if (card.title?.includes("@")) yield [{ kind: "paragraph", children: integrationCardHeading(card).nodes }];
+    if (card.text?.includes("@")) yield integrationCardBody(card).blocks;
+    if (card.fields?.some(field => field.value?.includes("@")))
+      for (const field of integrationCardFields({ ...card, fields: card.fields })) yield field.blocks;
+  }
+}
+
+export function visibleMentionNames(posts: readonly MentionSource[]) {
   const handles = new Set<string>();
   const names = new Set<string>();
   for (const post of posts) {
-    if (!hasPublishedMessage(post) || !post.message.includes("@")) continue;
-    for (const { handle } of mentions(publishedPostDocument(post))) {
+    for (const document of mentionDocuments(post)) for (const { handle } of mentions(document)) {
       for (const name of localCandidates(handle)) {
         handles.add(handle);
         names.add(name);

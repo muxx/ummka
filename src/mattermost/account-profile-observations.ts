@@ -136,6 +136,7 @@ function eligibleProfiles(ids: readonly string[] | null) {
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
+  const mentionOwners = new Map<string, ChannelProfile>();
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
   const reads = new Set<{
@@ -258,6 +259,43 @@ export function createWarmAuthorProfiles() {
         }
         return selected;
       };
+    },
+    selectMentionOwners(names: ReadonlySet<string>) {
+      let selected = new Map<string, ChannelProfile>();
+      let seen = -1;
+      return () => {
+        if (seen === revision) return selected;
+        seen = revision;
+        const next = new Map<string, ChannelProfile>();
+        for (const name of names) {
+          const owner = mentionOwners.get(name);
+          if (owner) next.set(name, owner);
+        }
+        if (next.size !== selected.size || [...next].some(([name, row]) => selected.get(name) !== row)) selected = next;
+        return selected;
+      };
+    },
+    clearMentionOwners() {
+      if (!mentionOwners.size) return;
+      mentionOwners.clear();
+      changed();
+    },
+    rememberMention(name: string, profile?: ChannelProfile) {
+      if (closed) return;
+      const previous = mentionOwners.get(name);
+      if (profile) {
+        const current = rows.get(profile.id);
+        if (current && (!current.profile || current.profile.username !== name || current.profile.deleteAt)) return;
+        if (previous && wholeProfileOrder(previous) > wholeProfileOrder(profile)) return;
+        if (previous === profile) return;
+        mentionOwners.delete(name);
+        mentionOwners.set(name, profile);
+        if (mentionOwners.size > retainedProfiles) {
+          const oldest = mentionOwners.keys().next();
+          if (!oldest.done) mentionOwners.delete(oldest.value);
+        }
+      } else if (!mentionOwners.delete(name)) return;
+      changed();
     },
     observed,
     confirmed(id: string) {
@@ -464,6 +502,19 @@ export function createWarmAuthorProfiles() {
               next = { profile: null, deniedThrough: denial };
               for (const active of reads) active.ownEdits?.delete(id);
             }
+            // Withdraw a displaced name even when its conversation is closed.
+            if (lane !== "saved" || grant > 0n) {
+              for (const [name, owner] of mentionOwners) {
+                if (owner.id === id && (!next?.profile || next.profile.username !== name || next.profile.deleteAt)
+                    || owner.id !== id && next?.profile?.username === name && grant > wholeProfileOrder(owner)) {
+                  mentionOwners.delete(name);
+                  replaced = true;
+                } else if (owner.id === id && next?.profile && next.profile !== owner) {
+                  mentionOwners.set(name, next.profile);
+                  replaced = true;
+                }
+              }
+            }
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
             if (candidate && grant > 0n) {
@@ -527,6 +578,7 @@ export function createWarmAuthorProfiles() {
       for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
+      mentionOwners.clear();
       active.clear();
       for (const observer of profileObservers) observer.close();
       profileObservers.clear();

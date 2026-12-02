@@ -743,7 +743,7 @@ test("a warm sidebar alias stays visible while the same mention waits for signed
   }
 });
 
-test("sidebar visibility does not preserve the old authority when a mention reopens", async () => {
+test("reopening a mention shows the confirmed owner while a background lookup checks for a replacement", async () => {
   const connection = account();
   const held = deferred<(typeof member)[]>();
   const replacement = { ...member, id: "r".repeat(26) };
@@ -778,7 +778,7 @@ test("sidebar visibility does not preserve the old authority when a mention reop
       expect(connection.profileReads).toHaveBeenCalledTimes(2),
     );
     expect(view.result.current.usernames).toEqual({ member: member.id });
-    expect(view.result.current).toHaveProperty("mentionUsernames", {});
+    expect(view.result.current).toHaveProperty("mentionUsernames", { member: member.id });
     connection.readSavedProfiles.mockResolvedValue({
       profiles: { [replacement.id]: replacement },
       usernames: { member: replacement.id },

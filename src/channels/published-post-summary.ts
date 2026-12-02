@@ -112,13 +112,13 @@ export function publishedPostPreview(post: {
   const blocks: Document = [];
   for (const card of post.cards ?? []) {
     const title = integrationCardHeading(card).text;
-    if (title) blocks.push({ kind: "literal", text: title });
+    if (title) blocks.push({ kind: "paragraph", children: integrationCardHeading(card).nodes });
     else {
       const body = integrationCardBody(card);
       if (body.excerpt) blocks.push(...body.blocks);
     }
   }
-  const preview = compactPostText(blocks, { mentions: "literal" });
+  const preview = compactPostText(blocks);
   return preview.text ? preview : undefined;
 }
 

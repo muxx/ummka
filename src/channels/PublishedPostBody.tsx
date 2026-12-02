@@ -137,11 +137,7 @@ function inlineNode(
     case "text":
       return bodyText(node.text, clipText);
     case "mention":
-      return clipText ? (
-        bodyText(node.text, true)
-      ) : (
-        <PublishedMention node={node} locale={locale} />
-      );
+      return <PublishedMention node={node} locale={locale} />;
     case "emoji":
       return <PublishedInlineEmoji name={node.name} literal={node.text} />;
     case "code":
@@ -615,20 +611,23 @@ function PublishedIntegrationCard({
 
 export const PublishedPostCards = memo(function PublishedPostCards({
   cards,
+  mentionProfiles,
   post,
   locale,
   authorName,
   inThread,
 }: {
   cards: readonly IntegrationCard[];
+  mentionProfiles?: MentionProfiles | null;
   post?: Parameters<typeof useVisibleCardImages>[1];
   locale: Locale;
 } & ReaderOrigin) {
   const host = useRef<HTMLDivElement>(null);
   const images = useVisibleCardImages(host, post, cards);
+  const inherited = useContext(PublishedMentionProfiles);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <PublishedMentionProfiles value={null}>
+      <PublishedMentionProfiles value={mentionProfiles === undefined ? inherited : mentionProfiles}>
         <div className="published-post published-post-cards" ref={host}>
           {cards.map((card, index) => (
             <PublishedIntegrationCard
@@ -716,7 +715,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       {blocks(document, locale, { inlineBlocks })}
     </div>
   );
-  const profiles = source ? mentionProfiles : null;
+  const profiles = mentionProfiles;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
       {profiles === undefined ? (
