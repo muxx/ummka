@@ -279,6 +279,8 @@ function focusedPostRow(control: HTMLElement) {
     : control;
 }
 
+type LinkDestinationPosition = "absent" | "positioned" | "visible";
+
 function targetPostRow(
   request: SystemPostRequest,
   scene: HTMLElement,
@@ -391,9 +393,9 @@ export function ChannelsWorkspace({
     null,
   );
   const host = useRef<HTMLDivElement>(null);
-  const observedLinkDestination = useRef<{
+  const linkDestination = useRef<{
     request: SystemPostRequest;
-    visible: boolean;
+    position: LinkDestinationPosition;
   }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
@@ -3829,12 +3831,17 @@ export function ChannelsWorkspace({
       request !== workspace.systemPost ||
       request.signal.aborted
     ) {
-      const observed = observedLinkDestination.current;
-      if (observed && observed.request === workspace.systemPost)
-        observed.request.showPendingActions();
-      observedLinkDestination.current = null;
+      const previous = linkDestination.current;
+      if (previous && previous.request === workspace.systemPost)
+        previous.request.showPendingActions();
+      linkDestination.current = null;
       return;
     }
+    const destination =
+      linkDestination.current?.request === request
+        ? linkDestination.current
+        : { request, position: "absent" as LinkDestinationPosition };
+    linkDestination.current = destination;
     if (
       ["unavailable", "forbidden", "inaccessible"].includes(timeline.status)
     ) {
@@ -3875,7 +3882,7 @@ export function ChannelsWorkspace({
     const destinationId = channelRequest?.channelId ?? request.target.postId;
     if (!destinationId) return;
 
-    const destinationPosition = (): "absent" | "positioned" | "visible" => {
+    const destinationPosition = (): LinkDestinationPosition => {
       if (channelRequest) {
         return timeline.status === "ready" &&
           chosen === channelRequest.channelId &&
@@ -3907,10 +3914,9 @@ export function ChannelsWorkspace({
         request.shown(destinationId);
         return;
       }
-      const observed = observedLinkDestination.current;
       if (
-        observed?.request === request &&
-        (location === "absent" || observed.visible)
+        destination.position === "visible" ||
+        (destination.position === "positioned" && location === "absent")
       )
         request.showPendingActions();
     };
@@ -3928,15 +3934,8 @@ export function ChannelsWorkspace({
       }
       // The WebView can position the destination before its window has focus.
       const location = destinationPosition();
-      if (location !== "absent") {
-        const previous = observedLinkDestination.current;
-        observedLinkDestination.current = {
-          request,
-          visible:
-            location === "visible" ||
-            (previous?.request === request && previous.visible),
-        };
-      }
+      if (location === "visible" || destination.position === "absent")
+        destination.position = location;
       if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
         return;
@@ -5396,6 +5395,7 @@ export function ChannelsWorkspace({
           !draftVisible && (
             <div
               className="workspace-conversation-route channel-composer"
+              data-feedback-clearance
               hidden={directoryOpen || inbox.visible}
               style={
                 returningComposerHeight

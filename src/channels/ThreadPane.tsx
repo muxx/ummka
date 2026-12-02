@@ -971,6 +971,7 @@ function ThreadContent({
         (inboxWindow ? (
           <div
             className="thread-composer-frame"
+            data-feedback-clearance
             ref={composerRef}
             style={
               inboxWindow.retained?.place.composerHeight

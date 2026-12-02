@@ -1449,6 +1449,14 @@ test.skipIf(isMobile)(
     const opener = await screen.findAllByRole("button", {
       name: /^Message actions/,
     });
+    const draft = screen.getByRole("textbox", { name: "Message #Home…" });
+    const composer = draft.closest(".channel-composer");
+    if (!composer) throw Error("Missing composer layout");
+    const bounds = new DOMRect(200, 600, 400, 100);
+    Object.defineProperties(composer, {
+      getClientRects: { value: () => [bounds] },
+      getBoundingClientRect: { value: () => bounds },
+    });
     account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
     act(() => enqueue("failed", href(root.id)));
     await screen.findByText(/Couldn’t open the linked message/);
@@ -1463,6 +1471,11 @@ test.skipIf(isMobile)(
         "--actionable-feedback-offset",
       ),
     ).toBe("512px");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--feedback-bottom-clearance",
+      ),
+    ).toBe(`${window.innerHeight - 600 + 12}px`);
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     closeLink();
     expect(
@@ -3766,51 +3779,76 @@ test("successive published links remember the exact channel and thread origins i
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
 
-test("opening a pinned post before system confirmation lets the next link proceed", async () => {
-  const { account, source } = publishedConversation("Pinned source");
-  account.readPinnedChannelPosts.mockResolvedValue({
-    items: [
-      {
-        id: source.id,
-        channelId: source.channelId,
-        message: source.message,
-        cards: [],
-      },
-    ],
-    firstInaccessiblePostTime: 0,
-  });
-  await openSyntheticDesign();
-  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  act(() => enqueue("first", href(root.id)));
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      root.id,
-    ),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Pinned messages" }),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: /Pinned source/ }));
-  await waitFor(() =>
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      source.id,
-    ),
-  );
-  act(() => enqueue("next", href(reply.id)));
-  nativeFocus.mockReturnValue(true);
-  fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
-  expect(acks).toEqual([]);
-  expect(
-    account.readPostDestination.mock.calls.map(([id]) => id),
-  ).not.toContain(reply.id);
-  closeLink();
-  await waitFor(() =>
-    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
-  );
-  expect(acks[1]?.row).toBe(reply.id);
-});
+test.each(["already focused", "still loading"] as const)(
+  "opening a pinned post while a system destination is %s lets the next link proceed",
+  async (position) => {
+    const { account, source } = publishedConversation("Pinned source");
+    account.readPinnedChannelPosts.mockResolvedValue({
+      items: [
+        {
+          id: source.id,
+          channelId: source.channelId,
+          message: source.message,
+          cards: [],
+        },
+      ],
+      firstInaccessiblePostTime: 0,
+    });
+    await openSyntheticDesign();
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    let releaseRead: (() => void) | undefined;
+    if (position === "still loading") {
+      const readChannelWindow =
+        account.readChannelWindow.getMockImplementation();
+      if (!readChannelWindow) throw Error("Missing channel window fixture");
+      account.readChannelWindow.mockImplementation(async (query, signal) => {
+        if (!releaseRead && query.kind === "around" && query.postId === root.id)
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+        return readChannelWindow(query, signal);
+      });
+    }
+    act(() => enqueue("first", href(root.id)));
+    if (position === "already focused") {
+      await waitFor(() =>
+        expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+          root.id,
+        ),
+      );
+    } else {
+      await waitFor(() => expect(releaseRead).toBeTypeOf("function"));
+    }
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel info" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Pinned messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Pinned source/ }),
+    );
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        source.id,
+      ),
+    );
+    await act(async () => releaseRead?.());
+    act(() => enqueue("next", href(reply.id)));
+    nativeFocus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await screen.findByText(/The linked message is waiting/);
+    expect(acks).toEqual([]);
+    expect(
+      account.readPostDestination.mock.calls.map(([id]) => id),
+    ).not.toContain(reply.id);
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(reply.id);
+  },
+);
 
 test("returning to a link in a pinned post keeps a single action back to its row", async () => {
   const { account, source } = publishedConversation(
