@@ -21,7 +21,7 @@ const longCode = `  const summary = "${"a".repeat(320)}";`;
 const extraCell = "wide".repeat(70);
 const lastRow = isAndroid ? 78 : 6;
 const bodies = [
-  "# Notes\n\n## Decisions\n\nRead **bold**, *emphasis* and ~~old~~.",
+  "# `Notes`\n\n## Decisions\n\nRead **bold**, *emphasis* and ~~old~~.",
   "> A quote\n>\n> > Another quote",
   "3. Third\n   - [x] Checked task\n   - [ ] Next task",
   `~~~ts\n${longCode}\n~~~`,
@@ -1221,13 +1221,20 @@ export async function checkChannelFormatting(
       const block = host.querySelector(
         ".published-post pre code, .published-post .post-code-preview-box code",
       );
+      const headingCode = heading.querySelector("code");
       if (
         !block ||
+        !headingCode ||
         !inline.parentElement ||
-        getComputedStyle(block).fontSize !==
-          getComputedStyle(inline.parentElement).fontSize
+        [headingCode, inline.parentElement].some(
+          (element) =>
+            getComputedStyle(element).fontSize !==
+            getComputedStyle(block).fontSize,
+        )
       )
-        throw Error("Block and inline code must use the same text size");
+        throw Error(
+          "Code in a heading, body paragraph and block must have the same size",
+        );
 
       const measure = (start: number, end: number) => {
         const range = document.createRange();

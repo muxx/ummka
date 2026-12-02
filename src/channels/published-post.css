@@ -93,7 +93,8 @@
 .published-post code {
   white-space: break-spaces;
   font:
-    calc(1em * var(--published-code-scale)) / 1.5 ui-monospace,
+    calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
+    ui-monospace,
     SFMono-Regular,
     Consolas,
     monospace;
