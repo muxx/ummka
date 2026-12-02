@@ -279,6 +279,7 @@ test("the signed thread stores complete and unknown reactions through the histor
     .mockResolvedValueOnce(22)
     .mockResolvedValueOnce({
       kind: "thread",
+      confirmed: [rootId, idA, idB],
       cards: [null, null, null],
       reactions: [
         { reactions: [], observation: "26" },

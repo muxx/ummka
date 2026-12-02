@@ -35,7 +35,10 @@ export function openPostEventFlow(
         ordered.delete(row.id);
       } else rows.set(row.id, row);
     }
-    return { kind: "applied" as const };
+    return {
+      kind: "applied" as const,
+      confirmed: changes.map((change) => change.id),
+    };
   }
   const permits = {
     async begin(id: string) {

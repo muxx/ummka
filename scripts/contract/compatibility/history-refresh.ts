@@ -30,7 +30,10 @@ export async function verifyHistoryRefresh(
           assert(begun);
           assert.equal(handle, 19);
           saved.push(page);
-          return { kind: "applied" };
+          return {
+            kind: "applied",
+            confirmed: page.changes.map((change) => change.id),
+          };
         },
         async cancel() {
           assert.fail("The real server should return a valid page.");

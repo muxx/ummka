@@ -59,7 +59,7 @@ pub(crate) use posts::{
     CachedPostObservation, CachedPostRead, CardImageVisibility, OwnPostLoad, OwnPostTarget,
     OwnPostWrite, PostEventWrite, PostObservation,
 };
-pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
+pub use posts::{ChannelPostLoad, PageCommit, PageWrite, PostChange, StoredPost};
 mod schedule;
 pub(crate) mod schedule_attempt;
 mod schema;

@@ -343,7 +343,8 @@ function ThreadContent({
     () =>
       connection.subscribeToChannelHistory(
         reader.channelId,
-        (_source, _posts, _order, _dispatch, reaction) => {
+        (_source, posts, _order, _dispatch, reaction) => {
+          if (posts) reader.confirmBodies(posts);
           if (reaction) reader.applyReactionSnapshot(reaction);
         },
       ),

@@ -77,7 +77,10 @@ export async function checkPostReactions(
           },
           async store(_load, page) {
             transported = page.changes;
-            return { kind: "applied" };
+            return {
+              kind: "applied",
+              confirmed: page.changes.map((change) => change.id),
+            };
           },
           async cancel() {
             assert.fail("The signed history was cancelled");

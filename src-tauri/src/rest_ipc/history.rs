@@ -2,7 +2,7 @@ use super::exchange::{ExchangeError, Session};
 use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
-        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageWrite, PostChange,
+        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageCommit, PostChange,
         PostEventWrite, PostObservation, PostReaction, ReactionLoad, ReactionRead,
         ReactionSnapshot, StoredPost, WindowSlice,
     },
@@ -205,13 +205,13 @@ impl Session {
         sessions: &AccountSessions,
         load: ResourceId,
         page: serde_json::Value,
-    ) -> Result<PageWrite, ExchangeError> {
+    ) -> Result<PageCommit, ExchangeError> {
         let ticket = self.take_history_load(load)?;
         self.with_history(sessions, move |view| {
             // Consume the ticket even when the renderer submits an invalid page.
             let page: ChannelHistoryPage =
                 serde_json::from_value(page).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_window(ticket, &page)
+            view.commit_channel_window(ticket, &page)
         })
         .await
     }
@@ -430,7 +430,7 @@ pub(crate) async fn store_channel_history_page<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     page: serde_json::Value,
-) -> Result<PageWrite, ExchangeError> {
+) -> Result<PageCommit, ExchangeError> {
     super::session(&webview, rid)?
         .store_history_page(&webview.state::<AccountSessions>(), load, page)
         .await

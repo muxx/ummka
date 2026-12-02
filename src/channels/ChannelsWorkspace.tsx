@@ -170,10 +170,11 @@ import { ThreadPane } from "./ThreadPane.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import type { openThreadReplyWindow } from "./thread-reply-window.ts";
-import type {
-  ChannelHistoryAccess,
-  RetainedChannelWindow,
-  TimelineRequest,
+import {
+  type ChannelHistoryAccess,
+  confirmHistoryBodies,
+  type RetainedChannelWindow,
+  type TimelineRequest,
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import {
@@ -3153,15 +3154,45 @@ export function ChannelsWorkspace({
     },
   );
   useLayoutEffect(() => {
-    if (!eventLocation || !eventChannel || inbox.visible) return;
+    if (!eventLocation || !eventChannel) return;
     return connection.subscribeToChannelHistory(
       eventChannel,
       (source, rows, order) => {
-        if (source && !source.aborted && rows && !connection.lifetime.aborted)
+        const previous = channelHistoryAccess.get(eventChannel);
+        if (previous && rows?.length) {
+          const unavailablePosts = new Set(previous.unavailablePosts);
+          const cutoff = confirmHistoryBodies(
+            rows,
+            unavailablePosts,
+            previous.cutoff,
+          );
+          if (
+            cutoff !== previous.cutoff ||
+            unavailablePosts.size !== (previous.unavailablePosts?.size ?? 0)
+          )
+            channelHistoryAccess.set(eventChannel, {
+              ...previous,
+              cutoff,
+              unavailablePosts,
+            });
+        }
+        if (
+          !inbox.visible &&
+          source &&
+          !source.aborted &&
+          rows &&
+          !connection.lifetime.aborted
+        )
           reserveSignedChannelPage(rows, order);
       },
     );
-  }, [eventLocation, eventChannel, inbox.visible, connection]);
+  }, [
+    eventLocation,
+    eventChannel,
+    inbox.visible,
+    connection,
+    channelHistoryAccess,
+  ]);
   const visibleReactionPosts = useEffectEvent(() => {
     if (!eventChannel) return [];
     const visible = new Set<string>();

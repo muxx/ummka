@@ -38,7 +38,7 @@ interface ChannelHistoryWriter {
   store(
     load: number,
     page: ReturnType<typeof channelHistoryPage>,
-  ): Promise<ChannelRefreshResult>;
+  ): Promise<ChannelRefreshResult & { confirmed: string[] }>;
   cancel(load: number): Promise<void>;
 }
 
@@ -166,22 +166,26 @@ export async function refreshChannelHistory(
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
   const { page, source } = snapshot;
-  const result = await writer.store(load, page);
-  if (result.kind === "applied" && !signal?.aborted && observePosts)
-    observePosts(currentPosts(page.changes, source));
-  if (result.kind !== "superseded") {
-    const forward =
-      result.kind === "applied" &&
-      (page.source.kind === "latest" ||
-        page.source.kind === "after" ||
-        ((page.source.kind === "focused" || page.source.kind === "unread") &&
-          page.nextPostId === ""));
-    committed?.(page.changes, forward ? page.order : undefined);
+  const { confirmed, ...result } = await writer.store(load, page);
+  const accepted = new Set(confirmed);
+  const changes = page.changes.filter((change) => accepted.has(change.id));
+  if (!signal?.aborted && changes.length && observePosts)
+    observePosts(currentPosts(changes, source));
+  const forward =
+    result.kind === "applied" &&
+    (page.source.kind === "latest" ||
+      page.source.kind === "after" ||
+      ((page.source.kind === "focused" || page.source.kind === "unread") &&
+        page.nextPostId === ""));
+  if (result.kind !== "superseded" || changes.length) {
+    committed?.(
+      changes,
+      forward ? page.order.filter((id) => accepted.has(id)) : undefined,
+    );
   } else if (
     page.firstInaccessiblePostTime ||
     (page.source.kind === "focused" && page.source.threadCutoff)
   ) {
-    // A newer page can supersede this cursor while the denial hides other saved rows.
     committed?.([]);
   }
   if (

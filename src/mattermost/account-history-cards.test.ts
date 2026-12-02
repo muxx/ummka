@@ -65,6 +65,7 @@ test("one thread commit delivers the accepted root and reply cards instead of th
     .mockResolvedValueOnce({ kind: "cached", changed: true, cards: current })
     .mockResolvedValueOnce({
       kind: "thread",
+      confirmed: [rootId, replyId],
       cards: [current, snapshot("", 20, 2)],
       reactions: [null, null],
       acknowledgements: [null, null],
@@ -139,6 +140,7 @@ test("a late thread result publishes the committed reminder instead of broadcast
     .mockResolvedValueOnce(21)
     .mockResolvedValueOnce({
       kind: "thread",
+      confirmed: [rootId],
       cards: [null],
       reactions: [null],
       acknowledgements: [null],

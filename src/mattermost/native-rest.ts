@@ -685,7 +685,7 @@ export async function openAccountRestConnection(
     begin: (channelId: string) =>
       invoke<number>("begin_channel_history_load", { rid, channelId }),
     store: <Result = ChannelRefreshResult>(load: number, page: object) =>
-      invoke<Result>("store_channel_history_page", {
+      invoke<Result & { confirmed: string[] }>("store_channel_history_page", {
         rid,
         load,
         page,
@@ -1418,7 +1418,19 @@ export async function openAccountRestConnection(
           order: [],
           changes,
         });
-        if (stored.kind === "superseded") throw new PostObservationSuperseded();
+        const accepted = new Set(stored.confirmed);
+        const confirmed = changes.filter((post) => accepted.has(post.id));
+        if (stored.kind === "superseded" || !accepted.has(rootId)) {
+          if (confirmed.length)
+            historyChanges.notify(
+              channelId,
+              signal,
+              historyChangesForNotice(confirmed),
+              undefined,
+              signedReadStartedAt,
+            );
+          throw new PostObservationSuperseded();
+        }
         if (
           stored.cards.length !== changes.length ||
           stored.reactions.length !== changes.length ||
@@ -1427,7 +1439,11 @@ export async function openAccountRestConnection(
         )
           throw new TypeError("Incomplete cached thread observations.");
         if (!signal?.aborted)
-          publishedEmoji.observePosts([page.root, ...page.replies]);
+          publishedEmoji.observePosts(
+            [page.root, ...page.replies].filter((post) =>
+              accepted.has(post.id),
+            ),
+          );
         const attachObservations = (
           post: typeof page.root,
           index: number,
@@ -1458,15 +1474,15 @@ export async function openAccountRestConnection(
         historyChanges.notify(
           channelId,
           signal,
-          historyChangesForNotice(changes),
+          historyChangesForNotice(confirmed),
           undefined,
           signedReadStartedAt,
         );
         return {
           ...page,
           root: attachObservations(page.root, 0),
-          replies: page.replies.map((post, index) =>
-            attachObservations(post, index + 1),
+          replies: page.replies.flatMap((post, index) =>
+            accepted.has(post.id) ? [attachObservations(post, index + 1)] : [],
           ),
         };
       }, signal);

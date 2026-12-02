@@ -236,11 +236,15 @@ export function openThreadReplyWindow(
       storedReactions.set(row.id, BigInt(row.reactionObservation));
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
+  const withheld = new Set<string>();
+  const confirmedBelowCutoff = new Set<string>();
   let cutoff = 0;
   let inaccessibleRootAt = removedRoot?.createAt;
   let observedUnavailable: "missing" | "deleted" | undefined;
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
-    post.createAt > cutoff && !deleted.has(post.id);
+    (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
+    !deleted.has(post.id) &&
+    !withheld.has(post.id);
 
   function preparePageAuthors(
     root: LocalPost,
@@ -791,6 +795,7 @@ export function openThreadReplyWindow(
       if (access.kind === "cutoff") {
         if (access.time <= cutoff) return;
         cutoff = access.time;
+        confirmedBelowCutoff.clear();
         for (const [id, edit] of reminderEdits)
           if (edit.createAt <= cutoff) reminderEdits.delete(id);
         inaccessibleRootAt =
@@ -808,13 +813,35 @@ export function openThreadReplyWindow(
           stop("forbidden");
           return;
         }
-        deleted.add(access.postId);
+        withheld.add(access.postId);
         reminderEdits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
       const replies = state.replies.filter(canShow);
       if (access.kind === "cutoff" || replies.length !== state.replies.length)
         publish({ ...state, replies, firstInaccessiblePostTime: cutoff });
+    },
+    confirmBodies(changes: readonly HistoryChange[]) {
+      if (lifetime.signal.aborted) return;
+      const restored = [];
+      for (const change of changes) {
+        if (
+          change.kind !== "save" ||
+          change.channelId !== channelId ||
+          change.rootId !== rootId ||
+          deleted.has(change.id)
+        )
+          continue;
+        const wasHidden = !canShow(change);
+        withheld.delete(change.id);
+        if (change.createAt <= cutoff) confirmedBelowCutoff.add(change.id);
+        if (wasHidden && seen.has(change.id)) restored.push(change);
+      }
+      if (restored.length)
+        publish({
+          ...state,
+          replies: [...state.replies, ...restored].sort(compareReplies),
+        });
     },
     getSnapshot: () => state,
     hasReadPage: () => readReplies,

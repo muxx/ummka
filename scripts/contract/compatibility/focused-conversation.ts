@@ -113,7 +113,10 @@ export async function checkFocusedConversation(
                     : { kind: "end" },
                   firstInaccessiblePostTime: page.firstInaccessiblePostTime,
                 };
-                return { kind: "applied" };
+                return {
+                  kind: "applied",
+                  confirmed: page.changes.map((change) => change.id),
+                };
               },
               async cancel() {},
             },

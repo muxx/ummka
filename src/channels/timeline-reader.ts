@@ -1,3 +1,4 @@
+import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
@@ -57,6 +58,19 @@ export type ChannelHistoryAccess = {
   cutoff: number;
   unavailablePosts?: ReadonlySet<string>;
 };
+
+export function confirmHistoryBodies(
+  changes: readonly ChannelPostChange[],
+  unavailable: Set<string>,
+  cutoff: number,
+) {
+  for (const change of changes) {
+    if (change.kind !== "save") continue;
+    unavailable.delete(change.id);
+    cutoff = Math.min(cutoff, change.createAt - 1);
+  }
+  return cutoff;
+}
 
 export type TimelineAccount = Pick<
   WorkspaceConnection,
@@ -713,6 +727,12 @@ export function createTimelineReader(
       return account.subscribeToChannelHistory(
         channelId,
         (source, posts, _order, _dispatch, reaction) => {
+          if (posts)
+            confirmedCutoff = confirmHistoryBodies(
+              posts,
+              unavailable,
+              confirmedCutoff,
+            );
           if (source && pending?.signal === source) return;
           if (reaction) {
             applyReactions(reaction);

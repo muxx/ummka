@@ -94,12 +94,19 @@ fn record_denial(
     Ok(!newer)
 }
 
+#[derive(Clone, Copy)]
+enum Observation<'a> {
+    Page,
+    Body(&'a super::StoredPost),
+    Point,
+}
+
 fn apply(
     tx: &Transaction<'_>,
     channel: &str,
     observation: i64,
     scopes: &HashMap<&str, Evidence>,
-    stores_post_versions: bool,
+    source: Observation<'_>,
 ) -> rusqlite::Result<bool> {
     let mut current = true;
     for (&thread, evidence) in scopes {
@@ -125,12 +132,23 @@ fn apply(
             .optional()?;
         let (old, stamp) = saved.unwrap_or_default();
         if stamp > observation {
+            // A later boundary cannot revoke a retained body above it. Its per-post
+            // denial was already checked; the older response must leave the cursor alone.
+            if let Observation::Body(post) = source {
+                let subject = if thread.is_empty() { &post.id } else { thread };
+                let outside: bool = tx.prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2 AND create_at>?3)",
+                )?.query_row(params![subject,channel,old], |r| r.get(0))?;
+                if outside && post.create_at > old {
+                    continue;
+                }
+            }
             return Ok(false);
         }
         // Only the writer of a full post version may make retained text visible offline.
         let accessible = evidence
             .oldest
-            .filter(|_| stores_post_versions)
+            .filter(|_| !matches!(source, Observation::Point) && stamp != observation)
             .map_or(old, |time| old.min(time.saturating_sub(1)));
         let cutoff = evidence.denied.max(accessible);
         if cutoff != old {
@@ -214,7 +232,13 @@ pub(super) fn observe(
             confirm_post(&mut scopes, &p.id, p.root_id.as_deref(), p.create_at);
         }
     }
-    apply(tx, &page.channel_id, observation, &scopes, true)
+    apply(
+        tx,
+        &page.channel_id,
+        observation,
+        &scopes,
+        Observation::Page,
+    )
 }
 
 pub(super) fn confirm_bodies(
@@ -286,7 +310,13 @@ pub(super) fn observe_edit(
         post.root_id.as_deref(),
         post.create_at,
     );
-    apply(tx, &post.channel_id, observation, &scopes, true)
+    apply(
+        tx,
+        &post.channel_id,
+        observation,
+        &scopes,
+        Observation::Body(post),
+    )
 }
 
 pub(super) fn observe_point(
@@ -300,7 +330,13 @@ pub(super) fn observe_point(
     remember_version(tx, &post.channel_id, id, post.update_at)?;
     let mut scopes = HashMap::new();
     confirm_post(&mut scopes, id, post.root_id.as_deref(), post.create_at);
-    apply(tx, &post.channel_id, observation, &scopes, false)
+    apply(
+        tx,
+        &post.channel_id,
+        observation,
+        &scopes,
+        Observation::Point,
+    )
 }
 
 // A superseded edit for an uncached ID does not by itself establish a refusal.

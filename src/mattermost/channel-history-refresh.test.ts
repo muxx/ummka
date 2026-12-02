@@ -40,8 +40,12 @@ function setup(fetchApi: typeof fetch) {
   const writer = {
     begin: vi.fn(async (_channel: string) => 17),
     store: vi.fn(
-      async (_load: number, _page: unknown): Promise<ChannelRefreshResult> => ({
+      async (
+        _load: number,
+        page: { changes: { id: string }[] },
+      ): Promise<ChannelRefreshResult & { confirmed: string[] }> => ({
         kind: "applied",
+        confirmed: page.changes.map((post) => post.id),
       }),
     ),
     cancel: vi.fn(async (_load: number) => {}),
@@ -61,7 +65,7 @@ test("waits for the native revision before HTTP and snapshots the requested chan
     sent = vi.fn<typeof fetch>(async () => response());
   const { api, writer } = setup(sent);
   writer.begin.mockImplementation(() => token.pending);
-  writer.store.mockResolvedValueOnce({ kind: "superseded" });
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [] });
   const query = { ...request, channelId };
   const observe = vi.fn();
   const operation = refreshChannelHistory(
@@ -104,6 +108,7 @@ test.each([0, 30])(
     );
     writer.store.mockResolvedValueOnce({
       kind: "inaccessible",
+      confirmed: [],
       firstInaccessiblePostTime: 120,
     });
     await expect(
@@ -377,7 +382,7 @@ test("invalid input stops before reserving and malformed responses release the t
 
 test("the submitted transaction returns its own result after HTTP cancellation", async () => {
   const entered = gate<void>(),
-    committed = gate<ChannelRefreshResult>();
+    committed = gate<ChannelRefreshResult & { confirmed: string[] }>();
   const removed = "r".repeat(26);
   const { api, writer } = setup(async () =>
     Response.json({
@@ -401,7 +406,7 @@ test("the submitted transaction returns its own result after HTTP cancellation",
   await entered.pending;
   expect(observe).not.toHaveBeenCalled();
   controller.abort("after submission");
-  committed.resolve({ kind: "applied" });
+  committed.resolve({ kind: "applied", confirmed: [id, removed] });
   await expect(operation).resolves.toEqual({ kind: "applied" });
   expect(writer.cancel).not.toHaveBeenCalled();
   expect(observe).toHaveBeenCalledExactlyOnceWith(
@@ -421,7 +426,7 @@ test("a superseded cutoff asks subscribers to reread SQLite without publishing t
       first_inaccessible_post_time: 20,
     }),
   );
-  writer.store.mockResolvedValueOnce({ kind: "superseded" });
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [] });
   const committed = vi.fn();
   await expect(
     refreshChannelHistory(api, writer, request, undefined, committed),
@@ -490,4 +495,28 @@ test("signed unread context keeps both edges and sends only observed tail order"
     ).rejects.toThrow(RangeError);
   }
   expect(writer.begin).toHaveBeenCalledTimes(1);
+});
+
+test("a superseded page publishes the independently confirmed body without moving the cursor", async () => {
+  const withheld = "x".repeat(26);
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id, withheld],
+      posts: { [id]: wire(id), [withheld]: wire(withheld) },
+      first_inaccessible_post_time: 5,
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [id] });
+  const received = vi.fn();
+  const emoji = vi.fn((posts: Iterable<{ id?: string }>) =>
+    Array.from(posts, (p) => p.id),
+  );
+  await expect(
+    refreshChannelHistory(api, writer, request, undefined, received, emoji),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(received).toHaveBeenCalledExactlyOnceWith(
+    [expect.objectContaining({ id })],
+    undefined,
+  );
+  expect(emoji.mock.results[0].value).toEqual([id]);
 });

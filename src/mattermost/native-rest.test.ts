@@ -171,7 +171,7 @@ test("an account history listener receives the order from a focused channel tail
   ipc
     .mockResolvedValueOnce(27)
     .mockResolvedValueOnce(18)
-    .mockResolvedValueOnce({ kind: "applied" });
+    .mockResolvedValueOnce({ kind: "applied", confirmed: [peer, root] });
   const account = await openAccountRestConnection(base, author);
   const committed = vi.fn();
   account.subscribeToChannelHistory(channelId, committed);

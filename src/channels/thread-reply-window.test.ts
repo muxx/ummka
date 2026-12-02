@@ -1561,3 +1561,22 @@ test("late author labels cannot restore a retired reminder link at the same post
     reader.close();
   }
 });
+
+test("a current committed reply returns to its mounted thread after an archive refusal", async () => {
+  const hidden = local("a", 160);
+  const other = local("b", 170);
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => page([other, hidden]) },
+    scope,
+  );
+  await reader.open();
+  reader.restrictHistory({ kind: "unavailable", postId: hidden.id });
+  expect(messages(reader)).toEqual(["b"]);
+  reader.confirmBodies([{ ...other, kind: "save" }]);
+  expect(messages(reader)).toEqual(["b"]);
+  reader.confirmBodies([
+    { ...hidden, kind: "save", updateAt: 180, message: "current text" },
+  ]);
+  expect(messages(reader)).toEqual(["current text", "b"]);
+  reader.close();
+});

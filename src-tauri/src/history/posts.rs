@@ -245,6 +245,14 @@ pub enum PageWrite {
     },
 }
 
+/// The cursor and individual body confirmations are independent outcomes of one transaction.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PageCommit {
+    #[serde(flatten)]
+    pub window: PageWrite,
+    pub confirmed: Vec<String>,
+}
+
 pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
@@ -567,6 +575,11 @@ impl AccountHistory {
                     // A later deletion might have removed this post or its root.
                     // A different post's deletion does not invalidate an existing row.
                     if (prior.is_none() && deletion_revision(tx, channel)? != load.history.revision)
+                        || !super::read_access::observe_edit(
+                            tx,
+                            post,
+                            load.history.observation_order,
+                        )?
                         || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
                     {
                         return Ok(OwnPostWrite::Unavailable);
@@ -574,9 +587,19 @@ impl AccountHistory {
                 }
                 write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
                 match change {
-                    PostChange::Save(_) => Ok(OwnPostWrite::Current {
-                        post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
-                    }),
+                    PostChange::Save(_) => {
+                        super::read_access::confirm_bodies(
+                            tx,
+                            std::slice::from_ref(change),
+                            load.history.observation_order,
+                        )?;
+                        if !super::read_access::visible(tx, &target.id)? {
+                            return Ok(OwnPostWrite::Unavailable);
+                        }
+                        Ok(OwnPostWrite::Current {
+                            post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
+                        })
+                    }
                     PostChange::Remove { .. } => {
                         if target.root_id.is_none() {
                             // Even an unsaved editor needs a new revision after this deletion.
@@ -849,7 +872,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
     ) -> Result<PageWrite, HistoryError> {
-        self.store_page(load, changes, None)
+        self.store_page(load, changes, None, &mut Vec::new())
     }
 
     /// Return the rows that survived the transaction, including a newer saved version.
@@ -935,7 +958,17 @@ impl AccountHistory {
         load: ChannelPostLoad,
         page: &ChannelHistoryPage,
     ) -> Result<PageWrite, HistoryError> {
-        self.store_page(load, &page.changes, Some(page))
+        Ok(self.commit_channel_window(load, page)?.window)
+    }
+
+    pub fn commit_channel_window(
+        &mut self,
+        load: ChannelPostLoad,
+        page: &ChannelHistoryPage,
+    ) -> Result<PageCommit, HistoryError> {
+        let mut confirmed = Vec::new();
+        let window = self.store_page(load, &page.changes, Some(page), &mut confirmed)?;
+        Ok(PageCommit { window, confirmed })
     }
 
     fn store_page(
@@ -943,6 +976,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
         page: Option<&ChannelHistoryPage>,
+        confirmed: &mut Vec<String>,
     ) -> Result<PageWrite, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -955,6 +989,22 @@ impl AccountHistory {
                 if let Some(page) = page {
                     page.validate(&load.channel_id)?;
                     if !super::read_access::observe(tx, page, load.observation_order)? {
+                        // This page cannot move the cursor. A later observation may concern a
+                        // different post, so evaluate each signed body at its original order.
+                        let mut seen = HashSet::new();
+                        let mut accepted = Vec::new();
+                        for change in changes {
+                            change.checked_id(&load.channel_id, &mut seen)?;
+                            if let PostChange::Save(post) = change
+                                && super::read_access::observe_edit(tx, post, load.observation_order)?
+                            {
+                                let row = std::slice::from_ref(change);
+                                write_changes(tx, &load, row, page.collapsed_threads)?;
+                                super::read_access::confirm_bodies(tx, row, load.observation_order)?;
+                                accepted.push(change);
+                            }
+                        }
+                        confirm_visible_changes(tx, accepted, confirmed)?;
                         return Ok(PageWrite::Superseded);
                     }
                     if matches!(page.source, WindowSource::Thread { .. })
@@ -971,6 +1021,7 @@ impl AccountHistory {
                 )?;
                 if let Some(page) = page {
                     super::read_access::confirm_bodies(tx, changes, load.observation_order)?;
+                    confirm_visible_changes(tx, changes, confirmed)?;
                     if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
                         return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
                     }
@@ -1023,6 +1074,30 @@ impl AccountHistory {
                 Ok(PageWrite::Applied)
             })
     }
+}
+
+fn confirm_visible_changes<'a>(
+    tx: &Transaction<'_>,
+    changes: impl IntoIterator<Item = &'a PostChange>,
+    confirmed: &mut Vec<String>,
+) -> rusqlite::Result<()> {
+    let mut visible = tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at=?2)",
+    )?;
+    for change in changes {
+        match change {
+            PostChange::Save(post)
+                if visible.query_row(params![post.id, post.update_at], |row| {
+                    row.get::<_, bool>(0)
+                })? =>
+            {
+                confirmed.push(post.id.clone())
+            }
+            PostChange::Remove { id, .. } => confirmed.push(id.clone()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn write_changes(

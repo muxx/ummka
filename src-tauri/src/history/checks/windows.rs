@@ -845,6 +845,90 @@ fn restore_distinct_bodies_in_any_completion_order(dir: &Path) -> Result<(), His
     Ok(())
 }
 
+fn superseded_cutoff_page_restores_its_independent_body(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for (a_first, b_cutoff) in [
+        (true, None),
+        (false, None),
+        (true, Some(20)),
+        (false, Some(20)),
+    ] {
+        let path = dir.join(format!("a-first-{a_first}-b-cutoff-{b_cutoff:?}"));
+        let mut history = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut history,
+            &page(WindowSource::Latest, &[(C, 160), (A, 100), (B, 40)]),
+        )?;
+        let mut restricted = page(WindowSource::Unread, &[]);
+        restricted.first_inaccessible_post_time = Some(150);
+        apply(&mut history, &restricted)?;
+        let a_ticket = history.begin_channel_load(CHANNEL)?;
+        let b_ticket = history.begin_channel_load(CHANNEL)?;
+        let mut a_page = page(WindowSource::Unread, &[(A, 100)]);
+        a_page.first_inaccessible_post_time = Some(50);
+        let mut b_page = page(WindowSource::Unread, &[(B, 40)]);
+        b_page.first_inaccessible_post_time = b_cutoff;
+        if a_first {
+            history.apply_channel_window(a_ticket, &a_page)?;
+            history.apply_channel_window(b_ticket, &b_page)?;
+        } else {
+            history.apply_channel_window(b_ticket, &b_page)?;
+            let commit = history.commit_channel_window(a_ticket, &a_page)?;
+            assert_eq!(commit.window, PageWrite::Superseded);
+            assert_eq!(commit.confirmed, [A]);
+        }
+        drop(history);
+        let mut history = AccountHistory::open(&path, &owner)?;
+        assert!(
+            history.read_post(A)?.is_some(),
+            "A missing, a_first={a_first}"
+        );
+        assert!(
+            history.read_post(B)?.is_some(),
+            "B missing, a_first={a_first}"
+        );
+    }
+    Ok(())
+}
+
+fn own_edit_checks_archive_before_publishing_the_body(dir: &Path) -> Result<(), HistoryError> {
+    use crate::history::{OwnPostTarget, OwnPostWrite};
+    let owner = account(URL, ALICE);
+    let mut history = AccountHistory::open(dir, &owner)?;
+    apply(&mut history, &page(WindowSource::Latest, &[(A, 100)]))?;
+    let target = || OwnPostTarget {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+        user_id: ALICE.into(),
+        root_id: None,
+    };
+    let old = history.begin_own_post_change(target())?;
+    let denial = history.begin_cached_post_observation(A.into())?;
+    history.archive_cached_post(denial)?;
+    let mut edit = save(A, 100);
+    if let PostChange::Save(p) = &mut edit {
+        p.update_at = 120;
+        p.message = "Edited text".into();
+    }
+    assert!(matches!(
+        history.store_own_post_change(&old, &edit)?,
+        OwnPostWrite::Unavailable
+    ));
+    let fresh = history.begin_own_post_change(target())?;
+    assert!(
+        matches!(history.store_own_post_change(&fresh,&edit)?, OwnPostWrite::Current {post} if post.message=="Edited text")
+    );
+    drop(history);
+    assert_eq!(
+        AccountHistory::open(dir, &owner)?
+            .read_post(A)?
+            .unwrap()
+            .message,
+        "Edited text"
+    );
+    Ok(())
+}
+
 fn lower_positive_cutoff_keeps_the_body_that_came_with_it(dir: &Path) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
     for earlier_finishes_first in [true, false] {
@@ -1191,6 +1275,8 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
     delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
     restore_distinct_bodies_in_any_completion_order(&root.join("independent-confirmations"))?;
+    superseded_cutoff_page_restores_its_independent_body(&root.join("superseded-mixed"))?;
+    own_edit_checks_archive_before_publishing_the_body(&root.join("owned-archive"))?;
     lower_positive_cutoff_keeps_the_body_that_came_with_it(&root.join("lower-signed-cutoff"))?;
     signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;
     signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
