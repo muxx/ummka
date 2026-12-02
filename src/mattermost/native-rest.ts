@@ -955,7 +955,7 @@ export async function openAccountRestConnection(
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<{
         observation: string;
-        nameClaims?: Record<string, string>;
+        nameClaims?: Record<string, string | null>;
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {

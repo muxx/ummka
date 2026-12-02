@@ -455,19 +455,31 @@ export function createWarmAuthorProfiles() {
       };
       const receipts = new Map<string, ProfileVisibility>();
       let aliasReceipt:
-        | { order: bigint; claims: Readonly<Record<string, string>> }
+        | { order: bigint; claims: Readonly<Record<string, string | null>> }
         | undefined;
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
         observeMentionClaims(
-          claims: Readonly<Record<string, string>>,
+          claims: Readonly<Record<string, string | null>>,
           grant: bigint,
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = { order: grant, claims };
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
+            if (id === null) {
+              const prior = mentionOwners.get(name);
+              if (prior && grant >= (prior.claimFloor ?? 0n)) {
+                mentionOwners.set(name, {
+                  order: prior.order,
+                  claimFloor: grant,
+                  refused: prior.refused,
+                });
+                replaced = true;
+              }
+              continue;
+            }
             if (recordClaim(name, id, grant, true)) replaced = true;
             const binding = mentionOwners.get(name);
             const accepted = rows.get(id);

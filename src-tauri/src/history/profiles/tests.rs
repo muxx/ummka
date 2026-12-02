@@ -164,7 +164,9 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     let mut a = person(1, Some(10));
     let mut b = person(2, Some(300));
     b.username.clone_from(&a.username);
-    store(&mut db, &[a.clone(), b.clone()]).unwrap();
+    let load = db.begin_profile_load().unwrap();
+    let receipt = db.store_profiles(load, vec![a.clone(), b.clone()]).unwrap();
+    assert_eq!(receipt.name_claims.get(&a.username), Some(&None));
     let mixed = db
         .read_profiles(&lookup(
             &[&a.id, &a.id],
@@ -1201,10 +1203,7 @@ fn a_later_inactive_profile_removes_the_alias_without_erasing_the_old_profile() 
     };
     let load = db.begin_profile_load().unwrap();
     let withdrawal = db.store_profiles(load, vec![inactive.clone()]).unwrap();
-    assert_eq!(
-        withdrawal.name_claims.get(&former.username),
-        Some(&inactive.id)
-    );
+    assert_eq!(withdrawal.name_claims.get(&former.username), Some(&None));
     db.store_profiles(held, vec![former.clone()]).unwrap();
     drop(db);
     let mut reopened = open(root.path());

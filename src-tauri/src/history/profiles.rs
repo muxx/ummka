@@ -49,7 +49,7 @@ pub struct ProfileLookup {
 pub(crate) struct ProfileCommit {
     observation: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    name_claims: BTreeMap<String, String>,
+    name_claims: BTreeMap<String, Option<String>>,
     pub(crate) profiles: Vec<ChannelProfile>,
     visibility: BTreeMap<String, ProfileVisibility>,
 }
@@ -83,6 +83,18 @@ const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, posit
     FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str =
     "SELECT id FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
+fn unique_owner(
+    query: &mut rusqlite::Statement<'_>,
+    name: &str,
+) -> rusqlite::Result<Option<String>> {
+    let mut matches = query.query([name])?;
+    let Some(row) = matches.next()? else {
+        return Ok(None);
+    };
+    let id = row.get(0)?;
+    Ok(matches.next()?.is_none().then_some(id))
+}
+
 const ALLOWED_NAME: &str =
     "SELECT username FROM channel_profile WHERE id = ?1 AND alias_allowed = 1";
 const LATEST_NAME_CLAIM: &str = "SELECT max(COALESCE(name_observation, 0)) FROM channel_profile
@@ -267,9 +279,7 @@ impl AccountHistory {
                     }
                     if alias_allowed || !active {
                         clear_claims.execute(params![profile.username, profile.id, order])?;
-                        observed
-                            .name_claims
-                            .insert(profile.username.clone(), profile.id.clone());
+                        observed.name_claims.insert(profile.username.clone(), None);
                     }
                 }
                 let written = can_write
@@ -306,6 +316,10 @@ impl AccountHistory {
                     observed.profiles.push(current);
                 }
             }
+            let mut by_name = tx.prepare_cached(BY_NAME)?;
+            for (name, owner) in &mut observed.name_claims {
+                *owner = unique_owner(&mut by_name, name)?;
+            }
             Ok(observed)
         })
     }
@@ -320,12 +334,8 @@ impl AccountHistory {
             let mut result = ProfileLookup::default();
             let mut by_name = tx.prepare_cached(BY_NAME)?;
             for name in query.usernames.iter().collect::<HashSet<_>>() {
-                let mut matches = by_name.query([name])?;
-                if let Some(first) = matches.next()? {
-                    let id: String = first.get(0)?;
-                    if matches.next()?.is_none() {
-                        result.usernames.insert(name.clone(), id);
-                    }
+                if let Some(id) = unique_owner(&mut by_name, name)? {
+                    result.usernames.insert(name.clone(), id);
                 }
             }
             let mut by_id = tx.prepare_cached(BY_ID)?;

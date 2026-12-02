@@ -1,11 +1,12 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ResponseError } from "../../vendor/mattermost/index.js";
+import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { SavedProfiles } from "../mattermost/native-rest.ts";
 import {
   ForbiddenProfileBatch,
+  loadVisibleProfiles,
   type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
 import { publishedMentionTarget } from "./published-mentions.ts";
@@ -233,6 +234,47 @@ test("a newer signed chunk protects the warm owner while the rest of the lookup 
   expect(view.result.current.mentionUsernames?.member).toBe(member.id);
   await act(async () => rest.resolve([member]));
   expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+});
+
+test("a unique match restores a refused mention in another pane before the next chunk returns", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads.mockResolvedValue([member]);
+  const open = (names: string[]) =>
+    renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: names },
+        true,
+        sessionIssue,
+      ),
+    );
+  const warm = open(["member"]);
+  await waitFor(() =>
+    expect(warm.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  act(() => authors.rememberMention("member", authors.nextMentionOrder()));
+  expect(warm.result.current.mentionUsernames?.member).toBeUndefined();
+  const rest = deferred<Response>();
+  const fetchApi = vi.fn(
+    async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const names: string[] = JSON.parse(String(init?.body));
+      return names.includes("member")
+        ? Response.json([{ id: member.id, username: "member" }])
+        : rest.promise;
+    },
+  );
+  const config = new Configuration({
+    basePath: "https://example.test",
+    fetchApi,
+  });
+  connection.refreshSavedProfiles = (query, signal, observe) =>
+    loadVisibleProfiles(config, query, signal, undefined, observe);
+  open(["member", ...Array.from({ length: 100 }, (_, n) => "other" + n)]);
+  await waitFor(() => expect(fetchApi).toHaveBeenCalledTimes(2));
+  expect(warm.result.current.mentionUsernames?.member).toBe(member.id);
+  await act(async () => rest.resolve(Response.json([])));
 });
 
 test("a dormant username refusal survives eviction until a newer signed match", async () => {

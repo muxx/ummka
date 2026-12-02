@@ -257,6 +257,28 @@ export function useWorkspaceProfiles(
             if (signal.aborted) return;
             for (const name of names) authors.rememberMention(name, order);
           },
+          async beforeNextChunk(batch) {
+            const names = [...batch.keys()].filter((name) =>
+              mentionNames.has(name),
+            );
+            if (!names.length || signal.aborted) return;
+            const rows = await connection.readSavedProfiles({
+              ids: [],
+              usernames: names,
+            });
+            if (signal.aborted) return;
+            for (const name of names) {
+              const id = rows.usernames[name];
+              const profile = rows.profiles[id];
+              if (profile?.username === name && !profile.deleteAt)
+                authors.rememberMention(
+                  name,
+                  order,
+                  profile,
+                  batch.get(name) === id,
+                );
+            }
+          },
           matched(batch) {
             if (signal.aborted) return;
             observedAliases = true;

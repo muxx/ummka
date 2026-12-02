@@ -30,6 +30,7 @@ export class ForbiddenProfileBatch extends ResponseError {
 export type ObserveProfileAliases = () => {
   matched(aliases: ReadonlyMap<string, string | null>): void;
   refused(names: readonly string[]): void;
+  beforeNextChunk?(aliases: ReadonlyMap<string, string | null>): Promise<void>;
 };
 
 // Same batch size as the official client's missing-profile reader.
@@ -58,7 +59,11 @@ export async function loadVisibleProfiles(
 
   const users = new UsersApi(config);
   const profiles = new Map<string, ChannelProfile>();
-  async function readChunk(batch: string[], kind: "id" | "username") {
+  async function readChunk(
+    batch: string[],
+    kind: "id" | "username",
+    more: boolean,
+  ) {
     const ids = kind === "id" ? batch : [];
     const receivedAliases = new Map<string, string>();
     let observation: ReturnType<ObserveProfileAliases> | undefined;
@@ -113,7 +118,10 @@ export async function loadVisibleProfiles(
       for (const name of batch)
         if (!receivedAliases.has(name)) aliases.set(name, null);
     }
-    if (aliases.size) observation?.matched(aliases);
+    if (aliases.size && observation) {
+      observation.matched(aliases);
+      if (more) await observation.beforeNextChunk?.(aliases);
+    }
     for (const profile of observed) {
       const previous = profiles.get(profile.id);
       if (!previous || profile.updateAt !== null || previous.updateAt === null)
@@ -126,7 +134,12 @@ export async function loadVisibleProfiles(
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
       try {
-        await readChunk(keys.slice(index, index + batchSize), kind);
+        await readChunk(
+          keys.slice(index, index + batchSize),
+          kind,
+          index + batchSize < keys.length ||
+            (kind === "id" && usernames.size > 0),
+        );
       } catch (error) {
         signal?.throwIfAborted();
         if (kind !== "username") throw error;
