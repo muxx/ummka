@@ -1438,9 +1438,9 @@ test("an accepted team join followed by a server refusal reports both outcomes w
   fireEvent.click(button);
   const prompt = within(await screen.findByRole("dialog"));
   fireEvent.click(prompt.getByRole("button", { name: "Join and open" }));
-  const notice = await screen.findByRole("alert");
-  expect(notice.textContent).toContain("You joined the team.");
-  expect(notice.textContent).toContain("Channel invitation required");
+  const outcome = await screen.findByText(/You joined the team\./u);
+  const notice = outcome.closest('[role="alert"]');
+  expect(notice?.textContent).toContain("Channel invitation required");
   expect(account.selectJoinedTeam).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "OK" }));
