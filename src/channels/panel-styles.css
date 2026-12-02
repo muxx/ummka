@@ -1,10 +1,9 @@
-.channels-pane-head,
-.context-panel-header {
+:where(.channels-pane-head, .context-panel-header) {
   --pane-action-inset: 17px;
   --pane-action-gap: 2px;
   --pane-action-size: 32px;
 }
-.pane-header-actions {
+:where(.pane-header-actions) {
   display: flex;
   flex: none;
   align-items: center;
