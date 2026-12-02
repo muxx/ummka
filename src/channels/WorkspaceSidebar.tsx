@@ -18,11 +18,15 @@ import {
   SidebarFavoriteTrigger,
 } from "./ChannelFavorite.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
-import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
+import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
 import { SidebarCategoryEditor } from "./SidebarCategoryEditor.tsx";
+import {
+  type SidebarCommandContext,
+  SidebarCommands,
+} from "./SidebarCommands.tsx";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
-import { StartConversationCategoryMenu } from "./StartConversationCategoryMenu.tsx";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
+import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { useChannelFavorites } from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
@@ -52,7 +56,8 @@ export function WorkspaceSidebar({
   catalog,
   compact,
   language,
-}: {
+  ...context
+}: SidebarCommandContext & {
   sections: Sections;
   favorite: ReturnType<typeof useChannelFavorites>;
   closeConversation?: (
@@ -86,6 +91,10 @@ export function WorkspaceSidebar({
   const shown = sections.filter(
     (section) =>
       section.rows.length ||
+      (section.kind === "favorites" &&
+        section.collapsed &&
+        context.snapshot?.data.categories.find((item) => item.id === section.id)
+          ?.channelIds.length) ||
       section.kind === "channels" ||
       section.kind === "direct_messages" ||
       section.kind === "custom" ||
@@ -218,6 +227,49 @@ export function WorkspaceSidebar({
   const dragRoom = rows.find(({ id }) => id === drag?.source.id);
   const dragTarget = drag?.candidate?.destination;
 
+  const headingWrite = useRef<AbortController | null>(null);
+  const [headingBusy, setHeadingBusy] = useState(false);
+  useLayoutEffect(() => () => headingWrite.current?.abort(), []);
+  async function changeHeading(section: Sections[number], offset = 0) {
+    if (!context.online || headingWrite.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    headingWrite.current = controller;
+    setHeadingBusy(true);
+    try {
+      if (offset) {
+        const ids =
+          context.snapshot?.data.categories
+            .filter((item) => item.kind !== "managed")
+            .map((item) => item.id) ?? [];
+        const at = ids.indexOf(section.id);
+        const to = at + offset;
+        if (at < 0 || to < 0 || to >= ids.length) return;
+        ids.splice(at, 1);
+        await context.connection.moveSidebarCategory(
+          context.team.id,
+          section.id,
+          ids[to - 1] ?? null,
+          signal,
+        );
+      } else {
+        await context.connection.updateSidebarCategory(
+          context.team.id,
+          section.id,
+          { field: "collapsed", value: !section.collapsed },
+          signal,
+        );
+      }
+      if (!(await catalog.refresh(signal)))
+        throw Error("Category list unavailable");
+    } catch (error) {
+      if (catalog.failure(error, signal) !== "closed")
+        context.report(text.updateFailed);
+    } finally {
+      headingWrite.current = null;
+      if (!signal.aborted) setHeadingBusy(false);
+    }
+  }
   function canLift(id: string) {
     return (
       !menu &&
@@ -410,6 +462,7 @@ export function WorkspaceSidebar({
       {shown.map((section) => {
         const headingId = `${prefix}-${section.id}`;
         const categoryActions =
+          section.kind === "direct_messages" ||
           section.kind === "channels" ||
           section.kind === "favorites" ||
           section.kind === "custom";
@@ -430,14 +483,11 @@ export function WorkspaceSidebar({
           >
             <div
               data-sidebar-category-id={section.id}
-              className={
-                section.kind === "direct_messages"
-                  ? "direct-message-category"
-                  : "workspace-category__heading"
-              }
+              className="workspace-category__heading"
             >
               <h2
                 id={headingId}
+                aria-label={section.title}
                 tabIndex={-1}
                 data-tooltip={section.title}
                 ref={(node) => {
@@ -445,19 +495,57 @@ export function WorkspaceSidebar({
                   else headingTargets.current.delete(section.id);
                 }}
               >
-                {section.title}
+                {categoryActions ? (
+                  <button
+                    type="button"
+                    className="workspace-category__toggle"
+                    aria-label={`${section.collapsed ? text.expand : text.collapse} · ${section.title}`}
+                    aria-expanded={!section.collapsed}
+                    aria-disabled={!context.online || headingBusy}
+                    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    data-tooltip={text.headingHelp}
+                    onClick={() => void changeHeading(section)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.altKey &&
+                        ["ArrowUp", "ArrowDown"].includes(event.key)
+                      ) {
+                        event.preventDefault();
+                        void changeHeading(
+                          section,
+                          event.key === "ArrowUp" ? -1 : 1,
+                        );
+                      }
+                    }}
+                  >
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="m3 6 5 5 5-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                      />
+                    </svg>
+                    <span>{section.title}</span>
+                  </button>
+                ) : (
+                  section.title
+                )}
               </h2>
-              {section.kind === "direct_messages" && (
-                <StartConversationCategoryMenu
-                  language={language}
-                  start={startConversation}
-                />
-              )}
               {categoryActions && (
                 <button
                   type="button"
                   className="workspace-category__menu channels-icon-action"
-                  aria-label={text.menu(section.title)}
+                  aria-label={
+                    section.kind === "direct_messages"
+                      ? startConversationCopy[language].menu
+                      : text.menu(section.title)
+                  }
                   aria-haspopup="dialog"
                   aria-expanded={
                     menu?.kind === "category" &&
@@ -595,8 +683,26 @@ export function WorkspaceSidebar({
           dismiss={categories.dismiss}
         />
       ) : menu && (menu.kind === "category" ? section : row && rowAction) ? (
-        <SidebarActionMenu
-          key={menu.kind}
+        <SidebarCommands
+          key={menu.kind + menu.id}
+          context={context}
+          catalog={catalog}
+          category={
+            menu.kind === "category"
+              ? context.snapshot?.data.categories.find(
+                  (item) => item.id === menu.section,
+                )
+              : undefined
+          }
+          channel={
+            menu.kind === "row"
+              ? context.snapshot?.data.channels.find(
+                  (item) => item.id === menu.id,
+                )
+              : undefined
+          }
+          unread={row?.unread ?? false}
+          start={startConversation}
           id={`${prefix}-menu`}
           title={
             menu.kind === "move"
@@ -752,27 +858,31 @@ export function WorkspaceSidebar({
                   )}
                 </>
               )}
-              <button
-                type="button"
-                className="collection-channel-action"
-                data-sidebar-menu-option="create"
-                aria-disabled={
-                  (menu.kind === "move" && Boolean(movementIssue)) || undefined
-                }
-                onClick={() => {
-                  if (menu.kind !== "move" || !movementIssue)
-                    openForm("create");
-                }}
-              >
-                <SidebarActionIcon name="create" />
-                <span>
-                  {text.create}
-                  {unavailableTargets && <small>{text.unavailable}</small>}
-                </span>
-              </button>
+              {(menu.kind === "move" ||
+                section?.kind !== "direct_messages") && (
+                <button
+                  type="button"
+                  className="collection-channel-action"
+                  data-sidebar-menu-option="create"
+                  aria-disabled={
+                    (menu.kind === "move" && Boolean(movementIssue)) ||
+                    undefined
+                  }
+                  onClick={() => {
+                    if (menu.kind !== "move" || !movementIssue)
+                      openForm("create");
+                  }}
+                >
+                  <SidebarActionIcon name="create" />
+                  <span>
+                    {text.create}
+                    {unavailableTargets && <small>{text.unavailable}</small>}
+                  </span>
+                </button>
+              )}
             </>
           )}
-        </SidebarActionMenu>
+        </SidebarCommands>
       ) : null}
     </section>
   );

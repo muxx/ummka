@@ -1,4 +1,10 @@
-import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -175,6 +181,7 @@ export function CollectionChannelMenu({
   compact,
   trigger,
   quickTrigger,
+  renderQuick,
   open,
   setOpen,
   favorite,
@@ -202,6 +209,9 @@ export function CollectionChannelMenu({
   language: EntryLanguage;
   compact: boolean;
   trigger: RefObject<HTMLButtonElement | null>;
+  renderQuick?: (
+    content: (tiles?: ReactNode, rows?: ReactNode) => ReactNode,
+  ) => ReactNode;
   quickTrigger: RefObject<HTMLButtonElement | null>;
   open: ChannelMenu;
   setOpen: (value: ChannelMenu) => void;
@@ -322,9 +332,8 @@ export function CollectionChannelMenu({
         )
       : quick
         ? !document.documentElement.hasAttribute("data-keyboard-navigation")
-          ? (items.find(
-              (entry) => !entry.hasAttribute("data-favorite-action"),
-            ) ?? items[0])
+          ? (items.find((entry) => !entry.closest(".channel-favorite-shelf")) ??
+            items[0])
           : items[0]
         : (items.find((entry) => entry.dataset.action === selected.current) ??
           items[0]);
@@ -416,29 +425,35 @@ export function CollectionChannelMenu({
       )}
     </div>
   );
-  const quickActions = (
+  const quickActions = (tiles?: ReactNode, rows?: ReactNode) => (
     <div ref={actionList}>
-      {favorite && (
+      {(favorite || tiles) && (
         <div className="channel-favorite-shelf">
-          <ChannelFavoriteItem
-            tile
-            action={favorite}
-            use={() => {
-              sheet.current?.close();
-              setOpen(null);
-              trigger.current?.focus({ preventScroll: true });
-              favorite.activate();
-            }}
-          />
-          <FavoriteMenuStatus action={favorite} open={quick} />
+          {favorite && (
+            <>
+              <ChannelFavoriteItem
+                tile
+                action={favorite}
+                use={() => {
+                  sheet.current?.close();
+                  setOpen(null);
+                  trigger.current?.focus({ preventScroll: true });
+                  favorite.activate();
+                }}
+              />
+              <FavoriteMenuStatus action={favorite} open={quick} />
+            </>
+          )}
+          {tiles}
         </div>
       )}
-      {(onInfo || closeConversation) && (
+      {(onInfo || closeConversation || rows) && (
         <div className="collection-sheet-actions">
           {onInfo && (
             <button
               type="button"
               className="collection-channel-action"
+              data-sidebar-menu-option="info"
               onClick={() => {
                 const opener = quickTrigger.current;
                 if (opener) onInfo(opener);
@@ -448,6 +463,7 @@ export function CollectionChannelMenu({
               {labels.details}
             </button>
           )}
+          {rows}
           {closeConversation && (
             <CloseConversationItem
               action={closeConversation}
@@ -568,7 +584,9 @@ export function CollectionChannelMenu({
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}
-      {open && compact ? (
+      {quick && compact && renderQuick ? (
+        renderQuick(quickActions)
+      ) : open && compact ? (
         <WindowDialog
           presentation="actions"
           ref={sheet}
@@ -594,7 +612,7 @@ export function CollectionChannelMenu({
           }}
         >
           {menuHeader}
-          {quick ? quickActions : menu}
+          {quick ? quickActions() : menu}
         </WindowDialog>
       ) : open ? (
         <div ref={popover} className="collection-channel-popover">

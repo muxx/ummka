@@ -97,6 +97,20 @@ function normalized(name: string) {
   return name.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
 }
 
+export function categoryNameTaken(
+  categories: readonly Category[],
+  name: string,
+  language: EntryLanguage,
+  exceptId?: string,
+) {
+  const wanted = normalized(name.trim());
+  return categories.some(
+    (row) =>
+      row.id !== exceptId &&
+      normalized(sidebarCategoryName(row, language).trim()) === wanted,
+  );
+}
+
 function operationKey(form: CategoryEdit, name: string) {
   return form.kind === "create" ? `name:${normalized(name)}` : `id:${form.id}`;
 }
@@ -669,10 +683,7 @@ export function useCustomSidebarCategories({
     if (form.kind === "create") {
       if (
         !name ||
-        sidebar?.data.categories.some(
-          (row) =>
-            normalized(sidebarCategoryName(row, language)) === normalized(name),
-        )
+        categoryNameTaken(sidebar?.data.categories ?? [], name, language)
       )
         return fail(text.unique);
       if (name.length > categoryNameLimit)

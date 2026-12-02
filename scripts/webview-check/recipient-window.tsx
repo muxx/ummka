@@ -62,7 +62,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
     });
     async function pick() {
       click(trigger);
-      click(ui.getByRole("menuitem", { name: "Write a message" }));
+      click(ui.getByRole("button", { name: "Write a message" }));
       const dialog = await ui.findByRole("dialog", {
         name: "New direct message",
       });

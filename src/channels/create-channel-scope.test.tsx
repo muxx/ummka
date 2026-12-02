@@ -162,7 +162,8 @@ function signedIn(channelPermissions = ["create_public_channel"]) {
 }
 
 async function openForm() {
-  fireEvent.click(await screen.findByRole("button", { name: "Directory" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
   const route = within(await screen.findByRole("main", { name: "Directory" }));
   fireEvent.click(await route.findByRole("button", { name: "Create channel" }));
   const form = await screen.findByRole<HTMLDialogElement>("dialog", {
@@ -175,6 +176,80 @@ async function openForm() {
   expect(document.activeElement).toBe(title);
   return { form, title, submit };
 }
+
+test("the team menu opens Directory to check an unconfirmed channel creation", async () => {
+  const { write, account } = signedIn(["create_public_channel"]);
+  write.mockRejectedValueOnce(new TypeError("Connection lost"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Create channel" }),
+  );
+  const form = within(
+    await screen.findByRole("dialog", { name: "Create channel" }),
+  );
+  fireEvent.change(form.getByRole("textbox", { name: "Channel name" }), {
+    target: { value: "Release room" },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Create channel" }));
+  const back = await form.findByRole("button", { name: "Back to directory" });
+  account.refreshTeamSidebar.mockClear();
+  fireEvent.click(back);
+  await screen.findByRole("main", { name: "Directory" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(write).toHaveBeenCalledOnce();
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+  );
+});
+
+test.each(["conversation", "directory"])(
+  "losing channel creation permission from %s focuses Directory and explains the change",
+  async (start) => {
+    const { account, write } = signedIn(["create_public_channel"]);
+    if (start === "directory") {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Team menu,/ }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Channel directory" }),
+      );
+      await screen.findByRole("main", { name: "Directory" });
+    }
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Create channel",
+      }),
+    );
+    await screen.findByRole("dialog", { name: "Create channel" });
+    account.readSavedTeamRoles.mockResolvedValue({
+      systemRoles: "",
+      definitions: [
+        {
+          name: "writer",
+          permissions: ["create_post", "read_channel_content"],
+        },
+      ],
+    });
+    const reachability = vi
+      .spyOn(navigator, "onLine", "get")
+      .mockReturnValue(false);
+    fireEvent(window, new Event("offline"));
+    reachability.mockRestore();
+    fireEvent(window, new Event("online"));
+    await screen.findByRole("main", { name: "Directory" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      await screen.findByText(
+        "Your permission to create channels has changed.",
+      ),
+    ).toBeTruthy();
+    expect(document.activeElement?.classList.contains("directory-filter")).toBe(
+      true,
+    );
+    expect(write).not.toHaveBeenCalled();
+  },
+);
 
 test("the access list owns Escape and Tab and selects without submitting the parent form", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
@@ -288,7 +363,7 @@ test.each([
         selectedTeam: summer,
       });
       fireEvent(window, new Event("online"));
-      await screen.findByRole("button", { name: "Switch team, Summer" });
+      await screen.findByRole("button", { name: "Team menu, Summer" });
       expect(openAccountRestConnection).toHaveBeenCalledOnce();
     } else {
       await act(async () => {

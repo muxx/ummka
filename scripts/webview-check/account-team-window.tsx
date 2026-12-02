@@ -598,9 +598,12 @@ export async function checkSavedTeamWindow(
       throw Error("offline account menu lost its trigger");
     openChannelNavigation(element, "Каналы");
     const switcher = ui.getByRole("button", {
-      name: "Сменить команду, Fixture Team",
+      name: "Меню команды, Fixture Team",
     });
     flushSync(() => fireEvent.click(switcher));
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Команды и серверы" })),
+    );
     const pick = await ui.findByRole<HTMLButtonElement>("button", {
       name: "Fixture Team",
       current: true,

@@ -627,25 +627,14 @@ export async function verifyWorkspaceBack(
     });
     const mobileNav = ui.queryByRole("button", { name: "Channels" });
     if (mobileNav) flushSync(() => fireEvent.click(mobileNav));
-    const directory = ui.getByRole("button", { name: "Directory" });
-    const navigation = directory.parentElement;
-    if (!navigation) throw Error("The Directory row has no navigation pane");
-    const itemBounds = directory.getBoundingClientRect();
-    const navigationBounds = navigation.getBoundingClientRect();
-    if (
-      Math.abs(itemBounds.left - navigationBounds.left - 9) > 1 ||
-      Math.abs(itemBounds.width + 18 - navigation.clientWidth) > 1 ||
-      itemBounds.height !== (mobileNav ? 44 : 31)
-    )
-      throw Error("Directory row does not fit its navigation insets");
+    const directory = ui.getByRole("button", { name: /^Team menu,/ });
     flushSync(() => fireEvent.click(directory));
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Channel directory" })),
+    );
     const catalog = within(await ui.findByRole("main", { name: "Directory" }));
     const title = catalog.getByRole("heading", { level: 1, name: "Directory" });
-    if (
-      document.activeElement !== title ||
-      channel.getClientRects().length ||
-      directory.getAttribute("aria-current") !== "page"
-    )
+    if (document.activeElement !== title || channel.getClientRects().length)
       throw Error("The catalog did not take focus from the channel");
     const bear = ui.queryByRole("button", { name: "Open channels" });
     if (mobileNav && bear) {
@@ -655,6 +644,9 @@ export async function verifyWorkspaceBack(
           "The bear did not reveal the channel drawer over Directory",
         );
       flushSync(() => fireEvent.click(directory));
+      flushSync(() =>
+        fireEvent.click(ui.getByRole("button", { name: "Channel directory" })),
+      );
       if (
         bear.getAttribute("aria-expanded") !== "false" ||
         !title.getClientRects().length
@@ -674,6 +666,9 @@ export async function verifyWorkspaceBack(
         );
     });
     flushSync(() => fireEvent.click(directory));
+    flushSync(() =>
+      fireEvent.click(ui.getByRole("button", { name: "Channel directory" })),
+    );
     const joined = within(await ui.findByRole("list", { name: "My channels" }));
     flushSync(() =>
       fireEvent.click(
@@ -687,8 +682,11 @@ export async function verifyWorkspaceBack(
     await fixtureStep("team-choice-native-back", async () => {
       const nav = ui.queryByRole("button", { name: "Channels" });
       if (nav) flushSync(() => fireEvent.click(nav));
-      const trigger = ui.getByRole("button", { name: /^Switch team,/ });
+      const trigger = ui.getByRole("button", { name: /^Team menu,/ });
       flushSync(() => fireEvent.click(trigger));
+      flushSync(() =>
+        fireEvent.click(ui.getByRole("button", { name: "Teams and servers" })),
+      );
       const direct = ui.getByRole("dialog", { name: "Teams and servers" });
       await press("team-choice-direct");
       await waitFor(() => {

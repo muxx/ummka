@@ -188,3 +188,35 @@ test("invalid, cancelled and refused unread actions keep separate outcomes", asy
     fixture(marker, 202).api.markPostUnread(second, absent),
   ).rejects.toThrow(TypeError);
 });
+
+test.each([true, false])(
+  "reads the newest accessible post from the signed channel page (accessible %s)",
+  async (accessible) => {
+    const post = {
+      id: absent,
+      channel_id: second,
+      user_id: first,
+      root_id: "",
+      type: "",
+      message: "hello",
+      hashtags: "",
+      create_at: 20,
+      update_at: 20,
+      edit_at: 0,
+      delete_at: 0,
+      is_pinned: false,
+    };
+    const { api, send } = fixture({
+      order: accessible ? [absent] : [],
+      posts: accessible ? { [absent]: post } : {},
+      first_inaccessible_post_time: 10,
+    });
+    expect(await api.readLatestChannelPostId(second, true)).toBe(
+      accessible ? absent : null,
+    );
+    const url = new URL(String(send.mock.calls[0][0]));
+    expect(url.pathname).toBe("/sub/api/v4/channels/" + second + "/posts");
+    expect(url.searchParams.get("per_page")).toBe("1");
+    expect(url.searchParams.get("collapsedThreads")).toBe("true");
+  },
+);

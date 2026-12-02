@@ -43,7 +43,7 @@ const category = (
   kind,
   displayName,
   channelIds,
-  sorting: "manual",
+  sorting: kind === "direct_messages" ? "recent" : "manual",
   collapsed: false,
   muted: false,
 });
@@ -52,8 +52,10 @@ function start({
   manage = false,
   partial = false,
   group = false,
+  unreadHome = false,
   extra: initialCategories = [] as Category[],
 } = {}) {
+  let resizeWorkspace: (() => void) | undefined;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -64,6 +66,7 @@ function start({
           configurable: true,
           get: () => width,
         });
+        resizeWorkspace = this.callback;
         this.callback();
       }
       unobserve() {}
@@ -111,6 +114,11 @@ function start({
       ...snapshot,
       data: {
         ...snapshot.data,
+        channels: snapshot.data.channels.map((channel) =>
+          unreadHome && channel.id === home
+            ? { ...channel, mentionCount: 1, mentionCountRoot: 1 }
+            : channel,
+        ),
         categories: [
           favorite,
           ...custom,
@@ -159,7 +167,18 @@ function start({
       assignments: new Map([[home, "Owners"]]),
     }));
   }
-  return { account, remote, local, view };
+  return {
+    account,
+    remote,
+    local,
+    view,
+    resize(next: number) {
+      act(() => {
+        width = next;
+        resizeWorkspace?.();
+      });
+    },
+  };
 }
 
 function deferred() {
@@ -560,7 +579,8 @@ test("closing a pending form allows a different name while protecting the origin
   const signal = account.createCustomCategory.mock.calls[1]?.at(
     -1,
   ) as AbortSignal;
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Summer" }),
   );
@@ -1458,9 +1478,8 @@ test.each(["write", "read"])(
       (await openMove("Home")).getByRole("button", { name: "Teams" }),
     );
     await entered.promise;
-    fireEvent.click(
-      screen.getByRole("button", { name: "Switch team, Winter" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Summer",
@@ -1474,5 +1493,330 @@ test.each(["write", "read"])(
     expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Could not confirm the move/)).toBeNull();
     expect(screen.queryByRole("region", { name: "Teams" })).toBeNull();
+  },
+);
+
+test("the direct message menu saves the account limit, and custom sorting follows the confirmed team catalog", async () => {
+  const { account, remote, resize } = start({ group: true });
+  const updateCategory = vi.fn(
+    async (
+      _team: string,
+      id: string,
+      change: { field: "sorting"; value: string },
+    ) => {
+      const row = remote.get(winter)?.find((item) => item.id === id);
+      if (!row) throw Error("Unknown category");
+      Object.assign(row, { [change.field]: change.value });
+    },
+  );
+  const updateLimit = vi.fn(
+    async (setting: { kind: "conversationLimit"; value: number }) => {
+      const state = await account.readWorkspaceSettings();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...state,
+        preferences: { ...state.preferences, limit: setting.value },
+      });
+    },
+  );
+  Object.assign(account, {
+    updateSidebarCategory: updateCategory,
+    updateSidebarDisplaySetting: updateLimit,
+  });
+  await draft();
+  expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+  const opener = await screen.findByRole("button", {
+    name: "Direct message actions",
+  });
+  const dialog = () => within(screen.getByRole("dialog"));
+  fireEvent.click(opener);
+  expect(
+    dialog()
+      .getAllByRole("button")
+      .map((item) => item.textContent)
+      .filter(Boolean),
+  ).toEqual(["Sort byMost recent activity", "Show40", "Write a message"]);
+  fireEvent.click(dialog().getByRole("button", { name: /^Show/ }));
+  expect(
+    dialog().getByRole("button", { name: "40" }).getAttribute("aria-current"),
+  ).toBe("true");
+  fireEvent.click(dialog().getByRole("button", { name: "40" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(updateLimit).toHaveBeenCalledExactlyOnceWith(
+    { kind: "conversationLimit", value: 40 },
+    expect.any(AbortSignal),
+  );
+  updateLimit.mockClear();
+  resize(390);
+  const nav = screen.queryByRole("button", { name: "Channels" });
+  if (nav) fireEvent.click(nav);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Direct message actions" }),
+  );
+  expect(dialog().getByRole("button", { name: /Show.*40/ })).toBeTruthy();
+  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+  resize(1180);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Direct message actions" }),
+  );
+  fireEvent.click(dialog().getByRole("button", { name: /^Show/ }));
+  fireEvent.click(dialog().getByRole("button", { name: "10" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(updateLimit).toHaveBeenCalledExactlyOnceWith(
+    { kind: "conversationLimit", value: 10 },
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(opener);
+  expect(dialog().getByRole("button", { name: /Show.*10/ })).toBeTruthy();
+  fireEvent.click(dialog().getByRole("button", { name: /^Sort by/ }));
+  expect(dialog().queryByRole("button", { name: "Manually" })).toBeNull();
+  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    (await menu("Studio")).getByRole("button", { name: /^Sort by/ }),
+  );
+  fireEvent.click(
+    dialog().getByRole("button", { name: "Most recent activity" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(updateCategory).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    studio,
+    { field: "sorting", value: "recent" },
+    expect.any(AbortSignal),
+  );
+  expect(
+    (await menu("Studio")).getByRole("button", {
+      name: /Sort by.*Most recent activity/,
+    }),
+  ).toBeTruthy();
+});
+
+test("adjacent row actions wait for a confirmed write to finish reading the sidebar", async () => {
+  const { account } = start({ unreadHome: true });
+  const mark = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, { markChannelsRead: mark });
+  await draft();
+  const actions = await menu("Home");
+  const move = actions.getByRole<HTMLButtonElement>("button", {
+    name: "Move to…",
+  });
+  const held = deferred();
+  account.refreshTeamSidebar.mockClear().mockImplementationOnce(async () => {
+    await held.promise;
+    return true;
+  });
+  fireEvent.click(actions.getByRole("button", { name: "Mark as read" }));
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+  );
+  expect(mark).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(move.matches(":disabled")).toBe(true);
+  await userEvent.click(move);
+  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
+  expect(account.refreshTeamSidebar.mock.calls[0][1].aborted).toBe(false);
+  held.release();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("marking a whole category read requests confirmation and muting a row addresses only that channel", async () => {
+  const { account } = start({ unreadHome: true });
+  const read = vi.fn().mockResolvedValue({});
+  const mute = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, {
+    markChannelsRead: read,
+    updateChannelNotifications: mute,
+  });
+  await draft();
+  fireEvent.click(
+    (await menu("Studio")).getByRole("button", { name: "Mark all as read" }),
+  );
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Mark all as read",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  fireEvent.click((await menu("Home")).getByRole("button", { name: "Mute" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mute).toHaveBeenCalledExactlyOnceWith(
+    home,
+    { markUnread: "mention" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("retrying the list after marking a category read preserves later unreads", async () => {
+  const { account } = start({ unreadHome: true });
+  const read = vi.fn().mockResolvedValue(undefined);
+  Object.assign(account, { markChannelsRead: read });
+  await draft();
+  fireEvent.click(
+    (await menu("Studio")).getByRole("button", { name: "Mark all as read" }),
+  );
+  account.refreshTeamSidebar.mockClear().mockResolvedValueOnce(false);
+  const dialog = () => within(screen.getByRole("dialog"));
+  fireEvent.click(dialog().getByRole("button", { name: "Mark all as read" }));
+  await screen.findByText("Could not read the list. Try checking again.");
+  expect(
+    dialog().queryByRole("button", { name: "Mark all as read" }),
+  ).toBeNull();
+  fireEvent.click(dialog().getByRole("button", { name: "Check the list" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+});
+
+test("a newer membership closes the confirmed leave and refreshes the list without leaving again", async () => {
+  const { account } = start();
+  account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
+  Object.assign(account, {
+    readOwnChannelMembership: vi.fn().mockResolvedValue("member"),
+  });
+  await draft();
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  account.refreshTeamSidebar.mockClear().mockResolvedValueOnce(false);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  await screen.findByText("Could not read the list. Try checking again.");
+  expect(
+    within(screen.getByRole("dialog")).queryByRole("button", {
+      name: "Leave channel",
+    }),
+  ).toBeNull();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Check the list",
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
+});
+
+test("rename rejects the localized heading of a built-in category", async () => {
+  const { account } = start();
+  const update = vi.fn();
+  Object.assign(account, { updateSidebarCategory: update });
+  await draft();
+  fireEvent.click(
+    (await menu("Studio")).getByRole("button", { name: "Rename" }),
+  );
+  const form = within(screen.getByRole("dialog"));
+  fireEvent.change(form.getByRole("textbox"), {
+    target: { value: "favorites" },
+  });
+  expect(form.getByRole("alert").textContent).toBe("Enter a unique name.");
+  expect(
+    form.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled,
+  ).toBe(true);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test("a channel leave retries a confirmed local receipt without repeating the server write", async () => {
+  const { account } = start();
+  const local = {
+    kind: "localPending" as const,
+    release: vi.fn().mockResolvedValue(undefined),
+    retryLocal: vi.fn().mockResolvedValue({ kind: "applied" }),
+  };
+  const membership = vi.fn().mockResolvedValue("absent");
+  Object.assign(account, { readOwnChannelMembership: membership });
+  account.changeOwnMembership.mockResolvedValue(local);
+  await draft();
+  fireEvent.click(
+    (await menu("Design")).getByRole("button", { name: "Leave channel" }),
+  );
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Leave channel",
+    }),
+  );
+  const check = await within(screen.getByRole("dialog")).findByRole("button", {
+    name: "Check the list",
+  });
+  fireEvent.click(check);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+    { kind: "channel", id: design, teamId: winter },
+    "leave",
+    expect.any(AbortSignal),
+  );
+  expect(local.retryLocal).toHaveBeenCalledOnce();
+  expect(local.release).toHaveBeenCalledOnce();
+  expect(membership).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    design,
+    expect.any(AbortSignal),
+  );
+});
+
+test("a personal category cannot mark a managed category's unread row as read", async () => {
+  start({
+    unreadHome: true,
+    extra: [category("managed", "Managed", [home], "managed")],
+  });
+  await draft();
+  expect(
+    within(screen.getByRole("region", { name: "Managed" })).getByRole(
+      "button",
+      { name: /^Home/ },
+    ),
+  ).toBeTruthy();
+  expect(
+    (await menu("Studio")).getByRole<HTMLButtonElement>("button", {
+      name: "Mark all as read",
+    }).disabled,
+  ).toBe(true);
+});
+
+test.each([root.id, null])(
+  "mark unread addresses only the signed latest post (%s)",
+  async (postId) => {
+    const { account } = start();
+    const mark = vi.fn().mockResolvedValue(undefined);
+    const latest = vi.fn().mockResolvedValue(postId);
+    Object.assign(account, {
+      markPostUnread: mark,
+      readLatestChannelPostId: latest,
+    });
+    await draft();
+    const action = (await menu("Design")).getByRole("button", {
+      name: "Mark as unread",
+    });
+    account.readChannelWindow.mockResolvedValue({
+      posts: [root],
+      older: { kind: "end" },
+      newer: { kind: "end" },
+      firstInaccessiblePostTime: 1,
+    });
+    account.readChannelWindow.mockClear();
+    fireEvent.click(action);
+    await waitFor(() =>
+      expect(latest).toHaveBeenCalledExactlyOnceWith(
+        design,
+        expect.any(Boolean),
+        expect.any(AbortSignal),
+      ),
+    );
+    if (postId)
+      await waitFor(() =>
+        expect(mark).toHaveBeenCalledExactlyOnceWith(
+          design,
+          postId,
+          expect.any(AbortSignal),
+        ),
+      );
+    else {
+      await within(screen.getByRole("dialog")).findByRole("alert");
+      expect(mark).not.toHaveBeenCalled();
+    }
+    expect(account.readChannelWindow).not.toHaveBeenCalled();
   },
 );

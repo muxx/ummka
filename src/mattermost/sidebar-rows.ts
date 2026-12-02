@@ -177,6 +177,12 @@ export function sidebarCategoryName(c: Category, locale: Locale) {
   return c.displayName;
 }
 
+export function managedSidebarChannelIds(categories: readonly Category[]) {
+  return new Set(
+    categories.filter((c) => c.kind === "managed").flatMap((c) => c.channelIds),
+  );
+}
+
 export function visibleSidebar(
   snapshot: {
     data: { channels: readonly Channel[]; categories: readonly Category[] };
@@ -218,7 +224,7 @@ export function visibleSidebar(
   const managed = categories
     .filter((c) => c.kind === "managed")
     .sort((a, b) => compare(a.displayName, b.displayName));
-  const managedIds = new Set(managed.flatMap((c) => c.channelIds));
+  const managedIds = managedSidebarChannelIds(categories);
   const limit = visibleConversationLimit(ctx.preferences, ctx.compact);
   for (const c of [
     ...managed,

@@ -2710,7 +2710,10 @@ function delayFirstTeamSelection(
 test("a link received during a manual team selection reaches its post in the chosen team", async () => {
   const { account } = boot({ cross: true });
   const release = delayFirstTeamSelection(account);
-  fireEvent.click(await screen.findByRole("button", { name: /team, Winter/i }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Team menu, Winter/i }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
   await waitFor(() =>
     expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
@@ -2726,7 +2729,9 @@ test("a link received during a manual team selection reaches its post in the cho
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
   );
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
-  expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Team menu, Summer/i }),
+  ).toBeTruthy();
 });
 test("a link waits silently for team persistence before the next post returns to its own team", async () => {
   const { account, targetInfo } = boot({ cross: true });
@@ -3355,7 +3360,8 @@ test("manual channel and team changes abandon the particular row and reopen the 
   expect(
     screen.queryByRole("button", { name: /back to saved messages/i }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Summer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Summer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Teams and servers" })).getByRole(
       "button",
@@ -3697,9 +3703,8 @@ test("a failed channel write finishing after manual navigation leaves the latest
   );
   expect(screen.queryByText("Couldn’t save the selected channel.")).toBeNull();
   async function switchTeam(from: string, to: string) {
-    fireEvent.click(
-      screen.getByRole("button", { name: `Switch team, ${from}` }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: `Team menu, ${from}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
     fireEvent.click(
       within(
         screen.getByRole("dialog", { name: "Teams and servers" }),
@@ -3707,7 +3712,7 @@ test("a failed channel write finishing after manual navigation leaves the latest
     );
   }
   await switchTeam("Winter", "Summer");
-  await screen.findByRole("button", { name: "Switch team, Summer" });
+  await screen.findByRole("button", { name: "Team menu, Summer" });
   await switchTeam("Summer", "Winter");
   await screen.findByRole("textbox", { name: "Message #Third channel…" });
   expect(
@@ -6192,7 +6197,8 @@ test("signed channel fields share the compact and full readers across directory 
   fireEvent.click(
     within(info).getByRole("button", { name: "Close channel info" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
   await compact(
     await screen.findByRole("button", { name: "Home, Public channel" }),
     "Home, Public channel",

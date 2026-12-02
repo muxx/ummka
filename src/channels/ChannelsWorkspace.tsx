@@ -37,9 +37,16 @@ import {
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
-import { conversationRow, visibleSidebar } from "../mattermost/sidebar-rows.ts";
+import {
+  channelUnreadCounts,
+  conversationRow,
+  visibleSidebar,
+} from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { effectiveWorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import {
+  effectiveWorkspacePreferences,
+  visibleConversationLimit,
+} from "../mattermost/workspace-preferences.ts";
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
@@ -73,6 +80,7 @@ import {
   ConversationTimeline,
   useChannelSwitchFade,
 } from "./ConversationTimeline.tsx";
+import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
@@ -92,11 +100,8 @@ import {
   composerFileCopy,
   draftFileAnnouncement,
 } from "./composer-file-copy.ts";
-import {
-  DirectoryCompass,
-  DirectoryHeading,
-  directoryCopy,
-} from "./DirectorySurface.tsx";
+import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
+import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
@@ -148,11 +153,17 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
+import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { searchResultPatterns } from "./search-result-text.ts";
-import { TeamChannelDirectory } from "./TeamChannelDirectory.tsx";
+import {
+  type DirectoryFocus,
+  TeamChannelDirectory,
+} from "./TeamChannelDirectory.tsx";
+import { TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { ThreadPane } from "./ThreadPane.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
@@ -231,7 +242,8 @@ const AppearanceDialog = lazy(
 type AccountOverlay =
   | { kind: "account"; focusTeamChoice?: boolean }
   | { kind: "team-from-account" }
-  | { kind: "team"; opener: HTMLButtonElement };
+  | { kind: "menu"; opener: HTMLButtonElement; focusTeamChoice?: boolean }
+  | { kind: "team" | "team-from-menu" | "create"; opener: HTMLButtonElement };
 
 function ConversationRoute({
   hidden,
@@ -515,16 +527,24 @@ export function ChannelsWorkspace({
   const channelMenuButton = useRef<HTMLButtonElement>(null);
   const quickActionsButton = useRef<HTMLButtonElement>(null);
   const directoryButton = useRef<HTMLButtonElement>(null);
-  const directoryReturn = useRef<() => boolean>(null);
-  const restoreDirectoryControl = useRef(false);
+  const directoryReturn = useRef<(focus: DirectoryFocus) => boolean>(null);
+  const restoreDirectoryControl = useRef<DirectoryFocus | null>(null);
   const focusDirectory = useCallback(() => {
-    if (!restoreDirectoryControl.current) return false;
-    restoreDirectoryControl.current = false;
-    return directoryReturn.current?.() ?? false;
+    const focus = restoreDirectoryControl.current;
+    restoreDirectoryControl.current = null;
+    return focus ? (directoryReturn.current?.(focus) ?? false) : false;
   }, []);
   const directoryScope = JSON.stringify([connection.rid, team.id]);
   const restoreDirectoryFocus = useRef(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (
+      !accountOverlay &&
+      directoryOpen &&
+      restoreDirectoryControl.current === "filter"
+    )
+      focusDirectory();
+  }, [accountOverlay, directoryOpen, focusDirectory]);
   const directoryTitle = directoryCopy[language].title;
   const teamName = team.displayName || team.name;
   useLayoutEffect(() => {
@@ -2382,6 +2402,37 @@ export function ChannelsWorkspace({
       );
     },
   );
+  function showDirectory(focus: DirectoryFocus | null) {
+    setPage("conversation");
+    restoreDirectoryControl.current = focus;
+    if (directoryOpen) return;
+    dismissDrafts();
+    if (position && chosen) setSelected({ id: chosen, focus: true });
+    search.dismiss();
+    workspace.messages.clear();
+    collections.close(false);
+    setChannelMenuOpen(null);
+    closeThread();
+    inbox.close();
+    setDirectoryOpen(true);
+  }
+  const teamIcon = {
+    account: connection,
+    id: team.id,
+    lastTeamIconUpdate: team.lastTeamIconUpdate,
+    online,
+  };
+  const sidebarContext = settings && {
+    connection,
+    sessionIssue,
+    team,
+    serverUrl,
+    online: online && !directoryDenied,
+    collapsedThreads: settings.collapsedThreads,
+    snapshot,
+    limit: visibleConversationLimit(settings, compact),
+    report: reportFeedback,
+  };
   const nav = (
     <>
       {quickSwitch.trigger}
@@ -2421,45 +2472,22 @@ export function ChannelsWorkspace({
             ) : null}
           </button>
         )}
-        <button
-          type="button"
-          className="workspace-row panel-navigation__item working-drafts-trigger"
-          aria-current={draftVisible ? "page" : undefined}
-          data-surface={draftVisible ? "selected-navigation" : undefined}
-          onClick={showDrafts}
-        >
-          <WorkingDraftMark />
-          <span className="panel-navigation__label">{draftsText.title}</span>
-          {!!workingDraftsView.state.value?.drafts.length && (
+        {Boolean(workingDraftsView.state.value?.drafts.length) && (
+          <button
+            type="button"
+            className="workspace-row panel-navigation__item working-drafts-trigger"
+            aria-current={draftVisible ? "page" : undefined}
+            data-surface={draftVisible ? "selected-navigation" : undefined}
+            onClick={showDrafts}
+          >
+            <WorkingDraftMark />
+            <span className="panel-navigation__label">{draftsText.title}</span>
+
             <span className="workspace-count">
-              {workingDraftsView.state.value.drafts.length}
+              {workingDraftsView.state.value?.drafts.length}
             </span>
-          )}
-        </button>
-        <button
-          type="button"
-          className="workspace-row panel-navigation__item directory-trigger"
-          ref={directoryButton}
-          aria-current={directoryOpen ? "page" : undefined}
-          data-surface={directoryOpen ? "selected-navigation" : undefined}
-          onClick={(event) => {
-            setPage("conversation");
-            if (directoryOpen) return;
-            dismissDrafts();
-            if (position && chosen) setSelected({ id: chosen, focus: true });
-            restoreDirectoryControl.current = event.detail === 0;
-            search.dismiss();
-            workspace.messages.clear();
-            collections.close(false);
-            setChannelMenuOpen(null);
-            closeThread();
-            inbox.close();
-            setDirectoryOpen(true);
-          }}
-        >
-          <DirectoryCompass />
-          <span className="panel-navigation__label">{directoryTitle}</span>
-        </button>
+          </button>
+        )}
       </div>
       {directoryIssue && notice(directoryIssue, retryDirectory, true)}
       {status === "offline" && notice(snapshot ? text.offline : text.noCache)}
@@ -2476,9 +2504,10 @@ export function ChannelsWorkspace({
           policyIssue ? policy.retry : undefined,
           !!policyIssue,
         )}
-      {settings && (
+      {sidebarContext && (
         <WorkspaceSidebar
           key={directoryScope}
+          {...sidebarContext}
           categories={customCategories}
           catalog={sidebarCatalog}
           sections={sections}
@@ -2506,7 +2535,11 @@ export function ChannelsWorkspace({
     setAccountOverlay(null);
   };
   function closeTeamChoice() {
-    if (accountOverlay?.kind !== "team") return closed();
+    if (
+      accountOverlay?.kind !== "team" &&
+      accountOverlay?.kind !== "team-from-menu"
+    )
+      return closed();
     accountOverlayReturn.current = accountOverlay.opener;
     setAccountOverlay(null);
   }
@@ -4659,6 +4692,32 @@ export function ChannelsWorkspace({
                       language={language}
                       compact={compact}
                       trigger={channelMenuButton}
+                      renderQuick={
+                        sidebarContext && channel.deleteAt === 0
+                          ? (quickActions) => (
+                              <SidebarCommands
+                                key={channel.id}
+                                quickActions={quickActions}
+                                context={sidebarContext}
+                                catalog={sidebarCatalog}
+                                channel={channel}
+                                unread={
+                                  channelUnreadCounts(
+                                    channel,
+                                    sidebarContext.collapsedThreads,
+                                  ).unread
+                                }
+                                id="workspace-quick-actions"
+                                title={channelTitle}
+                                language={language}
+                                icon="chat"
+                                compact={compact}
+                                anchor={() => quickActionsButton.current}
+                                dismiss={() => setChannelMenuOpen(null)}
+                              />
+                            )
+                          : undefined
+                      }
                       quickTrigger={quickActionsButton}
                       favorite={channelFavorite}
                       closeConversation={closing.action(
@@ -5180,12 +5239,7 @@ export function ChannelsWorkspace({
           accountName ? undefined : teamChoiceText[language].profilePending
         }
         teamName={teamName}
-        teamIcon={{
-          account: connection,
-          id: team.id,
-          lastTeamIconUpdate: team.lastTeamIconUpdate,
-          online,
-        }}
+        teamIcon={teamIcon}
         channel={
           draftVisible
             ? { id: workingDraftsRoute, title: draftsText.title }
@@ -5308,7 +5362,10 @@ export function ChannelsWorkspace({
           collections.abort();
           setAccountOverlay({ kind: "account" });
         }}
-        onTeam={(opener) => setAccountOverlay({ kind: "team", opener })}
+        onTeam={(opener) => {
+          directoryButton.current = opener;
+          setAccountOverlay({ kind: "menu", opener });
+        }}
         navigation={nav}
         inboxPlaceholder={
           inbox.visible
@@ -5755,7 +5812,88 @@ export function ChannelsWorkspace({
           />
         </Suspense>
       )}
-      {accountOverlay && accountOverlay.kind !== "account" && (
+      {accountOverlay?.kind === "menu" && (
+        <SidebarActionMenu
+          id="workspace-team-menu"
+          focus={accountOverlay.focusTeamChoice ? "teams" : undefined}
+          title={teamName}
+          subtitle={serverAddress}
+          icon="teams"
+          mark={<TeamSidebarIcon name={teamName} source={teamIcon} />}
+          anchor={() => accountOverlay.opener}
+          compact={compact}
+          language={language}
+          dismiss={() => setAccountOverlay(null)}
+        >
+          <SidebarMenuItem
+            icon="compass"
+            label={text.channelDirectory}
+            onClick={(keyboard) => {
+              setAccountOverlay(null);
+              showDirectory(keyboard ? "previous" : null);
+            }}
+          />
+          {!directoryDenied &&
+            (createPublic === "allowed" || createPrivate === "allowed") && (
+              <SidebarMenuItem
+                icon="plus"
+                label={createTeamChannelCopy[language].create}
+                onClick={() =>
+                  setAccountOverlay({ ...accountOverlay, kind: "create" })
+                }
+              />
+            )}
+          <SidebarMenuItem
+            icon="chat"
+            label={text.directMessage}
+            onClick={() => {
+              setAccountOverlay(null);
+              setRecipientDialog({ opener: accountOverlay.opener });
+            }}
+          />
+          <SidebarMenuItem
+            icon="teams"
+            option="teams"
+            label={teamChoiceText[language].title}
+            onClick={() =>
+              setAccountOverlay({
+                kind: "team-from-menu",
+                opener: accountOverlay.opener,
+              })
+            }
+          />
+        </SidebarActionMenu>
+      )}
+      {accountOverlay?.kind === "create" && (
+        <CreateTeamChannelDialog
+          account={connection}
+          teamId={team.id}
+          language={language}
+          online={online}
+          createPublic={!directoryDenied && createPublic === "allowed"}
+          createPrivate={!directoryDenied && createPrivate === "allowed"}
+          state={directory.state}
+          refresh={directory.retry}
+          sessionIssue={sessionIssue}
+          choose={(id) => {
+            setAccountOverlay(null);
+            chooseCreated(id);
+          }}
+          dismiss={(reason) => {
+            setAccountOverlay(null);
+            if (reason === "cancel") {
+              accountOverlayReturn.current = accountOverlay.opener;
+            } else {
+              showDirectory("filter");
+              if (reason === "revoked")
+                reportFeedback(createTeamChannelCopy[language].revoked);
+            }
+          }}
+        />
+      )}
+      {(accountOverlay?.kind === "team" ||
+        accountOverlay?.kind === "team-from-menu" ||
+        accountOverlay?.kind === "team-from-account") && (
         <TeamSwitchDialog
           workspace={workspace}
           language={language}
@@ -5765,7 +5903,14 @@ export function ChannelsWorkspace({
             accountOverlay.kind === "team-from-account"
               ? () =>
                   setAccountOverlay({ kind: "account", focusTeamChoice: true })
-              : undefined
+              : accountOverlay.kind === "team-from-menu"
+                ? () =>
+                    setAccountOverlay({
+                      kind: "menu",
+                      opener: accountOverlay.opener,
+                      focusTeamChoice: true,
+                    })
+                : undefined
           }
           onClose={closeTeamChoice}
         />
