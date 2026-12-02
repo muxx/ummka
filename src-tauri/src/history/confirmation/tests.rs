@@ -50,6 +50,7 @@ fn canonical(id: &str, root: Option<&str>) -> DeliveryPost {
 }
 fn saved(post: DeliveryPost) -> PostChange {
     PostChange::Save(Box::new(StoredPost {
+        pending_post_id: None,
         id: post.id,
         channel_id: post.channel_id,
         user_id: post.user_id,
@@ -102,6 +103,43 @@ fn posted(payload: Value, broadcast: Value) -> ServerEvent {
         data: [("post".into(), payload)].into_iter().collect(),
         broadcast: broadcast.as_object().unwrap().clone(),
     }
+}
+
+#[test]
+fn history_links_only_the_scoped_pending_id_before_the_http_response() {
+    let dir = tempdir().unwrap();
+    let mut view = open(dir.path());
+    let pending = stage(&mut view, Some(ROOT));
+    let mut peer = canonical(OTHER, Some(ROOT));
+    peer.user_id = OTHER.to_owned();
+    for post in [peer, canonical(ROOT, None), canonical(REPLY, Some(ROOT))] {
+        let id = post.id.clone();
+        let mut change = saved(post);
+        let PostChange::Save(row) = &mut change else {
+            unreachable!()
+        };
+        row.pending_post_id = Some(pending.clone());
+        apply(&mut view, change);
+        assert_eq!(
+            view.read_post(&id)
+                .unwrap()
+                .unwrap()
+                .pending_post_id
+                .as_deref(),
+            (id == REPLY).then_some(pending.as_str())
+        );
+    }
+    assert_eq!(
+        view.pending_posts(ROOM, Some(ROOT), 0, 4).unwrap()[0]
+            .confirmed_post_id
+            .as_deref(),
+        Some(REPLY)
+    );
+    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap(), 1);
+    assert_eq!(
+        view.read_post(REPLY).unwrap().unwrap().pending_post_id,
+        None
+    );
 }
 
 #[test]
@@ -170,6 +208,14 @@ fn posted_and_http_can_arrive_in_either_order_and_survive_restart() {
         row.display_priority = Some(priority);
         row.ai_attribution = serde_json::from_value(json!({"kind":"none"})).unwrap();
         apply(&mut view, observed);
+        assert_eq!(
+            view.read_post(post_id)
+                .unwrap()
+                .unwrap()
+                .pending_post_id
+                .as_deref(),
+            Some(pending.as_str())
+        );
         assert_eq!(view.retire_delivered_posts(&[post_id, post_id]).unwrap(), 1);
         assert_eq!(view.retire_delivered_posts(&[post_id]).unwrap(), 0);
         assert!(view.pending_posts(ROOM, root, 0, 4).unwrap().is_empty());
@@ -589,6 +635,7 @@ fn confirmation_and_removal_use_indexed_lookups_with_five_thousand_attempts() {
         check(ATTACH, &[&"pending-42",&ROOT,&ROOM,&""])?;
         check(MATCHED, &[&"pending-42",&ROOT,&ROOM,&""])?;
         check(RETIRE, &[&ROOT,&ME])?;
+        check(crate::history::posts::READ, &[&ROOT])?;
         check(REMOVED, &[&ROOM,&ROOT])
     }).unwrap();
 }

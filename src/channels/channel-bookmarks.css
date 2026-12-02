@@ -162,8 +162,10 @@
   margin: 12px 16px 0;
 }
 .bookmark-saving {
-  min-block-size: 1lh;
   margin: 0 16px;
+}
+.bookmark-saving:empty::before {
+  content: "\00a0";
 }
 .channel-bookmark-body .bookmark-add {
   border: 1px solid var(--strong-divider);

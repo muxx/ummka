@@ -1,0 +1,11 @@
+.stable-action-label {
+  display: inline-grid;
+  place-items: center;
+}
+.stable-action-label > span {
+  grid-area: 1 / 1;
+}
+.stable-action-label > [aria-hidden]::before {
+  content: attr(data-label);
+  visibility: hidden;
+}

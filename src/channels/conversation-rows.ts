@@ -37,11 +37,18 @@ export function conversationRows(
   for (const post of scoped)
     if (post.confirmedPostId) confirmed.set(post.confirmedPostId, post);
 
+  const attempts = new Map(scoped.map((post) => [post.pendingId, post]));
   const matched = new Set<string>();
+  const matchedAttempts = new Set<string>();
   const saved: TimelineMessage[] = [];
   for (let i = history.length - 1; i >= 0; i--) {
     const post = history[i];
-    const local = confirmed.get(post.id);
+    const observed = post.pendingPostId
+      ? attempts.get(post.pendingPostId)
+      : undefined;
+    const local =
+      confirmed.get(post.id) ??
+      (observed?.confirmedPostId === null ? observed : undefined);
     const localId = local?.pendingId ?? retiredKeys?.get(post.id);
     if (
       localId &&
@@ -49,7 +56,10 @@ export function conversationRows(
       post.channelId === channelId &&
       post.rootId === rootId
     ) {
-      if (local) matched.add(post.id);
+      if (local) {
+        matched.add(post.id);
+        matchedAttempts.add(local.pendingId);
+      }
       saved.push({ ...post, localId });
     } else saved.push(post);
   }
@@ -59,7 +69,7 @@ export function conversationRows(
   if (placement !== "hidden") {
     for (let i = scoped.length - 1; i >= 0; i--) {
       const post = scoped[i];
-      if (post.confirmedPostId && matched.has(post.confirmedPostId)) continue;
+      if (matchedAttempts.has(post.pendingId)) continue;
       if (placement === "timeline") {
         while (index < saved.length && saved[index].createAt <= post.createdAt)
           messages.push(saved[index++]);

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -313,7 +314,9 @@ export function EditTeamChannelDialog({
                   : status}
           </p>
           <button type="button" onClick={close}>
-            {phase === "conflict" ? labels.close : labels.cancel}
+            <StableActionLabel labels={[labels.close, labels.cancel]}>
+              {phase === "conflict" ? labels.close : labels.cancel}
+            </StableActionLabel>
           </button>
           <button
             ref={submit}
@@ -321,13 +324,17 @@ export function EditTeamChannelDialog({
             aria-busy={busy || undefined}
             type="submit"
           >
-            {phase === "verify" || phase === "checking"
-              ? confirmed
-                ? text.refresh
-                : text.verify
-              : phase === "conflict"
-                ? text.again
-                : text.save}
+            <StableActionLabel
+              labels={[text.save, text.again, text.verify, text.refresh]}
+            >
+              {phase === "verify" || phase === "checking"
+                ? confirmed
+                  ? text.refresh
+                  : text.verify
+                : phase === "conflict"
+                  ? text.again
+                  : text.save}
+            </StableActionLabel>
           </button>
         </footer>
       </form>

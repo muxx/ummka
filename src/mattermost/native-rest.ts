@@ -1326,6 +1326,7 @@ export async function openAccountRestConnection(
         const stored = await historyWriter.store<
           | {
               kind: "thread";
+              pendingPostIds?: Record<string, string>;
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
               acknowledgements: (PostAcknowledgements | null)[];
@@ -1362,6 +1363,7 @@ export async function openAccountRestConnection(
           const reactions = stored.reactions[index];
           return {
             ...post,
+            pendingPostId: stored.pendingPostIds?.[post.id],
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
             acknowledgements: stored.acknowledgements[index] ?? undefined,

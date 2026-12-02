@@ -384,7 +384,7 @@ export function TimelinePost({
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
       data-local-id={stored.localId}
-      data-outgoing={post.outgoing ? "" : undefined}
+      data-outgoing={post.outgoing?.state.kind}
       data-toolbar-buttons={toolbarButtons || undefined}
       data-has-post-menu={hasMenu || undefined}
       tabIndex={
@@ -472,6 +472,15 @@ export function TimelinePost({
           )}
           {!continuation && post.isPinned && (
             <span className="timeline-pin">{text.pinned}</span>
+          )}
+          {post.outgoing && toolbarButtons > 0 && (
+            <span className="timeline-pending-tools" aria-hidden="true">
+              {onOpenThread && !showCount && <span />}
+              {hasMenu && !isMobile && (
+                <span className="timeline-pending-save" />
+              )}
+              {hasMenu && <span />}
+            </span>
           )}
           {!post.outgoing && (
             <div className="timeline-post-tools">

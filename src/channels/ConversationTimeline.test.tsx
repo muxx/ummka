@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
@@ -274,6 +275,7 @@ test.each([true, false])(
       outgoingRowState(post, sending, true);
     const props = {
       ...view,
+      author: () => ({ name: "Ada", isBot: false }),
       page: page(previous),
       connection: store.connection,
     };
@@ -343,19 +345,28 @@ test("joins an own history update to its receipt before painting it beside the l
         finish = resolve;
       }),
   );
-  const canonical = server("receipt", 2, { message: local.message });
+  const canonical = server("receipt", 2, {
+    message: local.message,
+    pendingPostId: local.pendingId,
+  });
   const other = server("other", 3, { userId: "peer", message: "Peer message" });
+  const own = server("second-device", 4, { message: "Another device" });
+  const older = server("older", 0, { message: "Older own post" });
   rendered.rerender(
     <ConversationTimeline
       {...props}
-      page={page(other, canonical, ...props.page.posts)}
+      page={page(own, other, canonical, ...props.page.posts, older)}
     />,
   );
   expect(screen.getByText("Peer message")).toBeTruthy();
+  expect(screen.getByText("Another device")).toBeTruthy();
+  expect(screen.getByText("Older own post")).toBeTruthy();
+  expect(screen.getByText(local.message).closest("article")).toBe(outgoing);
+  await act(async () => finish([local]));
   expect(screen.getByText(local.message).closest("article")).toBe(outgoing);
   saving = false;
   store.saved[0] = { ...local, confirmedPostId: canonical.id };
-  await act(async () => finish([...store.saved]));
+  await act(async () => store.changed());
   expect(
     screen.getByText(local.message).closest("article")?.dataset.postId,
   ).toBe(canonical.id);
@@ -470,26 +481,42 @@ test("distinguishes an active send, a definite refusal, an uncertain retry and a
   expect(label(pending(1, { confirmedPostId: "server" }))).toBe("");
 });
 
-test("copies the shown text including line breaks from an earlier login without network", async () => {
-  const message = "first line\n**second** 🐻";
-  const clipboard = {
-    writeText: vi
-      .fn()
-      .mockRejectedValueOnce(new Error("system clipboard"))
-      .mockResolvedValue(undefined),
-  };
-  vi.stubGlobal("navigator", { clipboard, onLine: false });
-  const store = account([pending(7, { message, previousLogin: true })]);
-  render(<ConversationTimeline {...view} connection={store.connection} />);
-  const button = await screen.findByRole("button", { name: "Copy text" });
-  fireEvent.click(button);
-  await screen.findByText("Couldn’t copy the text.");
-  fireEvent.click(button);
-  await screen.findByText("Text copied.");
-  expect(clipboard.writeText).toHaveBeenCalledWith(message);
-  expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
-  expect(store.saved).toHaveLength(1);
-});
+test.skipIf(isAndroid)(
+  "copies the shown text on desktop including line breaks from an earlier login without network",
+  async () => {
+    const message = "first line\n**second** 🐻";
+    const clipboard = {
+      writeText: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("system clipboard"))
+        .mockResolvedValue(undefined),
+    };
+    vi.stubGlobal("navigator", { clipboard, onLine: false });
+    const store = account([pending(7, { message, previousLogin: true })]);
+    render(<ConversationTimeline {...view} connection={store.connection} />);
+    const button = await screen.findByRole("button", { name: "Copy text" });
+    fireEvent.click(button);
+    await screen.findByText("Couldn’t copy the text.");
+    fireEvent.click(button);
+    await screen.findByText("Text copied.");
+    expect(clipboard.writeText).toHaveBeenCalledWith(message);
+    expect(store.connection.dismissPendingPost).not.toHaveBeenCalled();
+    expect(store.saved).toHaveLength(1);
+  },
+);
+
+test.runIf(isAndroid)(
+  "keeps an earlier-login attempt visible without offering copy before a clipboard grant",
+  async () => {
+    const store = account([
+      pending(7, { message: "Previous login", previousLogin: true }),
+    ]);
+    render(<ConversationTimeline {...view} connection={store.connection} />);
+    await screen.findByText("Previous login");
+    expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  },
+);
 
 test("removes just the observed attempt, refreshes offline and returns keyboard focus to this timeline", async () => {
   const store = account([pending(8, { message: "local only" })]);

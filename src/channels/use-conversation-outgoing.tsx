@@ -37,7 +37,6 @@ type Props = {
 };
 type Slice = {
   retiredKeys: ReadonlyMap<string, string>;
-  history: readonly LocalPost[];
   records: OutgoingRow[];
   more: boolean;
   pages: number;
@@ -45,7 +44,6 @@ type Slice = {
 };
 const emptySlice: Slice = {
   retiredKeys: new Map(),
-  history: [],
   records: [],
   more: false,
   pages: 0,
@@ -112,7 +110,6 @@ export function useConversationOutgoing({
       try {
         while (requested && !controller.signal.aborted) {
           requested = false;
-          const historyAtRead = currentHistory();
           const result = await readOutgoingPages(
             connection,
             channelId,
@@ -136,10 +133,13 @@ export function useConversationOutgoing({
             const visibleIds = new Set(published.map((post) => post.id));
             for (const [id, key] of previous.retiredKeys)
               if (visibleIds.has(id)) retiredKeys.set(id, key);
+            for (const post of published)
+              if (post.pendingPostId)
+                retiredKeys.set(post.id, post.pendingPostId);
             for (const post of previous.records)
               if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
                 retiredKeys.set(post.confirmedPostId, post.pendingId);
-            return { ...result, records, history: historyAtRead, retiredKeys };
+            return { ...result, records, retiredKeys };
           });
           if (published.length && records.length) {
             const { matched } = conversationRows(
@@ -203,33 +203,10 @@ export function useConversationOutgoing({
   }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
 
   const visible = enabled ? slice : emptySlice;
-  const { messages, afterGap, matched, needsReceipts } = useMemo(() => {
-    let published = history;
-    // A WebSocket update can publish our server row before the in-flight
-    // outbox read returns its receipt. Present the pair in the same commit.
-    if (
-      !visible.failed &&
-      history !== visible.history &&
-      placement !== "hidden" &&
-      visible.records.some(
-        ({ state }) =>
-          state.kind === "sending" || state.actions.checkDelivery === true,
-      )
-    ) {
-      const known = new Set(visible.history.map((post) => post.id));
-      for (const post of visible.records)
-        if (post.confirmedPostId) known.add(post.confirmedPostId);
-      published = history.filter(
-        (post) =>
-          post.userId !== userId ||
-          post.channelId !== channelId ||
-          post.rootId !== (rootId ?? null) ||
-          known.has(post.id),
-      );
-    }
-    return {
-      ...conversationRows(
-        published,
+  const { messages, afterGap, matched } = useMemo(
+    () =>
+      conversationRows(
+        history,
         visible.records,
         channelId,
         rootId ?? null,
@@ -237,14 +214,12 @@ export function useConversationOutgoing({
         placement,
         visible.retiredKeys,
       ),
-      needsReceipts: published.length !== history.length,
-    };
-  }, [history, visible, channelId, rootId, userId, placement]);
+    [history, visible, channelId, rootId, userId, placement],
+  );
   const hasMatchedReceipt = useEffectEvent(() => matched.length > 0);
   useEffect(() => {
-    if (needsReceipts || (history.length && hasMatchedReceipt()))
-      retry.current?.();
-  }, [history, needsReceipts]);
+    if (history.length && hasMatchedReceipt()) retry.current?.();
+  }, [history]);
   return {
     messages,
     afterGap,

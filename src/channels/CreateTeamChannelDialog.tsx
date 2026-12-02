@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -361,11 +362,13 @@ export function CreateTeamChannelDialog({
             aria-busy={busy || undefined}
             type="submit"
           >
-            {phase === "unknown"
-              ? text.back
-              : phase === "known" || phase === "checking"
-                ? text.open
-                : text.create}
+            <StableActionLabel labels={[text.create, text.open, text.back]}>
+              {phase === "unknown"
+                ? text.back
+                : phase === "known" || phase === "checking"
+                  ? text.open
+                  : text.create}
+            </StableActionLabel>
           </button>
         </footer>
       </form>

@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
@@ -197,7 +198,9 @@ export function SidebarCategoryEditor({
               ref={secondary}
               onClick={() => dismiss(phase === "edit")}
             >
-              {phase === "edit" ? text.cancel : text.close}
+              <StableActionLabel labels={[text.cancel, text.close]}>
+                {phase === "edit" ? text.cancel : text.close}
+              </StableActionLabel>
             </button>
           )}
           <button
@@ -207,7 +210,17 @@ export function SidebarCategoryEditor({
             data-danger={(!create && !receipt) || undefined}
             aria-disabled={busy || undefined}
           >
-            {primaryLabel}
+            <StableActionLabel
+              labels={[
+                create ? text.createButton : text.removeButton,
+                create ? text.creating : text.removing,
+                text.checking,
+                text.check,
+                text.done,
+              ]}
+            >
+              {primaryLabel}
+            </StableActionLabel>
           </button>
         </footer>
       </form>

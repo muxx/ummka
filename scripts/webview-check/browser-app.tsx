@@ -195,7 +195,8 @@ async function checkThreadReply(
           window.innerHeight >= keyboardClosedHeight) ||
         rect.bottom <= feed.top ||
         rect.top >= feed.bottom ||
-        row?.hasAttribute("data-outgoing") ||
+        (row?.dataset.outgoing !== undefined &&
+          row.dataset.outgoing !== "delivered") ||
         field.value ||
         townDraft.value !== "Draft from the channel window"
       )
