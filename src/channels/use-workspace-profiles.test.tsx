@@ -206,6 +206,35 @@ test.each([true, false])(
   },
 );
 
+test("a newer signed chunk protects the warm owner while the rest of the lookup is pending", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.rememberMention("member", authors.nextMentionOrder(), member, true);
+  const older = authors.nextMentionOrder();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const started = deferred<void>();
+  const rest = deferred<ReturnType<typeof channelProfile>[]>();
+  connection.refreshSavedProfiles = async (_query, _signal, observe) => {
+    observe?.().matched(new Map([["member", member.id]]));
+    started.resolve();
+    return rest.promise;
+  };
+  const names = Array.from({ length: 100 }, (_, n) => "other" + n);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member", ...names] },
+      true,
+      sessionIssue,
+    ),
+  );
+  await act(async () => started.promise);
+  act(() => authors.rememberMention("member", older));
+  expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+  await act(async () => rest.resolve([member]));
+  expect(view.result.current.mentionUsernames?.member).toBe(member.id);
+});
+
 test("a dormant username refusal survives eviction until a newer signed match", async () => {
   const connection = account();
   const authors = accountProfilesFor(connection.lifetime);

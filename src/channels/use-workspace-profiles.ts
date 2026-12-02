@@ -262,7 +262,10 @@ export function useWorkspaceProfiles(
             observedAliases = true;
             for (const [name, id] of batch) {
               seen.names.add(name);
-              if (mentionNames.has(name)) seen.mentions.add(name);
+              if (mentionNames.has(name)) {
+                seen.mentions.add(name);
+                if (id !== null) authors.observeMentionMatch(name, order);
+              }
               const previous = seen.observed.get(name);
               seen.observed.delete(name);
               seen.observed.set(name, {

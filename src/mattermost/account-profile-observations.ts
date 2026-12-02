@@ -383,6 +383,17 @@ export function createWarmAuthorProfiles() {
       if (removed) changed();
     },
     nextMentionOrder: () => ++observationOrder,
+    observeMentionMatch(name: string, order: number) {
+      if (closed) return;
+      const prior = mentionOwners.get(name);
+      // The signed response orders refusals as soon as its chunk commits.
+      // Publishing the target still requires the current saved name binding.
+      if (prior) prior.order = Math.max(prior.order, order);
+      else {
+        mentionOwners.set(name, { order });
+        trimMentions();
+      }
+    },
     rememberMention(
       name: string,
       order: number,

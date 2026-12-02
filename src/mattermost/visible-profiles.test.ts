@@ -159,6 +159,35 @@ test.each([403, 503])(
   },
 );
 
+test("a native body-stream network failure leaves later username chunks eligible", async () => {
+  const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const failure = new TypeError("response stream", { cause: "network" });
+  const { config } = fixture((_path, keys) =>
+    keys.length === 100
+      ? new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(failure);
+            },
+          }),
+        )
+      : Response.json([row(100)]),
+  );
+  const matched = vi.fn();
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames },
+      undefined,
+      undefined,
+      () => ({ matched, refused: vi.fn() }),
+    ),
+  ).rejects.toBe(failure);
+  expect(matched).toHaveBeenCalledExactlyOnceWith(
+    new Map([[usernames[100], id(100)]]),
+  );
+});
+
 test("a later full profile owns a rename while a partial response leaves the earlier full row", async () => {
   for (const [time, expected] of [
     [10, "new-name"],

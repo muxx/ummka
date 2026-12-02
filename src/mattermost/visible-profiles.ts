@@ -121,7 +121,7 @@ export async function loadVisibleProfiles(
     }
   }
   async function read(keys: string[], kind: "id" | "username") {
-    let failure: ResponseError | FetchError | undefined;
+    let failure: ResponseError | FetchError | TypeError | undefined;
     const refused: string[] = [];
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
@@ -131,9 +131,11 @@ export async function loadVisibleProfiles(
         signal?.throwIfAborted();
         if (kind !== "username") throw error;
         if (
-          error instanceof FetchError &&
-          error.cause instanceof TypeError &&
-          (error.cause.cause === undefined || error.cause.cause === "network")
+          (error instanceof TypeError && error.cause === "network") ||
+          (error instanceof FetchError &&
+            error.cause instanceof TypeError &&
+            (error.cause.cause === undefined ||
+              error.cause.cause === "network"))
         ) {
           failure ??= error;
           continue;
