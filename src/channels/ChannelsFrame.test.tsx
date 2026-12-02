@@ -367,6 +367,63 @@ test("reserves the inbox size button for a selected discussion", () => {
   }
 });
 
+test("restores focus to a thread when the retained Files pane is hidden", () => {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
+  const observers = new Set<() => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe() {
+        observers.add(this.callback);
+      }
+      disconnect() {
+        observers.delete(this.callback);
+      }
+    },
+  );
+  try {
+    width.mockReturnValue(1440);
+    render(
+      <ChannelsFrame
+        {...frame()}
+        sidePanel={
+          <aside hidden>
+            <header className="context-panel-header">
+              <h2 tabIndex={-1}>Channel files</h2>
+            </header>
+          </aside>
+        }
+        sidePanelHidden
+        thread={{
+          id: "file-reply",
+          title: "Replies",
+          content: <p>Reply with an attachment</p>,
+          close: vi.fn(),
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Expand panel" }));
+    const restore = screen.getByRole("button", {
+      name: "Restore narrow panel",
+    });
+    vi.spyOn(restore, "getClientRects").mockReturnValue({
+      length: 1,
+    } as DOMRectList);
+    width.mockReturnValue(820);
+    act(() => {
+      for (const observe of observers) observe();
+    });
+    expect(document.activeElement).toBe(restore);
+    fireEvent.click(restore);
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: "Replies" }),
+    );
+  } finally {
+    width.mockRestore();
+  }
+});
+
 test("moves focus into the single inbox thread and keeps the navigation resizer", () => {
   const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
   width.mockReturnValue(820);
