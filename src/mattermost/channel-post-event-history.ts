@@ -98,7 +98,18 @@ export async function applyPostEventHistory(
   const stored = await writer.store(load, changes, archived);
   if (stored.kind === "applied" && stored.archived)
     refused.push(...stored.archived);
-  if (stored.kind === "applied" && !signal.aborted) observePosts?.(observed);
+  if (stored.kind === "applied" && !signal.aborted && observePosts) {
+    const versions = new Map(
+      stored.changes.flatMap((row) =>
+        row.kind === "save" ? [[row.id, row.updateAt] as const] : [],
+      ),
+    );
+    observePosts(
+      observed.filter(
+        (post) => post.id && versions.get(post.id) === post.updateAt,
+      ),
+    );
+  }
   return {
     result: { kind: stored.kind },
     changes: stored.kind === "applied" ? stored.changes : [],

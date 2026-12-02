@@ -69,12 +69,29 @@ fn record_denial(
     } else {
         cutoff
     };
-    let wrote = tx.prepare_cached(
+    if let Some((old, stamp)) = tx
+        .prepare_cached(
+            "SELECT cutoff,observation FROM history_access WHERE channel_id=?1 AND thread_id=?2",
+        )?
+        .query_row(params![channel, thread], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })
+        .optional()?
+    {
+        if stamp > observation {
+            return Ok(false);
+        }
+        if old > effective {
+            // Rows may have entered the cache since the original cutoff.
+            // Preserve its original order before publishing the lower bound.
+            hide_bodies(tx, channel, thread, old, stamp)?;
+        }
+    }
+    tx.prepare_cached(
         "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
-         ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=max(history_access.cutoff,excluded.cutoff),observation=excluded.observation
-         WHERE excluded.observation>=history_access.observation",
+         ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=excluded.cutoff,observation=excluded.observation",
     )?.execute(params![channel,thread,effective,observation])?;
-    Ok(wrote != 0 && !newer)
+    Ok(!newer)
 }
 
 fn apply(
@@ -241,6 +258,37 @@ pub(super) fn archive_body(
     .query_row(params![post, observation], |r| r.get(0))
 }
 
+fn remember_version(
+    tx: &Transaction<'_>,
+    channel: &str,
+    id: &str,
+    version: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO history_body_access(post_id,channel_id,known_version) VALUES(?1,?2,?3)
+         ON CONFLICT(post_id) DO UPDATE SET known_version=max(known_version,excluded.known_version),
+           channel_id=excluded.channel_id",
+    )?
+    .execute(params![id, channel, version])?;
+    Ok(())
+}
+
+pub(super) fn observe_edit(
+    tx: &Transaction<'_>,
+    post: &super::StoredPost,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    remember_version(tx, &post.channel_id, &post.id, post.update_at)?;
+    let mut scopes = HashMap::new();
+    confirm_post(
+        &mut scopes,
+        &post.id,
+        post.root_id.as_deref(),
+        post.create_at,
+    );
+    apply(tx, &post.channel_id, observation, &scopes, true)
+}
+
 pub(super) fn observe_point(
     tx: &Transaction<'_>,
     id: &str,
@@ -249,15 +297,20 @@ pub(super) fn observe_point(
 ) -> rusqlite::Result<bool> {
     // Even when a later denial supersedes this lookup, its newer version
     // prevents another request from restoring an older retained body.
-    tx.prepare_cached(
-        "INSERT INTO history_body_access(post_id,channel_id,known_version) VALUES(?1,?2,?3)
-         ON CONFLICT(post_id) DO UPDATE SET known_version=max(known_version,excluded.known_version),
-           channel_id=excluded.channel_id",
-    )?
-    .execute(params![id, post.channel_id, post.update_at])?;
+    remember_version(tx, &post.channel_id, id, post.update_at)?;
     let mut scopes = HashMap::new();
     confirm_post(&mut scopes, id, post.root_id.as_deref(), post.create_at);
     apply(tx, &post.channel_id, observation, &scopes, false)
+}
+
+// A superseded edit for an uncached ID does not by itself establish a refusal.
+pub(super) fn known_hidden(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "SELECT (EXISTS(SELECT 1 FROM history_post WHERE id=?1) OR EXISTS(
+           SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL))
+         AND NOT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1)",
+    )?
+    .query_row([id], |r| r.get(0))
 }
 
 pub(super) fn visible(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {

@@ -127,6 +127,39 @@ test("only an explicit archive denial enters the ordered event transaction", asy
   );
   expect((await run([edited])).refused).toBeUndefined();
 });
+test("a held edit that SQLite reports archived reaches the reader as a refusal", async () => {
+  const { api, writer, owner } = setup();
+  let deliver!: (post: Post) => void;
+  api.getPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        deliver = resolve;
+      }),
+  );
+  const observe = vi.fn();
+  const read = applyPostEventHistory(
+    api,
+    writer,
+    channelId,
+    [edited],
+    owner.signal,
+    observe,
+  );
+  await vi.waitFor(() => expect(api.getPost).toHaveBeenCalledOnce());
+  writer.store.mockResolvedValueOnce({
+    kind: "applied",
+    changes: [],
+    archived: [postId],
+  });
+  deliver(wire);
+  expect(await read).toEqual({
+    result: { kind: "applied" },
+    changes: [],
+    refused: [postId],
+  });
+  expect(observe.mock.calls.flat(2)).toEqual([]);
+});
+
 test("an abort during GET releases the ticket even when the transport returns a response", async () => {
   const { api, owner, writer, run } = setup();
   api.getPost.mockImplementationOnce(async () => {

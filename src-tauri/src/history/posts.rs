@@ -361,6 +361,18 @@ impl StoredPost {
 }
 
 impl PostChange {
+    fn checked_id<'a>(
+        &'a self,
+        channel: &str,
+        ids: &mut HashSet<&'a str>,
+    ) -> Result<&'a str, HistoryError> {
+        let (id, incoming_channel) = self.identity()?;
+        if incoming_channel != channel || !is_mattermost_id(id) || !ids.insert(id) {
+            return Err(HistoryError::InvalidPost);
+        }
+        Ok(id)
+    }
+
     fn identity(&self) -> Result<(&str, &str), HistoryError> {
         match self {
             Self::Save(post) => {
@@ -872,13 +884,37 @@ impl AccountHistory {
                         denied.push(id);
                     }
                 }
-                write_changes(tx, &load, &changes, false)?;
-                let mut read = tx.prepare_cached(READ)?;
-                let mut committed = Vec::with_capacity(changes.len());
+                let mut accepted = Vec::with_capacity(changes.len());
+                let mut seen = HashSet::new();
+                for change in &changes {
+                    change.checked_id(&load.channel_id, &mut seen)?;
+                }
                 for change in changes {
+                    if let PostChange::Save(post) = &change {
+                        if cached_channel(tx, &post.id)?
+                            .is_some_and(|channel| channel != load.channel_id)
+                        {
+                            return Err(HistoryError::InvalidPost);
+                        }
+                        if !super::read_access::observe_edit(tx, post, load.observation_order)? {
+                            if super::read_access::known_hidden(tx, &post.id)? {
+                                denied.push(post.id.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    accepted.push(change);
+                }
+                write_changes(tx, &load, &accepted, false)?;
+                super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
+                let mut read = tx.prepare_cached(READ)?;
+                let mut committed = Vec::with_capacity(accepted.len());
+                for change in accepted {
                     match change {
                         PostChange::Save(post) => {
-                            if let Some(current) =
+                            if !super::read_access::visible(tx, &post.id)? {
+                                denied.push(post.id);
+                            } else if let Some(current) =
                                 read.query_row([post.id], StoredPost::from_row).optional()?
                             {
                                 committed.push(PostChange::Save(Box::new(current)));
@@ -1004,10 +1040,7 @@ fn write_changes(
     let mut removals = Vec::new();
     let mut reactions_changed = false;
     for change in changes {
-        let (id, incoming_channel) = change.identity()?;
-        if incoming_channel != channel || !is_mattermost_id(id) || !ids.insert(id) {
-            return Err(HistoryError::InvalidPost);
-        }
+        let id = change.checked_id(channel, &mut ids)?;
         let stored = previous
             .query_row([id], |r| {
                 Ok(PreviousPost {

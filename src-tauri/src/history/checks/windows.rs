@@ -845,6 +845,89 @@ fn restore_distinct_bodies_in_any_completion_order(dir: &Path) -> Result<(), His
     Ok(())
 }
 
+fn lower_positive_cutoff_keeps_the_body_that_came_with_it(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for earlier_finishes_first in [true, false] {
+        let path = dir.join(if earlier_finishes_first {
+            "denial-first"
+        } else {
+            "body-first"
+        });
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(C, 160), (B, 100), (A, 80)]),
+        )?;
+        let denial = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        let mut high = page(WindowSource::Unread, &[]);
+        high.first_inaccessible_post_time = Some(150);
+        let mut low = page(WindowSource::Unread, &[(B, 100)]);
+        low.first_inaccessible_post_time = Some(50);
+        if earlier_finishes_first {
+            view.apply_channel_window(denial, &high)?;
+            view.apply_channel_window(newer, &low)?;
+        } else {
+            view.apply_channel_window(newer, &low)?;
+            view.apply_channel_window(denial, &high)?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        let latest = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+        assert_eq!(latest.first_inaccessible_post_time, 50);
+        assert_eq!(ids(&latest), [C, B]);
+        assert!(view.read_post(C)?.is_some() && view.read_post(B)?.is_some());
+        assert!(view.read_post(A)?.is_none());
+    }
+    Ok(())
+}
+
+fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(B, 110), (A, 100)]);
+    if let PostChange::Save(reply) = &mut initial.changes[0] {
+        reply.root_id = Some(A.into());
+    }
+    apply(&mut view, &initial)?;
+    let held = view.begin_channel_load(CHANNEL)?;
+    let denial = view.begin_cached_post_observation(B.into())?;
+    view.archive_cached_post(denial)?;
+    if let PostChange::Save(reply) = &mut initial.changes[0] {
+        reply.update_at = 210;
+        reply.message = "Held edit".into();
+    }
+    let result = view.apply_channel_events(held, initial.changes, vec![])?;
+    assert!(
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived}
+        if archived==[B] && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==A))
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut reply = save(B, 110);
+    if let PostChange::Save(p) = &mut reply {
+        p.root_id = Some(A.into());
+        p.update_at = 210;
+        p.message = "Current signed edit".into();
+    }
+    let fresh = view.begin_channel_load(CHANNEL)?;
+    let result = view.apply_channel_events(fresh, vec![reply], vec![])?;
+    assert!(
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived}
+        if archived.is_empty() && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==B))
+    );
+    drop(view);
+    assert_eq!(
+        AccountHistory::open(dir, &owner)?
+            .read_post(B)?
+            .unwrap()
+            .message,
+        "Current signed edit"
+    );
+    Ok(())
+}
+
 fn signed_edit_denial_preserves_known_version(dir: &Path) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
     let mut view = AccountHistory::open(dir, &owner)?;
@@ -1108,6 +1191,8 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
     delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
     restore_distinct_bodies_in_any_completion_order(&root.join("independent-confirmations"))?;
+    lower_positive_cutoff_keeps_the_body_that_came_with_it(&root.join("lower-signed-cutoff"))?;
+    signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;
     signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
     archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
     ties_and_visibility(&root.join("ties"))?;
