@@ -160,7 +160,8 @@
 .profile-card-controls {
   position: absolute;
   inset-block-start: 4px;
-  inset-inline-end: 4px;
+  align-self: flex-end;
+  margin-inline-end: 4px;
   display: flex;
   z-index: 1;
 }

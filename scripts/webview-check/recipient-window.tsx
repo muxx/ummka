@@ -261,13 +261,30 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
       const heading = within(card).getByRole("heading", { level: 3 });
       const close = within(card).getByRole("button", { name: "Close" });
       if (card.dataset.presentation === "task") {
-        for (const action of [
-          close,
-          within(card).getByRole("button", { name: "Back" }),
-        ]) {
-          const box = action.getBoundingClientRect();
-          if (box.width < 44 || box.height < 44)
-            throw Error("Profile controls need a 44 px touch target");
+        const back = within(card).getByRole("button", { name: "Back" });
+        const oldDir = card.getAttribute("dir");
+        const oldStyle = card.style.cssText;
+        try {
+          card.style.setProperty("--window-dialog-safe-left", "44px");
+          card.style.setProperty("--window-dialog-safe-right", "44px");
+          for (const dir of ["ltr", "rtl"]) {
+            card.dir = dir;
+            const sheet = card.getBoundingClientRect();
+            for (const action of [back, close]) {
+              const box = action.getBoundingClientRect();
+              if (
+                box.width < 44 ||
+                box.height < 44 ||
+                box.left < sheet.left + 44 ||
+                box.right > sheet.right - 44
+              )
+                throw Error("Profile controls must fit inside the safe area");
+            }
+          }
+        } finally {
+          card.style.cssText = oldStyle;
+          if (oldDir === null) card.removeAttribute("dir");
+          else card.dir = oldDir;
         }
       }
       const oldMaxHeight = card.style.maxHeight;
