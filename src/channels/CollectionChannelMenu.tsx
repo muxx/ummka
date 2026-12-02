@@ -145,7 +145,7 @@ function ChannelTopicButton({
       className="conversation-heading-description conversation-topic"
       id={id}
       data-tooltip={label}
-      data-tooltip-overflow=""
+      data-tooltip-overflow="bdi"
     >
       <button
         type="button"

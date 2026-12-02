@@ -22,8 +22,8 @@ import {
   PaneSizeToggle,
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
-import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";

@@ -34,7 +34,8 @@
   gap: 7px;
 }
 .conversation-heading-title > bdi,
-.conversation-heading-description {
+.conversation-heading-description:not(.conversation-topic),
+.conversation-topic > bdi {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -91,6 +92,7 @@
   width: 100%;
 }
 .conversation-topic > bdi {
+  display: block;
   position: relative;
   pointer-events: none;
 }
