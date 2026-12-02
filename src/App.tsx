@@ -14,7 +14,6 @@ import {
   createThreadReadCoordination,
   type ThreadReadCoordination,
 } from "./mattermost/thread-read-coordination";
-import "./entry/system-post-notice.css";
 
 type DeviceLaunch = Awaited<ReturnType<typeof getDeviceLaunchContext>>;
 type Launch =

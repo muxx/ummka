@@ -26,6 +26,8 @@ Give headings, tab and navigation labels, body text, and supporting text semanti
 
 Use a common state block for first loading, confirmed empty results and failed reads with Retry when available. Keep the existing rows usable while refreshing, and show the refreshing status after one second. Keep pagination and permission states tied to the reading surface that owns them.
 
+Use the same high-contrast surface for feedback at the bottom center of the window. Brief feedback clears after its announcement. When the notice offers an action, keep it visible and give the buttons keyboard focus targets and room to wrap on narrow screens. A successful link directly reveals its destination. Keep consent and errors from an active modal in dialogs.
+
 ### Context panel headers and action groups
 
 Give context panels a shared header. Put Back on the left when the panel has a visible parent screen. Back, Escape, and the system Back action follow the same route and restore focus to the control that opened it. A direct entry from the channel uses the channel as its parent. Close dismisses the side pane and restores focus to its opener. A dialog closes within its own route and restores focus to the control that summoned it.

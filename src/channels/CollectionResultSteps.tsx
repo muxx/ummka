@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { usesMacOSOverlay } from "../build-platform.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultStepFailure } from "../entry/use-result-browser.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
@@ -331,12 +332,7 @@ export function CollectionResultSteps({
         <StepIcon path="m6 6 12 12M18 6 6 18" />
       </button>
       {!search && notice && (
-        <span
-          className="post-action-notice workspace-feedback saved-return-notice"
-          role="status"
-        >
-          {notice.text}
-        </span>
+        <FeedbackNotice role="status">{notice.text}</FeedbackNotice>
       )}
       {children}
     </fieldset>

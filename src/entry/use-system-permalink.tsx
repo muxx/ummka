@@ -10,7 +10,8 @@ import type { ConversationLinkScope } from "../channels/named-channel-navigation
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
 import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
+import { PromptDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../mattermost/system-channels-links.ts";
 import type { EntryLanguage } from "./language.ts";
 import { membershipConfirmationText } from "./use-message-navigation";
+import "./destination-dialog.css";
 
 type Target =
   | Extract<ChannelsTarget, { kind: "permalink" }>
@@ -149,10 +151,12 @@ function makeGate(
 function TableLinkNotice({
   label,
   dismiss,
+  actions,
   children,
 }: {
   label: string;
   dismiss: () => void;
+  actions: ReactNode;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -163,18 +167,23 @@ function TableLinkNotice({
     return () => dialog.close();
   }, []);
   return (
-    <WindowDialog
+    <PromptDialog
       presentation="alert"
       ref={ref}
-      className="system-post-notice"
+      className="destination-dialog"
+      data-layout="notice"
+      heading={<h2>{label}</h2>}
+      action={actions}
       aria-label={label}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
       }}
     >
-      {children}
-    </WindowDialog>
+      <div className="destination-form modal-scroll">
+        <p role="status">{children}</p>
+      </div>
+    </PromptDialog>
   );
 }
 
@@ -810,10 +819,12 @@ export function useSystemPermalink(
       (language === "ru" ? "Ссылка на сообщение" : "Message link");
     const content = (
       <>
-        <p role="status">
-          {membership && `${membership} `}
-          {message} {address && <bdi>{address}</bdi>}
-        </p>
+        {membership && `${membership} `}
+        {message} {address && <bdi>{address}</bdi>}
+      </>
+    );
+    const actions = (
+      <>
         {canRetry && (
           <button type="button" onClick={() => retry(otherServer)}>
             {text.retry}
@@ -829,14 +840,14 @@ export function useSystemPermalink(
     const table = source?.origin.closest("dialog[open]");
     if (table && state.kind !== "switching" && state.kind !== "target")
       return (
-        <TableLinkNotice label={label} dismiss={dismiss}>
+        <TableLinkNotice label={label} dismiss={dismiss} actions={actions}>
           {content}
         </TableLinkNotice>
       );
     return (
-      <aside className="system-post-notice" aria-label={label}>
+      <FeedbackNotice label={label} actions={actions}>
         {content}
-      </aside>
+      </FeedbackNotice>
     );
   }
   return {

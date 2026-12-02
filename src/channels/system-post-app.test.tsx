@@ -1606,7 +1606,9 @@ test("successful linked sign-in shows one stage until the exact post can open", 
   expect(screen.getByRole("status").textContent).toBe("Waiting for the server");
   expect(screen.getByText(tooltipText(base)).textContent).toBe("example.test");
   expect(screen.getByText("Winter")).toBeTruthy();
-  expect(document.querySelector(".system-post-notice")).toBeNull();
+  expect(
+    document.querySelector(".workspace-feedback[data-actionable]"),
+  ).toBeNull();
   expect(screen.queryByRole("heading", { name: "Choose a team" })).toBeNull();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(acks).toEqual([]);

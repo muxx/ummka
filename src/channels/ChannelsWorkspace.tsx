@@ -16,6 +16,7 @@ import {
 } from "react";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -5655,16 +5656,13 @@ export function ChannelsWorkspace({
         }
       />
       {resultRevocation && (
-        <span
-          className="post-action-notice workspace-feedback saved-return-notice"
-          role="status"
-        >
+        <FeedbackNotice role="status">
           {resultRevocation.team
             ? searchCopy[language].revokedOrigin(resultRevocation.team)
             : resultRevocation.row
               ? searchCopy[language].rowUnavailable
               : searchCopy[language].returnUnavailable}
-        </span>
+        </FeedbackNotice>
       )}
       {closePrompt && channel && (
         <CloseConversationPrompt
@@ -5692,29 +5690,24 @@ export function ChannelsWorkspace({
         />
       )}
       {editUnavailable && (
-        <div className="post-action-notice" role="status">
+        <FeedbackNotice role="status">
           {editTeamChannelCopy[language].unavailable}
-        </div>
+        </FeedbackNotice>
       )}
       {archiveNotice && (
-        <div className="post-action-notice" role="status">
-          {archiveNotice}
-        </div>
+        <FeedbackNotice role="status">{archiveNotice}</FeedbackNotice>
       )}
       {(savedSource || savedRevoked) && (
         <div role="status">
           {savedReminder && savedReminder.source === savedSource && (
-            <span
-              key={savedReminder.sequence}
-              className="post-action-notice workspace-feedback saved-return-notice"
-            >
+            <FeedbackNotice key={savedReminder.sequence}>
               {collectionLabels.savedIn(savedReminder.source.teamName)}
-            </span>
+            </FeedbackNotice>
           )}
           {revocationActive && (
-            <span className="post-action-notice workspace-feedback saved-return-notice">
+            <FeedbackNotice>
               {collectionLabels.revokedSource(savedRevoked.name)}
-            </span>
+            </FeedbackNotice>
           )}
         </div>
       )}
@@ -5745,9 +5738,9 @@ export function ChannelsWorkspace({
                       </CardImageConnection>
                       <div role="status">
                         {publishedReactions.notice && (
-                          <span className="post-action-notice workspace-feedback">
+                          <FeedbackNotice>
                             {publishedReactions.notice}
-                          </span>
+                          </FeedbackNotice>
                         )}
                       </div>
                     </PublishedReactions>

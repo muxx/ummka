@@ -29,7 +29,7 @@
   --consent-shadow: 0 12px 40px #00000073;
 }
 /* The focused decision already describes the pending system link. */
-:root:has(.destination-dialog:modal) .system-post-notice {
+:root:has(.destination-dialog:modal) .workspace-feedback[data-actionable] {
   visibility: hidden;
 }
 .destination-dialog::backdrop {
