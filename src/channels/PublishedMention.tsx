@@ -9,7 +9,10 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
-import { DisclosureMention } from "./disclosure-mentions.tsx";
+import {
+  DisclosureMention,
+  DisclosureMentionVisibility,
+} from "./disclosure-mentions.tsx";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
@@ -63,7 +66,8 @@ export function PublishedMentionChannel({
 
 function useMentionScope(handle: string, passive = false) {
   const scope = useContext(PublishedMentionProfiles);
-  const register = scope?.register;
+  const permits = useContext(DisclosureMentionVisibility);
+  const register = !permits || permits(handle) ? scope?.register : undefined;
   const channel = passive ? undefined : scope?.groupChannel;
   useLayoutEffect(
     () => register?.(handle, channel),
@@ -124,40 +128,23 @@ function MentionLabel({
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
-  return (
-    <DisclosureMention handle={node.handle} literal={node.text}>
-      <PassiveMention node={node} />
-    </DisclosureMention>
-  );
-}
-
-function PassiveMention({ node }: { node: Mention }) {
   const scope = useMentionScope(node.handle, true);
   const label = publishedPersonMentionLabel(node, scope);
-  if (!label) return node.text;
   return (
-    <>
-      <MentionLabel display={label.name} literal={label.literal} />
-      {label.punctuation}
-    </>
+    <DisclosureMention handle={node.handle} literal={node.text}>
+      {label ? (
+        <>
+          <MentionLabel display={label.name} literal={label.literal} />
+          {label.punctuation}
+        </>
+      ) : (
+        node.text
+      )}
+    </DisclosureMention>
   );
 }
 
 export function PublishedMention({
-  node,
-  locale,
-}: {
-  node: Mention;
-  locale: EntryLanguage;
-}) {
-  return (
-    <DisclosureMention handle={node.handle} literal={node.text}>
-      <InteractiveMention node={node} locale={locale} />
-    </DisclosureMention>
-  );
-}
-
-function InteractiveMention({
   node,
   locale,
 }: {
@@ -170,6 +157,7 @@ function InteractiveMention({
   const person =
     mention?.target.kind === "person" ? mention.target.profile : undefined;
   const source = useRef<HTMLElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
   const rememberSource = useCallback((element: HTMLElement | null) => {
     source.current = element;
   }, []);
@@ -177,7 +165,7 @@ function InteractiveMention({
     person?.id,
     interactive ? profiles : null,
     locale,
-    { key: node.text, element: source, anchored: true },
+    { key: node.text, element: source, fallback: marker, anchored: true },
   );
   let content = retainSource ? (
     <span ref={rememberSource} tabIndex={-1}>
@@ -219,8 +207,14 @@ function InteractiveMention({
   }
   return (
     <>
-      {content}
-      {!sourceDenied && mention?.punctuation}
+      <DisclosureMention
+        handle={node.handle}
+        literal={node.text}
+        marker={marker}
+      >
+        {content}
+        {!sourceDenied && mention?.punctuation}
+      </DisclosureMention>
       {card}
     </>
   );

@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { isDialogBackdrop, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -176,14 +177,14 @@ function ParticipantProfileDialog({
     register(element);
     closeButton.current?.focus({ preventScroll: true });
     return () => {
+      const target = origin.isConnected
+        ? origin
+        : (sourceRef?.current ?? fallback?.current);
+      const returnFocus =
+        restore.current && target ? capturePostBodyFocus(target) : undefined;
       element.close();
       register(null);
-      if (restore.current) {
-        const target = origin.isConnected
-          ? origin
-          : (sourceRef?.current ?? fallback?.current);
-        target?.focus({ preventScroll: true });
-      }
+      returnFocus?.();
     };
   }, [origin, register, sourceRef, fallback]);
   useLayoutEffect(() => {

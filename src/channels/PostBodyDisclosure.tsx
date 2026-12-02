@@ -66,13 +66,21 @@ function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
 // closing. Capture the visible return control before the browser restores focus.
 export function capturePostBodyFocus(control: HTMLElement) {
   const clipped = control.closest(
-    `[${clippedControl}], [data-card-disclosure-clipped]`,
+    `[${clippedControl}], [data-card-disclosure-clipped], [data-mention-clipped]`,
   );
-  const target = clipped
-    ? control
-        .closest("[data-published-disclosure]")
-        ?.querySelector<HTMLButtonElement>("[data-published-disclosure-action]")
-    : control;
+  let target: HTMLElement | null = control;
+  if (clipped) {
+    target = null;
+    let owner = control.closest("[data-published-disclosure]");
+    while (owner && !target) {
+      const action = owner.querySelector<HTMLButtonElement>(
+        ":scope > [data-published-disclosure-action]",
+      );
+      if (action && !action.closest("[inert], [hidden]")) target = action;
+      owner =
+        owner.parentElement?.closest("[data-published-disclosure]") ?? null;
+    }
+  }
   const pane = target?.closest<HTMLElement>(".timeline-scroll");
   const rect = target?.getBoundingClientRect();
   const bounds = pane?.getBoundingClientRect();
@@ -174,15 +182,21 @@ export function PostBodyDisclosure({
     if (lostFocus) focusDisclosureAction(button.current);
   });
 
+  const publishMentions = useEffectEvent(
+    (text: HTMLDivElement, bounds: DOMRect) => {
+      const { height, width, top } = bounds;
+      if (!width && lastMeasurement.current.overflow) return;
+      const limit = heightLimit();
+      if (!width || height <= limit || expanded) measureMentions(text);
+      else if (folded && measured.limit === limit)
+        measureMentions(text, top + limit);
+    },
+  );
   const publishSize = useEffectEvent((text: HTMLDivElement) => {
-    const { height, width, top } = text.getBoundingClientRect();
-    // A hidden channel keeps the last measured cutoff until it becomes visible.
-    if (!width && lastMeasurement.current.overflow) return;
+    const bounds = text.getBoundingClientRect();
+    const { height, width } = bounds;
     const limit = heightLimit();
-    if (!width || height <= limit || expanded) measureMentions(text);
-    // Keep focused controls mounted until the disclosure action is in the DOM.
-    else if (folded && measured.limit === limit)
-      measureMentions(text, top + limit);
+    publishMentions(text, bounds);
     if (!width) return;
     const overflow = height > limit;
     const previous = lastMeasurement.current;
@@ -207,6 +221,7 @@ export function PostBodyDisclosure({
     const text = body.current;
     if (!text) return;
     const measure = () => publishSize(text);
+    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(text);
     if (isAndroid) window.addEventListener("resize", measure);
@@ -255,7 +270,8 @@ export function PostBodyDisclosure({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new body or expansion can change which handles are readable at the same measured height.
   useLayoutEffect(() => {
-    if (body.current) publishSize(body.current);
+    const text = body.current;
+    if (text) publishMentions(text, text.getBoundingClientRect());
   }, [children, expanded, folded, measured.limit]);
 
   useLayoutEffect(() => {

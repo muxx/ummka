@@ -2102,6 +2102,68 @@ test("a mention and the published author show the same literal bot description a
   ]);
 });
 
+test("a profile stays open when a resize folds its source and returns focus to the disclosure", async () => {
+  let height = 500;
+  const observed = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        observed.set(element, this.callback);
+      }
+      unobserve(element: Element) {
+        observed.delete(element);
+      }
+      disconnect() {}
+    },
+  );
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("post-body-disclosure-content"))
+        return new DOMRect(0, 0, 500, height);
+      if (this.classList.contains("post-body-disclosure-viewport"))
+        return new DOMRect(0, 0, 500, Math.min(720, height));
+      if (this.closest("[data-disclosure-mention]"))
+        return new DOMRect(0, height - 25, 100, 18);
+      return original.call(this);
+    },
+  );
+  const bot = channelProfile({
+    id: foreign,
+    username: "release-helper",
+    isBot: true,
+  });
+  const account = mount(true, true, {
+    contents: { message: "Review @release-helper." },
+    rootAuthor: foreign,
+    directProfile: bot,
+  });
+  account.refreshVisiblePerson.mockResolvedValue(bot);
+  const mention = await screen.findByRole("button", {
+    name: "@release-helper",
+  });
+  const section = mention.closest<HTMLElement>(".post-body-disclosure");
+  const content = section?.querySelector(".post-body-disclosure-content");
+  if (!section || !content || !observed.has(content))
+    throw Error("Missing measured message");
+  fireEvent.click(mention);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  height = 1200;
+  act(() => observed.get(content)?.());
+  const action = within(section).getByRole("button", {
+    name: "Show full message",
+  });
+  action.scrollIntoView = vi.fn();
+  expect(section.querySelector("[data-mention-clipped]")).toBeTruthy();
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(dialog.isConnected).toBe(false);
+  expect(document.activeElement).toBe(action);
+});
+
 test.each(["dismiss", "change RID"] as const)(
   "a published mention clears a warm card after a confirmed denial, then %s",
   async (next) => {

@@ -1,6 +1,7 @@
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useState,
@@ -53,16 +54,23 @@ export function DisclosureMention({
   handle,
   literal,
   children,
+  marker,
 }: {
   handle: string;
   literal: string;
   children: ReactNode;
+  marker?: RefObject<HTMLSpanElement | null>;
 }) {
   const permits = useContext(DisclosureMentionVisibility);
   if (!permits) return children;
+  const visible = permits(handle);
   return (
-    <span data-disclosure-mention={handle}>
-      {permits(handle) ? children : literal}
+    <span
+      ref={marker}
+      data-disclosure-mention={handle}
+      data-mention-clipped={visible ? undefined : ""}
+    >
+      {visible ? children : literal}
     </span>
   );
 }
