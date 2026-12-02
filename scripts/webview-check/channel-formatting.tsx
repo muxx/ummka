@@ -40,7 +40,7 @@ const bodies = [
   ].join("\n"),
   "| Short |\n| --- |\n| Fits |",
   "A short inline `const  value` with an ampersand &amp; text.",
-  "A paragraph with ordinary readable text.\n\n~~~\nlet value;\n~~~",
+  "A paragraph with ordinary readable text.\n\n~~~\nx = 1;\n~~~",
   `| Long |\n| --- |\n| ${"wrap generously ".repeat(140)} |`,
   "| Header only |\n| --- |",
 ];
@@ -1217,7 +1217,7 @@ export async function checkChannelFormatting(
         );
         const pre = codeBlocks.find((block) => block.textContent === longCode);
         const short = codeBlocks.find(
-          (block) => block.textContent === "let value;",
+          (block) => block.textContent === "x = 1;",
         );
         if (
           !pre ||
