@@ -121,15 +121,13 @@ fn apply(
         }
     }
     for (thread, cutoff, old, stamp) in writes {
-        if old > cutoff {
-            // A point or event can add a retained row while a boundary is in force.
-            // Keep those rows hidden when a full page reopens only one of them.
-            hide_bodies(tx, channel, thread, old, stamp)?;
-        }
+        // A newly confirmed body can lower the displayed cutoff. Only a
+        // denial changes the dispatch order that blocks older reads.
+        hide_bodies(tx, channel, thread, old, stamp)?;
         tx.prepare_cached(
-            "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=excluded.cutoff,observation=excluded.observation",
-        )?.execute(params![channel, thread, cutoff, observation])?;
+            "UPDATE history_access SET cutoff=?3 WHERE channel_id=?1 AND thread_id=?2",
+        )?
+        .execute(params![channel, thread, cutoff])?;
     }
     let mut record = tx.prepare_cached(
         "INSERT INTO signed_post_access(channel_id,post_id,created,observation) VALUES(?1,?2,?3,?4)

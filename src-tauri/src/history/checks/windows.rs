@@ -797,6 +797,54 @@ fn delayed_cutoff_keeps_only_reconfirmed_bodies(dir: &Path) -> Result<(), Histor
     Ok(())
 }
 
+fn restore_distinct_bodies_in_any_completion_order(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for finish_order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let path = dir.join(format!("{finish_order:?}"));
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(C, 120), (B, 110), (A, 100)]),
+        )?;
+        let mut denial = page(WindowSource::Unread, &[]);
+        denial.first_inaccessible_post_time = Some(150);
+        let mut requests = Vec::new();
+        for response in [
+            denial,
+            page(WindowSource::Unread, &[(A, 100)]),
+            page(WindowSource::Unread, &[(B, 110)]),
+        ] {
+            requests.push(Some((view.begin_channel_load(CHANNEL)?, response)));
+        }
+        for index in finish_order {
+            let (ticket, response) = requests[index].take().unwrap();
+            view.apply_channel_window(ticket, &response)?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        assert!(
+            view.read_post(A)?.is_some() && view.read_post(B)?.is_some(),
+            "{finish_order:?}"
+        );
+        assert!(view.read_post(C)?.is_none(), "{finish_order:?}");
+        assert_eq!(
+            view.read_latest_window(CHANNEL, false, 10)?
+                .unwrap()
+                .first_inaccessible_post_time,
+            99,
+            "{finish_order:?}"
+        );
+    }
+    Ok(())
+}
+
 fn signed_edit_denial_preserves_known_version(dir: &Path) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
     let mut view = AccountHistory::open(dir, &owner)?;
@@ -1059,6 +1107,7 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     scoped_focus_and_point_read(&root.join("access"))?;
     restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
     delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
+    restore_distinct_bodies_in_any_completion_order(&root.join("independent-confirmations"))?;
     signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
     archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
     ties_and_visibility(&root.join("ties"))?;
