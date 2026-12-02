@@ -6,7 +6,7 @@ use crate::history::{
     AccountHistory, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite, PostChange,
     StoredPost, WindowEdge, WindowSlice, WindowSource,
     schema::MIGRATIONS,
-    windows::read::{LATEST, NEWER, OLDER},
+    windows::read::{FIRST_UNREAD, LATEST, NEWER, OLDER},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -416,6 +416,22 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
         }
         Ok(())
     })?;
+    v3.read(|tx| {
+        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_UNREAD}"))?;
+        let steps = plan
+            .query_map(params![CHANNEL, false, 2048, ALICE], |r| {
+                r.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_order")
+                && !steps.contains("SCAN item")
+                && !steps.contains("SCAN p "),
+            "{steps}"
+        );
+        Ok(())
+    })?;
     let slice = v3
         .read_window_around(CHANNEL, false, &format!("{:026}", 2048), 30, 30)?
         .unwrap();
@@ -509,8 +525,198 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
     Ok(())
 }
 
+fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
+    use super::BOB;
+
+    let identity = account(URL, ALICE);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let mut saved = page(
+        WindowSource::Unread,
+        &[(A, 180), (B, 160), (C, 160), (D, 150), (E, 130)],
+    );
+    for index in [0, 1, 2, 4] {
+        let PostChange::Save(post) = &mut saved.changes[index] else {
+            unreachable!()
+        };
+        post.user_id = BOB.into();
+    }
+    saved.first_inaccessible_post_time = Some(120);
+    saved.prev_post_id = Some(F.into());
+    saved.next_post_id = Some(String::new());
+    apply(&mut view, &saved)?;
+    let mut other_block = page(focus(ROOT), &[(ROOT, 210)]);
+    let PostChange::Save(post) = &mut other_block.changes[0] else {
+        unreachable!()
+    };
+    post.user_id = BOB.into();
+    apply(&mut view, &other_block)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let slice = view.read_unread_window(CHANNEL, false, 130, 1, 1)?.unwrap();
+    // Own D is readable context; C wins the stored B/C tie.
+    assert_eq!(ids(&slice), [B, C, D]);
+    assert_eq!(slice.first_inaccessible_post_time, 120);
+    assert_eq!(slice.older, WindowEdge::More(E.into()));
+    assert_eq!(slice.newer, WindowEdge::More(A.into()));
+    assert!(view.read_unread_window(CHANNEL, true, 0, 4, 4)?.is_none());
+    assert!(view.read_unread_window(F, false, 0, 4, 4)?.is_none());
+    assert!(
+        view.read_unread_window(CHANNEL, false, 210, 4, 4)?
+            .is_none()
+    );
+    assert_eq!(
+        ids(&view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap()),
+        [ROOT]
+    );
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 2)?.unwrap()),
+        [A, B]
+    );
+    Ok(())
+}
+
+#[test]
+fn finds_the_first_visible_foreign_post_after_the_saved_visit() {
+    unread_by_view_time(tempfile::tempdir().unwrap().path()).unwrap();
+}
+
+#[test]
+fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_access()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
+    if let PostChange::Save(post) = &mut cached.changes[0] {
+        post.root_id = Some(B.into());
+    }
+    apply(&mut view, &cached)?;
+    let stale = view.begin_channel_load(CHANNEL)?;
+    let mut restricted = page(WindowSource::Latest, &[]);
+    restricted.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &restricted)?;
+    assert_eq!(
+        view.apply_channel_window(stale, &cached)?,
+        PageWrite::Superseded
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let result = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    assert_eq!(ids(&result), [A]);
+    assert_eq!(result.first_inaccessible_post_time, 150);
+    assert!(view.read_post(B)?.is_none());
+    assert!(view.read_window_around(CHANNEL, false, B, 1, 1)?.is_none());
+    view.read(|tx| {
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM history_post WHERE channel_id=?1",
+                [CHANNEL],
+                |r| r.get::<_, i64>(0)
+            )?,
+            3
+        );
+        Ok(())
+    })?;
+    apply(&mut view, &page(WindowSource::Unread, &[]))?;
+    assert!(view.read_post(B)?.is_none());
+    apply(&mut view, &page(focus(B), &[(B, 100)]))?;
+    assert!(view.read_post(B)?.is_some());
+    assert!(view.read_post(C)?.is_none());
+    let mut denied_thread = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    denied_thread.first_inaccessible_post_time = Some(120);
+    assert_eq!(
+        apply(&mut view, &denied_thread)?,
+        PageWrite::Inaccessible {
+            first_inaccessible_post_time: 120
+        }
+    );
+    assert!(view.read_post(A)?.is_none() && view.read_post(B)?.is_none());
+    let mut thread = page(
+        WindowSource::Thread { root_id: B.into() },
+        &[(B, 100), (A, 180)],
+    );
+    thread.order.clear();
+    if let PostChange::Save(reply) = &mut thread.changes[1] {
+        reply.root_id = Some(B.into());
+    }
+    apply(&mut view, &thread)?;
+    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn migrates_confirmed_window_cutoffs_from_existing_databases() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let identity = account(URL, ALICE);
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..65])?;
+    let owner = old.restore(&identity)?;
+    old.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_window(channel_id,collapsed,inaccessible) VALUES(?1,0,85),(?1,1,100),(?2,0,40)", params![CHANNEL, D])?;
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','old','',0)",params![A,CHANNEL,ALICE])?;
+        Ok(())
+    })?;
+    // Fail after creating the objects and running the backfill. The upgrade must leave
+    // both the v65 schema and the existing post available to the original client.
+    use crate::history::schema::Migration;
+    let mut broken = MIGRATIONS[..67]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken[66].statements = &[
+        include_str!("../migrations/0067_backfill_history_access.sql"),
+        "SELECT * FROM missing_backfill_table",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    old.read(&owner, |tx| {
+        assert_eq!(crate::history::schema::version(tx)?, 65);
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='history_access'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        assert_eq!(
+            tx.query_row("SELECT message FROM history_post WHERE id=?1", [A], |r| {
+                r.get::<_, String>(0)
+            })?,
+            "old"
+        );
+        Ok(())
+    })?;
+    drop(old);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert!(view.read_post(A)?.is_none());
+    view.read(|tx| {
+        let cutoff = |id| {
+            tx.query_row(crate::history::read_access::CHANNEL_CUTOFF, [id], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(cutoff(CHANNEL)?, 100);
+        assert_eq!(cutoff(D)?, 40);
+        Ok(())
+    })?;
+    drop(view);
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..65]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert!(view.read_post(A)?.is_none());
+    Ok(())
+}
+
 pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let root = root.join("stored-channel-windows");
+    unread_by_view_time(&root.join("unread"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
     replaced_neighbors(&root.join("replacement"))?;

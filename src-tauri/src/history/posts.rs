@@ -281,8 +281,7 @@ const ADVANCE_POST_OBSERVATION: &str =
     "INSERT INTO history_post_observation(owner,priority) VALUES(1,1)
      ON CONFLICT(owner) DO UPDATE SET priority=history_post_observation.priority+1
      RETURNING priority";
-pub(super) const KNOWN_CUTOFF: &str =
-    "SELECT COALESCE(MAX(inaccessible),0) FROM history_window WHERE channel_id=?1";
+pub(super) use super::read_access::CHANNEL_CUTOFF as KNOWN_CUTOFF;
 
 struct PreviousPost {
     channel_id: String,
@@ -460,7 +459,9 @@ fn confirmed_edit_is_visible(
 ) -> rusqlite::Result<bool> {
     let cutoff: i64 = tx
         .prepare_cached(KNOWN_CUTOFF)?
-        .query_row([&post.channel_id], |row| row.get(0))?;
+        .query_row([&post.channel_id], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
     if post.create_at <= cutoff || prior.is_some_and(|row| row.create_at <= cutoff) {
         return Ok(false);
     }
@@ -744,7 +745,10 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            tx.prepare(READ)?
+            if !super::read_access::visible(tx, id)? {
+                return Ok(None);
+            }
+            tx.prepare_cached(READ)?
                 .query_row([id], StoredPost::from_row)
                 .optional()
         })
@@ -835,6 +839,17 @@ impl AccountHistory {
                 if !load.is_current(tx)? {
                     return Ok(PageWrite::Superseded);
                 }
+                if let Some(page) = page {
+                    page.validate(&load.channel_id)?;
+                    if !super::read_access::observe(tx, page, load.observation_order)? {
+                        return Ok(PageWrite::Superseded);
+                    }
+                    if matches!(page.source, WindowSource::Thread { .. })
+                        && let Some(cutoff) = page.first_inaccessible_post_time
+                    {
+                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: cutoff });
+                    }
+                }
                 let removed = write_changes(
                     tx,
                     &load,
@@ -842,7 +857,6 @@ impl AccountHistory {
                     page.is_some_and(|page| page.collapsed_threads),
                 )?;
                 if let Some(page) = page {
-                    page.validate(&load.channel_id)?;
                     if matches!(page.source, WindowSource::Thread { .. }) {
                         let projection = reactions::projection(tx)?;
                         let mut read = tx.prepare_cached(

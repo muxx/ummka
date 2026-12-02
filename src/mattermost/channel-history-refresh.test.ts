@@ -387,3 +387,52 @@ test("keeps a confirmed history cutoff even when an empty recent page leaves SQL
     expect.objectContaining({ order: [], firstInaccessiblePostTime: 20 }),
   );
 });
+
+test("signed unread context keeps both edges and sends only observed tail order", async () => {
+  const before = "b".repeat(26);
+  const after = "a".repeat(26);
+  const { api, writer } = setup(async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    expect(url.pathname).toBe(
+      `/api/v4/users/me/channels/${channelId}/posts/unread`,
+    );
+    expect(url.searchParams.get("limit_before")).toBe("3");
+    expect(url.searchParams.get("limit_after")).toBe("2");
+    expect(url.searchParams.get("collapsedThreads")).toBe("true");
+    return Response.json({
+      order: [id],
+      posts: { [id]: wire(id) },
+      prev_post_id: before,
+      next_post_id: after,
+    });
+  });
+  const committed = vi.fn();
+  const unread = {
+    ...request,
+    kind: "unread",
+    collapsedThreads: true,
+    newer: 1,
+    older: 3,
+  } as const;
+  await refreshChannelHistory(api, writer, unread, undefined, committed);
+  expect(writer.store).toHaveBeenCalledWith(
+    17,
+    expect.objectContaining({
+      source: { kind: "unread" },
+      order: [id],
+      prevPostId: before,
+      nextPostId: after,
+    }),
+  );
+  expect(committed).toHaveBeenCalledWith(expect.any(Array), undefined);
+  for (const [older, newer] of [
+    [-1, 0],
+    [100, 100],
+    [0, 0.5],
+  ]) {
+    await expect(
+      refreshChannelHistory(api, writer, { ...unread, older, newer }),
+    ).rejects.toThrow(RangeError);
+  }
+  expect(writer.begin).toHaveBeenCalledTimes(1);
+});

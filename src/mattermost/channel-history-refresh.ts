@@ -19,6 +19,7 @@ export type ChannelRefreshRequest = {
   skipFetchThreads?: boolean;
 } & (
   | { kind: "latest"; perPage?: number }
+  | { kind: "unread"; newer: number; older: number }
   | { kind: "before" | "after" | "focused"; postId: string; perPage?: number }
   | { kind: "since"; since: number }
 );
@@ -46,6 +47,15 @@ function checkRequest(request: ChannelRefreshRequest) {
     )
   )
     throw new TypeError("Invalid Mattermost channel or thread mode.");
+  if (request.kind === "unread") {
+    const { older, newer } = request;
+    if (
+      ![older, newer].every((n) => Number.isInteger(n) && n >= 0) ||
+      1 + older + newer > 200
+    )
+      throw new RangeError("Expected an unread window of at most 200 posts.");
+    return;
+  }
   if (request.kind === "since") {
     if (!isMattermostTime(request.since, 1))
       throw new RangeError("Invalid history update time.");
@@ -72,6 +82,17 @@ async function fetchPage(
     skipFetchThreads = false,
   } = request;
   const mode = { collapsedThreads, collapsedThreadsExtended, skipFetchThreads };
+  if (request.kind === "unread") {
+    const query = {
+      userId: "me",
+      channelId,
+      ...mode,
+      limitBefore: request.older,
+      limitAfter: request.newer + 1,
+    };
+    const response = await api.getPostsAroundLastUnread(query, { signal });
+    return { page: channelHistoryPage(query, response), source: [response] };
+  }
   if (request.kind === "focused") {
     const anchorId = request.postId;
     const [neighbors, thread] = await Promise.all([
@@ -149,7 +170,8 @@ export async function refreshChannelHistory(
       result.kind === "applied" &&
       (page.source.kind === "latest" ||
         page.source.kind === "after" ||
-        (page.source.kind === "focused" && page.nextPostId === ""));
+        ((page.source.kind === "focused" || page.source.kind === "unread") &&
+          page.nextPostId === ""));
     committed?.(page.changes, forward ? page.order : undefined);
   }
   // An entirely inaccessible recent page can leave a populated window in SQLite.

@@ -409,6 +409,30 @@ export async function checkTeamReads(
     unreadPage.order?.length !== 0
   )
     throw Error("Native unread channel page lost its access boundary");
+  const storedScope = {
+    kind: "unread",
+    channelId: "unreadstoredchannel".padEnd(26, "0"),
+    collapsedThreads: false,
+  } as const;
+  const refreshed = await prefixedAccount.refreshChannelHistory({
+    ...storedScope,
+    newer: 2,
+    older: 2,
+  });
+  const local = await prefixedAccount.readChannelWindow({
+    ...storedScope,
+    lastViewedAt: 50,
+    newer: 0,
+    older: 1,
+  });
+  if (
+    refreshed.kind !== "applied" ||
+    local?.posts.map((p) => p.createAt).join(",") !== "70,60" ||
+    local.firstInaccessiblePostTime !== 30
+  )
+    throw Error(
+      "Stored unread window must anchor on a foreign post after the previous visit",
+    );
   const bulk = await prefixedAccount.markChannelsRead([channelId, other]);
   if (
     single[channelId] !== 121 ||

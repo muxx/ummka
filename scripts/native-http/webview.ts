@@ -4717,6 +4717,7 @@ export function webviewServers(
         "delete-post",
         "delete-own-root",
         "unread-channel-page",
+        "stored-unread-window",
         "bulk-channel-view",
         "single-channel-view",
         "clear-channel-view",

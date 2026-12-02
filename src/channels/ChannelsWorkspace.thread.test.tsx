@@ -6662,6 +6662,8 @@ test("a tall latest channel retains its signed tail during and after minimizatio
         older: edge(stored.at(-query.limit - 1)),
         firstInaccessiblePostTime: 0,
       };
+    if (query.kind === "unread")
+      throw Error("Unexpected cold channel read in a live window");
     expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
     const postId =
       query.kind === "around"

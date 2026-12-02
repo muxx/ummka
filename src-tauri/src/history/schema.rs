@@ -1202,6 +1202,14 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         )],
         objects: PROFILE_ALIAS_OBJECTS,
     },
+    Migration {
+        statements: &[HISTORY_ACCESS, VISIBLE_POSTS],
+        objects: HISTORY_ACCESS_OBJECTS,
+    },
+    Migration {
+        statements: &[include_str!("migrations/0067_backfill_history_access.sql")],
+        objects: HISTORY_ACCESS_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1210,6 +1218,14 @@ const PROFILE_ALIAS_OBJECTS: &[&str] = &reaction_event_objects!(
     @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE
+);
+
+const HISTORY_ACCESS: &str = include_str!("migrations/0066_history_access.sql");
+const VISIBLE_POSTS: &str = include_str!("migrations/0066_visible_posts.sql");
+const HISTORY_ACCESS_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, VISIBLE_POSTS
 );
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();

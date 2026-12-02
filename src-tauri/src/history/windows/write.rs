@@ -85,7 +85,7 @@ fn track_hint(
 fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWrite, HistoryError> {
     let cutoff = page.first_inaccessible_post_time;
     match &page.source {
-        WindowSource::Focused { .. } if cutoff.unwrap_or(0) > 0 => {
+        WindowSource::Focused { .. } | WindowSource::Unread if cutoff.unwrap_or(0) > 0 => {
             return Ok(PageWrite::Inaccessible {
                 first_inaccessible_post_time: cutoff.unwrap_or(0),
             });
@@ -349,7 +349,7 @@ pub(in crate::history) fn record(
     let latest = matches!(page.source, WindowSource::Latest)
         || (matches!(
             page.source,
-            WindowSource::After { .. } | WindowSource::Focused { .. }
+            WindowSource::After { .. } | WindowSource::Focused { .. } | WindowSource::Unread
         ) && page.next_post_id.as_deref() == Some(""));
     if latest
         && let Some(id) = recent_id(tx, page)?

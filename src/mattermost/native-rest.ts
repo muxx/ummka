@@ -1386,8 +1386,18 @@ export async function openAccountRestConnection(
           await historyWriter.cancel(load);
           throw error;
         }
-        if (page.kind !== "page") {
-          await historyWriter.cancel(load);
+        if (page.kind === "inaccessible") {
+          const result = await historyWriter.store(load, {
+            channelId,
+            collapsedThreads: false,
+            source: { kind: "thread", rootId },
+            order: [],
+            changes: [],
+            firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+          });
+          if (result.kind === "superseded")
+            throw new PostObservationSuperseded();
+          historyChanges.notify(channelId, signal);
           return page;
         }
         const stored = await historyWriter.store<

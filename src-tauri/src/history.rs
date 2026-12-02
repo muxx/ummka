@@ -77,6 +77,7 @@ pub use sidebar::{
 };
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};
+mod read_access;
 mod windows;
 pub use windows::{ChannelHistoryPage, WindowEdge, WindowSlice, WindowSource};
 pub(crate) mod working_drafts;

@@ -1,4 +1,5 @@
 import type {
+  GetPostsAroundLastUnreadRequest,
   GetPostsForChannelRequest,
   PostList,
 } from "../../vendor/mattermost/index.js";
@@ -14,7 +15,17 @@ interface FocusedRead {
   focusedPostId: string;
 }
 
-function channelReadSource(request: GetPostsForChannelRequest | FocusedRead) {
+type ChannelPageRequest =
+  | GetPostsForChannelRequest
+  | FocusedRead
+  | GetPostsAroundLastUnreadRequest;
+
+function channelReadSource(request: ChannelPageRequest) {
+  if ("userId" in request) {
+    if (request.userId !== "me")
+      throw new TypeError("Unread history belongs to the current account.");
+    return { kind: "unread" as const };
+  }
   if ("focusedPostId" in request) {
     if (!isMattermostId(request.focusedPostId))
       throw new TypeError("Invalid focused post ID.");
@@ -44,7 +55,7 @@ function channelReadSource(request: GetPostsForChannelRequest | FocusedRead) {
 
 /** Capture the order and boundaries with the request that produced them, before merging pages. */
 export function channelHistoryPage(
-  request: GetPostsForChannelRequest | FocusedRead,
+  request: ChannelPageRequest,
   page: PostList,
 ) {
   return describeChannelHistoryPage(
@@ -55,7 +66,7 @@ export function channelHistoryPage(
 }
 
 export function describeChannelHistoryPage(
-  request: GetPostsForChannelRequest | FocusedRead,
+  request: ChannelPageRequest,
   page: Omit<PostList, "posts">,
   changes: ChannelPostChange[],
 ) {

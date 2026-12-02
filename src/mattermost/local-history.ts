@@ -12,6 +12,7 @@ type ChannelScope = { channelId: string; collapsedThreads: boolean };
 export type ChannelWindowQuery = ChannelScope &
   (
     | { kind: "latest"; limit: number }
+    | { kind: "unread"; lastViewedAt: number; newer: number; older: number }
     | { kind: "around"; postId: string; newer: number; older: number }
     | {
         kind: "aroundFirst";
