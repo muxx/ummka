@@ -1035,11 +1035,9 @@ export async function openAccountRestConnection(
           publication.observeVisibility(visibility);
           publication.observeMentionClaims(
             nameClaims ?? {},
-            BigInt(observation),
+            BigInt(ownershipRevision ?? observation),
             ambiguousUsernames,
-            ownershipRevision === undefined
-              ? undefined
-              : BigInt(ownershipRevision),
+            "exactId" in scope && !stored.length ? scope.exactId : undefined,
           );
           if (survivingProfiles)
             publication.publish(

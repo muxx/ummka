@@ -515,27 +515,21 @@ export function createWarmAuthorProfiles() {
         order: readOrder,
         observeMentionClaims(
           claims: Readonly<Record<string, string | null>>,
-          grant: bigint,
+          revision: bigint,
           ambiguousNames: readonly string[] = [],
-          revision = grant,
+          withdrawnId?: string,
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = claims;
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             if (id === null) {
-              const previousId = mentionOwners.get(name)?.id;
-              const visibility = previousId && receipts.get(previousId);
-              const denied =
-                visibility &&
-                BigInt(visibility.deniedThrough) >
-                  BigInt(visibility.grantedThrough);
               if (
                 withholdName(
                   name,
                   revision,
                   ambiguousNames.includes(name),
-                  denied ? previousId : undefined,
+                  withdrawnId,
                 )
               )
                 replaced = true;

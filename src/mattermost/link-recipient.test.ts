@@ -6,6 +6,7 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import {
   type ConversationRecipientTarget,
@@ -479,15 +480,26 @@ test.each(["user-id", "username"] as const)(
     if (kind === "username") native.mockResolvedValueOnce(await saved());
     native.mockResolvedValueOnce(42).mockResolvedValueOnce({
       observation: "43",
+      ownershipRevision: "44",
+      nameClaims: { [name]: null },
       profiles: [],
-      visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+      visibility: { [id]: { grantedThrough: "41", deniedThrough: "43" } },
     });
     const account = await openAccountRestConnection(basePath, id);
+    const authors = accountProfilesFor(account.lifetime);
+    const mentions = new Set([name]);
+    authors.pinMentionNames({}, mentions);
+    const selected = authors.selectMentionOwners(mentions);
+    expect(selected().has(name)).toBe(false);
     await expect(
       account.readConversationRecipient(
         kind === "user-id" ? { kind, id } : { kind, name },
       ),
     ).resolves.toBeNull();
+    expect(selected().get(name)).toMatchObject({
+      profile: null,
+      blocksGroup: true,
+    });
     expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
       `${basePath}/api/v4/users/${id}`,
       expect.objectContaining({ method: "GET" }),

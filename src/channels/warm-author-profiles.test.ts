@@ -309,11 +309,11 @@ test("a body-only receipt withdraws the warm alias even after the same body was 
   const echo = store.begin([a.id]);
   const bodyOnly = store.begin([a.id]);
   const winning = store.begin([b.id]);
-  for (const [read, order, revision] of [
-    [echo, 2n, 8n],
-    [bodyOnly, 3n, 7n],
+  for (const [read, revision] of [
+    [echo, 8n],
+    [bodyOnly, 7n],
   ] as const) {
-    read.observeMentionClaims({ [a.username]: b.id }, order, [], revision);
+    read.observeMentionClaims({ [a.username]: b.id }, revision);
     read.publish([b.id], () => winner, "saved");
     read.observeVisibility({
       [a.id]: { deniedThrough: "0", grantedThrough: "3" },
@@ -323,7 +323,7 @@ test("a body-only receipt withdraws the warm alias even after the same body was 
   }
   expect(store.observed(a.id)?.nameObservation).toBe("3");
   expect(names().get(a.username)?.profile?.id).toBe(b.id);
-  winning.observeMentionClaims({ [a.username]: b.id }, 4n, [], 6n);
+  winning.observeMentionClaims({ [a.username]: b.id }, 6n);
   winning.publish([b.id], () => winner, "exact");
   winning.stop();
   expect(names().get(a.username)?.profile?.id).toBe(b.id);
@@ -792,9 +792,9 @@ test.each([true, false])(
     const earlier = store.begin(null);
     const later = store.begin(null);
     const ambiguous = () =>
-      later.observeMentionClaims({ [a.username]: null }, 4n, [a.username], 5n);
+      later.observeMentionClaims({ [a.username]: null }, 5n, [a.username]);
     if (!delayed) ambiguous();
-    earlier.observeMentionClaims({ [a.username]: a.id }, 3n, [], 6n);
+    earlier.observeMentionClaims({ [a.username]: a.id }, 6n);
     earlier.publish([a.id], () => person, "saved");
     if (delayed) ambiguous();
     store.observeSavedAmbiguities([a.username], 5n);

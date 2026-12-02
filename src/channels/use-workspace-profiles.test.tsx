@@ -154,59 +154,89 @@ test("another pane's newer username refusal withdraws an earlier group candidate
   expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
 });
 
-test("an exact refusal keeps a known person literal while an older group recheck is pending", async () => {
-  const name = "ops";
-  const connection = account();
-  connection.readSavedProfiles.mockResolvedValue(empty);
-  const view = renderHook(() =>
-    useWorkspaceProfiles(
-      connection,
-      { ids: [], usernames: [], mentions: [name] },
-      true,
-      sessionIssue,
-    ),
-  );
-  const resolve = () =>
-    publishedMentionTarget(
-      { kind: "mention", handle: name, text: "@ops" },
-      (key) =>
-        view.result.current.profiles[
-          view.result.current.mentionUsernames?.[key] ?? ""
-        ],
-      () => ({ id: "g".repeat(26), handle: name }),
-      (key) => view.result.current.unmatchedMentions?.has(key) ?? false,
+test.each(["grant first", "refusal first"])(
+  "an exact refusal keeps a mention literal across bridge delivery (%s)",
+  async (delivery) => {
+    const name = "ops";
+    const connection = account();
+    connection.readSavedProfiles.mockResolvedValue(empty);
+    const view = renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: [name] },
+        true,
+        sessionIssue,
+      ),
     );
-  await waitFor(() => expect(resolve()?.kind).toBe("group"));
-  const stale = deferred<SavedProfiles>();
-  connection.readSavedProfiles.mockReturnValue(stale.promise);
-  const user = { ...member, username: name, nameObservation: "2" };
-  const authors = accountProfilesFor(connection.lifetime);
-  act(() => {
-    const read = authors.begin([user.id]);
-    read.observeMentionClaims({ ops: user.id }, 2n, [], 3n);
-    read.publish([user.id], () => user, "exact");
-    read.stop();
-  });
-  expect(resolve()?.kind).toBe("person");
-  act(() => {
-    const read = authors.begin([user.id]);
-    read.observeVisibility({
-      [user.id]: { deniedThrough: "4", grantedThrough: "2" },
+    const resolve = () =>
+      publishedMentionTarget(
+        { kind: "mention", handle: name, text: "@ops" },
+        (key) =>
+          view.result.current.profiles[
+            view.result.current.mentionUsernames?.[key] ?? ""
+          ],
+        () => ({ id: "g".repeat(26), handle: name }),
+        (key) => view.result.current.unmatchedMentions?.has(key) ?? false,
+      );
+    await waitFor(() => expect(resolve()?.kind).toBe("group"));
+    const stale = deferred<SavedProfiles>();
+    connection.readSavedProfiles.mockReturnValue(stale.promise);
+    const user = {
+      ...member,
+      username: name,
+      updateAt: 1,
+      nameObservation: "2",
+    };
+    const authors = accountProfilesFor(connection.lifetime);
+    const grant = authors.begin([user.id]);
+    const refusal = authors.begin([user.id]);
+    const deliverGrant = () =>
+      act(() => {
+        grant.observeMentionClaims({ ops: user.id }, 3n);
+        grant.publish([user.id], () => user, "exact");
+        grant.stop();
+      });
+    if (delivery === "grant first") {
+      deliverGrant();
+      expect(resolve()?.kind).toBe("person");
+    }
+    act(() => {
+      refusal.observeVisibility({
+        [user.id]: { deniedThrough: "4", grantedThrough: "2" },
+      });
+      refusal.observeMentionClaims({ ops: null }, 5n, [], user.id);
+      refusal.publish([user.id], () => undefined, "exact");
+      refusal.stop();
     });
-    read.observeMentionClaims({ ops: null }, 4n, [], 5n);
-    read.publish([user.id], () => undefined, "exact");
-    read.stop();
-  });
-  expect(resolve()).toBeUndefined();
-  await act(async () =>
-    stale.resolve({
-      profiles: { [user.id]: user },
-      usernames: { ops: user.id },
-      ownershipRevision: "3",
-    }),
-  );
-  expect(resolve()).toBeUndefined();
-});
+    expect(resolve()).toBeUndefined();
+    if (delivery === "refusal first") {
+      deliverGrant();
+      expect(resolve()).toBeUndefined();
+    }
+    await act(async () =>
+      stale.resolve({
+        profiles: { [user.id]: user },
+        usernames: { ops: user.id },
+        ownershipRevision: "3",
+      }),
+    );
+    expect(resolve()).toBeUndefined();
+    act(() => {
+      const restored = authors.begin([user.id]);
+      restored.observeVisibility({
+        [user.id]: { deniedThrough: "4", grantedThrough: "6" },
+      });
+      restored.observeMentionClaims({ ops: user.id }, 7n);
+      restored.publish(
+        [user.id],
+        () => ({ ...user, nameObservation: "6" }),
+        "exact",
+      );
+      restored.stop();
+    });
+    expect(resolve()?.kind).toBe("person");
+  },
+);
 
 test.each(["commit", "saved"])(
   "a %s ambiguity withdraws a group mention across mounted panes until ownership is unique",
