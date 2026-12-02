@@ -271,7 +271,11 @@ export function createWarmAuthorProfiles() {
           const owner = mentionOwners.get(name);
           if (owner) next.set(name, owner);
         }
-        if (next.size !== selected.size || [...next].some(([name, row]) => selected.get(name) !== row)) selected = next;
+        if (
+          next.size !== selected.size ||
+          [...next].some(([name, row]) => selected.get(name) !== row)
+        )
+          selected = next;
         return selected;
       };
     },
@@ -285,8 +289,18 @@ export function createWarmAuthorProfiles() {
       const previous = mentionOwners.get(name);
       if (profile) {
         const current = rows.get(profile.id);
-        if (current && (!current.profile || current.profile.username !== name || current.profile.deleteAt)) return;
-        if (previous && wholeProfileOrder(previous) > wholeProfileOrder(profile)) return;
+        if (
+          current &&
+          (!current.profile ||
+            current.profile.username !== name ||
+            current.profile.deleteAt)
+        )
+          return;
+        if (
+          previous &&
+          wholeProfileOrder(previous) > wholeProfileOrder(profile)
+        )
+          return;
         if (previous === profile) return;
         mentionOwners.delete(name);
         mentionOwners.set(name, profile);
@@ -505,11 +519,22 @@ export function createWarmAuthorProfiles() {
             // Withdraw a displaced name even when its conversation is closed.
             if (lane !== "saved" || grant > 0n) {
               for (const [name, owner] of mentionOwners) {
-                if (owner.id === id && (!next?.profile || next.profile.username !== name || next.profile.deleteAt)
-                    || owner.id !== id && next?.profile?.username === name && grant > wholeProfileOrder(owner)) {
+                if (
+                  (owner.id === id &&
+                    (!next?.profile ||
+                      next.profile.username !== name ||
+                      next.profile.deleteAt)) ||
+                  (owner.id !== id &&
+                    next?.profile?.username === name &&
+                    grant > wholeProfileOrder(owner))
+                ) {
                   mentionOwners.delete(name);
                   replaced = true;
-                } else if (owner.id === id && next?.profile && next.profile !== owner) {
+                } else if (
+                  owner.id === id &&
+                  next?.profile &&
+                  next.profile !== owner
+                ) {
                   mentionOwners.set(name, next.profile);
                   replaced = true;
                 }

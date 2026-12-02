@@ -31,7 +31,12 @@ export function useChannelFieldLabel(content?: CompactPostText) {
   }>();
   useLayoutEffect(() => {
     const target = ref.current;
-    if (!target || !content?.runs.some(({ token }) => token?.kind === "emoji" || token?.kind === "mention"))
+    if (
+      !target ||
+      !content?.runs.some(
+        ({ token }) => token?.kind === "emoji" || token?.kind === "mention",
+      )
+    )
       return;
     const read = () =>
       setRendered({ content, label: spokenText(target) || content.text });

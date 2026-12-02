@@ -32,7 +32,8 @@ test("a card-only preview retains mention and emoji tokens from the full card", 
     styles: ["strong"],
   });
   expect(cardOnly?.runs.flatMap(({ token }) => token?.kind ?? [])).toEqual([
-    "mention", "emoji",
+    "mention",
+    "emoji",
   ]);
   const postBody = publishedPostPreview({ message: "Ask **@vera**", cards });
   expect(postBody?.runs.flatMap(({ token }) => token?.kind ?? [])).toEqual([

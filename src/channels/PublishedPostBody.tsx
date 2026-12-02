@@ -627,7 +627,9 @@ export const PublishedPostCards = memo(function PublishedPostCards({
   const inherited = useContext(PublishedMentionProfiles);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <PublishedMentionProfiles value={mentionProfiles === undefined ? inherited : mentionProfiles}>
+      <PublishedMentionProfiles
+        value={mentionProfiles === undefined ? inherited : mentionProfiles}
+      >
         <div className="published-post published-post-cards" ref={host}>
           {cards.map((card, index) => (
             <PublishedIntegrationCard

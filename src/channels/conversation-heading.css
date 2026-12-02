@@ -82,9 +82,48 @@
   --focus-offset: -2px;
 }
 
-.conversation-topic { position: relative; }
-.conversation-topic > button { position: absolute; inset: 0; width: 100%; }
-.conversation-topic > bdi { position: relative; pointer-events: none; }
-.conversation-topic :is(a, button.published-mention) { pointer-events: auto; }
-.conversation-heading-description a { color: var(--link); text-decoration: underline; }
-.conversation-heading-description .published-mention { color: var(--accent); background: var(--accent-tint); padding: 0 2px; border: 0; border-radius: 4px; font: inherit; cursor: pointer; }
+.conversation-topic {
+  position: relative;
+}
+.conversation-topic > button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+}
+.conversation-topic > bdi {
+  position: relative;
+  pointer-events: none;
+}
+.conversation-topic :is(a, button.published-mention) {
+  pointer-events: auto;
+}
+.conversation-heading-description a {
+  color: var(--link);
+  text-decoration: underline;
+}
+.conversation-heading-description .published-mention {
+  color: var(--accent);
+  background: var(--accent-tint);
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.collection-channel-menu > [data-compact-heading] {
+  position: relative;
+}
+[data-compact-heading] .collection-channel-trigger {
+  min-block-size: 44px;
+  padding-block-end: 1.1rem;
+}
+[data-compact-heading] .conversation-heading-description {
+  position: absolute;
+  inset-inline: 3px 0;
+  inset-block-end: 1px;
+  pointer-events: none;
+}
+[data-compact-heading] .conversation-heading-description :is(a, button) {
+  pointer-events: auto;
+}

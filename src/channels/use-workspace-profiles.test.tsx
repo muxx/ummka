@@ -86,6 +86,33 @@ test("a forbidden username batch keeps confirmed aliases and authors and hides t
   expect(connection.profileReads).toHaveBeenCalledTimes(2);
 });
 
+test("a forbidden name lookup withdraws the warm mention from another mounted pane", async () => {
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        ["member"],
+      ),
+    );
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const useMember = () =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue);
+  const channel = renderHook(useMember);
+  await waitFor(() =>
+    expect(channel.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  const thread = renderHook(useMember);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(thread.result.current.mentionUsernames).toEqual({}),
+  );
+  expect(channel.result.current.mentionUsernames).toEqual({});
+});
+
 test("an open mention follows an independent signed change of owner without a new REST lookup", async () => {
   const connection = account();
   const next = {
@@ -778,7 +805,9 @@ test("reopening a mention shows the confirmed owner while a background lookup ch
       expect(connection.profileReads).toHaveBeenCalledTimes(2),
     );
     expect(view.result.current.usernames).toEqual({ member: member.id });
-    expect(view.result.current).toHaveProperty("mentionUsernames", { member: member.id });
+    expect(view.result.current).toHaveProperty("mentionUsernames", {
+      member: member.id,
+    });
     connection.readSavedProfiles.mockResolvedValue({
       profiles: { [replacement.id]: replacement },
       usernames: { member: replacement.id },

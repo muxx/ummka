@@ -111,8 +111,12 @@ export function publishedPostPreview(post: {
   }
   const blocks: Document = [];
   for (const card of post.cards ?? []) {
-    const title = integrationCardHeading(card).text;
-    if (title) blocks.push({ kind: "paragraph", children: integrationCardHeading(card).nodes });
+    const heading = integrationCardHeading(card);
+    if (heading.text)
+      blocks.push({
+        kind: "paragraph",
+        children: heading.nodes,
+      });
     else {
       const body = integrationCardBody(card);
       if (body.excerpt) blocks.push(...body.blocks);

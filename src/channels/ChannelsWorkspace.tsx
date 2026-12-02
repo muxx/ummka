@@ -1225,10 +1225,16 @@ export function ChannelsWorkspace({
       !directoryDenied &&
       current?.selectedChannel === chosen &&
       !["forbidden", "unauthorized", "session"].includes(timeline.status)
-        ? visibleMentionNames([...(timeline.page?.posts ?? []), {message: channel?.header}, {message: channel?.purpose}])
+        ? visibleMentionNames([
+            ...(timeline.page?.posts ?? []),
+            { message: channel?.header },
+            { message: channel?.purpose },
+          ])
         : { usernames: [], handles: [] },
     [
-      chosen, channel?.header, channel?.purpose,
+      chosen,
+      channel?.header,
+      channel?.purpose,
       current?.selectedChannel,
       directoryDenied,
       timeline.page,

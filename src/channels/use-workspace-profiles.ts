@@ -48,7 +48,10 @@ export function useWorkspaceProfiles(
     };
   }, [key]);
   const authors = authorsFor(connection);
-  const selectOwners = useMemo(() => authors.selectMentionOwners(mentionNames), [authors, mentionNames]);
+  const selectOwners = useMemo(
+    () => authors.selectMentionOwners(mentionNames),
+    [authors, mentionNames],
+  );
   const knownOwners = useSyncExternalStore(authors.subscribe, selectOwners);
   const [owner] = useState(() => ({}));
   useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
@@ -68,8 +71,8 @@ export function useWorkspaceProfiles(
             const eligible =
               known?.outcome !== "refused" && (!known?.id || known.id === id);
             if (mentionNames.has(username)) {
-              // A batch can omit a previously confirmed owner. An in-flight
-              // lookup still cannot authorize a reopened online mention.
+              // An omitted result may retain the stored binding. The account
+              // supplies previously confirmed names while a new read is pending.
               const verified =
                 eligible &&
                 (!online ||
@@ -114,7 +117,8 @@ export function useWorkspaceProfiles(
   } | null>(null);
   useLayoutEffect(() => {
     const seen = checked.current;
-    if (!online && seen?.connection === connection && seen.online) authors.clearMentionOwners();
+    if (!online && seen?.connection === connection && seen.online)
+      authors.clearMentionOwners();
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
     for (const name of seen.names)
@@ -196,7 +200,8 @@ export function useWorkspaceProfiles(
         if (profile?.username !== name || profile.deleteAt) return [];
         if (match?.id !== id)
           seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
-        if (online && seen.mentions.has(name)) authors.rememberMention(name, profile);
+        if (online && seen.mentions.has(name))
+          authors.rememberMention(name, profile);
         return [profile];
       });
       setResult({ ...observation(), aliases });
@@ -382,8 +387,15 @@ export function useWorkspaceProfiles(
       if (profile) profiles[id] = profile;
     }
     for (const [name, profile] of knownOwners) {
-      if (!online || refused?.has(profile.id) || result?.observed.get(name)?.outcome === "refused" ||
-          (result && result.cycle.connection === connection && result.cycle !== cycle)) continue;
+      if (
+        !online ||
+        refused?.has(profile.id) ||
+        result?.observed.get(name)?.outcome === "refused" ||
+        (result &&
+          result.cycle.connection === connection &&
+          result.cycle !== cycle)
+      )
+        continue;
       profiles[profile.id] = profile;
       usernames[name] = profile.id;
       mentionUsernames[name] = profile.id;
@@ -393,7 +405,9 @@ export function useWorkspaceProfiles(
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
       if (profile?.username !== alias.username || profile.deleteAt) continue;
-      const mentioned = mentionAliases.has(profile.username);
+      const mentioned =
+        mentionAliases.has(profile.username) &&
+        (!online || knownOwners.get(profile.username)?.id === profile.id);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;

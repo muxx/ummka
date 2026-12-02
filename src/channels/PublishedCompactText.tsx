@@ -1,9 +1,9 @@
 import { Fragment, type ReactNode } from "react";
-import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
+import { PublishedMention, PublishedMentionText } from "./PublishedMention.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedInlineText } from "./published-post-document.ts";
-import { PublishedMention, PublishedMentionText } from "./PublishedMention.tsx";
 import {
   type CompactPostText,
   compactTextRange,
@@ -34,7 +34,16 @@ export function PublishedCompactText({
   let link: CompactPostText["runs"][number]["link"];
   let children: ReactNode[] = [];
   function finishLink() {
-    if (link) nodes.push(<PublishedPostLink key={`link-${nodes.length}`} target={link.target} label={publishedInlineText(link.children)}>{children}</PublishedPostLink>);
+    if (link)
+      nodes.push(
+        <PublishedPostLink
+          key={`link-${nodes.length}`}
+          target={link.target}
+          label={publishedInlineText(link.children)}
+        >
+          {children}
+        </PublishedPostLink>,
+      );
     children = [];
   }
   for (const run of compactTextRange(content, start, end)) {
@@ -53,13 +62,19 @@ export function PublishedCompactText({
         </span>
       );
     } else if (resolveMentions && run.token?.kind === "mention") {
-      child = interactive ? <PublishedMention node={run.token} locale={interactive} /> : <PublishedMentionText node={run.token} />;
+      child = interactive ? (
+        <PublishedMention node={run.token} locale={interactive} />
+      ) : (
+        <PublishedMentionText node={run.token} />
+      );
     }
     for (let style = run.styles.length - 1; style >= 0; style--) {
       const Tag = tags[run.styles[style]];
       child = <Tag>{child}</Tag>;
     }
-    (link ? children : nodes).push(<Fragment key={run.start}>{child}</Fragment>);
+    (link ? children : nodes).push(
+      <Fragment key={run.start}>{child}</Fragment>,
+    );
   }
   finishLink();
   return nodes;

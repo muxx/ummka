@@ -141,7 +141,12 @@ function ChannelTopicButton({
 }) {
   const { ref, label } = useChannelFieldLabel(topic);
   return (
-    <span className="conversation-heading-description conversation-topic" id={id} data-tooltip={label} data-tooltip-overflow="">
+    <span
+      className="conversation-heading-description conversation-topic"
+      id={id}
+      data-tooltip={label}
+      data-tooltip-overflow=""
+    >
       <button
         type="button"
         className="conversation-heading-topic"
@@ -150,7 +155,9 @@ function ChannelTopicButton({
         aria-controls={openInfoId}
         onClick={(event) => activate(event.currentTarget)}
       />
-      <bdi ref={ref}><PublishedCompactText content={topic} interactive={language} /></bdi>
+      <bdi ref={ref}>
+        <PublishedCompactText content={topic} interactive={language} />
+      </bdi>
     </span>
   );
 }
@@ -505,13 +512,23 @@ export function CollectionChannelMenu({
       data-tooltip-overflow={topic ? undefined : ""}
     >
       <bdi>
-        {topic ? <PublishedCompactText content={topic} interactive={language} /> : description}
+        {topic ? (
+          <PublishedCompactText content={topic} interactive={language} />
+        ) : (
+          description
+        )}
       </bdi>
     </span>
   );
   return (
     <div className="collection-channel-menu">
-      <h1 id={headingId} ref={headingRef} tabIndex={-1} aria-label={title}>
+      <h1
+        id={headingId}
+        ref={headingRef}
+        tabIndex={-1}
+        aria-label={title}
+        data-compact-heading={compact || undefined}
+      >
         <button
           type="button"
           ref={trigger}
@@ -546,8 +563,8 @@ export function CollectionChannelMenu({
               <path d="m6 9 6 6 6-6" />
             </svg>
           </span>
-          {compact && topicLine}
         </button>
+        {compact && topicLine}
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}
