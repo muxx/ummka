@@ -225,19 +225,14 @@ export function useComposerCommandSuggestions({
     const update = () => {
       const area = viewport.getBoundingClientRect();
       const top = history?.getBoundingClientRect().top ?? area.top;
-      const available = Math.max(
-        0,
-        editor.getBoundingClientRect().top - top - 4,
-      );
+      const anchor = editor.getBoundingClientRect().top - 4;
       const minimum = Math.min(60, Math.max(0, area.bottom - top));
+      const bottom = Math.min(area.bottom, Math.max(top + minimum, anchor));
       panel.style.setProperty(
         "--draft-command-space",
-        `${Math.max(minimum, available)}px`,
+        `${Math.max(0, bottom - top)}px`,
       );
-      panel.style.setProperty(
-        "--draft-command-shift",
-        `${Math.max(0, minimum - available)}px`,
-      );
+      panel.style.setProperty("--draft-command-shift", `${bottom - anchor}px`);
     };
     const observer = new ResizeObserver(update);
     observer.observe(viewport);

@@ -1603,8 +1603,9 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   Object.defineProperty(viewport, "getBoundingClientRect", {
     value: () => new DOMRect(0, 100, 390, 105),
   });
+  let editorTop = 144;
   Object.defineProperty(editor, "getBoundingClientRect", {
-    value: () => new DOMRect(12, 144, 366, 60),
+    value: () => new DOMRect(12, editorTop, 366, 60),
   });
   act(() => draft.focus());
   fireEvent.change(draft, { target: { value: "/he" } });
@@ -1613,6 +1614,17 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   });
   expect(commands.style.getPropertyValue("--draft-command-space")).toBe("60px");
   expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("20px");
+  editorTop = 260;
+  fireEvent.scroll(viewport);
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe(
+    "105px",
+  );
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe(
+    "-51px",
+  );
+  editorTop = 78;
+  fireEvent.scroll(viewport);
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("86px");
   const options = within(commands).getAllByRole("option");
   expect(options).toHaveLength(6);
   fireEvent.click(options[5]);
@@ -1623,7 +1635,7 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   });
   const hint = validation.closest<HTMLElement>(".draft-command-popup");
   expect(hint?.style.getPropertyValue("--draft-command-space")).toBe("60px");
-  expect(hint?.style.getPropertyValue("--draft-command-shift")).toBe("20px");
+  expect(hint?.style.getPropertyValue("--draft-command-shift")).toBe("86px");
   expect(acks).toEqual([]);
   closeLink();
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
