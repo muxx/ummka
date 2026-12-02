@@ -373,6 +373,11 @@ export function ChannelsFrame({
     split &&
     geometry &&
     (!inboxSplit || geometry.right.min !== geometry.right.max);
+  const canTogglePane =
+    adjustable &&
+    (inboxSplit ||
+      panes.expanded ||
+      geometry.right.expanded > geometry.right.max);
   const threadCloseLabel = inboxSingle
     ? language === "ru"
       ? "К тредам"
@@ -774,7 +779,7 @@ export function ChannelsFrame({
           )}
         <PaneExpansion.Provider
           value={
-            adjustable
+            canTogglePane
               ? {
                   language,
                   expanded: panes.expanded,
