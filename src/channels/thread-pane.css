@@ -114,11 +114,10 @@
 .channels-thread-head {
   position: relative;
 }
-.thread-follow-slot,
-.channels-thread-head .thread-follow-toggle {
+.thread-follow-slot {
   flex: none;
-  inline-size: 32px;
-  block-size: 32px;
+  display: grid;
+  align-items: center;
 }
 .channels-thread-head .thread-follow-toggle {
   position: relative;
@@ -166,15 +165,5 @@
   .thread-follow-slot {
     inline-size: 44px;
     block-size: 44px;
-  }
-  .channels-thread-head .thread-follow-toggle {
-    inline-size: 34px;
-    block-size: 34px;
-    margin: 5px;
-  }
-  .thread-follow-toggle::before {
-    content: "";
-    position: absolute;
-    inset: -5px;
   }
 }

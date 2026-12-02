@@ -251,7 +251,10 @@
 .channels-conversation > .channels-pane-head:has(> .collection-channel-menu) {
   min-height: 70px;
   padding-block: 10px;
-  padding-inline: clamp(16px, 2.1cqi, 34px);
+  padding-inline-start: clamp(16px, 2.1cqi, 34px);
+}
+.channels-pane-head:has(> .pane-header-actions) {
+  padding-inline-end: var(--pane-action-inset);
 }
 .channels-pane-head :is(h1, h2) {
   margin: 0;
@@ -318,9 +321,9 @@
   color: var(--accent);
   background: var(--accent-tint);
 }
-.channels-pane-head .pane-size-toggle {
-  width: 32px;
-  height: 32px;
+.channels-pane-head :where(.pane-header-action, .thread-follow-slot) {
+  width: var(--pane-action-size);
+  height: var(--pane-action-size);
 }
 .pane-width-notice {
   position: absolute;
@@ -450,7 +453,7 @@
 }
 @container (width <= 1100px) {
   .channels-conversation > .channels-pane-head:has(> .collection-channel-menu) {
-    padding-inline: 15px;
+    padding-inline-start: 15px;
   }
 }
 @container (width <= 740px) {
@@ -539,19 +542,31 @@
     margin-block: 3px;
   }
   .channels-pane-head {
+    --pane-action-inset: 5px;
+    --pane-action-gap: 0px;
+    --pane-action-size: 34px;
     padding-inline: 6px 12px;
   }
   .channels-conversation > .channels-pane-head:has(> .collection-channel-menu) {
     min-height: 53px;
     gap: 0;
-    padding: 4px 5px;
+    padding: 4px var(--pane-action-inset);
+  }
+  .channels-pane-head .pane-header-action {
+    position: relative;
+    margin-inline: 5px;
+  }
+  .channels-pane-head .pane-header-action::before {
+    content: "";
+    position: absolute;
+    inset: -5px;
   }
 }
 
 .channels-thread-head {
   min-height: 70px;
-  gap: 2px;
-  padding: 4px 17px;
+  gap: var(--pane-action-gap);
+  padding: 4px var(--pane-action-inset);
 }
 .thread-heading {
   flex: 1;
@@ -575,25 +590,24 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.thread-close {
-  width: 32px;
-  height: 32px;
-}
 .thread-back-icon {
   display: none;
 }
 @container (width <= 740px) {
   .channels-thread-head {
     min-height: 53px;
-    padding-inline: 6px 12px;
   }
   .thread-heading-context {
     font-size: 0.7rem;
   }
-  .thread-close {
+  .channels-thread-head .thread-close {
     order: -1;
     width: 44px;
     height: 44px;
+    margin-inline: 0;
+  }
+  .channels-thread-head .thread-close::before {
+    content: none;
   }
   .thread-close-icon {
     display: none;

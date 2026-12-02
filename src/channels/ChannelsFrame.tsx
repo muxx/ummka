@@ -753,7 +753,9 @@ export function ChannelsFrame({
                 {channel?.title ?? emptyTitle}
               </h1>
             )}
-            {informationButton}
+            {informationButton && (
+              <div className="pane-header-actions">{informationButton}</div>
+            )}
           </header>
           {conversationNotice}
           {!returnInThread && resultReturn}
@@ -825,7 +827,7 @@ export function ChannelsFrame({
                 )}
                 <PaneSizeToggle />
                 <button
-                  className="channels-icon-action thread-close"
+                  className="channels-icon-action pane-header-action thread-close"
                   type="button"
                   aria-label={threadCloseLabel}
                   onClick={thread.close}

@@ -236,15 +236,17 @@ export function SearchResultsPanel({
         <h2 id={id} ref={heading} tabIndex={-1}>
           {text.results}
         </h2>
-        <PaneSizeToggle />
-        <button
-          className="channels-icon-action"
-          type="button"
-          onClick={dismiss}
-          aria-label={text.close}
-        >
-          ×
-        </button>
+        <div className="pane-header-actions">
+          <PaneSizeToggle />
+          <button
+            className="channels-icon-action pane-header-action"
+            type="button"
+            onClick={dismiss}
+            aria-label={text.close}
+          >
+            ×
+          </button>
+        </div>
       </header>
       <button
         ref={summary}

@@ -104,7 +104,7 @@ export function ChannelQuickActionsButton({
     <button
       ref={button}
       type="button"
-      className="channels-icon-action channel-quick-actions"
+      className="channels-icon-action pane-header-action channel-quick-actions"
       aria-label={label}
       data-tooltip={label}
       aria-haspopup="dialog"

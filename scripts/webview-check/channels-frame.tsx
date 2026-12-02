@@ -314,7 +314,10 @@ export async function checkChannelsFrame() {
         const closeBounds = closeThread.getBoundingClientRect();
         if (
           threadHead.height !== (narrow ? 53 : 70) ||
-          (narrow && (closeBounds.width !== 44 || closeBounds.height !== 44))
+          (narrow && (closeBounds.width !== 44 || closeBounds.height !== 44)) ||
+          (!narrow &&
+            (closeBounds.width !== 32 ||
+              Math.abs(threadHead.right - closeBounds.right - 17) > 1))
         )
           throw Error(`frame-thread-header-${mode}-${width}`);
         if (
