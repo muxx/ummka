@@ -10281,13 +10281,15 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
 test("the update waits for an inline ArrowUp edit and protects both composers throughout installation", async () => {
   const tearDown = [
     vi.spyOn(buildPlatform, "updatesFromGitHub", "get").mockReturnValue(true),
-    vi.spyOn(buildPlatform, "usesMacOSOverlay", "get").mockReturnValue(true),
+    vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!buildPlatform.isAndroid),
     vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
     vi
       .spyOn(updateClient, "checkUpdate")
       .mockResolvedValue({ version: "0.1.6", downloaded: true }),
   ];
-  const handoff = deferred<"restarting">();
+  const handoff = deferred<"installer" | "restarting">();
   const installer = vi
     .spyOn(updateClient, "installUpdate")
     .mockReturnValue(handoff.promise);
@@ -10312,7 +10314,11 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
     name: "Edit message",
   });
   fireEvent.change(edit, { target: { value: "Unfinished inline edit" } });
-  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: buildPlatform.isAndroid ? "Install" : "Restart",
+    }),
+  );
   await screen.findByText("Finish editing the message");
   expect(edit.value).toBe("Unfinished inline edit");
   expect(installer).not.toHaveBeenCalled();
@@ -10336,7 +10342,9 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   fireEvent.change(replyDraft, { target: { value: "Too late" } });
   expect(channelDraft.value).toBe("Keep this draft");
   expect(replyDraft.value).toBe("");
-  await act(async () => handoff.resolve("restarting"));
+  await act(async () =>
+    handoff.resolve(buildPlatform.isAndroid ? "installer" : "restarting"),
+  );
 });
 
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
