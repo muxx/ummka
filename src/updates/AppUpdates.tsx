@@ -221,6 +221,7 @@ function UpdateProvider({
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase>("checking");
   const [visible, setVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const downloaded = useRef(false);
   const manualCheck = useRef(false);
@@ -242,8 +243,8 @@ function UpdateProvider({
     busy.current = true;
     manualCheck.current = manual;
     dismissed.current = false;
-    setVisible(manual);
-    setPhase("checking");
+    if (manual) setPhase("checking");
+    setRefreshing(true);
     try {
       const result = await checkUpdate();
       downloaded.current = result?.downloaded ?? false;
@@ -253,10 +254,13 @@ function UpdateProvider({
         !dismissed.current && (result !== null || manualCheck.current),
       );
     } catch {
-      setPhase("failedCheck");
-      setVisible(manualCheck.current && !dismissed.current);
+      if (manualCheck.current) {
+        setPhase("failedCheck");
+        setVisible(!dismissed.current);
+      }
     } finally {
       busy.current = false;
+      setRefreshing(false);
     }
   }, []);
   const manual = useCallback(() => void check(true), [check]);
@@ -369,13 +373,15 @@ function UpdateProvider({
         return { text: w[phase] };
     }
   }
+  const currentNotice = visible ? notice() : null;
+  if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
     <Updates.Provider
       value={{
         manual,
         dismiss,
         installing: phase === "applying",
-        notice: visible ? notice() : null,
+        notice: currentNotice,
         language,
       }}
     >

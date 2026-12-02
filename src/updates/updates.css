@@ -56,7 +56,7 @@
   font-weight: 400;
 }
 .app-update-entry {
-  margin-inline-start: auto;
+  margin-left: auto;
   max-width: 55%;
   min-height: 44px;
   padding: 0 10px;

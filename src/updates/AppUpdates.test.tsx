@@ -75,6 +75,33 @@ test("an arriving release leaves focus in the editor and stays dismissed until t
   await screen.findByText("Доступна Ummka 0.1.6");
   expect((editor as HTMLTextAreaElement).value).toBe("Черновик");
 });
+test("a daily refresh keeps keyboard focus on the existing offer", async () => {
+  let finish!: (offer: Offer) => void;
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(available)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  mount();
+  const button = await screen.findByRole("button", { name: "Скачать" });
+  button.focus();
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    fireEvent(document, new Event("visibilitychange"));
+    expect(checkUpdate).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => finish(available));
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    tomorrow.mockRestore();
+  }
+});
+
 test("downloading alone does not install, Android can resume after source settings and retry after cancel", async () => {
   vi.mocked(checkUpdate).mockResolvedValue(available);
   vi.mocked(installUpdate)
