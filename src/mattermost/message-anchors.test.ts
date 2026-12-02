@@ -230,7 +230,7 @@ test("only the signed archived-post response commits a point denial", async () =
     });
     if (expected)
       expect(notices.mock.calls.map((call) => call[5])).toEqual([
-        [{ kind: "unavailable", postId }],
+        [{ kind: "body", postId }],
       ]);
     else expect(notices).not.toHaveBeenCalled();
   }

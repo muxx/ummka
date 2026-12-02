@@ -251,7 +251,15 @@ pub struct PageCommit {
     #[serde(flatten)]
     pub window: PageWrite,
     pub confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<String>,
 }
+
+pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cached
+     JOIN history_body_access b ON b.post_id=cached.id
+     WHERE cached.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
+       (SELECT 1 FROM history_visible_post p WHERE p.id=b.post_id)
+     ORDER BY b.post_id";
 
 pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
@@ -872,7 +880,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
     ) -> Result<PageWrite, HistoryError> {
-        self.store_page(load, changes, None, &mut Vec::new())
+        Ok(self.store_page(load, changes, None)?.window)
     }
 
     /// Return the rows that survived the transaction, including a newer saved version.
@@ -966,9 +974,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         page: &ChannelHistoryPage,
     ) -> Result<PageCommit, HistoryError> {
-        let mut confirmed = Vec::new();
-        let window = self.store_page(load, &page.changes, Some(page), &mut confirmed)?;
-        Ok(PageCommit { window, confirmed })
+        self.store_page(load, &page.changes, Some(page))
     }
 
     fn store_page(
@@ -976,103 +982,145 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
         page: Option<&ChannelHistoryPage>,
-        confirmed: &mut Vec<String>,
-    ) -> Result<PageWrite, HistoryError> {
+    ) -> Result<PageCommit, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                let mut receipt = PageCommit {
+                    window: PageWrite::Superseded,
+                    confirmed: vec![],
+                    withheld: vec![],
+                };
                 if !load.is_current(tx)? {
-                    return Ok(PageWrite::Superseded);
+                    return Ok(receipt);
                 }
-                if let Some(page) = page {
-                    page.validate(&load.channel_id)?;
-                    if !super::read_access::observe(tx, page, load.observation_order)? {
-                        // This page cannot move the cursor. A later observation may concern a
-                        // different post, so evaluate each signed body at its original order.
-                        let mut seen = HashSet::new();
-                        let mut accepted = Vec::new();
-                        for change in changes {
-                            change.checked_id(&load.channel_id, &mut seen)?;
-                            match change {
-                                PostChange::Save(post) if !super::read_access::observe_edit(tx, post, load.observation_order)? => continue,
-                                _ => accepted.push(change),
-                            }
-                        }
-                        // Apply the batch together: a root deletion also removes a reply from this page.
-                        write_changes(tx, &load, accepted.iter().copied(), page.collapsed_threads)?;
-                        super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
-                        confirm_visible_changes(tx, accepted, confirmed)?;
-                        return Ok(PageWrite::Superseded);
-                    }
-                    if matches!(page.source, WindowSource::Thread { .. })
-                        && let Some(cutoff) = page.first_inaccessible_post_time
+
+                receipt.window = write_page(tx, &load, changes, page, &mut receipt.confirmed)?;
+                if page.is_some_and(|p| {
+                    p.first_inaccessible_post_time.unwrap_or(0) > 0
+                        || matches!(p.source, WindowSource::Focused { thread_cutoff, .. } if thread_cutoff > 0)
+                }) {
+                    // A cutoff may survive even when its cursor does not. Publish the exact
+                    // bodies it still hides after all confirmations in this transaction.
+                    let mut hidden = tx.prepare_cached(WITHHELD_BODIES)?;
+                    receipt.withheld = hidden
+                        .query_map(params![load.channel_id, load.observation_order], |r| r.get(0))?
+                        .collect::<Result<_, _>>()?;
+                }
+                Ok(receipt)
+            })
+    }
+}
+
+fn write_page(
+    tx: &Transaction<'_>,
+    load: &ChannelPostLoad,
+    changes: &[PostChange],
+    page: Option<&ChannelHistoryPage>,
+    confirmed: &mut Vec<String>,
+) -> Result<PageWrite, HistoryError> {
+    if let Some(page) = page {
+        page.validate(&load.channel_id)?;
+        if !super::read_access::observe(tx, page, load.observation_order)? {
+            // This page cannot move the cursor. A later observation may concern a
+            // different post, so evaluate each signed body at its original order.
+            let mut seen = HashSet::new();
+            let mut accepted = Vec::new();
+            for change in changes {
+                change.checked_id(&load.channel_id, &mut seen)?;
+                match change {
+                    PostChange::Save(post)
+                        if !super::read_access::observe_edit(tx, post, load.observation_order)? =>
                     {
-                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: cutoff });
+                        continue;
                     }
+                    _ => accepted.push(change),
                 }
-                let removed = write_changes(
-                    tx,
-                    &load,
-                    changes,
-                    page.is_some_and(|page| page.collapsed_threads),
-                )?;
-                if let Some(page) = page {
-                    super::read_access::confirm_bodies(tx, changes, load.observation_order)?;
-                    confirm_visible_changes(tx, changes, confirmed)?;
-                    if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
-                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
-                    }
-                    if matches!(page.source, WindowSource::Thread { .. }) {
-                        let projection = reactions::projection(tx)?;
-                        let mut read = tx.prepare_cached(
+            }
+            // Apply the batch together: a root deletion also removes a reply from this page.
+            write_changes(tx, load, accepted.iter().copied(), page.collapsed_threads)?;
+            super::read_access::confirm_bodies(
+                tx,
+                accepted.iter().copied(),
+                load.observation_order,
+            )?;
+            confirm_visible_changes(tx, accepted, confirmed)?;
+            return Ok(PageWrite::Superseded);
+        }
+        if matches!(page.source, WindowSource::Thread { .. })
+            && let Some(cutoff) = page.first_inaccessible_post_time
+        {
+            return Ok(PageWrite::Inaccessible {
+                first_inaccessible_post_time: cutoff,
+            });
+        }
+    }
+    let removed = write_changes(
+        tx,
+        load,
+        changes,
+        page.is_some_and(|page| page.collapsed_threads),
+    )?;
+    if let Some(page) = page {
+        super::read_access::confirm_bodies(tx, changes, load.observation_order)?;
+        confirm_visible_changes(tx, changes, confirmed)?;
+        if page.order.is_empty()
+            && let WindowSource::Focused { thread_cutoff, .. } = page.source
+            && thread_cutoff > 0
+        {
+            return Ok(PageWrite::Inaccessible {
+                first_inaccessible_post_time: thread_cutoff,
+            });
+        }
+        if matches!(page.source, WindowSource::Thread { .. }) {
+            let projection = reactions::projection(tx)?;
+            let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
                                     reminder_observation,reminder_target,reminder_update_at,c.pending_id
                                FROM history_post p LEFT JOIN post_confirmation c ON c.post_id=p.id
                                WHERE p.id=?1 AND p.channel_id=?2",
                         )?;
-                        let mut pending_post_ids = HashMap::new();
-                        let mut cards = Vec::with_capacity(changes.len());
-                        let mut reactions = Vec::with_capacity(changes.len());
-                        let mut acknowledgements = Vec::with_capacity(changes.len());
-                        let mut reminders = Vec::with_capacity(changes.len());
-                        for change in changes {
-                            let (id, channel) = change.identity()?;
-                            let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
-                                read.query_row(params![id, channel], |row| {
-                                    Ok((
-                                        cards::snapshot(row)?,
-                                        reactions::from_row(row, 3, id, channel)?
-                                            .map(|rows| ReactionSnapshot::at(rows, projection)),
-                                        post_acknowledgements::from_row(row, 4, 5)?,
-                                        post_reminders::from_row(row, 6, 7, id)?,
-                                        row.get::<_, Option<String>>(9)?,
-                                    ))
-                                })?;
-                            if let Some(pending_id) = pending_id {
-                                pending_post_ids.insert(id.to_owned(), pending_id);
-                            }
-                            cards.push(card_snapshot);
-                            reactions.push(reaction_rows);
-                            acknowledgements.push(acknowledgement_state);
-                            reminders.push(reminder);
-                        }
-                        let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
-                        return Ok(PageWrite::Thread {
-                            pending_post_ids,
-                            cards,
-                            reactions,
-                            acknowledgements,
-                            reminders,
-                        });
-                    }
-                    return windows::record(tx, page, &removed);
+            let mut pending_post_ids = HashMap::new();
+            let mut cards = Vec::with_capacity(changes.len());
+            let mut reactions = Vec::with_capacity(changes.len());
+            let mut acknowledgements = Vec::with_capacity(changes.len());
+            let mut reminders = Vec::with_capacity(changes.len());
+            for change in changes {
+                let (id, channel) = change.identity()?;
+                let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
+                    read.query_row(params![id, channel], |row| {
+                        Ok((
+                            cards::snapshot(row)?,
+                            reactions::from_row(row, 3, id, channel)?
+                                .map(|rows| ReactionSnapshot::at(rows, projection)),
+                            post_acknowledgements::from_row(row, 4, 5)?,
+                            post_reminders::from_row(row, 6, 7, id)?,
+                            row.get::<_, Option<String>>(9)?,
+                        ))
+                    })?;
+                if let Some(pending_id) = pending_id {
+                    pending_post_ids.insert(id.to_owned(), pending_id);
                 }
-                Ok(PageWrite::Applied)
-            })
+                cards.push(card_snapshot);
+                reactions.push(reaction_rows);
+                acknowledgements.push(acknowledgement_state);
+                reminders.push(reminder);
+            }
+            let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
+            return Ok(PageWrite::Thread {
+                pending_post_ids,
+                cards,
+                reactions,
+                acknowledgements,
+                reminders,
+            });
+        }
+        return windows::record(tx, page, &removed);
     }
+    Ok(PageWrite::Applied)
 }
 
 fn confirm_visible_changes<'a>(

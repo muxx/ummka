@@ -114,7 +114,10 @@ test("only an explicit archive denial enters the ordered event transaction", asy
       [],
       expected ? [postId] : [],
     );
-    expect(receipt.refused).toEqual(status === 403 ? [postId] : undefined);
+    expect(receipt.refused).toEqual(
+      !expected && status === 403 ? [postId] : undefined,
+    );
+    expect(receipt.archived).toEqual(expected ? [postId] : undefined);
   }
   writer.store.mockResolvedValueOnce({ kind: "superseded" });
   api.getPost.mockRejectedValueOnce(
@@ -155,7 +158,7 @@ test("a held edit that SQLite reports archived reaches the reader as a refusal",
   expect(await read).toEqual({
     result: { kind: "applied" },
     changes: [],
-    refused: [postId],
+    archived: [postId],
   });
   expect(observe.mock.calls.flat(2)).toEqual([]);
 });

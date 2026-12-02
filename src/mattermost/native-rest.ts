@@ -162,6 +162,7 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "./local-history.ts";
+import { withheldBodies } from "./local-history.ts";
 import {
   accountMentionGroups,
   readOwnMentionGroups,
@@ -685,11 +686,14 @@ export async function openAccountRestConnection(
     begin: (channelId: string) =>
       invoke<number>("begin_channel_history_load", { rid, channelId }),
     store: <Result = ChannelRefreshResult>(load: number, page: object) =>
-      invoke<Result & { confirmed: string[] }>("store_channel_history_page", {
-        rid,
-        load,
-        page,
-      }),
+      invoke<Result & { confirmed: string[]; withheld?: string[] }>(
+        "store_channel_history_page",
+        {
+          rid,
+          load,
+          page,
+        },
+      ),
     cancel: async (load: number) => {
       try {
         await invoke<void>("cancel_channel_history_load", { rid, load });
@@ -1396,7 +1400,14 @@ export async function openAccountRestConnection(
             changes: [],
             firstInaccessiblePostTime: page.firstInaccessiblePostTime,
           });
-          historyChanges.notify(channelId, signal);
+          historyChanges.notify(
+            channelId,
+            signal,
+            undefined,
+            undefined,
+            undefined,
+            withheldBodies(result.withheld),
+          );
           if (result.kind === "superseded")
             throw new PostObservationSuperseded();
           return page;
@@ -1534,7 +1545,7 @@ export async function openAccountRestConnection(
                 throw new PostObservationSuperseded();
               if (result?.kind === "archived" && result.channelId)
                 historyChanges.notifyAccess(result.channelId, signal, {
-                  kind: "unavailable",
+                  kind: "body",
                   postId,
                 });
             } catch (cause) {
@@ -2474,10 +2485,7 @@ export async function openAccountRestConnection(
                       stored.changes,
                       undefined,
                       undefined,
-                      stored.archived?.map((postId) => ({
-                        kind: "unavailable",
-                        postId,
-                      })),
+                      withheldBodies(stored.archived),
                     );
                   return stored;
                 }),
@@ -2506,13 +2514,14 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, forwardOrder) =>
+        (changes, forwardOrder, access) =>
           historyChanges.notify(
             channelId,
             signal,
             historyChangesForNotice(changes),
             forwardOrder,
             signedReadStartedAt,
+            access,
           ),
         publishedEmoji.observePosts,
       );

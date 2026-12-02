@@ -1711,6 +1711,75 @@ test("retrying an earlier page keeps focus at the earlier edge while the other p
   ).toEqual([root.id, older.id, reply.id, newer.id]);
 });
 
+test("archiving one root leaves its readable replies in the flat channel", async () => {
+  const account = mount(false);
+  await screen.findByText(root.message);
+  await screen.findByText(reply.message);
+  account.readChannelWindow.mockResolvedValue({
+    posts: [{ ...reply, messageSource: null }],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(screen.getByText(reply.message)).toBeTruthy();
+});
+
+test.each([false, true])(
+  "both cutoff completion orders withhold only the unconfirmed mounted reply (late=%s)",
+  async (late) => {
+    const other = {
+      ...reply,
+      id: "l".repeat(26),
+      message: "Still readable reply",
+      createAt: reply.createAt + 1,
+    };
+    const account = mount(true);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [reply, other],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(other.message);
+    const confirmed = { ...other, messageSource: null, kind: "save" as const };
+    const restore = () =>
+      act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [confirmed]),
+      );
+    if (late) await restore();
+    const ids = late ? [reply.id] : [reply.id, other.id];
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        ids.map((postId) => ({ kind: "body", postId })),
+      ),
+    );
+    if (!late) await restore();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(pane.getByText(root.message)).toBeTruthy();
+    expect(pane.getByText(other.message)).toBeTruthy();
+  },
+);
+
 test("a committed permalink denial hides its reply in the mounted thread", async () => {
   const account = mount(true, true);
   fireEvent.click(
@@ -1725,7 +1794,7 @@ test("a committed permalink denial hides its reply in the mounted thread", async
       undefined,
       undefined,
       undefined,
-      [{ kind: "unavailable", postId: reply.id }],
+      [{ kind: "body", postId: reply.id }],
     ),
   );
   expect(within(pane).queryByText(reply.message)).toBeNull();

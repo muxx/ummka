@@ -781,11 +781,30 @@ fn delayed_cutoff_keeps_only_reconfirmed_bodies(dir: &Path) -> Result<(), Histor
         let denial = view.begin_channel_load(CHANNEL)?;
         let newer = view.begin_channel_load(CHANNEL)?;
         if first {
-            view.apply_channel_window(denial, &denied)?;
+            let receipt = view.commit_channel_window(denial, &denied)?;
+            assert_eq!(receipt.withheld, [A, B]);
             view.apply_channel_window(newer, &partial)?;
         } else {
             view.apply_channel_window(newer, &partial)?;
-            view.apply_channel_window(denial, &denied)?;
+            let receipt = view.commit_channel_window(denial, &denied)?;
+            assert_eq!(receipt.window, PageWrite::Superseded);
+            assert_eq!(receipt.withheld, [B]);
+            view.read(|tx| {
+                let plan = tx
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN {}",
+                        crate::history::posts::WITHHELD_BODIES
+                    ))?
+                    .query_map(params![CHANNEL, 2], |r| r.get::<_, String>(3))?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(" ");
+                assert!(
+                    plan.contains("history_post_by_channel")
+                        && plan.contains("SEARCH b USING PRIMARY KEY"),
+                    "{plan}"
+                );
+                Ok(())
+            })?;
         }
         drop(view);
         let mut view = AccountHistory::open(&path, &owner)?;

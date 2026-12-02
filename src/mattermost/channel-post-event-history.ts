@@ -96,8 +96,7 @@ export async function applyPostEventHistory(
     throw error;
   }
   const stored = await writer.store(load, changes, archived);
-  if (stored.kind === "applied" && stored.archived)
-    refused.push(...stored.archived);
+
   if (stored.kind === "applied" && !signal.aborted && observePosts) {
     const versions = new Map(
       stored.changes.flatMap((row) =>
@@ -114,5 +113,7 @@ export async function applyPostEventHistory(
     result: { kind: stored.kind },
     changes: stored.kind === "applied" ? stored.changes : [],
     ...(refused.length && { refused }),
+    ...(stored.kind === "applied" &&
+      stored.archived?.length && { archived: stored.archived }),
   };
 }

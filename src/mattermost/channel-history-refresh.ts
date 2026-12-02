@@ -10,6 +10,7 @@ import {
   assembleFocusedHistory,
   readFocusedNeighbors,
 } from "./focused-history.ts";
+import { type LiveHistoryAccess, withheldBodies } from "./local-history.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export type ChannelRefreshRequest = {
@@ -38,7 +39,9 @@ interface ChannelHistoryWriter {
   store(
     load: number,
     page: ReturnType<typeof channelHistoryPage>,
-  ): Promise<ChannelRefreshResult & { confirmed: string[] }>;
+  ): Promise<
+    ChannelRefreshResult & { confirmed: string[]; withheld?: string[] }
+  >;
   cancel(load: number): Promise<void>;
 }
 
@@ -141,6 +144,7 @@ export async function refreshChannelHistory(
   committed?: (
     posts: readonly ChannelPostChange[],
     forwardOrder?: readonly string[],
+    access?: readonly LiveHistoryAccess[],
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
 ): Promise<ChannelRefreshResult> {
@@ -166,7 +170,7 @@ export async function refreshChannelHistory(
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
   const { page, source } = snapshot;
-  const { confirmed, ...result } = await writer.store(load, page);
+  const { confirmed, withheld, ...result } = await writer.store(load, page);
   const accepted = new Set(confirmed);
   const changes = page.changes.filter((change) => accepted.has(change.id));
   if (!signal?.aborted && changes.length && observePosts)
@@ -177,11 +181,13 @@ export async function refreshChannelHistory(
       page.source.kind === "after" ||
       ((page.source.kind === "focused" || page.source.kind === "unread") &&
         page.nextPostId === ""));
-  if (result.kind !== "superseded" || changes.length) {
-    committed?.(
-      changes,
-      forward ? page.order.filter((id) => accepted.has(id)) : undefined,
-    );
+  const order = forward
+    ? page.order.filter((id) => accepted.has(id))
+    : undefined;
+  if (withheld?.length) {
+    committed?.(changes, order, withheldBodies(withheld));
+  } else if (result.kind !== "superseded" || changes.length) {
+    committed?.(changes, order);
   } else if (
     page.firstInaccessiblePostTime ||
     (page.source.kind === "focused" && page.source.threadCutoff)

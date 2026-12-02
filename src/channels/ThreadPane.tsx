@@ -271,8 +271,8 @@ export function ThreadPane(props: Props) {
       { kind: "cutoff", time: historyAccess.cutoff },
       post.rootId ? undefined : post.createAt,
     );
-    for (const postId of historyAccess.unavailablePosts ?? [])
-      reader.restrictHistory({ kind: "unavailable", postId });
+    for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
+      reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post]);
   return session ? (
     <ThreadContent

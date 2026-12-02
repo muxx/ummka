@@ -6,6 +6,11 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import {
+  type HiddenPosts,
+  hidePost,
+  isPostHidden,
+} from "../mattermost/local-history.ts";
+import {
   type PreparedConversation,
   prepareFocusedConversation,
 } from "./prepare-focused-conversation.ts";
@@ -56,12 +61,12 @@ export type RetainedChannelWindow = {
 export type ChannelHistoryAccess = {
   revoked: boolean;
   cutoff: number;
-  unavailablePosts?: ReadonlySet<string>;
+  unavailablePosts?: ReadonlyMap<string, "unavailable" | "body">;
 };
 
 export function confirmHistoryBodies(
   changes: readonly ChannelPostChange[],
-  unavailable: Set<string>,
+  unavailable: HiddenPosts,
   cutoff: number,
 ) {
   for (const change of changes) {
@@ -185,16 +190,15 @@ export function createTimelineReader(
     retained?.page.firstInaccessiblePostTime ?? 0,
     !target ? (rememberedAccess?.cutoff ?? 0) : 0,
   );
-  const unavailable = new Set(rememberedAccess?.unavailablePosts);
+  const unavailable = new Map(rememberedAccess?.unavailablePosts);
   // Keep just the affected visible snapshot rows shielded from local reads
   // already in flight. The next committed projection replaces this snapshot.
   const removedWhileHidden = new Set<string>();
   function hides({ id, rootId }: LocalPost) {
     return (
-      unavailable.has(id) ||
+      isPostHidden(unavailable, id, rootId) ||
       removedWhileHidden.has(id) ||
-      (rootId !== null &&
-        (unavailable.has(rootId) || removedWhileHidden.has(rootId)))
+      (rootId !== null && removedWhileHidden.has(rootId))
     );
   }
   let state = empty(
@@ -830,8 +834,7 @@ export function createTimelineReader(
         if (access.time <= confirmedCutoff) return;
         confirmedCutoff = access.time;
       } else {
-        if (unavailable.has(access.postId)) return;
-        unavailable.add(access.postId);
+        if (!hidePost(unavailable, access)) return;
       }
       publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
       changed = true;

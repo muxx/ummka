@@ -3,6 +3,11 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import {
+  type HiddenPosts,
+  hidePost,
+  isPostHidden,
+} from "../mattermost/local-history.ts";
 import { isReadingVisible } from "./timeline-viewport.ts";
 
 type PostStamp = Pick<LocalPost, "createAt" | "rootId">;
@@ -75,7 +80,7 @@ export function createLiveUnread() {
   let view:
     | { rows: readonly TimedId[]; latest: boolean; following: boolean }
     | undefined;
-  const unavailable = new Set<string>();
+  const unavailable: HiddenPosts = new Map();
   let cutoff = 0;
   const listeners = new Set<() => void>();
   function publish(next: Snapshot) {
@@ -150,11 +155,7 @@ export function createLiveUnread() {
       });
   }
   function readable(id: string, { createAt, rootId }: PostStamp) {
-    return (
-      createAt > cutoff &&
-      !unavailable.has(id) &&
-      (!rootId || !unavailable.has(rootId))
-    );
+    return createAt > cutoff && !isPostHidden(unavailable, id, rootId);
   }
 
   return {
@@ -207,7 +208,7 @@ export function createLiveUnread() {
     },
     restrict(access: LiveHistoryAccess) {
       if (access.kind === "cutoff") cutoff = Math.max(cutoff, access.time);
-      else unavailable.add(access.postId);
+      else hidePost(unavailable, access);
       for (const [id, post] of episodePosts)
         if (!readable(id, post)) removeCandidate(id);
       const boundary = new Map(

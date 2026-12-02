@@ -38,6 +38,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
+import { hidePost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import {
@@ -3161,16 +3162,15 @@ export function ChannelsWorkspace({
       channelUnread.restrict(access);
       threadUnread.restrict(access);
       const previous = channelHistoryAccess.get(eventChannel);
+      const unavailablePosts = new Map(previous?.unavailablePosts);
+      if (access.kind !== "cutoff") hidePost(unavailablePosts, access);
       channelHistoryAccess.set(eventChannel, {
         revoked: previous?.revoked ?? false,
         cutoff:
           access.kind === "cutoff"
             ? Math.max(access.time, previous?.cutoff ?? 0)
             : (previous?.cutoff ?? 0),
-        unavailablePosts:
-          access.kind === "unavailable"
-            ? new Set([...(previous?.unavailablePosts ?? []), access.postId])
-            : previous?.unavailablePosts,
+        unavailablePosts,
       });
       if (eventChannel === chosen) timeline.restrictHistory(access);
       const reader = eventThread.current;
@@ -3199,7 +3199,7 @@ export function ChannelsWorkspace({
           restrictOpenHistory(eventChannel, restriction);
         const previous = channelHistoryAccess.get(eventChannel);
         if (previous && rows?.length) {
-          const unavailablePosts = new Set(previous.unavailablePosts);
+          const unavailablePosts = new Map(previous.unavailablePosts);
           const cutoff = confirmHistoryBodies(
             rows,
             unavailablePosts,

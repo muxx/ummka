@@ -43,7 +43,9 @@ function setup(fetchApi: typeof fetch) {
       async (
         _load: number,
         page: { changes: { id: string }[] },
-      ): Promise<ChannelRefreshResult & { confirmed: string[] }> => ({
+      ): Promise<
+        ChannelRefreshResult & { confirmed: string[]; withheld?: string[] }
+      > => ({
         kind: "applied",
         confirmed: page.changes.map((post) => post.id),
       }),
@@ -433,6 +435,37 @@ test("a superseded cutoff asks subscribers to reread SQLite without publishing t
   ).resolves.toEqual({ kind: "superseded" });
   expect(committed).toHaveBeenCalledExactlyOnceWith([]);
 });
+
+test.each(["applied", "superseded"] as const)(
+  "publishes exact withheld IDs from the %s unread transaction",
+  async (kind) => {
+    const { api, writer } = setup(async () =>
+      Response.json({
+        order: [],
+        posts: {},
+        first_inaccessible_post_time: 150,
+      }),
+    );
+    writer.store.mockResolvedValueOnce({ kind, confirmed: [], withheld: [id] });
+    const committed = vi.fn();
+    await refreshChannelHistory(
+      api,
+      writer,
+      {
+        kind: "unread",
+        channelId,
+        collapsedThreads: false,
+        older: 1,
+        newer: 1,
+      },
+      undefined,
+      committed,
+    );
+    expect(committed.mock.calls.map((call) => [call[0], call[2]])).toEqual([
+      [[], [{ kind: "body", postId: id }]],
+    ]);
+  },
+);
 
 test("keeps a confirmed history cutoff even when an empty recent page leaves SQLite unchanged", async () => {
   const { api, writer } = setup(async () =>
