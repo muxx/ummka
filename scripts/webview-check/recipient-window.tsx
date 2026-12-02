@@ -260,6 +260,16 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
       if (!details) throw Error("Missing scrollable profile details");
       const heading = within(card).getByRole("heading", { level: 3 });
       const close = within(card).getByRole("button", { name: "Close" });
+      if (card.dataset.presentation === "task") {
+        for (const action of [
+          close,
+          within(card).getByRole("button", { name: "Back" }),
+        ]) {
+          const box = action.getBoundingClientRect();
+          if (box.width < 44 || box.height < 44)
+            throw Error("Profile controls need a 44 px touch target");
+        }
+      }
       const oldMaxHeight = card.style.maxHeight;
       try {
         card.style.maxHeight = `${body.height - 32}px`;

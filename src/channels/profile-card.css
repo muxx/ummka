@@ -1,6 +1,10 @@
+.directory-join-dialog.reaction-profile-dialog {
+  overflow: clip;
+}
 .reaction-profile-dialog[data-profile-anchor] {
   position: fixed;
   inset-inline-end: auto;
+  bottom: auto;
   margin: 0;
   max-width: none;
 }
@@ -159,6 +163,12 @@
   inset-inline-end: 4px;
   display: flex;
   z-index: 1;
+}
+.reaction-profile-dialog[data-presentation="task"]
+  .profile-card-controls
+  > button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .reaction-profile-dialog .profile-card-identity {
   margin: var(--profile-inset) var(--profile-inset) 0;

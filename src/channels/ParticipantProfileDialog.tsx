@@ -124,26 +124,15 @@ function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
   const width = Math.max(0, Math.min(328, rightBound - leftBound));
   dialog.style.width = `${width}px`;
   dialog.style.left = `${Math.max(leftBound, Math.min(anchor.left, rightBound - width))}px`;
-  const body = dialog.querySelector<HTMLElement>(".profile-card-body");
-  const details = body?.querySelector<HTMLElement>(".profile-card-details");
-  const overflow = details ? details.scrollHeight - details.clientHeight : 0;
-  const height = (body?.scrollHeight ?? 0) + overflow + 2;
-  const belowTop = Math.max(
-    topBound,
-    Math.min(anchor.bottom + gap, bottomBound),
-  );
-  const aboveBottom = Math.max(
-    topBound,
-    Math.min(anchor.top - gap, bottomBound),
-  );
+  dialog.style.maxHeight = `min(72dvh, 620px, ${Math.max(0, bottomBound - topBound)}px)`;
+  const height = dialog.getBoundingClientRect().height;
+  const belowTop = anchor.bottom + gap;
+  const aboveBottom = anchor.top - gap;
   const below = bottomBound - belowTop;
   const above = aboveBottom - topBound;
-  const opensBelow = height <= below || below >= above;
-  dialog.style.top = opensBelow ? `${belowTop}px` : "auto";
-  dialog.style.bottom = opensBelow
-    ? "auto"
-    : `${window.innerHeight - aboveBottom}px`;
-  dialog.style.maxHeight = `min(72dvh, 620px, ${opensBelow ? below : above}px)`;
+  const top =
+    height <= below || below >= above ? belowTop : aboveBottom - height;
+  dialog.style.top = `${Math.max(topBound, Math.min(top, bottomBound - height))}px`;
 }
 
 function ParticipantProfileDialog({
@@ -219,7 +208,7 @@ function ParticipantProfileDialog({
       window.removeEventListener("resize", measure);
       viewport?.removeEventListener("resize", measure);
       viewport?.removeEventListener("scroll", measure);
-      for (const property of ["width", "left", "top", "bottom", "max-height"])
+      for (const property of ["width", "left", "top", "max-height"])
         element.style.removeProperty(property);
     };
   }, [origin, anchor, sourceRef, fallback]);
