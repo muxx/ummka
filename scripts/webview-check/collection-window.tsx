@@ -106,12 +106,12 @@ async function checkOverviewActions(overview: HTMLElement, compact: boolean) {
     checkPixels(
       "Channel overview close inset",
       header.getBoundingClientRect().right - closeBox.right,
-      11,
+      17,
     );
     checkPixels(
       "Gap between expand and close",
       closeBox.left - expandBox.right,
-      4,
+      2,
     );
     checkPixels("Width of the close button", closeBox.width, 32);
     checkPixels("Width of the expand button", expandBox.width, 32);
@@ -403,6 +403,20 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const headerMembers = await ui.findByRole("button", {
       name: "Members · 7",
     });
+    const header = info.closest("header");
+    if (!header) throw Error("Channel info has no header");
+    const box = info.getBoundingClientRect();
+    checkPixels("Channel info width", box.width, 32);
+    checkPixels(
+      "Channel info inset",
+      header.getBoundingClientRect().right - box.right,
+      17,
+    );
+    checkPixels(
+      "Gap between Members and Channel info",
+      box.left - headerMembers.getBoundingClientRect().right,
+      2,
+    );
     click(headerMembers);
     const directMembers = await findPane("Members");
     await directMembers.findByText("@channel.guest");
@@ -425,6 +439,20 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       if (document.activeElement !== info)
         throw Error("Hidden opener retained focus");
     });
+    const quick = ui
+      .getByRole("button", { name: "Channel actions" })
+      .getBoundingClientRect();
+    checkPixels("Compact channel action width", quick.width, 34);
+    checkPixels(
+      "Compact channel action spacing",
+      quick.left - info.getBoundingClientRect().right,
+      10,
+    );
+    checkPixels(
+      "Compact channel action inset",
+      header.getBoundingClientRect().right - quick.right,
+      10,
+    );
     host.style.width = "1180px";
     click(info);
     const overview = await ui.findByRole("complementary", {

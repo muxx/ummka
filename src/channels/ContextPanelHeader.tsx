@@ -88,7 +88,7 @@ export function ContextPanelHeader({
       </div>
       {(actions || close) && (
         <div
-          className="context-panel-header__actions"
+          className="pane-header-actions context-panel-header__actions"
           data-compact-close={close?.compact || undefined}
         >
           {actions}

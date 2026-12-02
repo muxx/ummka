@@ -5,7 +5,7 @@
   align-items: center;
   gap: 8px;
   min-height: 70px;
-  padding: 4px 11px 4px 17px;
+  padding: 4px var(--pane-action-inset);
   background: var(--canvas);
   border-bottom: 1px solid var(--divider);
 }
@@ -41,20 +41,14 @@
   font-size: 0.76rem;
   line-height: 1.5;
 }
-.context-panel-header__actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-}
 .context-panel-header__actions:empty {
   display: none;
 }
 .context-panel-header > .context-panel-header__back,
 .context-panel-header__actions > button {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: var(--pane-action-size);
+  height: var(--pane-action-size);
   color: var(--muted);
 }
 .context-panel-header__back svg,
@@ -120,6 +114,7 @@
 }
 
 .context-panel-header--dialog {
+  --pane-action-gap: 4px;
   min-height: 61.6px;
   padding: 8px 16px;
   background: var(--surface);
