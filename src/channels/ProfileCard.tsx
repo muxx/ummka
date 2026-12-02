@@ -9,8 +9,10 @@ import {
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { CopyMark } from "./CopyMark.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
 import type { OwnPresence } from "./use-own-presence.ts";
@@ -27,12 +29,18 @@ const labels = {
     bot: "Bot",
     guest: "Guest",
     admin: "System Admin",
+    copyEmail: "Copy email address",
+    copied: "Email address copied",
+    failed: "Couldn’t copy the email address",
     lastSeen: "Last online",
   },
   ru: {
     bot: "Бот",
     guest: "Гость",
-    admin: "Системный администратор",
+    admin: "Сис. администратор",
+    copyEmail: "Скопировать почту",
+    copied: "Почта скопирована",
+    failed: "Не удалось скопировать почту",
     lastSeen: "Был(а) в сети",
   },
 };
@@ -116,12 +124,6 @@ export function ProfileCard({
                 <span className="profile-card-badge">{text.bot}</span>
               </>
             )}
-            {name && profile?.cardDetails?.systemAdmin && (
-              <>
-                {" "}
-                <span className="profile-card-badge">{text.admin}</span>
-              </>
-            )}
             {name && profile?.isGuest && (
               <>
                 {" "}
@@ -149,8 +151,15 @@ export function ProfileCard({
           {note && <p role="status">{note}</p>}
         </div>
       </div>
+      {name && profile?.cardDetails?.systemAdmin && (
+        <p className="profile-card-role">{text.admin}</p>
+      )}
       {name && profile?.cardDetails?.email && (
-        <p className="profile-card-email">{profile.cardDetails.email}</p>
+        <ProfileEmail
+          key={profile.cardDetails.email}
+          address={profile.cardDetails.email}
+          language={language}
+        />
       )}
       {description?.trim() && (
         <p className="profile-card-description">{description}</p>
@@ -163,6 +172,54 @@ export function ProfileCard({
         />
       )}
       {children}
+    </div>
+  );
+}
+
+function ProfileEmail({
+  address,
+  language,
+}: {
+  address: string;
+  language: EntryLanguage;
+}) {
+  const { allowed, clipboardGrant } = useClipboardGrant();
+  const [status, setStatus] = useState<"ready" | "copied" | "failed">("ready");
+  const text = labels[language];
+  useEffect(() => {
+    if (status === "ready") return;
+    const timer = setTimeout(() => setStatus("ready"), 2500);
+    return () => clearTimeout(timer);
+  }, [status]);
+  async function copy(button: HTMLButtonElement) {
+    const grant = clipboardGrant.current;
+    const current = () =>
+      grant !== null && clipboardGrant.current === grant && button.isConnected;
+    try {
+      if (await copyToClipboard(address, current)) {
+        if (current()) setStatus("copied");
+      }
+    } catch {
+      if (current()) setStatus("failed");
+    }
+  }
+  return (
+    <div className="profile-card-email">
+      <bdi>{address}</bdi>
+      {allowed && (
+        <button
+          type="button"
+          className="post-code-copy-button"
+          title={text.copyEmail}
+          aria-label={text.copyEmail}
+          onClick={(event) => void copy(event.currentTarget)}
+        >
+          <CopyMark status={status} />
+        </button>
+      )}
+      <span role="status" className="profile-card-clock-description">
+        {status === "ready" ? "" : text[status]}
+      </span>
     </div>
   );
 }

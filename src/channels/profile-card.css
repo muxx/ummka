@@ -111,8 +111,25 @@
 .profile-card-last-active {
   min-block-size: 1lh;
 }
+.profile-card-role {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
 .profile-card-email {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+.profile-card-email .post-code-copy-button {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .profile-card-email .post-code-copy-button {
+    inline-size: 44px;
+    block-size: 44px;
+  }
 }
 .profile-card-controls {
   position: absolute;
