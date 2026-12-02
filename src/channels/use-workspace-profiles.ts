@@ -249,25 +249,34 @@ export function useWorkspaceProfiles(
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
       let observedAliases = false;
-      const rememberAliases: ObserveProfileAliases = (batch) => {
-        if (signal.aborted) return;
-        observedAliases = true;
-        for (const [name, id] of batch) {
-          seen.names.add(name);
-          if (mentionNames.has(name)) seen.mentions.add(name);
-          const previous = seen.observed.get(name);
-          seen.observed.delete(name);
-          seen.observed.set(name, {
-            order: read.order,
-            outcome: id === null ? "omitted" : "matched",
-            id: id ?? previous?.id,
-          });
-        }
-        // Retain recent signed observations across reopening and reconnecting.
-        for (const name of seen.observed.keys()) {
-          if (seen.observed.size <= 384) break;
-          if (!names.has(name)) seen.observed.delete(name);
-        }
+      const rememberAliases: ObserveProfileAliases = () => {
+        const order = authors.nextMentionOrder();
+        return {
+          refused(names) {
+            if (signal.aborted) return;
+            for (const name of names) authors.rememberMention(name, order);
+          },
+          matched(batch) {
+            if (signal.aborted) return;
+            observedAliases = true;
+            for (const [name, id] of batch) {
+              seen.names.add(name);
+              if (mentionNames.has(name)) seen.mentions.add(name);
+              const previous = seen.observed.get(name);
+              seen.observed.delete(name);
+              seen.observed.set(name, {
+                order,
+                outcome: id === null ? "omitted" : "matched",
+                id: id ?? previous?.id,
+              });
+            }
+            // Retain recent signed observations across reopening and reconnecting.
+            for (const name of seen.observed.keys()) {
+              if (seen.observed.size <= 384) break;
+              if (!names.has(name)) seen.observed.delete(name);
+            }
+          },
+        };
       };
       let returned: Map<string, ChannelProfile> | undefined;
       try {
@@ -296,8 +305,6 @@ export function useWorkspaceProfiles(
         if (error instanceof ForbiddenProfileBatch) {
           if (error.ids.length)
             setRefusal({ cycle, keys, ids: new Set(error.ids) });
-          for (const name of error.usernames)
-            authors.rememberMention(name, read.order);
           for (const name of error.usernames)
             seen.observed.set(name, {
               outcome: "refused",

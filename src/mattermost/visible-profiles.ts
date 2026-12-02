@@ -26,9 +26,10 @@ export class ForbiddenProfileBatch extends ResponseError {
   }
 }
 
-export type ObserveProfileAliases = (
-  aliases: ReadonlyMap<string, string | null>,
-) => void;
+export type ObserveProfileAliases = () => {
+  matched(aliases: ReadonlyMap<string, string | null>): void;
+  refused(names: readonly string[]): void;
+};
 
 // Same batch size as the official client's missing-profile reader.
 const batchSize = 100;
@@ -62,18 +63,23 @@ export async function loadVisibleProfiles(
       const batch = keys.slice(index, index + batchSize);
       const ids = kind === "id" ? batch : [];
       const receivedAliases = new Map<string, string>();
+      let observation: ReturnType<ObserveProfileAliases> | undefined;
       const observed = await readBatch(ids, async () => {
+        observation = observeAliases?.();
         const request = { requestBody: batch };
         const response = await (kind === "id"
           ? users.getUsersByIdsRaw(request, { signal })
           : users.getUsersByUsernamesRaw(request, { signal })
         ).catch((error: unknown) => {
-          if (error instanceof ResponseError && error.response.status === 403)
+          if (error instanceof ResponseError && error.response.status === 403) {
+            if (kind === "username" && !signal?.aborted)
+              observation?.refused(batch);
             throw new ForbiddenProfileBatch(
               error,
               ids,
               kind === "username" ? batch : [],
             );
+          }
           throw error;
         });
         if (response.raw.status !== 200) {
@@ -109,7 +115,7 @@ export async function loadVisibleProfiles(
         for (const name of batch)
           if (!receivedAliases.has(name)) aliases.set(name, null);
       }
-      if (aliases.size) observeAliases?.(aliases);
+      if (aliases.size) observation?.matched(aliases);
       for (const profile of observed) {
         const previous = profiles.get(profile.id);
         if (

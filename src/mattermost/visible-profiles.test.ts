@@ -235,3 +235,50 @@ test("rejects partial HTTP content for an exact ID batch before publishing any m
   ).rejects.toThrow(TypeError);
   expect(visits).toHaveLength(1);
 });
+
+test("starts each signed username observation after storage and reports its own outcome", async () => {
+  const names = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const events: string[] = [];
+  const { config } = fixture((_path, keys) => {
+    events.push("request");
+    return keys.length === 1
+      ? new Response(null, { status: 403 })
+      : Response.json([row(0)]);
+  });
+  let sequence = 0;
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames: names },
+      undefined,
+      async (_ids, fetch) => {
+        events.push("storage");
+        return fetch();
+      },
+      () => {
+        const order = ++sequence;
+        events.push("start " + order);
+        return {
+          matched(aliases) {
+            expect(aliases.get(names[0])).toBe(id(0));
+            events.push("match " + order);
+          },
+          refused(aliases) {
+            expect(aliases).toEqual(names.slice(100));
+            events.push("refuse " + order);
+          },
+        };
+      },
+    ),
+  ).rejects.toBeInstanceOf(ResponseError);
+  expect(events).toEqual([
+    "storage",
+    "start 1",
+    "request",
+    "match 1",
+    "storage",
+    "start 2",
+    "request",
+    "refuse 2",
+  ]);
+});

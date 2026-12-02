@@ -4242,7 +4242,8 @@ test("only a committed signed username or an exact omission reaches the alias ob
     nameObservation: "13",
   };
   const lookup = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
-  const observe = vi.fn();
+  const matched = vi.fn();
+  const observe = () => ({ matched, refused: vi.fn() });
   const controller = new AbortController();
   const query = { ids: [], usernames: ["previous", "absent"] };
   const retired = new Error("switched account");
@@ -4263,10 +4264,10 @@ test("only a committed signed username or an exact omission reaches the alias ob
     await expect(
       account.refreshSavedProfiles(query, controller.signal, observe),
     ).resolves.toEqual([next]);
-    expect(observe).toHaveBeenCalledExactlyOnceWith(
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
       new Map([["absent", null]]),
     );
-    observe.mockClear();
+    matched.mockClear();
     ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
       controller.abort(retired);
       return {
@@ -4279,7 +4280,7 @@ test("only a committed signed username or an exact omission reaches the alias ob
     await expect(
       account.refreshSavedProfiles(query, controller.signal, observe),
     ).rejects.toBe(retired);
-    expect(observe).not.toHaveBeenCalled();
+    expect(matched).not.toHaveBeenCalled();
   } finally {
     lookup.mockRestore();
     ipc.mockResolvedValueOnce(undefined);

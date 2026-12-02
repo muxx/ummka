@@ -336,6 +336,7 @@ export function createWarmAuthorProfiles() {
       }
       if (removed) changed();
     },
+    nextMentionOrder: () => ++observationOrder,
     rememberMention(
       name: string,
       order: number,

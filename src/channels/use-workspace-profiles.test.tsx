@@ -115,6 +115,40 @@ test("a forbidden name lookup withdraws the warm mention from another mounted pa
   expect(channel.result.current.mentionUsernames).toEqual({});
 });
 
+test("a refusal issued after a held storage read withdraws another pane's intervening match", async () => {
+  const connection = account();
+  const storage = deferred<SavedProfiles>();
+  connection.readSavedProfiles
+    .mockReturnValueOnce(storage.promise)
+    .mockResolvedValue(rows);
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        ["member"],
+      ),
+    );
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const first = renderHook(() =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue),
+  );
+  await waitFor(() =>
+    expect(connection.readSavedProfiles).toHaveBeenCalledTimes(1),
+  );
+  const second = renderHook(() =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue),
+  );
+  await waitFor(() =>
+    expect(second.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  await act(async () => storage.resolve(rows));
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(first.result.current.mentionUsernames).toEqual({});
+  expect(second.result.current.mentionUsernames).toEqual({});
+});
+
 test("an open mention follows an independent signed change of owner without a new REST lookup", async () => {
   const connection = account();
   const next = {
