@@ -38,6 +38,14 @@ Align action groups at the start and place targets next to each other without ga
 
 [Interactive examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/screens.md#workspace-panel-styles)
 
+### Presenting actions on phones
+
+Choose the surface by the task and the target platform. On Android and iPhone, actions on a message, person or list open from the bottom. Use the existing message action menu for a choice, the profile sheet for a person and the task sheet for a short action that explains its scope before confirmation. For example, “Mark all threads read” names the team and its shared direct conversations in the sheet.
+
+Use the Android sheet with its actions at the bottom and the iPhone sheet with Cancel and the primary action in its header. Respect the safe area, keep touch targets at least 44 px, and let supporting text scroll at short heights. Back or Cancel returns to the opener with the reading position intact. Desktop keeps the surface appropriate to the action, including in a narrow window.
+
+Review the real entry point in Android and iPhone presentation modes. Check dismissal, focus and a short viewport. [Mobile surface roles and examples](https://github.com/muxx/ummka-docs/blob/main/prototypes/mobile-overlay-roles.md)
+
 ## Interaction and motion
 
 - A link to a post brings its surrounding messages into view and briefly marks the target. Opening a thread from a message moves focus to its reply field on desktop and to its heading on a phone. Arrow keys in a list of threads change the open thread while focus stays in the list. Closing a thread restores focus to the opener, marks it briefly and preserves its position.
