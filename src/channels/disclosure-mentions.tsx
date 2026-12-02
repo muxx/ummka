@@ -21,32 +21,40 @@ export function useDisclosureMentions() {
       (!visible || visible.has(name)) && (!parent || parent(name)),
     [parent, visible],
   );
-  const measure = useCallback((body: HTMLElement, cutoff?: number) => {
-    if (cutoff === undefined) {
-      setVisible(null);
-      return;
-    }
-    const names = new Set<string>();
-    for (const token of body.querySelectorAll<HTMLElement>(
-      "[data-mention-origin]",
-    )) {
-      const name = token.parentElement?.dataset.disclosureMention;
-      const hidden = token.closest("[inert]");
-      if (
-        name &&
-        !(hidden && body.contains(hidden)) &&
-        token.getBoundingClientRect().top < cutoff
-      )
-        names.add(name);
-    }
-    setVisible((prior) =>
-      prior &&
-      prior.size === names.size &&
-      [...names].every((name) => prior.has(name))
-        ? prior
-        : names,
-    );
-  }, []);
+  const measure = useCallback(
+    (body: HTMLElement, clip?: number | DOMRectReadOnly) => {
+      if (clip === undefined) {
+        setVisible(null);
+        return;
+      }
+      const names = new Set<string>();
+      for (const token of body.querySelectorAll<HTMLElement>(
+        "[data-mention-origin]",
+      )) {
+        const name = token.parentElement?.dataset.disclosureMention;
+        const hidden = token.closest("[inert]");
+        if (!name || (hidden && body.contains(hidden))) continue;
+        const origin = token.getBoundingClientRect();
+        if (
+          typeof clip === "number"
+            ? origin.top < clip
+            : origin.top >= clip.top &&
+              origin.top < clip.bottom &&
+              origin.left >= clip.left &&
+              origin.left < clip.right
+        )
+          names.add(name);
+      }
+      setVisible((prior) =>
+        prior &&
+        prior.size === names.size &&
+        [...names].every((name) => prior.has(name))
+          ? prior
+          : names,
+      );
+    },
+    [],
+  );
   return { permits, measure };
 }
 

@@ -11,7 +11,10 @@ import {
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
-import { DisclosureMentionVisibility } from "./disclosure-mentions.tsx";
+import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
 import {
   CardBodyText,
   IntegrationCardDisclosure,
@@ -239,6 +242,7 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     throw new Error("A mobile table requires its workspace and post");
   const { limit, open, table: viewport } = controls;
   const preview = useRef<HTMLDivElement>(null);
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const opener = useRef<HTMLButtonElement>(null);
   const target = viewport?.button === opener.current ? viewport : undefined;
   // A removed post must close its reader, even if the workspace route stays open.
@@ -260,32 +264,44 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     const grid = area?.querySelector("table");
     if (!frame || !area || !grid) return;
     const measure = () => {
-      frame.toggleAttribute(
-        "data-more-columns",
-        hasMoreColumns || grid.offsetWidth > area.clientWidth,
-      );
-      frame.toggleAttribute(
-        "data-more-rows",
-        hasMoreRows || grid.offsetHeight > area.clientHeight,
+      const clipsWidth = grid.offsetWidth > area.clientWidth;
+      const clipsHeight = grid.offsetHeight > area.clientHeight;
+      frame.toggleAttribute("data-more-columns", hasMoreColumns || clipsWidth);
+      frame.toggleAttribute("data-more-rows", hasMoreRows || clipsHeight);
+      measureMentions(
+        grid,
+        clipsWidth || clipsHeight ? area.getBoundingClientRect() : undefined,
       );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
     observer.observe(grid);
-    return () => observer.disconnect();
-  }, [hasMoreColumns, hasMoreRows]);
+    // Edited cells and resolved names can move within an unchanged grid size.
+    const content = new MutationObserver(measure);
+    content.observe(grid, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      content.disconnect();
+    };
+  }, [hasMoreColumns, hasMoreRows, measureMentions]);
   return (
     <div className="post-table post-table-preview" ref={preview}>
       <div className="post-table-preview-grid">
         <PublishedLinkNavigation.Provider value={null}>
           <PublishedMentionActions value={false}>
-            <TableGrid
-              table={table}
-              locale={locale}
-              limit={limit}
-              clipText={clipText}
-            />
+            <DisclosureMentionVisibility value={permits}>
+              <TableGrid
+                table={table}
+                locale={locale}
+                limit={limit}
+                clipText={clipText}
+              />
+            </DisclosureMentionVisibility>
           </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
       </div>

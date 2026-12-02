@@ -100,6 +100,7 @@ afterEach(() => {
   document.removeEventListener("copy", copyPublishedMentions);
   cleanup();
   policy.observe.mockClear();
+  vi.restoreAllMocks();
 });
 
 test("an Android channel dialog renders nested code and tables without a workspace reader", () => {
@@ -294,20 +295,47 @@ test("a published table previews mention names passively and uses the live post 
     },
     dialog: vi.fn(),
   };
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.tagName === "TABLE" ? 600 : 300;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("post-table-preview-grid"))
+        return new DOMRect(5, 5, 300, 300);
+      const handle = this.parentElement?.dataset.disclosureMention;
+      return new DOMRect(
+        handle === "side" ? 480 : 20,
+        handle === "below" ? 550 : 30,
+        0,
+        0,
+      );
+    },
+  );
   const text =
     "| Owner |\n| --- |\n| **@vera** confirmed |" +
+    "\n| @below @side |" +
     "\n| filler |".repeat(12) +
     "\n| @reader |";
   const { rerender } = render(
     <Workspace message={text} mentions={mentions} />,
     {
       wrapper: ({ children }) => (
-        <DisclosureMentionVisibility value={(name) => name === "vera"}>
+        <DisclosureMentionVisibility value={(name) => name !== "reader"}>
           {children}
         </DisclosureMentionVisibility>
       ),
     },
   );
+  expect(mentions.register).toHaveBeenCalledWith("vera", mentions.groupChannel);
+  for (const handle of ["below", "side"]) {
+    expect(screen.getByText("@" + handle)).toBeTruthy();
+    expect(mentions.register).not.toHaveBeenCalledWith(
+      handle,
+      mentions.groupChannel,
+    );
+  }
   expect(mentions.register).not.toHaveBeenCalledWith(
     "reader",
     mentions.groupChannel,
@@ -334,6 +362,11 @@ test("a published table previews mention names passively and uses the live post 
     "reader",
     mentions.groupChannel,
   );
+  for (const handle of ["below", "side"])
+    expect(mentions.register).toHaveBeenCalledWith(
+      handle,
+      mentions.groupChannel,
+    );
   const cell = dialog.getByRole("cell", { name: "@Vera North confirmed" });
   const selection = document.getSelection();
   if (!selection) throw Error("Missing document selection");
