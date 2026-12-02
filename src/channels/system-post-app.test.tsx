@@ -3509,60 +3509,79 @@ test("returning after removal of the only saved item focuses the empty heading",
   expect(pane.queryByText("This message is no longer saved")).toBeNull();
 });
 
-test("published links share signed post navigation without consuming any system delivery", async () => {
-  const { account } = boot();
-  const source = {
-    ...root,
-    id: "v".repeat(26),
-    channelId: home,
-    message: `[Open reply](${href(reply.id)})`,
-  };
-  const linkedReply = { ...reply, message: `[Open root](${href(root.id)})` };
-  account.readChannelWindow.mockImplementation(async (q) => ({
-    posts:
-      q.kind === "latest" && q.channelId === home
-        ? [source]
-        : q.kind === "around"
-          ? [q.postId === root.id ? root : linkedReply]
-          : [],
-    newer: { kind: "end" },
-    older: { kind: "end" },
-    firstInaccessiblePostTime: 0,
-  }));
-  account.readPostAnchor.mockImplementation(async (postId) => ({
-    postId,
-    rootId: postId === reply.id ? root.id : null,
-    channelId: design,
-    post: postId === reply.id ? linkedReply : root,
-  }));
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
-    replies: [{ ...linkedReply, messageSource: undefined, deleteAt: 0 }],
-    next: null,
-  });
-  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-  const toRoot = await screen.findByRole("link", { name: "Open root" });
-  expect(toRoot.closest(".thread-feed")).toBeTruthy();
-  await waitFor(() =>
-    expect(document.activeElement).toBe(toRoot.closest("[data-post-id]")),
-  );
-  // The visible destination can be activated before the next focused-frame receipt.
-  hasFocus.mockReturnValue(true);
-  fireEvent.click(toRoot);
-  await waitFor(() => {
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      root.id,
+test.each(["consecutive", "interrupted"] as const)(
+  "published links share the delivery gate for %s navigation",
+  async (scenario) => {
+    const { account } = boot();
+    const source = {
+      ...root,
+      id: "v".repeat(26),
+      channelId: home,
+      message: `[Open reply](${href(reply.id)})`,
+    };
+    const linkedReply = { ...reply, message: `[Open root](${href(root.id)})` };
+    account.readChannelWindow.mockImplementation(async (q) => ({
+      posts:
+        q.kind === "latest" && q.channelId === home
+          ? [source]
+          : q.kind === "around"
+            ? [q.postId === root.id ? root : linkedReply]
+            : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.readPostAnchor.mockImplementation(async (postId) => ({
+      postId,
+      rootId: postId === reply.id ? root.id : null,
+      channelId: design,
+      post: postId === reply.id ? linkedReply : root,
+    }));
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [{ ...linkedReply, messageSource: undefined, deleteAt: 0 }],
+      next: null,
+    });
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    const toRoot = await screen.findByRole("link", { name: "Open root" });
+    expect(toRoot.closest(".thread-feed")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(toRoot.closest("[data-post-id]")),
     );
-    expect(document.activeElement?.closest(".thread-feed")).toBeNull();
-  });
-  expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-    root.id,
-  ]);
-  expect(acks).toEqual([]);
-});
+    if (scenario === "interrupted") {
+      act(() => (document.activeElement as HTMLElement).blur());
+      act(() => enqueue("next", href(root.id)));
+      hasFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+      await screen.findByText(/The linked message is waiting/);
+      expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+        reply.id,
+      ]);
+      expect(acks).toEqual([]);
+      closeLink();
+      await waitFor(() =>
+        expect(acks).toEqual([{ id: "next", row: root.id, thread: false }]),
+      );
+      return;
+    }
+    // The visible destination can be activated before the next focused-frame receipt.
+    hasFocus.mockReturnValue(true);
+    fireEvent.click(toRoot);
+    await waitFor(() => {
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        root.id,
+      );
+      expect(document.activeElement?.closest(".thread-feed")).toBeNull();
+    });
+    expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      root.id,
+    ]);
+    expect(acks).toEqual([]);
+  },
+);
 
 test("a focused published link in the incoming destination allows its visible OS receipt and then opens the link", async () => {
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);

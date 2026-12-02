@@ -1,7 +1,7 @@
 .workspace-feedback {
   position: fixed;
   z-index: 2;
-  inset-inline-start: 50%;
+  left: 50%;
   transform: translateX(-50%);
   bottom: max(16px, env(safe-area-inset-bottom));
   pointer-events: none;

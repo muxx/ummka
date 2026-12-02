@@ -3932,7 +3932,6 @@ export function ChannelsWorkspace({
         request &&
         scene &&
         !channelRequest &&
-        !request.published &&
         focused instanceof HTMLElement
       ) {
         const row = targetPostRow(request, scene, focused, inThread);
