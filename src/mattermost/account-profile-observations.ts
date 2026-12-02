@@ -193,6 +193,26 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
+  function recordClaim(name: string, id: string, grant: bigint) {
+    const binding = mentionOwners.get(name);
+    if (!grant || grant <= (binding?.claimFloor ?? 0n)) return false;
+    if (binding?.id === id) {
+      binding.claimFloor = grant;
+      return false;
+    }
+    if (
+      grant <= wholeProfileOrder(binding?.profile) ||
+      (!binding && ![...visibleNames.values()].some((names) => names.has(name)))
+    )
+      return false;
+    mentionOwners.set(name, {
+      order: binding?.order ?? 0,
+      claimFloor: grant,
+      refused: binding?.refused,
+    });
+    return true;
+  }
+
   function observed(id: string) {
     const entry = rows.get(id);
     return entry?.profile &&
@@ -397,6 +417,16 @@ export function createWarmAuthorProfiles() {
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
+        observeMentionClaims(
+          claims: Readonly<Record<string, string>>,
+          grant: bigint,
+        ) {
+          if (!reads.has(pending)) return;
+          let replaced = false;
+          for (const [name, id] of Object.entries(claims))
+            if (recordClaim(name, id, grant)) replaced = true;
+          if (replaced) changed();
+        },
         publishCard(
           id: string,
           details: NonNullable<ChannelProfile["cardDetails"]>,
@@ -648,26 +678,11 @@ export function createWarmAuthorProfiles() {
                   }
                 }
               }
-              const claimedName = next?.profile?.username;
-              if (claimedName && grant > 0n) {
-                const binding = mentionOwners.get(claimedName);
-                if (
-                  binding?.id !== id &&
-                  grant > (binding?.claimFloor ?? 0n) &&
-                  grant > wholeProfileOrder(binding?.profile) &&
-                  (binding ||
-                    [...visibleNames.values()].some((names) =>
-                      names.has(claimedName),
-                    ))
-                ) {
-                  mentionOwners.set(claimedName, {
-                    order: binding?.order ?? 0,
-                    claimFloor: grant,
-                    refused: binding?.refused,
-                  });
-                  replaced = true;
-                }
-              }
+              if (
+                next?.profile &&
+                recordClaim(next.profile.username, id, grant)
+              )
+                replaced = true;
             }
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);

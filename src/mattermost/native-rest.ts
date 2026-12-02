@@ -955,6 +955,7 @@ export async function openAccountRestConnection(
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<{
         observation: string;
+        nameClaims?: Record<string, string>;
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {
@@ -983,6 +984,7 @@ export async function openAccountRestConnection(
             "exactId" in scope ? profiles[0]?.cardDetails : undefined;
           const {
             profiles: stored,
+            nameClaims,
             visibility,
             observation,
           } = await profileLoad.store(
@@ -1005,6 +1007,8 @@ export async function openAccountRestConnection(
           );
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
+          if (nameClaims)
+            publication.observeMentionClaims(nameClaims, BigInt(observation));
           publication.observeVisibility(visibility);
           publication.publish(
             addressed,

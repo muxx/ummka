@@ -1199,7 +1199,12 @@ fn a_later_inactive_profile_removes_the_alias_without_erasing_the_old_profile() 
         delete_at: Some(50),
         ..person(3, Some(100))
     };
-    store(&mut db, std::slice::from_ref(&inactive)).unwrap();
+    let load = db.begin_profile_load().unwrap();
+    let withdrawal = db.store_profiles(load, vec![inactive.clone()]).unwrap();
+    assert_eq!(
+        withdrawal.name_claims.get(&former.username),
+        Some(&inactive.id)
+    );
     db.store_profiles(held, vec![former.clone()]).unwrap();
     drop(db);
     let mut reopened = open(root.path());

@@ -191,6 +191,34 @@ test("a crossed former owner's grant cannot displace the retained ID after a ref
   grant(a, 5);
   expect(names().get(a.username)?.id).toBe(a.id);
 });
+test("a committed replacement claim withdraws the alias even after its owner was refused", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const newer = {
+    ...b,
+    username: a.username,
+    updateAt: 2,
+    nameObservation: "2",
+  };
+  const read = store.begin([a.id]);
+  read.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, read.order, first, true);
+  const held = store.begin([b.id]);
+  const denied = store.begin([b.id]);
+  denied.observeVisibility({
+    [b.id]: { deniedThrough: "3", grantedThrough: "2" },
+  });
+  denied.publish([b.id], () => undefined, "exact");
+  denied.stop();
+  held.observeMentionClaims({ [a.username]: b.id }, 2n);
+  held.publish([b.id], () => newer, "exact");
+  expect(names().get(a.username)).toBeNull();
+  expect(store.confirmed(a.id)?.id).toBe(a.id);
+  expect(store.confirmed(b.id)).toBeNull();
+  held.stop();
+  read.stop();
+});
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);

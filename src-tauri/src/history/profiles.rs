@@ -48,6 +48,8 @@ pub struct ProfileLookup {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfileCommit {
     observation: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    name_claims: BTreeMap<String, String>,
     pub(crate) profiles: Vec<ChannelProfile>,
     visibility: BTreeMap<String, ProfileVisibility>,
 }
@@ -265,6 +267,9 @@ impl AccountHistory {
                     }
                     if alias_allowed || !active {
                         clear_claims.execute(params![profile.username, profile.id, order])?;
+                        observed
+                            .name_claims
+                            .insert(profile.username.clone(), profile.id.clone());
                     }
                 }
                 let written = can_write
