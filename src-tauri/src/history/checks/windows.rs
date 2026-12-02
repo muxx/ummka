@@ -702,7 +702,28 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
         PageWrite::Superseded
     );
     assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_none());
-    apply(&mut view, &page(WindowSource::Unread, &[(B, 100)]))?;
+    // A point GET owns metadata and the live anchor, but cannot publish an older cached body.
+    let point = view.begin_cached_post_observation(B.into())?;
+    let edited = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":210}),
+    )
+    .unwrap();
+    assert!(matches!(
+        view.observe_cached_post(point, edited)?,
+        CachedPostRead::Cached { .. }
+    ));
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut refreshed = page(WindowSource::Unread, &[(B, 100)]);
+    if let PostChange::Save(post) = &mut refreshed.changes[0] {
+        post.update_at = 210;
+        post.message = "Restored version".into();
+    }
+    apply(&mut view, &refreshed)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Restored version");
     assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
     Ok(())
 }
@@ -716,7 +737,12 @@ fn older_denials_do_not_hide_a_newer_signed_post() -> Result<(), HistoryError> {
     let thread_denial = view.begin_channel_load(CHANNEL)?;
     let mut denial = page(WindowSource::Unread, &[]);
     denial.first_inaccessible_post_time = Some(120);
-    apply(&mut view, &page(WindowSource::Latest, &[(B, 100), (C, 90)]))?;
+    let mut signed = page(WindowSource::Unread, &[(C, 180), (B, 100)]);
+    if let PostChange::Save(reply) = &mut signed.changes[0] {
+        reply.root_id = Some(B.into());
+    }
+    signed.order.pop(); // The root is present in the signed map, outside the flat timeline order.
+    apply(&mut view, &signed)?;
     assert_eq!(
         view.apply_channel_window(channel_denial, &denial)?,
         PageWrite::Superseded
@@ -754,6 +780,33 @@ fn older_denials_do_not_hide_a_newer_signed_post() -> Result<(), HistoryError> {
         );
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn empty_neighbors_finish_at_the_readable_edge_of_a_partly_hidden_block() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(A, 100), (B, 100)]);
+    initial.prev_post_id = Some(C.into());
+    apply(&mut view, &initial)?;
+    let mut denied = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    denied.first_inaccessible_post_time = Some(120);
+    apply(&mut view, &denied)?;
+    let slice = view.read_latest_window(CHANNEL, false, 5)?.unwrap();
+    assert_eq!(ids(&slice), [A]);
+    assert_eq!(slice.older, WindowEdge::More(C.into()));
+    let mut older = page(WindowSource::Before { post_id: A.into() }, &[]);
+    older.prev_post_id = Some(String::new());
+    apply(&mut view, &older)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(
+        view.read_latest_window(CHANNEL, false, 5)?.unwrap().older,
+        WindowEdge::End
+    );
     Ok(())
 }
 

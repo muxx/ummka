@@ -109,10 +109,20 @@ fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWri
         }
         WindowSource::Before { post_id } | WindowSource::After { post_id } => {
             if let Some(window) = visible_member(tx, page, post_id)? {
-                let old = bounds(tx, window)?;
-                if matches!(page.source, WindowSource::Before { .. })
-                    && old.oldest.as_ref() == Some(post_id)
-                {
+                let before = matches!(page.source, WindowSource::Before { .. });
+                let readable_edge = if before {
+                    "SELECT m.post_id FROM history_window_post m CROSS JOIN history_visible_post p ON p.id=m.post_id WHERE m.window_id=?1 ORDER BY m.created,m.tie LIMIT ?2"
+                } else {
+                    super::read::LATEST
+                };
+                let edge: Option<String> = tx
+                    .prepare_cached(readable_edge)?
+                    .query_row(params![window, 1], |r| r.get(0))
+                    .optional()?;
+                if edge.as_ref() != Some(post_id) {
+                    return Ok(PageWrite::Applied);
+                }
+                if before {
                     track_hint(
                         tx,
                         window,
@@ -123,10 +133,7 @@ fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWri
                     )?;
                     tx.prepare_cached("UPDATE history_window SET older=coalesce(?2,older),inaccessible=coalesce(?3,inaccessible) WHERE id=?1")?
                         .execute(params![window,page.prev_post_id,cutoff])?;
-                }
-                if matches!(page.source, WindowSource::After { .. })
-                    && old.newest.as_ref() == Some(post_id)
-                {
+                } else {
                     track_hint(
                         tx,
                         window,

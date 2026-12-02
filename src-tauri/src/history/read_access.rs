@@ -1,6 +1,6 @@
 use super::{ChannelHistoryPage, PostChange, WindowSource};
 use rusqlite::{OptionalExtension, Transaction, params};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) const CHANNEL_CUTOFF: &str =
     "SELECT cutoff FROM history_access WHERE channel_id=?1 AND thread_id=''";
@@ -26,6 +26,7 @@ fn apply(
     channel: &str,
     observation: i64,
     scopes: &HashMap<&str, Evidence>,
+    stores_post_versions: bool,
 ) -> rusqlite::Result<bool> {
     let mut read = tx.prepare_cached(
         "SELECT cutoff,observation FROM history_access WHERE channel_id=?1 AND thread_id=?2",
@@ -59,8 +60,10 @@ fn apply(
         if stamp > observation {
             return Ok(false);
         }
+        // Only the writer of a full post version may make retained text visible offline.
         let accessible = evidence
             .oldest
+            .filter(|_| stores_post_versions)
             .map_or(old, |time| old.min(time.saturating_sub(1)));
         let cutoff = evidence.denied.max(accessible);
         if cutoff != old || evidence.denied > 0 {
@@ -135,19 +138,13 @@ pub(super) fn observe(
         _ => scopes.entry("").or_default().denied = boundary,
     }
     scopes.entry("").or_default();
-    let order: HashSet<_> = page.order.iter().collect();
+    // Mattermost filters the posts map, including roots omitted from the timeline order.
     for change in &page.changes {
-        if let PostChange::Save(p) = change
-            && (order.contains(&p.id)
-                || matches!(
-                    page.source,
-                    WindowSource::Thread { .. } | WindowSource::Focused { .. }
-                ))
-        {
+        if let PostChange::Save(p) = change {
             confirm_post(&mut scopes, &p.id, p.root_id.as_deref(), p.create_at);
         }
     }
-    apply(tx, &page.channel_id, observation, &scopes)
+    apply(tx, &page.channel_id, observation, &scopes, true)
 }
 
 pub(super) fn observe_point(
@@ -160,7 +157,7 @@ pub(super) fn observe_point(
 ) -> rusqlite::Result<bool> {
     let mut scopes = HashMap::new();
     confirm_post(&mut scopes, id, root, created);
-    apply(tx, channel, observation, &scopes)
+    apply(tx, channel, observation, &scopes, false)
 }
 
 pub(super) fn visible(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
