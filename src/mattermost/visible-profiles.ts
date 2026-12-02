@@ -138,7 +138,7 @@ export async function loadVisibleProfiles(
     }
   }
   async function read(keys: string[], kind: "id" | "username") {
-    let failure: Error | undefined;
+    let failure: Error | "history_storage_unavailable" | undefined;
     const refused: string[] = [];
     for (let index = 0; index < keys.length; index += batchSize) {
       signal?.throwIfAborted();
@@ -160,6 +160,7 @@ export async function loadVisibleProfiles(
           continue;
         }
         if (
+          error === "history_storage_unavailable" ||
           (error instanceof TypeError && error.cause === "network") ||
           (error instanceof FetchError &&
             error.cause instanceof TypeError &&

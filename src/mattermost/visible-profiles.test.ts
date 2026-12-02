@@ -205,6 +205,37 @@ test.each([
   },
 );
 
+test("a local profile commit failure leaves the next username batch independent", async () => {
+  const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const { config, visits } = fixture((_path, keys) =>
+    Response.json([row(keys.length === 100 ? 0 : 100)]),
+  );
+  const matched = vi.fn();
+  const refused = vi.fn();
+  let first = true;
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames },
+      undefined,
+      async (_ids, fetch) => {
+        const profiles = await fetch();
+        if (first) {
+          first = false;
+          throw "history_storage_unavailable";
+        }
+        return profiles;
+      },
+      () => ({ matched, refused }),
+    ),
+  ).rejects.toBe("history_storage_unavailable");
+  expect(visits.map((v) => v.keys.length)).toEqual([100, 1]);
+  expect(matched).toHaveBeenCalledExactlyOnceWith(
+    new Map([[usernames[100], id(100)]]),
+  );
+  expect(refused).not.toHaveBeenCalled();
+});
+
 test("a native body-stream network failure leaves later username chunks eligible", async () => {
   const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
   const failure = new TypeError("response stream", { cause: "network" });
