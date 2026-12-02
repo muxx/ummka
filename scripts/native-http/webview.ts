@@ -4905,6 +4905,10 @@ export function webviewServers(
           `live-posts-${"c".repeat(26)}`,
           "live-search-destination",
           "live-search-post-anchor",
+          // Entry reads the signed state of the exact root, including an unfollowed visit.
+          "unfollowed-town-thread",
+          "followed-town-thread",
+          "followed-town-thread",
           // Reopening this reply window refreshes forward from its last saved reply.
           "live-window-thread",
           "live-thread-from-reply-down",
