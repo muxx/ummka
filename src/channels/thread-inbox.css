@@ -188,21 +188,6 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.thread-unread-marker {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--accent);
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
-.thread-unread-marker::before,
-.thread-unread-marker::after {
-  content: "";
-  flex: 1;
-  border-bottom: 1px solid currentColor;
-}
-
 .inbox-author {
   grid-column: 1;
   grid-row: 1 / span 3;

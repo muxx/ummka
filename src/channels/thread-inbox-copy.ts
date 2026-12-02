@@ -35,7 +35,6 @@ export const threadInboxCopy = {
     limited: "This discussion is outside the server’s available history.",
     post: "Message",
     person: "Unknown author",
-    marker: "Unread replies",
     end: "Earlier discussions loaded. End of the list.",
     newReplies: (n: number) => `${n} new ${n === 1 ? "reply" : "replies"}`,
   },
@@ -75,7 +74,6 @@ export const threadInboxCopy = {
     limited: "Обсуждение за пределами доступной истории сервера.",
     post: "Сообщение",
     person: "Автор неизвестен",
-    marker: "Непрочитанные ответы",
     end: "Более ранние обсуждения загружены. Список закончился.",
     newReplies: (n: number) => {
       const form = plural.select(n);

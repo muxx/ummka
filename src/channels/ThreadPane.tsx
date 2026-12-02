@@ -821,16 +821,7 @@ function ThreadContent({
   ) {
     return (
       <div key={row.localId ?? row.id} className="thread-reply">
-        {row.id === firstUnread && (
-          <div className="thread-unread-marker">
-            <hr
-              className="inbox-sr"
-              aria-label={threadInboxCopy[locale].marker}
-            />
-            <span aria-hidden="true">{threadInboxCopy[locale].marker}</span>
-          </div>
-        )}
-        {!firstUnread && row.id === live.marker && (
+        {row.id === (firstUnread ?? live.marker) && (
           <LiveUnreadDivider language={locale} thread />
         )}
         <TimelinePost
@@ -1278,7 +1269,7 @@ class ThreadFeed extends Component<FeedProps> {
       this.props.focusedId
     )
       return;
-    const marker = pane.querySelector<HTMLElement>(".thread-unread-marker");
+    const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
     if (!marker) return;
     pane.scrollTop +=
       marker.getBoundingClientRect().top -
