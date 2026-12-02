@@ -39,6 +39,7 @@ import {
 } from "./registry.ts";
 import { checkColdReminderReceiptHistory } from "./reminder-receipts.ts";
 import { checkThreadInboxWindow } from "./thread-inbox-window.tsx";
+import { withVisibleTestWindow } from "./visible-window.ts";
 
 const fetch = window.fetch.bind(window);
 let direct = 0;
@@ -248,7 +249,9 @@ async function checkResources() {
     if (findStandardEmoji("thumbsup")?.glyph !== "👍")
       throw Error("standard-emoji-directory");
     await androidFixtureStep("channels-frame", checkChannelsFrame);
-    await androidFixtureStep("channel-timeline", checkChannelTimeline);
+    await androidFixtureStep("channel-timeline", () =>
+      withVisibleTestWindow(checkChannelTimeline),
+    );
     await androidFixtureStep("destination-consent", checkDestinationConsent);
     await androidFixtureStep("attachment-width", checkAttachmentWidth);
     await androidFixtureStep("clipboard-policy", () =>
