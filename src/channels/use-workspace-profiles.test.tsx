@@ -115,6 +115,44 @@ test("a forbidden name lookup withdraws the warm mention from another mounted pa
   expect(channel.result.current.mentionUsernames).toEqual({});
 });
 
+test("another pane's newer username refusal withdraws an earlier group candidate", async () => {
+  const name = "ops";
+  const connection = account();
+  connection.readSavedProfiles.mockResolvedValue(empty);
+  connection.profileReads
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        [name],
+      ),
+    )
+    .mockResolvedValueOnce([]);
+  const query = { ids: [], usernames: [], mentions: [name] };
+  const open = () =>
+    renderHook(() =>
+      useWorkspaceProfiles(connection, query, true, sessionIssue),
+    );
+  const first = open();
+  const group = { id: "g".repeat(26), handle: name };
+  const resolveGroup = () =>
+    publishedMentionTarget(
+      { kind: "mention", handle: name, text: "@ops" },
+      () => undefined,
+      () => group,
+      (handle) => first.result.current.unmatchedMentions?.has(handle) ?? false,
+    );
+  await waitFor(() => expect(resolveGroup()?.kind).toBe("group"));
+  open();
+  await waitFor(() => expect(resolveGroup()).toBeUndefined());
+  const newer = open();
+  await waitFor(() =>
+    expect(newer.result.current.unmatchedMentions?.has(name)).toBe(true),
+  );
+  expect(first.result.current.unmatchedMentions?.has(name)).toBe(false);
+});
+
 test("a refusal issued after a held storage read withdraws another pane's intervening match", async () => {
   const connection = account();
   const storage = deferred<SavedProfiles>();

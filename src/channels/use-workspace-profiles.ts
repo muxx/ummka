@@ -415,7 +415,7 @@ export function useWorkspaceProfiles(
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
-    for (const [name, profile] of knownOwners) {
+    for (const [name, { profile }] of knownOwners) {
       if (
         !profile ||
         !online ||
@@ -437,8 +437,8 @@ export function useWorkspaceProfiles(
       const mentioned =
         mentionAliases.has(profile.username) &&
         (!online
-          ? knownOwners.get(profile.username) !== null
-          : knownOwners.get(profile.username)?.id === profile.id);
+          ? knownOwners.get(profile.username)?.profile !== null
+          : knownOwners.get(profile.username)?.profile?.id === profile.id);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;
@@ -456,6 +456,8 @@ export function useWorkspaceProfiles(
                 result.confirmed.has(name) &&
                 observation?.outcome === "omitted" &&
                 observation.id === undefined &&
+                observation.order !== undefined &&
+                observation.order >= (knownOwners.get(name)?.order ?? 0) &&
                 !claimedMentions.has(name)
               );
             }),

@@ -341,15 +341,24 @@ export function createWarmAuthorProfiles() {
       if (trimMentions()) changed();
     },
     selectMentionOwners(names: ReadonlySet<string>) {
-      let selected = new Map<string, ChannelProfile | null>();
+      type Snapshot = { profile: ChannelProfile | null; order: number };
+      let selected = new Map<string, Snapshot>();
       let seen = -1;
       return () => {
         if (seen === revision) return selected;
         seen = revision;
-        const next = new Map<string, ChannelProfile | null>();
+        const next = new Map<string, Snapshot>();
         for (const name of names) {
           const binding = mentionOwners.get(name);
-          if (binding) next.set(name, binding.profile ?? null);
+          if (!binding) continue;
+          const previous = selected.get(name);
+          const profile = binding.profile ?? null;
+          next.set(
+            name,
+            previous?.order === binding.order && previous.profile === profile
+              ? previous
+              : { profile, order: binding.order },
+          );
         }
         if (
           next.size !== selected.size ||

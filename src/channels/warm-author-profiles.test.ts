@@ -49,9 +49,9 @@ test("only a newer confirmed username match restores a refused mention", () => {
   store.rememberMention(a.username, older.order, a, true);
   const newer = store.begin(null);
   store.rememberMention(a.username, newer.order, a);
-  expect(select().get(a.username)).toBeNull();
+  expect(select().get(a.username)?.profile).toBeNull();
   store.rememberMention(a.username, newer.order, a, true);
-  expect(select().get(a.username)).toBe(a);
+  expect(select().get(a.username)?.profile).toBe(a);
   for (const read of [older, refusal, newer]) read.stop();
 });
 
@@ -155,9 +155,9 @@ test.each([true, false])(
     const newer = store.begin([b.id]);
     newer.publish([b.id], () => winner, "exact");
     store.rememberMention(a.username, older.order, first);
-    expect(names().get(a.username)).toBeNull();
+    expect(names().get(a.username)?.profile).toBeNull();
     store.rememberMention(a.username, newer.order, winner, true);
-    expect(names().get(a.username)?.id).toBe(b.id);
+    expect(names().get(a.username)?.profile?.id).toBe(b.id);
     older.stop();
     newer.stop();
   },
@@ -186,10 +186,10 @@ test("a crossed former owner's grant cannot displace the retained ID after a ref
   });
   denial.publish([a.id], () => undefined, "exact");
   denial.stop();
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   grant(b, 2);
   grant(a, 5);
-  expect(names().get(a.username)?.id).toBe(a.id);
+  expect(names().get(a.username)?.profile?.id).toBe(a.id);
 });
 test("a committed replacement claim withdraws the alias even after its owner was refused", () => {
   const store = createWarmAuthorProfiles();
@@ -213,7 +213,7 @@ test("a committed replacement claim withdraws the alias even after its owner was
   denied.stop();
   held.observeMentionClaims({ [a.username]: b.id }, 2n);
   held.publish([b.id], () => newer, "exact");
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   expect(store.confirmed(a.id)?.id).toBe(a.id);
   expect(store.confirmed(b.id)).toBeNull();
   held.stop();
@@ -244,9 +244,9 @@ test("a delayed committed reclaim restores the ID retained through an exact refu
   denied.stop();
   publish(b, 2);
   publish(a, 3);
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   publish(a, 5);
-  expect(names().get(a.username)?.id).toBe(a.id);
+  expect(names().get(a.username)?.profile?.id).toBe(a.id);
 });
 test("a committed body without the username claim restores only ID visibility", () => {
   const store = createWarmAuthorProfiles();
@@ -279,15 +279,15 @@ test("a committed body without the username claim restores only ID visibility", 
   byId.publish([a.id], () => displaced, "exact");
   byId.stop();
   expect(store.observed(a.id)?.id).toBe(a.id);
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   const saved = store.begin([a.id]);
   saved.publish([a.id], () => displaced, "saved");
   saved.stop();
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   held.observeMentionClaims({ [a.username]: b.id }, 4n);
   held.publish([b.id], () => winner, "exact");
   held.stop();
-  expect(names().get(a.username)?.id).toBe(b.id);
+  expect(names().get(a.username)?.profile?.id).toBe(b.id);
 });
 
 test("the winning username receipt joins the identical body already returned by an older write", () => {
@@ -314,12 +314,12 @@ test("the winning username receipt joins the identical body already returned by 
   echo.publish([a.id], () => winner, "exact");
   echo.stop();
   expect(store.observed(a.id)?.nameObservation).toBe("4");
-  expect(names().get(a.username)).toBeNull();
+  expect(names().get(a.username)?.profile).toBeNull();
   claim.observeMentionClaims({ [a.username]: a.id }, 4n);
   claim.observeVisibility(visible);
   claim.publish([a.id], () => winner, "exact");
   claim.stop();
-  expect(names().get(a.username)).toBe(store.observed(a.id));
+  expect(names().get(a.username)?.profile).toBe(store.observed(a.id));
 });
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
