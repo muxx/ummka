@@ -175,7 +175,7 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
         .unwrap();
     assert_eq!(
         mixed.ambiguous_usernames,
-        BTreeMap::from([(a.username.clone(), receipt.observation.clone())])
+        BTreeSet::from([a.username.clone()])
     );
     assert_eq!(receipt.ambiguous_usernames, mixed.ambiguous_usernames);
     assert_eq!(mixed.profiles.len(), 1);
@@ -201,6 +201,55 @@ fn names_resolve_only_when_unambiguous_even_for_a_mixed_query() {
     assert_eq!(next.profiles.len(), 2);
     assert_eq!(next.usernames[&a.username], a.id);
     assert_eq!(next.usernames[&b.username], b.id);
+}
+
+#[test]
+fn surviving_name_revisions_follow_commit_order_when_rivals_rename_in_reverse_request_order() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let owner = person(1, Some(10));
+    let mut first = person(2, Some(20));
+    let mut second = person(3, Some(30));
+    first.username.clone_from(&owner.username);
+    second.username.clone_from(&owner.username);
+    store(&mut db, &[owner.clone(), first.clone(), second.clone()]).unwrap();
+    let earlier = db.begin_profile_load().unwrap();
+    let later = db.begin_profile_load().unwrap();
+    first.username = "new-first".into();
+    second.username = "new-second".into();
+    let still_ambiguous = db.store_profiles(later, vec![second]).unwrap();
+    let query = lookup(&[], &[&owner.username]);
+    let intermediate = db.read_profiles(&query).unwrap();
+    assert!(intermediate.ambiguous_usernames.contains(&owner.username));
+    assert_eq!(
+        intermediate.ownership_revision,
+        still_ambiguous.ownership_revision
+    );
+    let unique = db.store_profiles(earlier, vec![first]).unwrap();
+    assert!(
+        unique.observation.parse::<u64>().unwrap()
+            < still_ambiguous.observation.parse::<u64>().unwrap()
+    );
+    assert!(
+        unique
+            .ownership_revision
+            .as_ref()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > intermediate
+                .ownership_revision
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+    );
+    let saved = db.read_profiles(&query).unwrap();
+    assert_eq!(saved.ownership_revision, unique.ownership_revision);
+    assert_eq!(saved.usernames[&owner.username], owner.id);
+    assert_eq!(
+        saved.profiles[&owner.id],
+        unique.surviving_profiles[&owner.id]
+    );
 }
 
 #[test]
@@ -409,7 +458,10 @@ fn validates_batches_and_expires_old_accounts_and_views() {
             .unwrap()
             .read_profiles(&query)
             .unwrap(),
-        ProfileLookup::default()
+        ProfileLookup {
+            ownership_revision: Some("0".into()),
+            ..ProfileLookup::default()
+        }
     );
 }
 
@@ -642,7 +694,10 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
     let mut other = AccountHistory::open(root.path(), &next).unwrap();
     assert_eq!(
         other.read_profiles(&query).unwrap(),
-        ProfileLookup::default()
+        ProfileLookup {
+            ownership_revision: Some("0".into()),
+            ..ProfileLookup::default()
+        }
     );
     assert_eq!(
         cold.store_profiles(abandoned, vec![bot]),
@@ -650,7 +705,10 @@ fn bot_description_follows_full_observations_and_survives_reopening() {
     );
     assert_eq!(
         other.read_profiles(&query).unwrap(),
-        ProfileLookup::default()
+        ProfileLookup {
+            ownership_revision: Some("0".into()),
+            ..ProfileLookup::default()
+        }
     );
 }
 
@@ -687,7 +745,11 @@ fn exact_denial_removes_profile_and_username_across_connections_and_restarts() {
     let mut partial = bot.clone();
     partial.update_at = None;
     assert!(store(&mut first, &[partial]).unwrap().is_empty());
-    assert_eq!(open(root.path()).read_profiles(&query).unwrap(), later);
+    let reopened = open(root.path()).read_profiles(&query).unwrap();
+    assert_eq!(reopened.profiles, later.profiles);
+    assert_eq!(reopened.usernames, later.usernames);
+    assert_eq!(reopened.ambiguous_usernames, later.ambiguous_usernames);
+    assert_eq!(reopened.visibility, later.visibility);
 
     // Restoring visibility requires a new versioned observation. Its server
     // revision is deliberately lower than the stale request's response.
@@ -909,6 +971,7 @@ fn the_latest_started_refusal_stays_in_effect_in_all_commit_orders() {
             Some(second.begin_profile_load().unwrap()),
             Some(first.begin_profile_load().unwrap()),
         ];
+        let refusal_order = tickets[2].as_ref().unwrap().order.to_string();
         let earlier = ChannelProfile {
             username: "earlier-alias".into(),
             update_at: Some(350),
@@ -941,7 +1004,7 @@ fn the_latest_started_refusal_stays_in_effect_in_all_commit_orders() {
             "{completion:?}"
         );
         assert_eq!(
-            cold.visibility[&saved.id].denied_through, "4",
+            cold.visibility[&saved.id].denied_through, refusal_order,
             "{completion:?}"
         );
     }

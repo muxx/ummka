@@ -778,3 +778,34 @@ test.each([true, false])(
     expect(store.observed(b.id)?.id).toBe(b.id);
   },
 );
+
+test.each([true, false])(
+  "crossed renames keep SQLite's last committed owner (delayed ambiguity: %s)",
+  (delayed) => {
+    const store = createWarmAuthorProfiles();
+    const names = new Set([a.username]);
+    store.pinMentionNames({}, names);
+    const target = store.selectMentionOwners(names);
+    const person = { ...a, nameObservation: "2" };
+    store.observeSavedAmbiguities([a.username], 2n);
+    const earlier = store.begin(null);
+    const later = store.begin(null);
+    const ambiguous = () =>
+      later.observeMentionClaims({ [a.username]: null }, 4n, [a.username], 5n);
+    if (!delayed) ambiguous();
+    earlier.observeMentionClaims({ [a.username]: a.id }, 3n, [], 6n);
+    earlier.publish([a.id], () => person, "saved");
+    if (delayed) ambiguous();
+    store.observeSavedAmbiguities([a.username], 5n);
+    store.rememberMention(
+      a.username,
+      store.nextMentionOrder(),
+      { ...b, username: a.username },
+      true,
+      "5",
+    );
+    expect(target().get(a.username)?.profile?.id).toBe(a.id);
+    later.stop();
+    earlier.stop();
+  },
+);

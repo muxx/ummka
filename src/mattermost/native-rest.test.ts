@@ -1095,6 +1095,7 @@ test("a late peer timezone from a retired account cannot reach another account's
       .mockResolvedValueOnce(52)
       .mockResolvedValueOnce({
         observation: "52",
+        ownershipRevision: "52",
         nameClaims: { [saved.username]: saved.id },
         profiles: [saved],
         visibility: {
@@ -1146,7 +1147,8 @@ test.each([true, false])(
             resolve({
               profiles: {},
               usernames: {},
-              ambiguousUsernames: { ops: "2" },
+              ambiguousUsernames: ["ops"],
+              ownershipRevision: "2",
             });
         }),
     );
@@ -1179,6 +1181,7 @@ test.each([true, false])(
     try {
       ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
         observation: "3",
+        ownershipRevision: "3",
         nameClaims: { ops: winner.id, renamed: renamed.id },
         survivingProfiles: { [winner.id]: winner },
         profiles: [renamed],
@@ -1219,6 +1222,7 @@ test("reports a native write failure and cancellation after a committed profile 
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
       observation: "12",
+      ownershipRevision: "12",
       nameClaims: { [confirmed.username]: confirmed.id },
       profiles: [confirmed],
       visibility: {
@@ -1240,6 +1244,7 @@ test("reports a native write failure and cancellation after a committed profile 
       controller.abort(reason);
       return {
         observation: "12",
+        ownershipRevision: "12",
         nameClaims: { [confirmed.username]: confirmed.id },
         profiles: [confirmed],
         visibility: {
@@ -4343,6 +4348,7 @@ test("only a committed signed username or an exact omission reaches the alias ob
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
       observation: "12",
+      ownershipRevision: "12",
       nameClaims: { [next.username]: next.id },
       profiles: [next],
       visibility: { [next.id]: { grantedThrough: "12", deniedThrough: "0" } },
@@ -4358,6 +4364,7 @@ test("only a committed signed username or an exact omission reaches the alias ob
       controller.abort(retired);
       return {
         observation: "13",
+        ownershipRevision: "13",
         nameClaims: { [afterCancellation.username]: afterCancellation.id },
         profiles: [afterCancellation],
         visibility: {

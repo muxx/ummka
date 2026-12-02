@@ -221,6 +221,7 @@ export function useWorkspaceProfiles(
             match.order,
             profile,
             match.matchedId === id,
+            rows.ownershipRevision,
           );
         return [profile];
       });
@@ -283,6 +284,7 @@ export function useWorkspaceProfiles(
                   order,
                   profile,
                   batch.get(name) === id,
+                  rows.ownershipRevision,
                 );
             }
           },

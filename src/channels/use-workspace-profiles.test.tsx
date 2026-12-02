@@ -185,11 +185,11 @@ test.each(["commit", "saved"])(
     await waitFor(() => expect(target()?.kind).toBe("group"));
     const user = { ...member, username: name, nameObservation: "2" };
     act(() => {
-      if (source === "saved") authors.observeSavedAmbiguities({ ops: "2" });
+      if (source === "saved") authors.observeSavedAmbiguities(["ops"], 2n);
       else {
         const other = { ...user, id: peer.id };
         const read = authors.begin([user.id, other.id]);
-        read.observeMentionClaims({ ops: null }, 2n, { ops: "2" });
+        read.observeMentionClaims({ ops: null }, 2n, ["ops"]);
         read.publish(
           [user.id, other.id],
           (id) => (id === user.id ? user : other),

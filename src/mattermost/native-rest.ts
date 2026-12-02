@@ -286,6 +286,7 @@ export function openNativeRestConnection(serverUrl: string) {
 }
 
 export type SavedProfiles = {
+  ownershipRevision?: string;
   profiles: Record<string, ChannelProfile>;
   usernames: Record<string, string>;
 };
@@ -906,17 +907,27 @@ export async function openAccountRestConnection(
     const authors = accountProfilesFor(accountLifetime.signal);
     const read = authors.begin(query.usernames.length ? null : query.ids);
     try {
-      const { profiles, usernames, visibility, ambiguousUsernames } =
-        await readWhileOpen(() =>
-          invoke<
-            SavedProfiles & {
-              visibility?: Record<string, ProfileVisibility>;
-              ambiguousUsernames?: Record<string, string>;
-            }
-          >("read_saved_profiles", { rid, query }),
+      const {
+        profiles,
+        usernames,
+        visibility,
+        ambiguousUsernames,
+        ownershipRevision,
+      } = await readWhileOpen(() =>
+        invoke<
+          SavedProfiles & {
+            visibility?: Record<string, ProfileVisibility>;
+            ambiguousUsernames?: string[];
+          }
+        >("read_saved_profiles", { rid, query }),
+      );
+      if (ambiguousUsernames) {
+        if (ownershipRevision === undefined) throw "invalid_directory";
+        authors.observeSavedAmbiguities(
+          ambiguousUsernames,
+          BigInt(ownershipRevision),
         );
-      if (ambiguousUsernames)
-        authors.observeSavedAmbiguities(ambiguousUsernames);
+      }
       // Another connection can revoke or restore a profile during this
       // account's lifetime. SQLite reads its row and visibility atomically.
       if (visibility) {
@@ -941,10 +952,11 @@ export async function openAccountRestConnection(
         "saved",
       );
       if (visible.length === Object.keys(profiles).length)
-        return { profiles, usernames };
+        return { profiles, usernames, ownershipRevision };
       const accepted = Object.fromEntries(visible);
       return {
         profiles: accepted,
+        ownershipRevision,
         usernames: Object.fromEntries(
           Object.entries(usernames).filter(([, id]) =>
             Object.hasOwn(accepted, id),
@@ -962,8 +974,9 @@ export async function openAccountRestConnection(
       invoke<{
         observation: string;
         nameClaims?: Record<string, string | null>;
+        ownershipRevision?: string;
         survivingProfiles?: Record<string, ChannelProfile>;
-        ambiguousUsernames?: Record<string, string>;
+        ambiguousUsernames?: string[];
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {
@@ -993,6 +1006,7 @@ export async function openAccountRestConnection(
           const {
             profiles: stored,
             nameClaims,
+            ownershipRevision,
             survivingProfiles,
             ambiguousUsernames,
             visibility,
@@ -1005,6 +1019,7 @@ export async function openAccountRestConnection(
           );
           const addressed = Object.keys(visibility);
           if (
+            (nameClaims && ownershipRevision === undefined) ||
             stored.some(({ id }) => !Object.hasOwn(visibility, id)) ||
             ("exactId" in scope &&
               (addressed.length !== 1 ||
@@ -1021,6 +1036,9 @@ export async function openAccountRestConnection(
             nameClaims ?? {},
             BigInt(observation),
             ambiguousUsernames,
+            ownershipRevision === undefined
+              ? undefined
+              : BigInt(ownershipRevision),
           );
           publication.observeVisibility(visibility);
           if (survivingProfiles)

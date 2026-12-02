@@ -2,7 +2,7 @@ use super::{AccountHistory, HistoryError, HistoryOwner, posts::reserve_observati
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +36,8 @@ pub struct ProfileQuery {
 
 #[derive(Default, Debug, Serialize, PartialEq, Eq)]
 pub struct ProfileLookup {
+    #[serde(rename = "ownershipRevision", skip_serializing_if = "Option::is_none")]
+    ownership_revision: Option<String>,
     /// Includes rows explicitly requested by ID and unambiguous rows requested by username.
     pub profiles: BTreeMap<String, ChannelProfile>,
     /// Only requested names with exactly one known owner appear here.
@@ -44,14 +46,16 @@ pub struct ProfileLookup {
     visibility: BTreeMap<String, ProfileVisibility>,
     #[serde(
         rename = "ambiguousUsernames",
-        skip_serializing_if = "BTreeMap::is_empty"
+        skip_serializing_if = "BTreeSet::is_empty"
     )]
-    ambiguous_usernames: BTreeMap<String, String>,
+    ambiguous_usernames: BTreeSet<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfileCommit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ownership_revision: Option<String>,
     observation: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     name_claims: BTreeMap<String, Option<String>>,
@@ -61,9 +65,9 @@ pub(crate) struct ProfileCommit {
     visibility: BTreeMap<String, ProfileVisibility>,
     #[serde(
         rename = "ambiguousUsernames",
-        skip_serializing_if = "BTreeMap::is_empty"
+        skip_serializing_if = "BTreeSet::is_empty"
     )]
-    ambiguous_usernames: BTreeMap<String, String>,
+    ambiguous_usernames: BTreeSet<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -75,7 +79,13 @@ struct ProfileVisibility {
 
 impl ProfileCommit {
     // A rename or removal can settle a name without updating its surviving owner.
-    fn load_surviving_profiles(&mut self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    fn finish_name_claims(&mut self, tx: &Transaction<'_>) -> rusqlite::Result<()> {
+        if self.name_claims.is_empty() {
+            return Ok(());
+        }
+        // Name ownership describes the completed transaction. Profile visibility
+        // and fields retain the order reserved before the network request.
+        self.ownership_revision = Some(reserve_observation(tx)?.to_string());
         let mut by_id = tx.prepare_cached(BY_ID)?;
         for id in self.name_claims.values().flatten() {
             if !self.visibility.contains_key(id) {
@@ -105,21 +115,20 @@ pub(crate) struct ProfileLoad {
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
     delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
     FROM channel_profile WHERE id = ?1";
-const BY_NAME: &str = "SELECT id, COALESCE(name_observation, 0) FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
+const BY_NAME: &str =
+    "SELECT id FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
 fn unique_owner(
     query: &mut rusqlite::Statement<'_>,
     name: &str,
-    ambiguous: &mut BTreeMap<String, String>,
+    ambiguous: &mut BTreeSet<String>,
 ) -> rusqlite::Result<Option<String>> {
     let mut matches = query.query([name])?;
     let Some(row) = matches.next()? else {
         return Ok(None);
     };
     let id = row.get(0)?;
-    let first_order: i64 = row.get(1)?;
-    if let Some(other) = matches.next()? {
-        let order: i64 = other.get(1)?;
-        ambiguous.insert(name.to_owned(), first_order.max(order).to_string());
+    if matches.next()?.is_some() {
+        ambiguous.insert(name.to_owned());
         return Ok(None);
     }
     Ok(Some(id))
@@ -214,12 +223,10 @@ fn deny_observation(tx: &Transaction<'_>, id: &str, order: i64) -> rusqlite::Res
             tx.prepare_cached(RAISE_ALIAS_FLOOR)?.execute([denied])?;
             let mut by_name = tx.prepare_cached(BY_NAME)?;
             let survivor = unique_owner(&mut by_name, &name, &mut result.ambiguous_usernames)?;
-            if survivor.is_some() || result.ambiguous_usernames.contains_key(&name) {
-                result.name_claims.insert(name, survivor);
-            }
+            result.name_claims.insert(name, survivor);
         }
     }
-    result.load_surviving_profiles(tx)?;
+    result.finish_name_claims(tx)?;
     Ok(result)
 }
 
@@ -361,7 +368,7 @@ impl AccountHistory {
             for (name, owner) in &mut observed.name_claims {
                 *owner = unique_owner(&mut by_name, name, &mut observed.ambiguous_usernames)?;
             }
-            observed.load_surviving_profiles(tx)?;
+            observed.finish_name_claims(tx)?;
             Ok(observed)
         })
     }
@@ -374,6 +381,12 @@ impl AccountHistory {
         }
         self.read(|tx| {
             let mut result = ProfileLookup::default();
+            if !query.usernames.is_empty() {
+                result.ownership_revision = Some(tx.query_row(
+                    "SELECT CAST(COALESCE(MAX(priority),0) AS TEXT) FROM history_post_observation WHERE owner=1",
+                    [], |row| row.get(0),
+                )?);
+            }
             let mut by_name = tx.prepare_cached(BY_NAME)?;
             for name in query.usernames.iter().collect::<HashSet<_>>() {
                 if let Some(id) = unique_owner(&mut by_name, name, &mut result.ambiguous_usernames)?

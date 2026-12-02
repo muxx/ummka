@@ -418,11 +418,11 @@ export function createWarmAuthorProfiles() {
       }
       if (removed) changed();
     },
-    observeSavedAmbiguities(names: Record<string, string>) {
+    observeSavedAmbiguities(names: readonly string[], revision: bigint) {
       if (closed) return;
       let updated = false;
-      for (const [name, order] of Object.entries(names)) {
-        if (withholdName(name, BigInt(order), true)) updated = true;
+      for (const name of names) {
+        if (withholdName(name, revision, true)) updated = true;
       }
       if (updated) changed();
     },
@@ -443,7 +443,9 @@ export function createWarmAuthorProfiles() {
       order: number,
       profile?: ChannelProfile,
       matched = false,
+      snapshotOrder = profile?.nameObservation,
     ) {
+      const revision = BigInt(snapshotOrder ?? "0");
       if (closed) return;
       const previous = mentionOwners.get(name);
       if (previous && previous.order > order) return;
@@ -459,18 +461,20 @@ export function createWarmAuthorProfiles() {
         )
           return;
         if (previous?.refused && !matched) return;
-        if (wholeProfileOrder(profile) < (previous?.claimFloor ?? 0n)) return;
+        if (revision < (previous?.claimFloor ?? 0n)) return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
-        if (previous?.profile === profile && previous.order === signedOrder)
+        if (previous?.profile === profile && previous.order === signedOrder) {
+          previous.claimFloor = revision;
           return;
+        }
       }
       mentionOwners.delete(name);
       mentionOwners.set(name, {
         order: signedOrder,
         id: profile?.id,
         profile,
-        claimFloor: profile ? wholeProfileOrder(profile) : previous?.claimFloor,
+        claimFloor: profile ? revision : previous?.claimFloor,
         refused: !profile,
         ambiguous: !profile && previous?.ambiguous,
       });
@@ -508,27 +512,26 @@ export function createWarmAuthorProfiles() {
         observeMentionClaims(
           claims: Readonly<Record<string, string | null>>,
           grant: bigint,
-          ambiguousNames: Record<string, string> = {},
+          ambiguousNames: readonly string[] = [],
+          revision = grant,
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = { order: grant, claims };
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             if (id === null) {
-              if (
-                withholdName(name, grant, Object.hasOwn(ambiguousNames, name))
-              )
+              if (withholdName(name, revision, ambiguousNames.includes(name)))
                 replaced = true;
               continue;
             }
             const wasAmbiguous = mentionOwners.get(name)?.ambiguous;
-            if (recordClaim(name, id, grant, true)) replaced = true;
+            if (recordClaim(name, id, revision, true)) replaced = true;
             const binding = mentionOwners.get(name);
             const accepted = rows.get(id);
             // An older native write may have returned this winning body first.
             if (
               binding?.id === id &&
-              binding.claimFloor === grant &&
+              binding.claimFloor === revision &&
               !binding.refused &&
               accepted?.profile &&
               accepted.profile.username === name &&
