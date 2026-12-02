@@ -745,11 +745,7 @@ export function ChannelsWorkspace({
   const closeRoute = useRef<object>(null);
   const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
-  const [channelThread, setThread] = useState<{
-    post: LocalPost;
-    unreadFrom?: number;
-  } | null>(null);
-  const thread = channelThread?.post;
+  const [thread, setThread] = useState<LocalPost | null>(null);
   const requestedPosition =
     workspace.messages.position?.request.teamId === team.id &&
     workspace.messages.position.request.rid === connection.rid &&
@@ -1155,7 +1151,6 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => () => retainedChannels.clear(), [retainedChannels]);
   const inbox = useWorkspaceThreadInbox(
     connection,
-    workspace.threadReads,
     team.id,
     directoryDenied ? null : (settings?.collapsedThreads ?? null),
     online,
@@ -1999,7 +1994,7 @@ export function ChannelsWorkspace({
     if (signal.aborted || active.current !== owner) return false;
     draftPlace.current = place;
     setDraftSection({ kind: "editor", address, personalChannel, place });
-    if (root) setThread({ post: root });
+    if (root) setThread(root);
     else focusConversation((turn) => turn + 1);
     return true;
   }
@@ -5698,35 +5693,19 @@ export function ChannelsWorkspace({
                           }
                         : undefined
                     }
-                    lastViewedAt={
-                      selectionRow && selectionRow.unreadReplies > 0
-                        ? selectionRow.lastViewedAt
-                        : panePost === channelThread?.post
-                          ? channelThread.unreadFrom
-                          : undefined
-                    }
-                    confirmView={
-                      selectionRow &&
-                      selectionRow.unreadReplies > 0 &&
-                      selection?.confirmedRoot &&
-                      !visibleLinkPlacement &&
-                      !overlayOpen &&
-                      !appearanceOpen &&
-                      !channelMenuOpen &&
-                      !search.dialog &&
-                      !visibleSearchPanel &&
-                      !collections.view
-                        ? inbox.confirmView
-                        : undefined
-                    }
-                    readVisit={
-                      selection?.confirmedRoot ? selection.visit : undefined
-                    }
-                    checkView={
-                      selection?.confirmedRoot && selection.visit
-                        ? inbox.checkView
-                        : undefined
-                    }
+                    reading={{
+                      account: workspace.threadReads,
+                      inbox: inbox.model,
+                      initial: selectionRow,
+                      visible:
+                        (!selection || Boolean(selection.confirmedRoot)) &&
+                        !overlayOpen &&
+                        !appearanceOpen &&
+                        !channelMenuOpen &&
+                        !search.dialog &&
+                        !visibleSearchPanel &&
+                        !collections.view,
+                    }}
                     onOpened={
                       selection
                         ? () => inbox.finishOpening(selection.id)
@@ -5957,18 +5936,7 @@ export function ChannelsWorkspace({
                 setClosedRequest(position?.request.requestId ?? null);
                 collections.close(false);
                 setInfoChannel(null);
-                const unread =
-                  !post.rootId &&
-                  inbox.state?.page.rows?.find(
-                    (row) =>
-                      row.id === post.id &&
-                      row.post?.channelId === post.channelId &&
-                      row.unreadReplies > 0,
-                  );
-                setThread({
-                  post,
-                  unreadFrom: unread ? unread.lastViewedAt : undefined,
-                });
+                setThread(post);
               }}
               openThreadPostId={activeThread?.id}
               collapsedThreads={settings.collapsedThreads}

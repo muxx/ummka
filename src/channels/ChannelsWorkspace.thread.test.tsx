@@ -402,7 +402,11 @@ function mount(
     editOwnPostMessage: vi.fn<Connection["editOwnPostMessage"]>(),
     deleteOwnPost: vi.fn<Connection["deleteOwnPost"]>(),
     readPostEditHistory: vi.fn<Connection["readPostEditHistory"]>(),
-    readFollowedThreadState: vi.fn<Connection["readFollowedThreadState"]>(),
+    readFollowedThreadState: vi
+      .fn<Connection["readFollowedThreadState"]>()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 404 })),
+      ),
     markFollowedThreadRead: vi.fn<Connection["markFollowedThreadRead"]>(),
     readTeamSidebar: vi
       .fn()
@@ -13877,4 +13881,93 @@ test("a channel still mounted under another channel's inbox thread observes a re
   fireEvent.click(await screen.findByRole("button", { name: "General" }));
   await screen.findByRole("main", { name: "General" });
   expect(screen.queryByText(root.message)).toBeNull();
+});
+
+test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
+  const account = mount(true);
+  account.readFollowedThreadState.mockResolvedValue({
+    id: root.id,
+    lastViewedAt: 150,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true,
+  });
+  account.readThreadPage.mockImplementation(async ({ direction }) => ({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+  }));
+  account.markFollowedThreadRead.mockResolvedValue({
+    id: root.id,
+    lastViewedAt: 250,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByRole("separator", { name: "Unread replies" });
+  expect(account.readFollowedThreadState).toHaveBeenCalledExactlyOnceWith(
+    { teamId: team.id, channelId: general, rootId: root.id },
+    expect.any(AbortSignal),
+  );
+  expect(
+    account.readThreadPage.mock.calls.map(([q]) => [
+      q.direction,
+      q.fromCreateAt,
+    ]),
+  ).toEqual([
+    ["up", 151],
+    ["down", 150],
+  ]);
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
+});
+
+test("reopening a channel thread retains replies and the draft while its membership is being checked", async () => {
+  const account = mount(true);
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    replies: [{ ...reply, userId: foreign }],
+  });
+  const openButton = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  fireEvent.click(openButton);
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  fireEvent.change(pane.getByRole("textbox", { name: "Reply in thread…" }), {
+    target: { value: "Unsent local reply" },
+  });
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  handleEscape();
+  const membership =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
+  fireEvent.click(openButton);
+  const reopened = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await reopened.findByText(reply.message);
+  expect(
+    (
+      reopened.getByRole("textbox", {
+        name: "Reply in thread…",
+      }) as HTMLTextAreaElement
+    ).value,
+  ).toBe("Unsent local reply");
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  await act(async () =>
+    membership.reject(new ResponseError(new Response(null, { status: 404 }))),
+  );
+  expect(reopened.getByText(reply.message)).toBeTruthy();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });

@@ -21,7 +21,10 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type { ThreadReadVisit } from "../mattermost/thread-read-coordination.ts";
+import type {
+  AccountThreadReads,
+  ThreadReadVisit,
+} from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
@@ -64,8 +67,13 @@ import {
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type {
+  ThreadInboxModel,
+  ThreadInboxRow,
+} from "./use-workspace-thread-inbox.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./thread-pane.css";
@@ -161,10 +169,12 @@ type Props = {
     deletedRoot?: true,
     typingAuthor?: TimelineAuthor,
   ) => ReactNode;
-  lastViewedAt?: number;
-  confirmView?: (signal: AbortSignal) => Promise<void>;
-  readVisit?: ThreadReadVisit;
-  checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
+  reading?: {
+    account: AccountThreadReads;
+    inbox: ThreadInboxModel | null;
+    initial?: ThreadInboxRow;
+    visible: boolean;
+  };
   inboxWindow?: InboxWindow;
   readingWindow?: ReadingWindow;
 };
@@ -176,7 +186,6 @@ export function ThreadPane(props: Props) {
     connection,
     post,
     collapsedThreads,
-    lastViewedAt,
     userId,
     teamId,
     prepared,
@@ -201,8 +210,23 @@ export function ThreadPane(props: Props) {
     restoredRoot?: LocalPost;
     retained?: ParkedThreadWindow;
   } | null>(null);
+  const rootId = post.rootId ?? post.id;
+  const read = useThreadPaneRead(
+    props.reading?.account,
+    removedRoot ? null : props.reading?.inbox,
+    teamId,
+    post.channelId,
+    rootId,
+    props.reading?.initial,
+    props.online,
+    props.sessionIssue,
+  );
+  const [opening, setOpening] = useState<{
+    retained?: ParkedThreadWindow;
+    lastViewedAt?: number;
+  }>();
   useLayoutEffect(() => {
-    const rootId = post.rootId ?? post.id;
+    if (opening) return;
     const window =
       selectedWindow ??
       (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
@@ -211,6 +235,22 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
+    if (read.pending && !retained && !prepared && !post.rootId) return;
+    setOpening({ retained, lastViewedAt: read.lastViewedAt });
+  }, [
+    opening,
+    read.pending,
+    read.lastViewedAt,
+    selectedWindow,
+    take,
+    prepared,
+    removedRoot,
+    post,
+    rootId,
+  ]);
+  useLayoutEffect(() => {
+    if (!opening) return;
+    const { retained, lastViewedAt } = opening;
     const scope = { channelId: post.channelId, rootId, collapsedThreads };
     let reader =
       prepared ??
@@ -292,7 +332,8 @@ export function ThreadPane(props: Props) {
     connection,
     post,
     collapsedThreads,
-    lastViewedAt,
+    opening,
+    rootId,
     userId,
     prepared,
     teamId,
@@ -301,26 +342,25 @@ export function ThreadPane(props: Props) {
     preview,
     published,
     removedRoot,
-    selectedWindow,
-    take,
     registerWindow,
     park,
     historyByChannel,
   ]);
   useLayoutEffect(() => {
-    if (!session || !historyAccess) return;
+    if (!session || (!read.denied && !historyAccess)) return;
     const { reader } = session;
-    if (historyAccess.revoked) {
+    if (read.denied || historyAccess?.revoked) {
       reader.unavailable("forbidden");
       return;
     }
+    if (!historyAccess) return;
     reader.restrictHistory(
       { kind: "cutoff", time: historyAccess.cutoff },
       post.rootId ? undefined : post.createAt,
     );
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
-  }, [session, historyAccess, post]);
+  }, [session, historyAccess, post, read.denied]);
   return session ? (
     <ThreadContent
       {...props}
@@ -334,11 +374,21 @@ export function ThreadPane(props: Props) {
             }
           : props.inboxWindow
       }
+      lastViewedAt={read.lastViewedAt}
+      confirmView={
+        props.reading?.visible && read.lastViewedAt !== undefined
+          ? read.confirmView
+          : undefined
+      }
+      readVisit={read.visit}
+      checkView={read.checkView}
       feedRef={feed}
       focusRef={focus}
       composerRef={composer}
     />
-  ) : null;
+  ) : (
+    <div role="status">{copy[props.locale].loading}</div>
+  );
 }
 
 function ThreadContent({
@@ -362,6 +412,7 @@ function ThreadContent({
   confirmView,
   readVisit,
   checkView,
+  lastViewedAt,
   onUnavailable,
   inboxWindow,
   readingWindow,
@@ -372,6 +423,10 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  lastViewedAt?: number;
+  confirmView?: (signal: AbortSignal) => Promise<void>;
+  readVisit?: ThreadReadVisit;
+  checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
   reader: Reader;
   following?: Following;
   retained?: ParkedThreadWindow;
@@ -408,7 +463,8 @@ function ThreadContent({
   const canMark = Boolean(
     confirmView &&
       !review &&
-      (!inboxWindow || opened === reader) &&
+      opened === reader &&
+      state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
       (state.up.status === "ready" || state.up.status === "end") &&
@@ -627,11 +683,14 @@ function ThreadContent({
     target?.focus({ preventScroll: true });
   }, [wantedFocus]);
   const observed = review?.mark;
+  const boundary = observed?.lastViewedAt ?? lastViewedAt;
   const position =
     observed?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition(
-          observed && { lastViewedAt: observed.lastViewedAt, userId },
+          boundary !== undefined
+            ? { lastViewedAt: boundary, userId }
+            : undefined,
         );
   const firstUnread =
     position?.kind === "found"
