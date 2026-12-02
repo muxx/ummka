@@ -414,6 +414,7 @@ function mount(
       kind: "unavailable" as const,
       teamId,
     })),
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
     refreshTeamSidebar: vi.fn(),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
     selectSidebarChannel: vi.fn().mockResolvedValue({

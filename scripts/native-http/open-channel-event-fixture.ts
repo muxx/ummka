@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { json as readJson } from "node:stream/consumers";
 import { WebSocketServer } from "ws";
+import { channelViewReceipt } from "./account.ts";
 import type { AndroidForeground } from "./android-webview.ts";
 import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
@@ -1247,6 +1248,8 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           .end(JSON.stringify(result));
         return true;
       }
+      if (path === "channels/members/me/view")
+        return send(await channelViewReceipt(req, url));
       if (scenario === "emoji" && path.startsWith("emoji/")) {
         assert.equal(req.method, "GET");
         if (path.startsWith("emoji/name/")) {

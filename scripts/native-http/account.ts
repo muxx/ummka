@@ -1,5 +1,29 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { json as readJson } from "node:stream/consumers";
+
+export async function channelViewReceipt(req: IncomingMessage, url: URL) {
+  assert.equal(req.method, "POST");
+  assert.equal(url.search, "");
+  const body = await readJson(req);
+  assert(
+    body &&
+      typeof body === "object" &&
+      "channel_id" in body &&
+      typeof body.channel_id === "string",
+  );
+  assert.deepEqual(body, {
+    channel_id: body.channel_id,
+    collapsed_threads_supported: true,
+  });
+  assert.match(body.channel_id, /^(?:[a-zA-Z0-9]{26})?$/);
+  return {
+    status: "OK",
+    last_viewed_at_times: body.channel_id
+      ? { [body.channel_id]: Date.now() }
+      : {},
+  };
+}
 
 export function respondToAccount(
   request: IncomingMessage,

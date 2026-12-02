@@ -12,6 +12,7 @@ import {
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
+import { channelViewReceipt } from "./account.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
 import {
   emojiCatalogIds,
@@ -238,6 +239,16 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (path === "channels/members/me/view") {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    const receipt = await channelViewReceipt(req, url);
+    return json(
+      receipt,
+      Object.keys(receipt.last_viewed_at_times).length
+        ? "channel-visit-open"
+        : "channel-visit-clear",
+    );
+  }
   if (
     visible?.ownProfileActive &&
     (path === "users/me" || path === "users/me/patch")

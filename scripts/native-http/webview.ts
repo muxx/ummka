@@ -5113,6 +5113,28 @@ export function webviewServers(
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
       );
+      const count = (rows: string[], name: string) =>
+        rows.filter((row) => row === name).length;
+      const openings = count(visits, "channel-visit-open");
+      const exits = count(visits, "channel-visit-clear");
+      assert(
+        openings > 0 && exits > 0,
+        "Opening and leaving a visible channel must reach Mattermost",
+      );
+      // A retired account or an absent team cannot start a directory read after its view receipt.
+      // Every read that starts must still fetch all three parts of the signed sidebar.
+      const refreshed =
+        count(visits, "live-members") - count(expected, "live-members");
+      assert(
+        refreshed > 0 && refreshed <= openings,
+        "Unexpected number of sidebar refreshes after opening a channel",
+      );
+      expected.push(
+        ...Array<string>(openings).fill("channel-visit-open"),
+        ...Array<string>(exits).fill("channel-visit-clear"),
+      );
+      for (let i = 0; i < refreshed; i++)
+        expected.push("live-channels", "live-members", "live-categories");
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,

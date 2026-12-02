@@ -356,6 +356,52 @@ test("renders old cache and unknown system events with their original Markdown a
   ).toBe("auto");
 });
 
+test("keeps the saved row before a visit gap and moves the unread divider when the gap fills", () => {
+  const oldest = post("gleb", 100),
+    first = post("vera", 140),
+    earlier = post("earlier", 120);
+  const oldPage = {
+    posts: [first, oldest],
+    older: end,
+    newer: end,
+    firstInaccessiblePostTime: 0,
+    gapsBefore: [first.id],
+  };
+  const joined = {
+    ...oldPage,
+    posts: [first, earlier, oldest],
+    gapsBefore: [],
+  };
+  const view = (page: LocalChannelWindow, firstId: string) => (
+    <ChannelTimeline
+      {...base}
+      locale="ru"
+      offline
+      page={page}
+      initialUnreadId={firstId}
+    />
+  );
+  const { container, rerender } = render(view(oldPage, first.id));
+  const gap = screen.getByText(
+    "Лента между этими сообщениями ещё не загружена.",
+  );
+  expect(gap.tabIndex).toBe(-1);
+  expect(gap.nextElementSibling?.hasAttribute("data-live-unread")).toBe(true);
+  expect(
+    gap.nextElementSibling?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe(first.id);
+  const before = container.querySelector('[data-post-id="gleb"]');
+  expect(before).toBeTruthy();
+  rerender(view(joined, earlier.id));
+  expect(gap.isConnected).toBe(false);
+  expect(container.querySelector('[data-post-id="gleb"]')).toBe(before);
+  expect(
+    container
+      .querySelector("[data-live-unread]")
+      ?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe(earlier.id);
+});
+
 test("applies confirmed clock changes to the same open conversation across languages", () => {
   const data = page(post("Afternoon", Date.UTC(2026, 10, 25, 15, 5)));
   const view = (locale: "en" | "ru", useMilitaryTime?: boolean) => (

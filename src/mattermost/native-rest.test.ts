@@ -1523,6 +1523,7 @@ test("opens a native account by installation and user ID", async () => {
     "readWorkingDrafts",
     "readWorkspaceSettings",
     "reconcileChannelMembership",
+    "recordChannelVisit",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
@@ -2489,6 +2490,53 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
+test("a view receipt refreshes the joined team's sidebar once and a departed team or cleared channel starts no directory request", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const teamId = "t".repeat(26),
+    channelId = "c".repeat(26);
+  const view = vi
+    .spyOn(ChannelsApi.prototype, "viewChannelRaw")
+    .mockImplementation(async ({ viewChannelRequest }) => ({
+      raw: new Response(),
+      value: async () => ({
+        status: "OK",
+        lastViewedAtTimes: viewChannelRequest.channelId
+          ? { [channelId]: 7 }
+          : {},
+      }),
+    }));
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockResolvedValue({ teamId, channels: [], categories: [] });
+  try {
+    ipc
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(null);
+    await account.recordChannelVisit(teamId, channelId);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(ipc).toHaveBeenCalledWith(
+      "store_team_sidebar",
+      expect.objectContaining({ load: 23, rid: 7 }),
+    );
+    ipc.mockResolvedValueOnce(null);
+    await account.recordChannelVisit(teamId, channelId);
+    await account.recordChannelVisit(teamId, null);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(
+      view.mock.calls.map(([request]) => request.viewChannelRequest.channelId),
+    ).toEqual([channelId, channelId, ""]);
+  } finally {
+    view.mockRestore();
+    read.mockRestore();
+    await account.close();
+  }
+});
+
 test("aborting an active channel directory releases the native ticket and skips publication", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(

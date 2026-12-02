@@ -80,6 +80,7 @@ export function confirmHistoryBodies(
   }
   return cutoff;
 }
+export type ChannelVisitBoundary = { userId: string; lastViewedAt: number };
 
 export type TimelineAccount = Pick<
   WorkspaceConnection,
@@ -153,9 +154,26 @@ export function restrictedPage(
     boundary === page.firstInaccessiblePostTime
   )
     return page;
+  // Keep the gap between the remaining blocks when its first row loses access.
+  let gapsBefore = page.gapsBefore;
+  if (gapsBefore?.length && posts.length !== page.posts.length) {
+    const gaps = new Set(gapsBefore);
+    gapsBefore = [];
+    let visible = 0;
+    let crossed = false;
+    for (const post of page.posts) {
+      if (post === posts[visible]) {
+        if (crossed && visible > 0) gapsBefore.push(posts[visible - 1].id);
+        visible++;
+        crossed = false;
+      }
+      if (gaps.has(post.id)) crossed = true;
+    }
+  }
   return {
     ...page,
     posts,
+    ...(gapsBefore && { gapsBefore }),
     firstInaccessiblePostTime: boundary,
     older: page.posts.some((post) => post.createAt <= boundary)
       ? { kind: "end" }
@@ -171,7 +189,9 @@ export function createTimelineReader(
   collapsedThreads: boolean | null,
   request?: TimelineRequest,
   rememberedAccess?: ChannelHistoryAccess,
+  visit?: ChannelVisitBoundary,
 ) {
+  const boundary = !request ? visit : undefined;
   let target = request?.kind === "focus" ? request : undefined;
   let prepared = target?.prepared;
   let restored = request?.kind === "restore" ? request.position : undefined;
@@ -316,13 +336,29 @@ export function createTimelineReader(
     const scope = { channelId, collapsedThreads };
     try {
       let read = before;
-      let result = await readCommittedTimeline(
-        account,
-        scope,
-        read,
-        operation.signal,
-        state.page ?? undefined,
-      );
+      const entry =
+        boundary && !paged && state.page?.gapsBefore?.length
+          ? await account.readChannelWindow({
+              ...scope,
+              kind: "unread",
+              lastViewedAt: boundary.lastViewedAt,
+              newer: channelPageSize / 2,
+              older: channelPageSize / 2,
+            })
+          : null;
+      const keepsPlace =
+        entry &&
+        (read === "latest" ||
+          read.some((id) => entry.posts.some((post) => post.id === id)));
+      let result = keepsPlace
+        ? { page: entry, positionLost: false }
+        : await readCommittedTimeline(
+            account,
+            scope,
+            read,
+            operation.signal,
+            state.page ?? undefined,
+          );
       if (operation.signal.aborted || changed) return;
       if (!pane?.clientHeight) {
         changed = true;
@@ -358,7 +394,7 @@ export function createTimelineReader(
         clearPage("positionLost");
       } else {
         const { page } = result;
-        paged = read !== "latest";
+        paged = !keepsPlace && read !== "latest";
         publish({
           ...state,
           page,
@@ -765,32 +801,58 @@ export function createTimelineReader(
           });
         }
       } else {
+        const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
+        const latest = {
+          ...scope,
+          kind: "latest" as const,
+          limit: channelPageSize,
+        };
         await observeWorkspaceRead({
           online,
           signal,
-          read: () =>
-            account.readChannelWindow({
-              ...scope,
-              kind: "latest",
-              limit: channelPageSize,
-            }),
+          read: async () => {
+            if (boundary) {
+              const page = await account.readChannelWindow({
+                ...scope,
+                kind: "unread",
+                ...size,
+                lastViewedAt: boundary.lastViewedAt,
+              });
+              if (page || signal.aborted) return page;
+            }
+            return account.readChannelWindow(latest);
+          },
           refresh: (signal) =>
             account.refreshChannelHistory(
-              { ...scope, kind: "latest", perPage: channelPageSize },
+              boundary
+                ? { ...scope, kind: "unread", ...size }
+                : { ...scope, kind: "latest", perPage: channelPageSize },
               signal,
             ),
-          publish: ({ value, status }) =>
+          publish: ({ value, status }, confirmation) => {
+            if (confirmation?.kind === "inaccessible") {
+              confirmedCutoff = Math.max(
+                confirmedCutoff,
+                confirmation.firstInaccessiblePostTime,
+              );
+            }
             publish({
               ...empty(
                 status,
-                status !== "forbidden" &&
-                  status !== "session" &&
-                  status !== "unauthorized",
+                boundary && value
+                  ? value.newer.kind === "end"
+                  : status !== "forbidden" &&
+                      status !== "session" &&
+                      status !== "unauthorized",
               ),
               page: value,
               edges: state.edges,
-              firstInaccessiblePostTime: value?.firstInaccessiblePostTime ?? 0,
-            }),
+              firstInaccessiblePostTime: Math.max(
+                value?.firstInaccessiblePostTime ?? 0,
+                confirmedCutoff,
+              ),
+            });
+          },
         });
       }
     } catch (error) {
@@ -863,6 +925,19 @@ export function createTimelineReader(
           void readChanges();
         },
       );
+    },
+    get initialUnreadId() {
+      if (!boundary || !state.page) return null;
+      const rows = state.page.posts;
+      for (let index = rows.length - 1; index >= 0; index--) {
+        const post = rows[index];
+        if (
+          post.userId !== boundary.userId &&
+          post.createAt > boundary.lastViewedAt
+        )
+          return post.id;
+      }
+      return null;
     },
     getSnapshot: () => state,
     subscribe(listener: () => void) {

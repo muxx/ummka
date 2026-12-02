@@ -57,6 +57,15 @@ export function channelUnreadCounts(c: Channel, crt: boolean) {
     unread: mentions > 0 || (!c.muted && messages > 0),
   };
 }
+export function unreadVisitTime(
+  channel: Channel | null | undefined,
+  collapsed: boolean | null,
+) {
+  if (!channel || channel.lastViewedAt === null || collapsed === null)
+    return null;
+  const { messages, mentions } = channelUnreadCounts(channel, collapsed);
+  return messages || mentions ? channel.lastViewedAt : null;
+}
 export function conversationRow(
   c: Channel,
   selected: string | null,

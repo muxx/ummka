@@ -42,7 +42,82 @@ fn around(
     top.reverse();
     top.push(post_id);
     top.extend(bottom);
-    slice(tx, window, top, newer_edge, older_edge)
+    slice(tx, (window, window), top, newer_edge, older_edge)
+}
+
+// Each window's order index supplies at most limit + 1 candidates. Ties are
+// allocated across windows at a timestamp, so they also order disconnected rows.
+type VisitRow = (i64, i64, String, i64); // creation time, tie, post, window
+
+fn visit_side(
+    tx: &Transaction<'_>,
+    windows: &[i64],
+    anchor: &Anchor,
+    newer: bool,
+    limit: u16,
+) -> rusqlite::Result<(Vec<VisitRow>, Option<String>)> {
+    let order = if newer {
+        "(m.created,m.tie)>(?2,?3) ORDER BY m.created,m.tie"
+    } else {
+        "(m.created,m.tie)<(?2,?3) ORDER BY m.created DESC,m.tie DESC"
+    };
+    let mut read = tx.prepare_cached(&format!(
+        "SELECT m.created,m.tie,m.post_id,m.window_id FROM history_window_post m
+         CROSS JOIN history_visible_post p ON p.id=m.post_id WHERE m.window_id=?1 AND {order} LIMIT ?4"
+    ))?;
+    let capacity = usize::from(limit) + 1;
+    let mut rows: Vec<VisitRow> = Vec::new();
+    for &window in windows {
+        let items = read.query_map(
+            params![window, anchor.2, anchor.3, u32::from(limit) + 1],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        for item in items {
+            rows.push(item?);
+        }
+        rows.sort_unstable_by(|a, b| if newer { a.cmp(b) } else { b.cmp(a) });
+        rows.truncate(capacity);
+    }
+    let continuation = (rows.len() == capacity).then(|| rows.pop().unwrap().2);
+    Ok((rows, continuation))
+}
+
+fn visit_slice(
+    tx: &Transaction<'_>,
+    channel: &str,
+    collapsed: bool,
+    anchor: Anchor,
+    newer: u16,
+    older: u16,
+) -> rusqlite::Result<WindowSlice> {
+    let windows = tx
+        .prepare_cached("SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2")?
+        .query_map(params![channel, collapsed], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    if windows.len() == 1 {
+        return around(tx, anchor, newer, older);
+    }
+    let (mut rows, top) = visit_side(tx, &windows, &anchor, true, newer)?;
+    let (bottom, end) = visit_side(tx, &windows, &anchor, false, older)?;
+    rows.reverse();
+    rows.push((anchor.2, anchor.3, anchor.0, anchor.1));
+    rows.extend(bottom);
+    let bounds = (rows[0].3, rows.last().unwrap().3);
+    // Rows are newest first. The newer row follows the gap in display order.
+    let gaps = rows
+        .windows(2)
+        .filter(|pair| pair[0].3 != pair[1].3)
+        .map(|pair| pair[0].2.clone())
+        .collect();
+    let mut page = slice(
+        tx,
+        bounds,
+        rows.into_iter().map(|row| row.2).collect(),
+        top,
+        end,
+    )?;
+    page.gaps_before = gaps;
+    Ok(page)
 }
 
 fn ids(tx: &Transaction<'_>, sql: &str, args: impl Params) -> rusqlite::Result<Vec<String>> {
@@ -61,27 +136,29 @@ fn continuation(rows: &mut Vec<String>, limit: u16) -> Option<String> {
 
 fn slice(
     tx: &Transaction<'_>,
-    window: i64,
+    windows: (i64, i64),
     order: Vec<String>,
     newer: Option<String>,
     older: Option<String>,
 ) -> rusqlite::Result<WindowSlice> {
     let (newer_hint, older_hint, inaccessible): (Option<String>, Option<String>, i64) = tx
-        .prepare_cached("SELECT w.newer,
+        .prepare_cached("SELECT n.newer,
                 CASE WHEN a.cutoff>0 AND (
-                    w.covered_from BETWEEN 1 AND a.cutoff
-                    OR EXISTS(SELECT 1 FROM history_window_post m WHERE m.window_id=w.id AND m.created<=a.cutoff)
-                    OR EXISTS(SELECT 1 FROM history_post p WHERE p.id=w.older AND p.create_at<=a.cutoff)
-                ) THEN '' ELSE w.older END,
+                    o.covered_from BETWEEN 1 AND a.cutoff
+                    OR EXISTS(SELECT 1 FROM history_window_post m WHERE m.window_id=o.id AND m.created<=a.cutoff)
+                    OR EXISTS(SELECT 1 FROM history_post p WHERE p.id=o.older AND p.create_at<=a.cutoff)
+                ) THEN '' ELSE o.older END,
                 coalesce(a.cutoff,0)
-             FROM history_window w LEFT JOIN history_access a ON a.channel_id=w.channel_id AND a.thread_id='' WHERE w.id=?1")?
-        .query_row([window], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+             FROM history_window n JOIN history_window o ON o.id=?2
+             LEFT JOIN history_access a ON a.channel_id=n.channel_id AND a.thread_id='' WHERE n.id=?1")?
+        .query_row(params![windows.0, windows.1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut read = tx.prepare_cached(READ)?;
     let posts = order
         .into_iter()
         .map(|id| read.query_row([id], StoredPost::from_row))
         .collect::<rusqlite::Result<_>>()?;
     Ok(WindowSlice {
+        gaps_before: Vec::new(),
         posts,
         newer: WindowEdge::from(newer.or(newer_hint)),
         older: WindowEdge::from(older.or(older_hint)),
@@ -109,7 +186,7 @@ impl AccountHistory {
             };
             let mut order = ids(tx, LATEST, params![window, u32::from(limit) + 1])?;
             let older = continuation(&mut order, limit);
-            slice(tx, window, order, None, older).map(Some)
+            slice(tx, (window, window), order, None, older).map(Some)
         })
     }
 
@@ -154,7 +231,7 @@ impl AccountHistory {
             let Some(anchor) = anchor else {
                 return Ok(None);
             };
-            around(tx, anchor, newer, older).map(Some)
+            visit_slice(tx, channel, collapsed, anchor, newer, older).map(Some)
         })
     }
 
