@@ -5,6 +5,10 @@ export const coldLink =
   signedInLinkServer + "/_redirect/pl/c18xpcpusjd88en1g4j7us31ur";
 export const warmLink = signInLinkServer + "/team/channels/town-square";
 
+export function asUmmkaLink(href: string) {
+  return href.replace(/^https:/u, "ummka:");
+}
+
 export const deniedPost = "x".repeat(26);
 export const systemClassicChannel = "h".repeat(26);
 export const systemRequestChannel = "q".repeat(26);
