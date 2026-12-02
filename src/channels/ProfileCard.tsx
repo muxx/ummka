@@ -161,28 +161,30 @@ export function ProfileCard({
           {note && <p role="status">{note}</p>}
         </div>
       </div>
-      {name && profile?.cardDetails?.systemAdmin && (
-        <p className="profile-card-role">{text.admin}</p>
-      )}
-      {name && profile?.cardDetails?.email && (
-        <ProfileEmail
-          key={profile.cardDetails.email}
-          buttonRef={retainFocus}
-          address={profile.cardDetails.email}
-          language={language}
-        />
-      )}
-      {description?.trim() && (
-        <p className="profile-card-description">{description}</p>
-      )}
-      {timeZone && (
-        <ProfileLocalTime
-          language={language}
-          timeZone={timeZone}
-          readerZone={readerZone}
-        />
-      )}
-      {children}
+      <div className="profile-card-details">
+        {name && profile?.cardDetails?.systemAdmin && (
+          <p className="profile-card-role">{text.admin}</p>
+        )}
+        {name && profile?.cardDetails?.email && (
+          <ProfileEmail
+            key={profile.cardDetails.email}
+            buttonRef={retainFocus}
+            address={profile.cardDetails.email}
+            language={language}
+          />
+        )}
+        {description?.trim() && (
+          <p className="profile-card-description">{description}</p>
+        )}
+        {timeZone && (
+          <ProfileLocalTime
+            language={language}
+            timeZone={timeZone}
+            readerZone={readerZone}
+          />
+        )}
+        {children}
+      </div>
     </div>
   );
 }

@@ -8,14 +8,32 @@
   background: transparent;
 }
 .profile-card-body {
+  --profile-inset: 20px;
   display: grid;
   min-block-size: 0;
   gap: 14px;
-  padding: 20px;
+  padding: var(--profile-inset);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.profile-card-body > p {
+.profile-card-details {
+  display: contents;
+}
+.reaction-profile-dialog .profile-card-body {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  overflow: clip;
+}
+.reaction-profile-dialog .profile-card-details {
+  display: grid;
+  gap: 14px;
+  padding: 14px var(--profile-inset) var(--profile-inset);
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.profile-card-details > p {
   margin: 0;
 }
 .profile-card-identity {
@@ -86,14 +104,16 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.reaction-profile-dialog[data-presentation="task"] .profile-card-body > button {
+.reaction-profile-dialog[data-presentation="task"]
+  .profile-card-details
+  > button {
   min-block-size: 44px;
 }
 @media (max-width: 740px) {
   .profile-card-body {
-    padding: 16px;
+    --profile-inset: 16px;
   }
-  .profile-card-body > button {
+  .profile-card-details > button {
     min-block-size: 44px;
   }
 }
@@ -141,6 +161,7 @@
   z-index: 1;
 }
 .reaction-profile-dialog .profile-card-identity {
+  margin: var(--profile-inset) var(--profile-inset) 0;
   padding-inline-end: 36px;
 }
 .reaction-profile-dialog:has(.profile-card-controls button + button)

@@ -125,8 +125,9 @@ function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
   dialog.style.width = `${width}px`;
   dialog.style.left = `${Math.max(leftBound, Math.min(anchor.left, rightBound - width))}px`;
   const body = dialog.querySelector<HTMLElement>(".profile-card-body");
-  const header = dialog.querySelector<HTMLElement>("header");
-  const height = (body?.scrollHeight ?? 0) + (header?.offsetHeight ?? 0) + 2;
+  const details = body?.querySelector<HTMLElement>(".profile-card-details");
+  const overflow = details ? details.scrollHeight - details.clientHeight : 0;
+  const height = (body?.scrollHeight ?? 0) + overflow + 2;
   const belowTop = Math.max(
     topBound,
     Math.min(anchor.bottom + gap, bottomBound),

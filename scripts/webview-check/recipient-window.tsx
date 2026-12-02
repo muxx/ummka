@@ -256,6 +256,28 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
         throw Error(
           "The participant card lost its uniform insets or top-aligned avatar",
         );
+      const details = card.querySelector<HTMLElement>(".profile-card-details");
+      if (!details) throw Error("Missing scrollable profile details");
+      const heading = within(card).getByRole("heading", { level: 3 });
+      const close = within(card).getByRole("button", { name: "Close" });
+      const oldMaxHeight = card.style.maxHeight;
+      try {
+        card.style.maxHeight = `${body.height - 32}px`;
+        const headingTop = heading.getBoundingClientRect().top;
+        const closeTop = close.getBoundingClientRect().top;
+        details.scrollTop = details.scrollHeight;
+        if (
+          details.scrollTop < 1 ||
+          Math.abs(heading.getBoundingClientRect().top - headingTop) > 1 ||
+          Math.abs(close.getBoundingClientRect().top - closeTop) > 1
+        )
+          throw Error(
+            "Scrolling profile details moved the name or dismissal control",
+          );
+      } finally {
+        card.style.maxHeight = oldMaxHeight;
+        details.scrollTop = 0;
+      }
       await press("reaction-profile-back-list");
       await waitFor(() => {
         if (
