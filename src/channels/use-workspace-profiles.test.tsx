@@ -171,6 +171,49 @@ test("a signed sidebar username restores a refused mention before the channel re
   await act(async () => held.resolve([profile]));
 });
 
+test("a replacement's exact refusal withdraws the former sidebar name even if its body is still readable", async () => {
+  const connection = account();
+  const first = { ...member, updateAt: 1, nameObservation: "1" };
+  const replacement = { ...first, id: "v".repeat(26), nameObservation: "3" };
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [first.id]: first },
+    usernames: { member: first.id },
+    ownershipRevision: "2",
+  });
+  connection.profileReads.mockResolvedValue([first]);
+  const query = {
+    ids: [first.id],
+    usernames: ["member"],
+    mentions: ["member"],
+  };
+  const view = renderHook(() =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue),
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(first.id),
+  );
+  const authors = accountProfilesFor(connection.lifetime);
+  const grant = authors.begin([replacement.id]);
+  act(() => {
+    const refusal = authors.begin([replacement.id]);
+    refusal.observeVisibility({
+      [replacement.id]: { deniedThrough: "5", grantedThrough: "3" },
+    });
+    refusal.observeMentionClaims({ member: null }, 6n, [], replacement.id);
+    refusal.publish([replacement.id], () => undefined, "exact");
+    refusal.stop();
+  });
+  expect(view.result.current.usernames.member).toBeUndefined();
+  act(() => {
+    grant.observeMentionClaims({ member: replacement.id }, 4n);
+    grant.publish([replacement.id], () => replacement, "exact");
+    grant.stop();
+  });
+  expect(view.result.current.profiles[first.id]?.id).toBe(first.id);
+  expect(view.result.current.usernames.member).toBeUndefined();
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+});
+
 test("another pane's newer username refusal withdraws an earlier group candidate", async () => {
   const name = "ops";
   const connection = account();

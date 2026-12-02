@@ -400,7 +400,7 @@ export function createWarmAuthorProfiles() {
           const profile = binding.profile ?? null;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
-            !profile && Boolean(binding.refused || binding.ambiguous);
+            !profile && Boolean(binding.refused || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
           next.set(
             name,
