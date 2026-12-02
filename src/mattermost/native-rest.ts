@@ -921,10 +921,13 @@ export async function openAccountRestConnection(
           }
         >("read_saved_profiles", { rid, query }),
       );
-      if (ambiguousUsernames) {
-        if (ownershipRevision === undefined) throw "invalid_directory";
-        authors.observeSavedAmbiguities(
-          ambiguousUsernames,
+      if (ambiguousUsernames && ownershipRevision === undefined)
+        throw "invalid_directory";
+      if (ownershipRevision !== undefined) {
+        authors.observeSavedNames(
+          query.usernames,
+          usernames,
+          ambiguousUsernames ?? [],
           BigInt(ownershipRevision),
         );
       }

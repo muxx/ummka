@@ -437,11 +437,23 @@ export function createWarmAuthorProfiles() {
       }
       if (removed) changed();
     },
-    observeSavedAmbiguities(names: readonly string[], revision: bigint) {
+    observeSavedNames(
+      names: readonly string[],
+      owners: Readonly<Record<string, string>>,
+      ambiguous: readonly string[],
+      revision: bigint,
+    ) {
       if (closed) return;
       let updated = false;
       for (const name of names) {
-        if (withholdName(name, revision, true)) updated = true;
+        const warm = mentionOwners.get(name)?.profile;
+        const contested = ambiguous.includes(name);
+        if (
+          !contested &&
+          (!warm || (Object.hasOwn(owners, name) && owners[name] === warm.id))
+        )
+          continue;
+        if (withholdName(name, revision, contested)) updated = true;
       }
       if (updated) changed();
     },

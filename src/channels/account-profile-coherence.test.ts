@@ -98,6 +98,9 @@ function nativeBoundary(
           query.ids.includes(id) || names.get(username) === id,
       );
       const saved = {
+        ...(query.usernames.length
+          ? { ownershipRevision: String(resources) }
+          : {}),
         profiles: Object.fromEntries(matches.map((p) => [p.id, p])),
         usernames: Object.fromEntries(
           [...names].filter(([, id]) => id !== undefined),
@@ -242,6 +245,7 @@ test.each([true, false])(
         }),
       ).toBeNull();
       expect(await account.readSavedProfiles(requested)).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: {},
         usernames: {},
       });
@@ -324,6 +328,7 @@ test("after reopening, a partial batch cannot hide the signed refusal of a saved
     );
     expect(changed).toHaveBeenCalledWith(bot.id, null);
     expect(await reopened.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });
@@ -574,6 +579,7 @@ test("a late accepted username row cannot republish a newer exact refusal", asyn
     await earlier;
     expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
     expect(await account.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });
@@ -939,6 +945,48 @@ test("an earlier exact success delivered late returns the complete snapshot alre
     await Promise.allSettled([exact]);
     card.close();
     await account.close();
+  }
+});
+
+test("another connection's exact refusal withdraws the warm name when SQLite returns no username owner", async () => {
+  const { open, exact } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const names = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([bot]));
+  try {
+    const mounted = renderHook(() =>
+      useWorkspaceProfiles(first, query, true, issue),
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.mentionUsernames?.[bot.username]).toBe(
+        bot.id,
+      ),
+    );
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await expect(second.refreshVisiblePerson(bot.id)).resolves.toBeNull();
+    names.mockResolvedValue(wire([]));
+    const later = renderHook(() =>
+      useWorkspaceProfiles(first, query, true, issue),
+    );
+    await waitFor(() => expect(names).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(
+        mounted.result.current.mentionUsernames?.[bot.username],
+      ).toBeUndefined();
+      expect(later.result.current.usernames[bot.username]).toBeUndefined();
+    });
+  } finally {
+    await Promise.all([first.close(), second.close()]);
   }
 });
 
@@ -1547,6 +1595,7 @@ test.each([false, true])(
         await act(async () => release.resolve());
       }
       expect(await account.readSavedProfiles(requested)).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: {},
         usernames: {},
       });
@@ -1624,6 +1673,7 @@ test.each([100, 300])(
           usernames: [bot.username, "stale-alias", "current-alias"],
         }),
       ).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: { [bot.id]: latest },
         usernames: { "current-alias": bot.id },
       });
@@ -1818,6 +1868,7 @@ test("a later saved read still clears a profile removed by a confirmed refusal i
   try {
     await expect(otherWindow.refreshVisiblePerson(bot.id)).resolves.toBeNull();
     expect(await account.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });

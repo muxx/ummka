@@ -788,7 +788,7 @@ test.each([true, false])(
     store.pinMentionNames({}, names);
     const target = store.selectMentionOwners(names);
     const person = { ...a, nameObservation: "2" };
-    store.observeSavedAmbiguities([a.username], 2n);
+    store.observeSavedNames([a.username], {}, [a.username], 2n);
     const earlier = store.begin(null);
     const later = store.begin(null);
     const ambiguous = () =>
@@ -797,7 +797,7 @@ test.each([true, false])(
     earlier.observeMentionClaims({ [a.username]: a.id }, 6n);
     earlier.publish([a.id], () => person, "saved");
     if (delayed) ambiguous();
-    store.observeSavedAmbiguities([a.username], 5n);
+    store.observeSavedNames([a.username], {}, [a.username], 5n);
     store.rememberMention(
       a.username,
       store.nextMentionOrder(),

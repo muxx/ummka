@@ -477,7 +477,8 @@ test.each(["commit", "saved"])(
     await waitFor(() => expect(target()?.kind).toBe("group"));
     const user = { ...member, username: name, nameObservation: "2" };
     act(() => {
-      if (source === "saved") authors.observeSavedAmbiguities(["ops"], 2n);
+      if (source === "saved")
+        authors.observeSavedNames(["ops"], {}, ["ops"], 2n);
       else {
         const other = { ...user, id: peer.id };
         const read = authors.begin([user.id, other.id]);
