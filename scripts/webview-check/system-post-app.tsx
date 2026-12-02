@@ -498,7 +498,11 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   refusal.click();
   await page.findByText("This type of link is not supported yet.");
   if (opener) {
-    page.getByRole("dialog", { name: "Message link" });
+    const dialog = page.getByRole("dialog", { name: "Message link" });
+    const description = dialog.getAttribute("aria-describedby");
+    const alert = within(dialog).getByRole("alert");
+    if (!description || alert.id !== description)
+      throw Error("The link error dialog did not describe the failure");
     await nativeBack("notice");
   } else {
     page.getByRole("button", { name: "Don’t open this link" }).click();

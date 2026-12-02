@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import "./feedback-notice.css";
 
 export function FeedbackNotice({
@@ -16,10 +16,9 @@ export function FeedbackNotice({
 }) {
   if (label)
     return (
-      <aside className="workspace-feedback" aria-label={label} data-actionable>
-        <p role={role ?? "status"}>{children}</p>
-        <div className="workspace-feedback__actions">{actions}</div>
-      </aside>
+      <ActionableFeedback label={label} role={role} actions={actions}>
+        {children}
+      </ActionableFeedback>
     );
   return (
     <span
@@ -30,5 +29,47 @@ export function FeedbackNotice({
     >
       {children}
     </span>
+  );
+}
+
+function ActionableFeedback({
+  children,
+  label,
+  actions,
+  role,
+}: {
+  children: ReactNode;
+  label: string;
+  actions?: ReactNode;
+  role?: "status" | "alert";
+}) {
+  const notice = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = notice.current;
+    if (!element) return;
+    const style = element.ownerDocument.documentElement.style;
+    const update = () =>
+      style.setProperty(
+        "--actionable-feedback-height",
+        `${element.getBoundingClientRect().height}px`,
+      );
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    update();
+    return () => {
+      observer.disconnect();
+      style.removeProperty("--actionable-feedback-height");
+    };
+  }, []);
+  return (
+    <aside
+      ref={notice}
+      className="workspace-feedback"
+      aria-label={label}
+      data-actionable
+    >
+      <p role={role ?? "status"}>{children}</p>
+      <div className="workspace-feedback__actions">{actions}</div>
+    </aside>
   );
 }

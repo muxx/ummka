@@ -992,15 +992,19 @@ function AccountWindow({
           {text.retry}
         </button>
       )}
-      {systemPost && needsTeam === systemPost && (
-        <button
-          type="button"
-          className="entry-secondary"
-          onClick={systemPost.dismiss}
-        >
-          {entryText[language].declineLink}
-        </button>
-      )}
+      {systemPost &&
+        (needsTeam === systemPost ||
+          (!handle &&
+            !loading &&
+            (notice || (directory && !teams.length)))) && (
+          <button
+            type="button"
+            className="entry-secondary"
+            onClick={systemPost.dismiss}
+          >
+            {entryText[language].declineLink}
+          </button>
+        )}
       {opening && linkNotice}
     </EntryWindow>
   );

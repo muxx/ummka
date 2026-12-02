@@ -1405,6 +1405,59 @@ test.each(["Cancel", "Close", "Escape"] as const)(
   },
 );
 
+test("a startup directory error lets a user decline the queued link", async () => {
+  queue.push({ id: "first", href: href(root.id) });
+  const { account } = boot();
+  account.readJoinedTeams.mockRejectedValueOnce(
+    new TypeError("directory offline"),
+  );
+  await screen.findByRole("alert");
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
+});
+
+test.skipIf(isMobile)(
+  "copy feedback gets space while a link error is open",
+  async () => {
+    const user = userEvent.setup();
+    const { account } = boot();
+    const cached = account.readChannelWindow.getMockImplementation();
+    account.readChannelWindow.mockImplementation(async (request) => ({
+      ...(await cached?.(request)),
+      posts: [{ ...root, channelId: home }],
+      firstInaccessiblePostTime: 0,
+      newer: { kind: "end" },
+      older: { kind: "end" },
+    }));
+    const opener = await screen.findAllByRole("button", {
+      name: /^Message actions/,
+    });
+    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => enqueue("failed", href(root.id)));
+    await screen.findByText(/Couldn’t open the linked message/);
+    fireEvent.click(opener[0]);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    const result = await screen.findByText("Message link copied.");
+    expect(
+      result.closest(".workspace-feedback")?.getAttribute("data-shown"),
+    ).toBe("true");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--actionable-feedback-height",
+      ),
+    ).toBe("500px");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    closeLink();
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--actionable-feedback-height",
+      ),
+    ).toBe("");
+    expect(screen.getByText("Message link copied.")).toBe(result);
+  },
+);
+
 test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();

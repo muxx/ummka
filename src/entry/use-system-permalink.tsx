@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -156,9 +157,10 @@ function TableLinkNotice({
 }: {
   label: string;
   dismiss: () => void;
-  actions: ReactNode;
+  actions: (description?: string) => ReactNode;
   children: ReactNode;
 }) {
+  const description = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -173,15 +175,18 @@ function TableLinkNotice({
       className="destination-dialog"
       data-layout="notice"
       heading={<h2>{label}</h2>}
-      action={actions}
+      action={actions(description)}
       aria-label={label}
+      aria-describedby={description}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
       }}
     >
       <div className="destination-form modal-scroll">
-        <p role="status">{children}</p>
+        <p id={description} role="alert">
+          {children}
+        </p>
       </div>
     </PromptDialog>
   );
@@ -820,18 +825,32 @@ export function useSystemPermalink(
     const content = (
       <>
         {membership && `${membership} `}
-        {message} {address && <bdi>{address}</bdi>}
+        {message}
+        {address && (
+          <>
+            {" "}
+            <bdi>{address}</bdi>
+          </>
+        )}
       </>
     );
-    const actions = (
+    const actions = (description?: string) => (
       <>
         {canRetry && (
-          <button type="button" onClick={() => retry(otherServer)}>
+          <button
+            type="button"
+            aria-describedby={description}
+            onClick={() => retry(otherServer)}
+          >
             {text.retry}
           </button>
         )}
         {(state.kind !== "inbox" || state.id) && (
-          <button type="button" onClick={dismiss}>
+          <button
+            type="button"
+            aria-describedby={description}
+            onClick={dismiss}
+          >
             {text.close}
           </button>
         )}
@@ -851,7 +870,7 @@ export function useSystemPermalink(
         ? "status"
         : "alert";
     return (
-      <FeedbackNotice label={label} actions={actions} role={role}>
+      <FeedbackNotice label={label} actions={actions()} role={role}>
         {content}
       </FeedbackNotice>
     );

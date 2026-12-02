@@ -5,11 +5,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PublishedPostBody } from "../channels/PublishedPostBody";
 import { PublishedLinkNavigation } from "../channels/PublishedPostLink";
+import "../channels/workspace-dom.test-utils.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import {
   listInstallations,
@@ -311,6 +313,25 @@ test.each([
     expect(openExternalPostLink).not.toHaveBeenCalled();
   },
 );
+
+test("a link error opened from a dialog describes its reason and dismiss action", async () => {
+  render(
+    <dialog open>
+      <Window body="[destination](/mm/team/threads)" />
+    </dialog>,
+  );
+  fireEvent.click(screen.getByRole("link", { name: "destination" }));
+  const dialog = await screen.findByRole("dialog", { name: "Message link" });
+  const reason = within(dialog).getByRole("alert");
+  expect(reason.textContent).toBe("This type of link is not supported yet.");
+  expect(dialog.getAttribute("aria-describedby")).toBe(reason.id);
+  const dismiss = within(dialog).getByRole("button", {
+    name: "Don’t open this link",
+  });
+  expect(dismiss.getAttribute("aria-describedby")).toBe(reason.id);
+  fireEvent.click(dismiss);
+  expect(screen.queryByRole("dialog", { name: "Message link" })).toBeNull();
+});
 
 test("a registry read failure does not hand the link to the operating system", async () => {
   vi.mocked(listInstallations).mockRejectedValue("storage");
