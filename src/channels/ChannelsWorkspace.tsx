@@ -34,7 +34,10 @@ import {
   indexChannelProfiles,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LiveHistoryAccess,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import {
@@ -3153,11 +3156,47 @@ export function ChannelsWorkspace({
       );
     },
   );
+  const restrictOpenHistory = useEffectEvent(
+    (eventChannel: string, access: LiveHistoryAccess) => {
+      channelUnread.restrict(access);
+      threadUnread.restrict(access);
+      const previous = channelHistoryAccess.get(eventChannel);
+      channelHistoryAccess.set(eventChannel, {
+        revoked: previous?.revoked ?? false,
+        cutoff:
+          access.kind === "cutoff"
+            ? Math.max(access.time, previous?.cutoff ?? 0)
+            : (previous?.cutoff ?? 0),
+        unavailablePosts:
+          access.kind === "unavailable"
+            ? new Set([...(previous?.unavailablePosts ?? []), access.postId])
+            : previous?.unavailablePosts,
+      });
+      if (eventChannel === chosen) timeline.restrictHistory(access);
+      const reader = eventThread.current;
+      if (reader?.channelId === eventChannel)
+        reader.restrictHistory(
+          access,
+          panePost?.rootId ? undefined : panePost?.createAt,
+        );
+      if (access.kind === "cutoff") {
+        if (
+          selection?.removedRoot &&
+          selection.removedRoot.createAt <= access.time
+        )
+          inbox.hideRoot(selection.id, "limited");
+        inbox.model?.restrictRemovedRoots(eventChannel, access.time);
+      } else if (inbox.model?.removedRoot(access.postId))
+        inbox.hideRoot(access.postId, "forbidden");
+    },
+  );
   useLayoutEffect(() => {
     if (!eventLocation || !eventChannel) return;
     return connection.subscribeToChannelHistory(
       eventChannel,
-      (source, rows, order) => {
+      (source, rows, order, _dispatch, _reaction, access) => {
+        for (const restriction of access ?? [])
+          restrictOpenHistory(eventChannel, restriction);
         const previous = channelHistoryAccess.get(eventChannel);
         if (previous && rows?.length) {
           const unavailablePosts = new Set(previous.unavailablePosts);
@@ -3338,37 +3377,7 @@ export function ChannelsWorkspace({
             },
             onHistoryAccess(access) {
               signal.throwIfAborted();
-              channelUnread.restrict(access);
-              threadUnread.restrict(access);
-              const previous = channelHistoryAccess.get(eventChannel);
-              channelHistoryAccess.set(eventChannel, {
-                revoked: previous?.revoked ?? false,
-                cutoff:
-                  access.kind === "cutoff"
-                    ? Math.max(access.time, previous?.cutoff ?? 0)
-                    : (previous?.cutoff ?? 0),
-                unavailablePosts:
-                  access.kind === "unavailable"
-                    ? new Set([
-                        ...(previous?.unavailablePosts ?? []),
-                        access.postId,
-                      ])
-                    : previous?.unavailablePosts,
-              });
-              if (eventChannel === chosen) timeline.restrictHistory(access);
-              activeReader?.restrictHistory(
-                access,
-                panePost?.rootId ? undefined : panePost?.createAt,
-              );
-              if (access.kind === "cutoff") {
-                if (
-                  selection?.removedRoot &&
-                  selection.removedRoot.createAt <= access.time
-                )
-                  inbox.hideRoot(selection.id, "limited");
-                inbox.model?.restrictRemovedRoots(eventChannel, access.time);
-              } else if (inbox.model?.removedRoot(access.postId))
-                inbox.hideRoot(access.postId, "forbidden");
+              restrictOpenHistory(eventChannel, access);
             },
           },
           notice,

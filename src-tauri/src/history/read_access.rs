@@ -136,7 +136,9 @@ fn apply(
     )?;
     let mut writes = Vec::new();
     for (&thread, evidence) in scopes {
-        if !thread.is_empty() && tx.prepare_cached(
+        // A body denial belongs to this post. A referenced parent contributes
+        // its thread cutoff below, independently of access to the parent's text.
+        if !thread.is_empty() && evidence.oldest.is_some() && tx.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at>?2)"
         )?.query_row(params![thread,observation], |row| row.get::<_,bool>(0))? {
             return Ok(false);

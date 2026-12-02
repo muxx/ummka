@@ -1533,7 +1533,10 @@ export async function openAccountRestConnection(
               if (archived && result?.kind === "superseded")
                 throw new PostObservationSuperseded();
               if (result?.kind === "archived" && result.channelId)
-                historyChanges.notify(result.channelId, signal);
+                historyChanges.notifyAccess(result.channelId, signal, {
+                  kind: "unavailable",
+                  postId,
+                });
             } catch (cause) {
               if (cause !== "unknown_connection" && cause !== "cancelled")
                 throw cause;
@@ -2465,7 +2468,17 @@ export async function openAccountRestConnection(
                     stored.kind === "applied" &&
                     (stored.changes.length || stored.archived?.length)
                   )
-                    historyChanges.notify(channelId, active, stored.changes);
+                    historyChanges.notify(
+                      channelId,
+                      active,
+                      stored.changes,
+                      undefined,
+                      undefined,
+                      stored.archived?.map((postId) => ({
+                        kind: "unavailable",
+                        postId,
+                      })),
+                    );
                   return stored;
                 }),
             },

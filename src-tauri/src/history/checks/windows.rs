@@ -940,6 +940,36 @@ fn first_seen_body_and_deletion_follow_their_signed_observations(
     Ok(())
 }
 
+fn channel_cutoff_on_root_preserves_a_newer_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for delayed in [false, true] {
+        let path = dir.join(format!("delayed-{delayed}"));
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(&mut view, &page(WindowSource::Latest, &[(C, 200), (A, 40)]))?;
+        let old = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        let mut replies = page(WindowSource::Since { since: 1 }, &[(B, 100)]);
+        if let PostChange::Save(reply) = &mut replies.changes[0] {
+            reply.root_id = Some(A.into());
+        }
+        let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+        limited.first_inaccessible_post_time = Some(50);
+        let receipt = if delayed {
+            view.apply_channel_window(newer, &limited)?;
+            view.commit_channel_window(old, &replies)?
+        } else {
+            let receipt = view.commit_channel_window(old, &replies)?;
+            view.apply_channel_window(newer, &limited)?;
+            receipt
+        };
+        assert_eq!(receipt.confirmed, [B], "delayed={delayed}");
+        drop(view);
+        let mut reopened = AccountHistory::open(&path, &owner)?;
+        assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_some());
+    }
+    Ok(())
+}
+
 fn superseded_deletion_also_removes_its_new_reply(dir: &Path) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
     let mut view = AccountHistory::open(dir, &owner)?;
@@ -1379,6 +1409,7 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     )?;
     superseded_deletion_also_removes_its_new_reply(&root.join("removed-root-and-reply"))?;
     first_seen_body_cannot_cross_an_intervening_denial(&root.join("intervening-denial"))?;
+    channel_cutoff_on_root_preserves_a_newer_reply(&root.join("reply-above-limit"))?;
     own_edit_checks_archive_before_publishing_the_body(&root.join("owned-archive"))?;
     lower_positive_cutoff_keeps_the_body_that_came_with_it(&root.join("lower-signed-cutoff"))?;
     signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;

@@ -1711,6 +1711,27 @@ test("retrying an earlier page keeps focus at the earlier edge while the other p
   ).toEqual([root.id, older.id, reply.id, newer.id]);
 });
 
+test("a committed permalink denial hides its reply in the mounted thread", async () => {
+  const account = mount(true, true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText(reply.message);
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [{ kind: "unavailable", postId: reply.id }],
+    ),
+  );
+  expect(within(pane).queryByText(reply.message)).toBeNull();
+  expect(within(pane).getByText(root.message)).toBeTruthy();
+});
+
 test("the workspace offers an explicit return after the last visible message is removed and preserves the channel draft", async () => {
   let releaseDraft!: () => void;
   const draftRead = new Promise<void>((resolve) => {
