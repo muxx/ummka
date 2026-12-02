@@ -330,7 +330,7 @@ function confirmVisiblePost(
 function channelPositionVisible(scene: HTMLElement, channelId: string) {
   if (document.querySelector("dialog[open]")) return false;
   const feed = scene.querySelector<HTMLElement>(
-    '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+    ".channels-conversation .timeline-scroll",
   );
   if (
     feed?.dataset.channelId !== channelId ||
@@ -3829,6 +3829,9 @@ export function ChannelsWorkspace({
       request !== workspace.systemPost ||
       request.signal.aborted
     ) {
+      const observed = observedLinkDestination.current;
+      if (observed && observed.request === workspace.systemPost)
+        observed.request.showPendingActions();
       observedLinkDestination.current = null;
       return;
     }
@@ -3876,6 +3879,7 @@ export function ChannelsWorkspace({
       if (channelRequest) {
         return timeline.status === "ready" &&
           chosen === channelRequest.channelId &&
+          page === "conversation" &&
           !overlayOpen &&
           !search.dialog &&
           !appearanceOpen &&
@@ -5180,6 +5184,7 @@ export function ChannelsWorkspace({
             return;
           }
           if (isAndroid && compact) {
+            position?.system?.showPendingActions();
             rememberChannelReading();
             setPage({ opener, covering: contentPage });
             return;

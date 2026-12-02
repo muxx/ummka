@@ -3766,6 +3766,52 @@ test("successive published links remember the exact channel and thread origins i
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
 
+test("opening a pinned post before system confirmation lets the next link proceed", async () => {
+  const { account, source } = publishedConversation("Pinned source");
+  account.readPinnedChannelPosts.mockResolvedValue({
+    items: [
+      {
+        id: source.id,
+        channelId: source.channelId,
+        message: source.message,
+        cards: [],
+      },
+    ],
+    firstInaccessiblePostTime: 0,
+  });
+  await openSyntheticDesign();
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(root.id)));
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Pinned messages" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /Pinned source/ }));
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      source.id,
+    ),
+  );
+  act(() => enqueue("next", href(reply.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(
+    account.readPostDestination.mock.calls.map(([id]) => id),
+  ).not.toContain(reply.id);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(reply.id);
+});
+
 test("returning to a link in a pinned post keeps a single action back to its row", async () => {
   const { account, source } = publishedConversation(
     `[Open reply](${href(reply.id)})`,
@@ -4834,27 +4880,41 @@ test("a warm link opens the main feed after a thread and waits while the window 
     expect(acks.map((row) => row.id)).toEqual(["reply", "same-room"]),
   );
 });
-test.skipIf(process.env.TAURI_ENV_PLATFORM !== "android")(
-  "covering a positioned channel before confirmation lets the next link proceed",
-  async () => {
+test
+  .skipIf(process.env.TAURI_ENV_PLATFORM !== "android")
+  .each(["ready", "loading"] as const)(
+  "covering a %s channel before confirmation lets the next link proceed",
+  async (history) => {
     vi.stubGlobal("matchMedia", () =>
       Object.assign(new EventTarget(), { matches: true }),
     );
     const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
     queue.push({ id: "room", href: `${base}/winter/channels/design` });
     const { account } = namedPost();
-    await waitFor(() =>
-      expect(
-        document
-          .querySelector(
-            '.channels-panes[data-page="conversation"] [data-channel-id]',
-          )
-          ?.getAttribute("data-channel-id"),
-      ).toBe(design),
-    );
+    let releaseHistory: (() => void) | undefined;
+    if (history === "loading") {
+      account.refreshChannelHistory.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseHistory = () => resolve({ kind: "applied" });
+          }),
+      );
+      await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+    } else {
+      await waitFor(() =>
+        expect(
+          document
+            .querySelector(
+              '.channels-panes[data-page="conversation"] [data-channel-id]',
+            )
+            ?.getAttribute("data-channel-id"),
+        ).toBe(design),
+      );
+    }
     fireEvent.click(
       await screen.findByRole("button", { name: "Open channels" }),
     );
+    await act(async () => releaseHistory?.());
     act(() => enqueue("next", href(root.id)));
     nativeFocus.mockReturnValue(true);
     fireEvent.focus(window);
