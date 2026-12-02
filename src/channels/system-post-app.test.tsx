@@ -1617,7 +1617,13 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   expect(options).toHaveLength(6);
   fireEvent.click(options[5]);
   expect(draft.value).toBe("/here ");
-
+  fireEvent.change(draft, { target: { value: "/nope" } });
+  const validation = await screen.findByText("Command “/nope” was not found.", {
+    selector: ".draft-command-missing span",
+  });
+  const hint = validation.closest<HTMLElement>(".draft-command-popup");
+  expect(hint?.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(hint?.style.getPropertyValue("--draft-command-shift")).toBe("20px");
   expect(acks).toEqual([]);
   closeLink();
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
@@ -5124,6 +5130,42 @@ test.skipIf(process.env.TAURI_ENV_PLATFORM !== "android").each([
     expect(acks[1]?.row).toBe(root.id);
   },
 );
+
+test("a visible wide channel confirms beside Channel info while a permalink waits", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("workspace-window") ? 1200 : 0;
+    },
+  );
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({ id: "room", href: `${base}/winter/channels/design` });
+  const { account } = namedPost();
+  let releaseHistory: (() => void) | undefined;
+  account.refreshChannelHistory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseHistory = () => resolve({ kind: "applied" });
+      }),
+  );
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("details"),
+  );
+  await act(async () => releaseHistory?.());
+  expect(
+    document.querySelector(".channels-panes")?.getAttribute("data-page"),
+  ).toBe("details");
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["room", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
 
 test("a manual sidebar selection pauses an unresolved channel link without redirecting when the lookup completes", async () => {
   const { account } = namedPost();

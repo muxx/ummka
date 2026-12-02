@@ -3891,7 +3891,7 @@ export function ChannelsWorkspace({
       if (channelRequest) {
         return timeline.status === "ready" &&
           chosen === channelRequest.channelId &&
-          panes.dataset.page === "conversation" &&
+          (!compact || panes.dataset.page === "conversation") &&
           !overlayOpen &&
           !search.dialog &&
           !appearanceOpen &&

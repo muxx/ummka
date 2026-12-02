@@ -14,12 +14,12 @@
   color: var(--text);
   box-shadow: 0 12px 40px #08152c33;
   font-size: 0.84rem;
-}
-.draft-command-list {
   max-height: min(270px, var(--draft-command-space, 46vh));
   transform: translateY(var(--draft-command-shift, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.draft-command-list {
   padding: 4px;
 }
 .draft-command-list .draft-command-option {
