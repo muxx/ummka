@@ -272,6 +272,13 @@ function Notice({
     </div>
   );
 }
+function focusedPostRow(control: HTMLElement) {
+  // A link in the destination can receive focus before its first visible frame.
+  return control.matches("a[href]")
+    ? control.closest<HTMLElement>("[data-post-id]")
+    : control;
+}
+
 function confirmVisiblePost(
   request: SystemPostRequest,
   scene: HTMLElement,
@@ -285,10 +292,7 @@ function confirmVisiblePost(
     !document.hasFocus()
   )
     return;
-  // Activating a link can move focus inside the destination before its first visible frame.
-  const row = control.matches("a[href]")
-    ? control.closest<HTMLElement>("[data-post-id]")
-    : control;
+  const row = focusedPostRow(control);
   if (
     !row ||
     row.dataset.postId !== request.target.postId ||
@@ -389,6 +393,7 @@ export function ChannelsWorkspace({
     null,
   );
   const host = useRef<HTMLDivElement>(null);
+  const focusedSystemPost = useRef<SystemPostRequest>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
@@ -3818,8 +3823,14 @@ export function ChannelsWorkspace({
   );
   useEffect(() => {
     const request = position?.system;
-    if (!request || request !== workspace.systemPost || request.signal.aborted)
+    if (
+      !request ||
+      request !== workspace.systemPost ||
+      request.signal.aborted
+    ) {
+      focusedSystemPost.current = null;
       return;
+    }
     if (
       ["unavailable", "forbidden", "inaccessible"].includes(timeline.status)
     ) {
@@ -3880,8 +3891,16 @@ export function ChannelsWorkspace({
         return;
       }
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement)
-        confirmVisiblePost(request, scene, focused, inThread, reopenLanded);
+      if (!(focused instanceof HTMLElement)) return;
+      if (
+        focusedSystemPost.current === request &&
+        scene.contains(focused) &&
+        !matchesTargetFocus()
+      ) {
+        request.showPendingActions();
+        return;
+      }
+      confirmVisiblePost(request, scene, focused, inThread, reopenLanded);
     };
     let frame: number | null = null;
     function cancel() {
@@ -3890,7 +3909,25 @@ export function ChannelsWorkspace({
         frame = null;
       }
     }
+    function matchesTargetFocus() {
+      const focused = document.activeElement;
+      const row = focused instanceof HTMLElement && focusedPostRow(focused);
+      return (
+        row &&
+        row.dataset.postId === request?.target.postId &&
+        scene?.contains(row) &&
+        Boolean(row.closest(".thread-feed")) === inThread
+      );
+    }
     function schedule() {
+      // DOM focus can reach the post before the OS gives this window focus.
+      if (
+        request &&
+        !channelRequest &&
+        !request.published &&
+        matchesTargetFocus()
+      )
+        focusedSystemPost.current = request;
       if (
         document.visibilityState !== "visible" ||
         !document.hasFocus() ||

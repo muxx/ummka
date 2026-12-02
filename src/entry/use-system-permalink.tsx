@@ -79,6 +79,7 @@ export type SystemPostRequest = {
   rememberMembership: (membership: MembershipReceipt) => void;
   positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
+  showPendingActions: () => void;
   dismiss: () => void;
   handoffPublishedLink?: (
     href: string,
@@ -102,7 +103,12 @@ type State =
       offline?: boolean;
     }
   | (RejectedLink & { id: string; close: () => void })
-  | { kind: "target"; request: SystemPostRequest; installations: string[] }
+  | {
+      kind: "target";
+      request: SystemPostRequest;
+      installations: string[];
+      showActions?: true;
+    }
   | { kind: "inbox"; id?: string };
 type PublishedSource =
   | {
@@ -551,6 +557,16 @@ export function useSystemPermalink(
             sameAccount?.shown();
             finish(gate, "shown");
           },
+          showPendingActions: () => {
+            if (signal.aborted || current.current !== gate) return;
+            setState((current) =>
+              current?.kind === "target" &&
+              current.request === request &&
+              !current.showActions
+                ? { ...current, showActions: true }
+                : current,
+            );
+          },
           dismiss: () => {
             if (!signal.aborted) finish(gate, "dismissed");
           },
@@ -786,7 +802,10 @@ export function useSystemPermalink(
   function notice(needsSignIn: boolean, otherServer: boolean) {
     if (
       !state ||
-      (state.kind === "target" && !needsSignIn && !otherServer) ||
+      (state.kind === "target" &&
+        !state.showActions &&
+        !needsSignIn &&
+        !otherServer) ||
       (state.kind === "switching" && !state.serverUrl)
     )
       return null;
@@ -803,6 +822,7 @@ export function useSystemPermalink(
       state.kind === "external" ||
       state.kind === "paused" ||
       state.kind === "inbox" ||
+      (state.kind === "target" && state.showActions) ||
       otherServer;
     const address =
       state.kind === "target"

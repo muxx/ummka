@@ -3,7 +3,7 @@ import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
 import { EntryWindow } from "./entry/EntryWindow";
-import type { EntryLanguage } from "./entry/language";
+import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
@@ -217,6 +217,15 @@ function EntryRoute({
           >
             {text.retry}
           </button>
+          {inbox.request && (
+            <button
+              type="button"
+              className="entry-secondary"
+              onClick={inbox.request.dismiss}
+            >
+              {entryText[language].declineLink}
+            </button>
+          )}
         </EntryWindow>
       );
     if (launch.status === "ready") {

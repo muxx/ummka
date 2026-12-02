@@ -1405,6 +1405,22 @@ test.each(["Cancel", "Close", "Escape"] as const)(
   },
 );
 
+test("a device launch error lets the user release the queued link", async () => {
+  queue.push({ id: "launch", href: href(root.id) });
+  const { account } = fixture({
+    launch: async () => {
+      throw new Error("Unavailable startup storage");
+    },
+  });
+  const decline = await screen.findByRole("button", {
+    name: "Don’t open this link",
+  });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  fireEvent.click(decline);
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["launch"]));
+});
+
 test("a startup directory error lets a user decline the queued link", async () => {
   queue.push({ id: "first", href: href(root.id) });
   const { account } = boot();
@@ -2464,6 +2480,38 @@ test("a visible window waits for native input focus even with its destination al
   fireEvent(window, new Event("focus"));
   await waitFor(() =>
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
+  );
+});
+
+test("leaving the focused system destination before native confirmation lets the next link proceed", async () => {
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push(
+    { id: "first", href: href(root.id) },
+    { id: "next", href: href(reply.id) },
+  );
+  const { account } = boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  const composer = screen.getByRole("textbox", { name: "Message #Design…" });
+  act(() => composer.focus());
+  nativeFocus.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  await screen.findByText(/The linked message is waiting/);
+  expect(document.activeElement).toBe(composer);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination).toHaveBeenCalledOnce();
+  closeLink();
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "first", row: undefined, thread: false },
+      { id: "next", row: reply.id, thread: true },
+    ]),
   );
 });
 
