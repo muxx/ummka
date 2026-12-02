@@ -4,11 +4,15 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useId,
+  useLayoutEffect,
   useState,
 } from "react";
 
+import type { MentionProfiles } from "./PublishedMention.tsx";
+
 export const DisclosureMentionVisibility = createContext<
-  ((handle: string) => boolean) | null
+  ((token: string) => boolean) | null
 >(null);
 
 export function useDisclosureMentions() {
@@ -17,8 +21,8 @@ export function useDisclosureMentions() {
     () => new Set(),
   );
   const permits = useCallback(
-    (name: string) =>
-      (!visible || visible.has(name)) && (!parent || parent(name)),
+    (token: string) =>
+      (!visible || visible.has(token)) && (!parent || parent(token)),
     [parent, visible],
   );
   const measure = useCallback(
@@ -27,13 +31,13 @@ export function useDisclosureMentions() {
         setVisible(null);
         return;
       }
-      const names = new Set<string>();
+      const tokens = new Set<string>();
       for (const token of body.querySelectorAll<HTMLElement>(
         "[data-mention-origin]",
       )) {
-        const name = token.parentElement?.dataset.disclosureMention;
+        const id = token.dataset.mentionOrigin;
         const hidden = token.closest("[inert]");
-        if (!name || (hidden && body.contains(hidden))) continue;
+        if (!id || (hidden && body.contains(hidden))) continue;
         const origin = token.getBoundingClientRect();
         if (
           typeof clip === "number"
@@ -43,14 +47,14 @@ export function useDisclosureMentions() {
               origin.left >= clip.left &&
               origin.left < clip.right
         )
-          names.add(name);
+          tokens.add(id);
       }
       setVisible((prior) =>
         prior &&
-        prior.size === names.size &&
-        [...names].every((name) => prior.has(name))
+        prior.size === tokens.size &&
+        [...tokens].every((id) => prior.has(id))
           ? prior
-          : names,
+          : tokens,
       );
     },
     [],
@@ -63,15 +67,24 @@ export function DisclosureMention({
   literal,
   children,
   marker,
+  register,
+  channel,
 }: {
   handle: string;
+  register?: MentionProfiles["register"];
+  channel?: string;
   literal: string;
   children: ReactNode;
   marker?: RefObject<HTMLSpanElement | null>;
 }) {
   const permits = useContext(DisclosureMentionVisibility);
+  const occurrence = useId();
+  const visible = !permits || permits(occurrence);
+  useLayoutEffect(
+    () => (visible ? register?.(handle, channel) : undefined),
+    [visible, register, handle, channel],
+  );
   if (!permits) return children;
-  const visible = permits(handle);
   return (
     <span
       ref={marker}
@@ -80,7 +93,7 @@ export function DisclosureMention({
     >
       {/* Measure the text insertion point. A resolved label can wrap onto
           another line without changing the lookup that supplied it. */}
-      <span data-mention-origin="" aria-hidden="true" />
+      <span data-mention-origin={occurrence} aria-hidden="true" />
       <wbr />
       {visible ? children : literal}
     </span>

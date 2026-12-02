@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
-import { DisclosureMentionVisibility } from "./disclosure-mentions.tsx";
+import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -302,31 +302,42 @@ test("a published table previews mention names passively and uses the live post 
   );
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
+      if (this.classList.contains("post-body-disclosure-content"))
+        return new DOMRect(0, 0, 390, 900);
+      if (this.classList.contains("post-body-disclosure-viewport"))
+        return new DOMRect(0, 0, 390, 464);
       if (this.classList.contains("post-table-preview-grid"))
-        return new DOMRect(5, 5, 300, 300);
+        return new DOMRect(5, 350, 300, 300);
       const handle = this.parentElement?.dataset.disclosureMention;
+      if (handle === "sample")
+        return this.closest("strong")
+          ? new DOMRect(480, 380, 0, 0)
+          : new DOMRect(20, 500, 0, 0);
       return new DOMRect(
         handle === "side" ? 480 : 20,
-        handle === "below" ? 550 : 30,
+        handle === "below" ? 700 : 380,
         0,
         0,
       );
     },
   );
+  vi.stubGlobal("innerHeight", 820);
   const text =
     "| Owner |\n| --- |\n| **@vera** confirmed |" +
-    "\n| @below @side |" +
+    "\n| @below @side **@sample** @sample |" +
     "\n| filler |".repeat(12) +
     "\n| @reader |";
   const { rerender } = render(
     <Workspace message={text} mentions={mentions} />,
     {
       wrapper: ({ children }) => (
-        <DisclosureMentionVisibility value={(name) => name !== "reader"}>
-          {children}
-        </DisclosureMentionVisibility>
+        <PostBodyDisclosure locale="en">{children}</PostBodyDisclosure>
       ),
     },
+  );
+  expect(mentions.register).not.toHaveBeenCalledWith(
+    "sample",
+    mentions.groupChannel,
   );
   expect(mentions.register).toHaveBeenCalledWith("vera", mentions.groupChannel);
   for (const handle of ["below", "side"]) {
@@ -362,7 +373,7 @@ test("a published table previews mention names passively and uses the live post 
     "reader",
     mentions.groupChannel,
   );
-  for (const handle of ["below", "side"])
+  for (const handle of ["below", "side", "sample"])
     expect(mentions.register).toHaveBeenCalledWith(
       handle,
       mentions.groupChannel,

@@ -4,15 +4,11 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useLayoutEffect,
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
-import {
-  DisclosureMention,
-  DisclosureMentionVisibility,
-} from "./disclosure-mentions.tsx";
+import { DisclosureMention } from "./disclosure-mentions.tsx";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
@@ -62,18 +58,6 @@ export function PublishedMentionChannel({
       {children}
     </PublishedMentionProfiles>
   );
-}
-
-function useMentionScope(handle: string, passive = false) {
-  const scope = useContext(PublishedMentionProfiles);
-  const permits = useContext(DisclosureMentionVisibility);
-  const register = !permits || permits(handle) ? scope?.register : undefined;
-  const channel = passive ? undefined : scope?.groupChannel;
-  useLayoutEffect(
-    () => register?.(handle, channel),
-    [register, handle, channel],
-  );
-  return scope;
 }
 
 function resolveMention(node: Mention, scope: MentionProfiles | null) {
@@ -128,10 +112,14 @@ function MentionLabel({
 }
 
 export function PublishedMentionText({ node }: { node: Mention }) {
-  const scope = useMentionScope(node.handle, true);
+  const scope = useContext(PublishedMentionProfiles);
   const label = publishedPersonMentionLabel(node, scope);
   return (
-    <DisclosureMention handle={node.handle} literal={node.text}>
+    <DisclosureMention
+      handle={node.handle}
+      literal={node.text}
+      register={scope?.register}
+    >
       {label ? (
         <>
           <MentionLabel display={label.name} literal={label.literal} />
@@ -151,7 +139,7 @@ export function PublishedMention({
   node: Mention;
   locale: EntryLanguage;
 }) {
-  const profiles = useMentionScope(node.handle);
+  const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
   const mention = resolveMention(node, profiles);
   const person =
@@ -211,6 +199,8 @@ export function PublishedMention({
         handle={node.handle}
         literal={node.text}
         marker={marker}
+        register={profiles?.register}
+        channel={profiles?.groupChannel}
       >
         {content}
         {!sourceDenied && mention?.punctuation}
