@@ -206,6 +206,57 @@ test.each([true, false])(
   },
 );
 
+test("a dormant username refusal survives eviction until a newer signed match", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        ["member"],
+      ),
+    )
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([member]);
+  const query = { ids: [], usernames: [], mentions: ["member"] };
+  const open = () =>
+    renderHook(() =>
+      useWorkspaceProfiles(connection, query, true, sessionIssue),
+    );
+  const warm = open();
+  await waitFor(() =>
+    expect(warm.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  const denied = open();
+  await waitFor(() =>
+    expect(warm.result.current.mentionUsernames?.member).toBeUndefined(),
+  );
+  warm.unmount();
+  denied.unmount();
+  for (let n = 0; n < 384; n++) {
+    const other = channelProfile({
+      id: n.toString(36).padStart(26, "0"),
+      username: "other" + n,
+    });
+    authors.rememberMention(
+      other.username,
+      authors.nextMentionOrder(),
+      other,
+      true,
+    );
+  }
+  const omitted = open();
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(3));
+  expect(omitted.result.current.mentionUsernames?.member).toBeUndefined();
+  const matched = open();
+  await waitFor(() =>
+    expect(matched.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  expect(omitted.result.current.mentionUsernames?.member).toBe(member.id);
+});
 test("a refusal issued after a held storage read withdraws another pane's intervening match", async () => {
   const connection = account();
   const storage = deferred<SavedProfiles>();

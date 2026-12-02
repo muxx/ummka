@@ -151,9 +151,13 @@ export function createWarmAuthorProfiles() {
   function trimMentions() {
     if (mentionOwners.size <= retainedProfiles) return false;
     const views = [...visibleNames.values()];
-    const dormant = [...mentionOwners.keys()].filter(
-      (name) => !views.some((names) => names.has(name)),
-    );
+    const dormant: string[] = [];
+    // A denied username has no cached profile. Its signed decision lives
+    // until a newer match or the end of this account session.
+    for (const [name, binding] of mentionOwners) {
+      if (!binding.refused && !views.some((names) => names.has(name)))
+        dormant.push(name);
+    }
     const excess = dormant.length - retainedProfiles;
     if (excess <= 0) return false;
     for (const name of dormant.slice(0, excess)) mentionOwners.delete(name);
