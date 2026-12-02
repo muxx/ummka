@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { isMobile } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline, type TimelineProps } from "./ChannelTimeline.tsx";
 import {
@@ -20,8 +21,18 @@ export function ConversationTimeline(props: Props) {
   useLayoutEffect(() => {
     const changed = previous.current !== props.channelId;
     previous.current = props.channelId;
-    if (!changed || !window.matchMedia?.("(min-width: 741px) and (prefers-reduced-motion: no-preference)").matches) return;
-    const animation = props.viewport?.current?.animate?.([{opacity: 0.55}, {opacity: 1}], {duration: 150, easing: "ease-out"});
+    if (
+      isMobile ||
+      !changed ||
+      !window.matchMedia?.(
+        "(min-width: 741px) and (prefers-reduced-motion: no-preference)",
+      ).matches
+    )
+      return;
+    const animation = props.viewport?.current?.animate?.(
+      [{ opacity: 0.55 }, { opacity: 1 }],
+      { duration: 150, easing: "ease-out" },
+    );
     return () => animation?.cancel();
   }, [props.channelId, props.viewport]);
   return (
