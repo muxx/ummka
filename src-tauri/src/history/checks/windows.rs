@@ -658,6 +658,9 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
         reply.root_id = Some(B.into());
     }
     apply(&mut view, &cached)?;
+    let mut channel_limit = page(WindowSource::Unread, &[]);
+    channel_limit.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &channel_limit)?;
     let point = view.begin_cached_post_observation(B.into())?;
     let slow = view.begin_channel_load(CHANNEL)?;
     let mut denied = page(
@@ -667,7 +670,12 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
         },
         &[],
     );
-    denied.changes.push(save(C, 90)); // Unrestricted neighbor from another thread.
+    let mut neighbor = save(C, 90);
+    if let PostChange::Save(p) = &mut neighbor {
+        p.update_at = 190;
+        p.message = "Edited neighbor".into();
+    }
+    denied.changes.push(neighbor);
     assert_eq!(
         apply(&mut view, &denied)?,
         PageWrite::Inaccessible {
@@ -680,6 +688,7 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
         ids(&view.read_latest_window(CHANNEL, false, 8)?.unwrap()),
         [C]
     );
+    assert_eq!(view.read_post(C)?.unwrap().message, "Edited neighbor");
     let response: PostObservation = serde_json::from_value(
         serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
     )
@@ -695,6 +704,56 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
     assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_none());
     apply(&mut view, &page(WindowSource::Unread, &[(B, 100)]))?;
     assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn older_denials_do_not_hide_a_newer_signed_post() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let channel_denial = view.begin_channel_load(CHANNEL)?;
+    let thread_denial = view.begin_channel_load(CHANNEL)?;
+    let mut denial = page(WindowSource::Unread, &[]);
+    denial.first_inaccessible_post_time = Some(120);
+    apply(&mut view, &page(WindowSource::Latest, &[(B, 100), (C, 90)]))?;
+    assert_eq!(
+        view.apply_channel_window(channel_denial, &denial)?,
+        PageWrite::Superseded
+    );
+    denial.source = WindowSource::Thread { root_id: B.into() };
+    assert_eq!(
+        view.apply_channel_window(thread_denial, &denial)?,
+        PageWrite::Superseded
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(view.read_post(B)?.is_some());
+    // A newer page consisting of recent posts says nothing about older access.
+    let older = view.begin_channel_load(CHANNEL)?;
+    apply(&mut view, &page(focus(A), &[(A, 180)]))?;
+    denial.source = WindowSource::Unread;
+    assert!(matches!(
+        view.apply_channel_window(older, &denial)?,
+        PageWrite::Inaccessible { .. }
+    ));
+    assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_some());
+    view.read(|tx| {
+        let details = tx
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::history::read_access::NEWER_CHANNEL_PROOF
+            ))?
+            .query_map(params![CHANNEL, 2, 120], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("signed_post_access_order")),
+            "{details:?}"
+        );
+        Ok(())
+    })?;
     Ok(())
 }
 

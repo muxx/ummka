@@ -860,9 +860,6 @@ impl AccountHistory {
                     if !super::read_access::observe(tx, page, load.observation_order)? {
                         return Ok(PageWrite::Superseded);
                     }
-                    if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
-                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
-                    }
                     if matches!(page.source, WindowSource::Thread { .. })
                         && let Some(cutoff) = page.first_inaccessible_post_time
                     {
@@ -876,6 +873,9 @@ impl AccountHistory {
                     page.is_some_and(|page| page.collapsed_threads),
                 )?;
                 if let Some(page) = page {
+                    if page.order.is_empty() && let WindowSource::Focused { thread_cutoff, .. } = page.source && thread_cutoff > 0 {
+                        return Ok(PageWrite::Inaccessible { first_inaccessible_post_time: thread_cutoff });
+                    }
                     if matches!(page.source, WindowSource::Thread { .. }) {
                         let projection = reactions::projection(tx)?;
                         let mut read = tx.prepare_cached(

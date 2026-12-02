@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 pub(super) const CHANNEL_CUTOFF: &str =
     "SELECT cutoff FROM history_access WHERE channel_id=?1 AND thread_id=''";
 
+pub(super) const NEWER_CHANNEL_PROOF: &str = "SELECT EXISTS(SELECT 1 FROM signed_post_access WHERE channel_id=?1 AND observation>?2 AND created<=?3)";
+
 #[derive(Default)]
 struct Evidence {
     denied: i64,
@@ -30,6 +32,26 @@ fn apply(
     )?;
     let mut writes = Vec::new();
     for (&thread, evidence) in scopes {
+        if evidence.denied > 0 {
+            let query = if thread.is_empty() {
+                NEWER_CHANNEL_PROOF
+            } else {
+                "SELECT EXISTS(SELECT 1 FROM signed_post_access
+                  WHERE channel_id=?1 AND observation>?2 AND created<=?3 AND post_id=?4)"
+            };
+            let mut proof = tx.prepare_cached(query)?;
+            let newer: bool = if thread.is_empty() {
+                proof.query_row(params![channel, observation, evidence.denied], |r| r.get(0))?
+            } else {
+                proof.query_row(
+                    params![channel, observation, evidence.denied, thread],
+                    |r| r.get(0),
+                )?
+            };
+            if newer {
+                return Ok(false);
+            }
+        }
         let saved: Option<(i64, i64)> = read
             .query_row(params![channel, thread], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
@@ -50,6 +72,18 @@ fn apply(
             "INSERT INTO history_access(channel_id,thread_id,cutoff,observation) VALUES(?1,?2,?3,?4)
              ON CONFLICT(channel_id,thread_id) DO UPDATE SET cutoff=excluded.cutoff,observation=excluded.observation",
         )?.execute(params![channel, thread, cutoff, observation])?;
+    }
+    let mut record = tx.prepare_cached(
+        "INSERT INTO signed_post_access(channel_id,post_id,created,observation) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(channel_id,post_id) DO UPDATE SET created=excluded.created,observation=excluded.observation
+         WHERE excluded.observation>signed_post_access.observation"
+    )?;
+    for (&id, evidence) in scopes {
+        if !id.is_empty()
+            && let Some(created) = evidence.oldest
+        {
+            record.execute(params![channel, id, created, observation])?;
+        }
     }
     Ok(true)
 }

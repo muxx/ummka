@@ -93,6 +93,11 @@ impl AccountHistory {
                 )?;
                 tx.execute(REMOVE_WINDOWS, [channel])?;
                 tx.execute(REMOVE_POSTS, [channel])?;
+                tx.execute(
+                    "DELETE FROM signed_post_access WHERE channel_id=?1",
+                    [channel],
+                )?;
+                tx.execute("DELETE FROM history_access WHERE channel_id=?1", [channel])?;
                 tx.execute("DELETE FROM composer_draft WHERE channel_id=?1", [channel])?;
                 tx.execute("DELETE FROM server_draft WHERE channel_id=?1", [channel])?;
                 tx.execute("DELETE FROM pending_post WHERE channel_id=?1", [channel])?;
