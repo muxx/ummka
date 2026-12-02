@@ -41,6 +41,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="ummka" />
             </intent-filter>
+            <!-- Release App Links -->
         </activity>
 
         <activity android:name=".BrowserSignInActivity" android:exported="false"

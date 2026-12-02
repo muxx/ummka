@@ -102,6 +102,8 @@ jobs:
       - name: Sign and notarize the macOS release
         if: github.ref_type == 'tag'
         env:
+          UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
+          APPLE_APP_LINKS_PROFILE_BASE64: ${{ secrets.APPLE_APP_LINKS_PROFILE_BASE64 }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -235,7 +237,11 @@ jobs:
           if-no-files-found: error
       - name: Build the Android release APK
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
-        run: npm run tauri -- android build --apk --target aarch64 -- --locked
+        env:
+          UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
+        run: |
+          node scripts/release-app-links.ts android
+          npm run tauri -- android build --apk --target aarch64 -- --locked
       - name: Sign the Android release APK
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         shell: bash
@@ -257,7 +263,14 @@ jobs:
           "$apksigner" verify "$apk"
       - name: Verify release APK contents
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
-        run: sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64.apk arm64-v8a
+        env:
+          UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
+        run: |
+          set -o pipefail
+          apk=artifacts/ummka-android-arm64.apk
+          sh scripts/check-pdfium-apk.sh "$apk" arm64-v8a
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml |
+            node scripts/release-app-links.ts verify-android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         with:
