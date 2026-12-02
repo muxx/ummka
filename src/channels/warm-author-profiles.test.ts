@@ -111,6 +111,53 @@ test("keeps live card fields through bulk projections until an exact change or r
   expect(select().get(a.id)).toBeNull();
 });
 
+test("a refusal between the card and the winning bulk body withdraws only the older fields", () => {
+  const store = createWarmAuthorProfiles();
+  const read = store.begin([a.id]);
+  const body = { ...a, updateAt: 1, nameObservation: "3" };
+  read.publish([a.id], () => body, "server");
+  const details = {
+    email: "a@example.org",
+    systemAdmin: true,
+    showLastActive: true,
+  };
+  read.publishCard(a.id, details, 1n);
+  const old = store.begin([a.id]);
+  const receipt = store.begin([a.id]);
+  receipt.observeVisibility({
+    [a.id]: { grantedThrough: "3", deniedThrough: "2" },
+  });
+  receipt.publish([a.id], () => body, "exact");
+  old.publishCard(a.id, details, 1n);
+  expect(store.confirmed(a.id)?.cardDetails).toBeUndefined();
+  expect(store.confirmed(a.id)?.username).toBe(a.username);
+  expect(store.deniedThrough(a.id)).toBe(2n);
+  for (const observation of [read, old, receipt]) observation.stop();
+});
+
+test("a displaced username rejects a late saved snapshot until the winning binding is read", () => {
+  const store = createWarmAuthorProfiles();
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const winner = {
+    ...b,
+    username: a.username,
+    updateAt: 2,
+    nameObservation: "3",
+  };
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const older = store.begin(null);
+  older.publish([a.id], () => first, "server");
+  store.rememberMention(a.username, older.order, first, true);
+  const newer = store.begin([b.id]);
+  newer.publish([b.id], () => winner, "exact");
+  store.rememberMention(a.username, older.order, first);
+  expect(names().get(a.username)).toBeNull();
+  store.rememberMention(a.username, newer.order, winner, true);
+  expect(names().get(a.username)?.id).toBe(b.id);
+  older.stop();
+  newer.stop();
+});
+
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);

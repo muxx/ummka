@@ -139,7 +139,13 @@ export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
   // An ID without a profile retains an exact claim across an ID refusal.
   // A refused username has neither, and only a newer signed match may restore it.
-  type Binding = { order: number; id?: string; profile?: ChannelProfile };
+  type Binding = {
+    order: number;
+    id?: string;
+    profile?: ChannelProfile;
+    claimFloor?: bigint;
+    refused?: boolean;
+  };
   const mentionOwners = new Map<string, Binding>();
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function trimMentions() {
@@ -193,6 +199,24 @@ export function createWarmAuthorProfiles() {
       (entry.grantedThrough > 0n || entry.source !== "saved")
       ? entry.profile
       : null;
+  }
+
+  function updateCard(
+    id: string,
+    entry: Entry,
+    details: ChannelProfile["cardDetails"],
+    order: bigint,
+    deniedThrough = entry.deniedThrough,
+  ) {
+    const profile = { ...entry.profile };
+    if (details) profile.cardDetails = details;
+    else delete profile.cardDetails;
+    rows.set(id, { ...entry, profile, cardOrder: order, deniedThrough });
+    for (const binding of mentionOwners.values()) {
+      if (binding.id === id && binding.profile) binding.profile = profile;
+    }
+    for (const observer of profileObservers) observer.changed(id, profile);
+    changed();
   }
 
   function applyOwnEdit(
@@ -330,13 +354,20 @@ export function createWarmAuthorProfiles() {
             current.profile.deleteAt)
         )
           return;
-        if (previous && !previous.id && !matched) return;
+        if (previous?.refused && !matched) return;
+        if (wholeProfileOrder(profile) < (previous?.claimFloor ?? 0n)) return;
         if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
           return;
         if (previous?.profile === profile && previous.order === order) return;
       }
       mentionOwners.delete(name);
-      mentionOwners.set(name, { order, id: profile?.id, profile });
+      mentionOwners.set(name, {
+        order,
+        id: profile?.id,
+        profile,
+        claimFloor: previous?.claimFloor,
+        refused: !profile,
+      });
       trimMentions();
       changed();
     },
@@ -382,11 +413,6 @@ export function createWarmAuthorProfiles() {
             order <= (pending.cardDuringRead.get(id) ?? 0n)
           )
             return;
-          const profile = { ...entry.profile, cardDetails: details };
-          rows.set(id, { ...entry, profile, cardOrder: order });
-          for (const binding of mentionOwners.values()) {
-            if (binding.id === id && binding.profile) binding.profile = profile;
-          }
           for (const active of reads) {
             if (
               active.visible.has(id) &&
@@ -394,9 +420,7 @@ export function createWarmAuthorProfiles() {
             )
               active.cardDuringRead.set(id, order);
           }
-          for (const observer of profileObservers)
-            observer.changed(id, profile);
-          changed();
+          updateCard(id, entry, details, order);
         },
         laterEditValues(id: string) {
           const entry = rows.get(id);
@@ -433,6 +457,20 @@ export function createWarmAuthorProfiles() {
             receipts.set(id, observation);
             const order = BigInt(observation.deniedThrough);
             if (!order) continue;
+            const entry = rows.get(id);
+            if (
+              entry?.profile &&
+              entry.grantedThrough > order &&
+              entry.deniedThrough < order
+            ) {
+              // This refusal predates the winning body but can supersede its live card.
+              if ((entry.cardOrder ?? 0n) <= order)
+                updateCard(id, entry, undefined, order, order);
+              else {
+                entry.deniedThrough = order;
+                changed();
+              }
+            }
             for (const active of reads) {
               if (
                 active.visible.has(id) &&
@@ -596,7 +634,10 @@ export function createWarmAuthorProfiles() {
                 if (binding.id === id) {
                   const value = next?.profile;
                   if (value && (value.username !== name || value.deleteAt)) {
-                    mentionOwners.delete(name);
+                    mentionOwners.set(name, {
+                      order: binding.order,
+                      claimFloor: grant,
+                    });
                     replaced = true;
                   } else if (binding.profile !== value) {
                     binding.profile = value ?? undefined;
@@ -607,7 +648,10 @@ export function createWarmAuthorProfiles() {
                   next?.profile?.username === name &&
                   grant > wholeProfileOrder(binding.profile)
                 ) {
-                  mentionOwners.delete(name);
+                  mentionOwners.set(name, {
+                    order: binding.order,
+                    claimFloor: grant,
+                  });
                   replaced = true;
                 }
               }
