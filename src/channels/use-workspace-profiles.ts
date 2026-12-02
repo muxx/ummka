@@ -216,12 +216,17 @@ export function useWorkspaceProfiles(
             outcome: match?.outcome ?? "matched",
             id,
           });
-        if (online && match?.order !== undefined && seen.mentions.has(name))
+        const matched = seen.names.has(name) && match?.matchedId === id;
+        if (
+          online &&
+          match?.order !== undefined &&
+          (matched || seen.mentions.has(name))
+        )
           authors.rememberMention(
             name,
             match.order,
             profile,
-            match.matchedId === id,
+            matched,
             rows.ownershipRevision,
           );
         return [profile];
@@ -261,8 +266,8 @@ export function useWorkspaceProfiles(
             for (const name of names) authors.rememberMention(name, order);
           },
           async beforeNextChunk(batch) {
-            const names = [...batch.keys()].filter((name) =>
-              mentionNames.has(name),
+            const names = [...batch.keys()].filter(
+              (name) => mentionNames.has(name) || batch.get(name) !== null,
             );
             if (!names.length || signal.aborted) return;
             let rows: SavedProfiles;
@@ -295,10 +300,8 @@ export function useWorkspaceProfiles(
             observedAliases = true;
             for (const [name, id] of batch) {
               seen.names.add(name);
-              if (mentionNames.has(name)) {
-                seen.mentions.add(name);
-                if (id !== null) authors.observeMentionMatch(name, order);
-              }
+              if (mentionNames.has(name)) seen.mentions.add(name);
+              if (id !== null) authors.observeMentionMatch(name, order);
               const previous = seen.observed.get(name);
               seen.observed.delete(name);
               seen.observed.set(name, {

@@ -116,6 +116,53 @@ test("a forbidden name lookup withdraws the warm mention from another mounted pa
   expect(channel.result.current.mentionUsernames).toEqual({});
 });
 
+test("a signed sidebar username restores a refused mention before the channel recheck", async () => {
+  const connection = account();
+  const profile = { ...member, updateAt: 1, nameObservation: "5" };
+  const lookup = {
+    usernames: { member: profile.id },
+    profiles: { [profile.id]: profile },
+    ownershipRevision: "6",
+  };
+  connection.readSavedProfiles.mockResolvedValue(lookup);
+  const held = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockRejectedValueOnce(
+      new ForbiddenProfileBatch(
+        new ResponseError(new Response(null, { status: 403 })),
+        [],
+        ["member"],
+      ),
+    )
+    .mockResolvedValueOnce([profile])
+    .mockReturnValueOnce(held.promise);
+  const open = (mentions: string[]) =>
+    renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: ["member"], mentions },
+        true,
+        sessionIssue,
+      ),
+    );
+  const channel = open(["member"]);
+  await waitFor(() =>
+    expect(channel.result.current.unmatchedMentions).toBeDefined(),
+  );
+  expect(channel.result.current.mentionUsernames?.member).toBeUndefined();
+  channel.unmount();
+  const sidebar = open([]);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(sidebar.result.current.usernames.member).toBe(profile.id),
+  );
+  sidebar.unmount();
+  const returned = open(["member"]);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(3));
+  expect(returned.result.current.mentionUsernames?.member).toBe(profile.id);
+  await act(async () => held.resolve([profile]));
+});
+
 test("another pane's newer username refusal withdraws an earlier group candidate", async () => {
   const name = "ops";
   const connection = account();
