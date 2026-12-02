@@ -1941,6 +1941,38 @@ test("the composer preview batches names that occur only in a local draft", asyn
   ).toEqual([["draft-first", "draft-second"]]);
 });
 
+test("thread-only mentions resolve when the channel author batch fails", async () => {
+  const author = "v".repeat(26);
+  const target = channelProfile({
+    id: "t".repeat(26),
+    username: "visible-user",
+  });
+  const account = mount(true, true, {
+    rootAuthor: author,
+    threadRootText: "Review @visible-user",
+    additionalProfiles: [target],
+  });
+  account.refreshSavedProfiles.mockImplementation(
+    async ({ ids, usernames }) => {
+      if (ids.includes(author))
+        throw new ResponseError(new Response(null, { status: 503 }));
+      return usernames.includes(target.username) ? [target] : [];
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    await within(pane).findByRole("button", { name: "@visible-user" }),
+  ).toBeTruthy();
+  const queries = account.refreshSavedProfiles.mock.calls.map(
+    ([query]) => query,
+  );
+  expect(queries.some(({ ids }) => ids.includes(author))).toBe(true);
+  expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
+});
+
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });

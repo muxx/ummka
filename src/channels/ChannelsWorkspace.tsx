@@ -1300,7 +1300,6 @@ export function ChannelsWorkspace({
     return {
       ids: [...ids],
       usernames: [...usernames],
-      mentions: mentions.usernames,
     };
   }, [
     userId,
@@ -1318,13 +1317,30 @@ export function ChannelsWorkspace({
     visibleDraftRows,
     draftAddress,
     openedDraft,
-    mentions,
   ]);
-  const saved = useWorkspaceProfiles(
+  const authorsById = useWorkspaceProfiles(
     connection,
-    profileQuery,
+    { ids: profileQuery.ids, usernames: [] },
     online,
     sessionIssue,
+  );
+  const authorsByName = useWorkspaceProfiles(
+    connection,
+    {
+      ids: [],
+      usernames: profileQuery.usernames,
+      mentions: mentions.usernames,
+    },
+    online,
+    sessionIssue,
+    true,
+  );
+  const saved = useMemo(
+    () => ({
+      ...authorsByName,
+      profiles: { ...authorsByName.profiles, ...authorsById.profiles },
+    }),
+    [authorsById, authorsByName],
   );
   const profiles = useMemo(
     () => indexChannelProfiles(Object.values(saved.profiles), saved.usernames),
@@ -3656,7 +3672,8 @@ export function ChannelsWorkspace({
     register: mentions.register,
     unmatched,
     groupChannel: chosen ?? undefined,
-    person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
+    person: (name) =>
+      authorsByName.profiles[authorsByName.mentionUsernames?.[name] ?? ""],
     group: (name, room) =>
       room && room === chosen
         ? groups.get(name)
