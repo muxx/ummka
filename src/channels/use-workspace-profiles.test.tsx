@@ -99,13 +99,15 @@ test("a forbidden name lookup withdraws the warm mention from another mounted pa
       ),
     );
   const query = { ids: [], usernames: [], mentions: ["member"] };
-  const useMember = () =>
-    useWorkspaceProfiles(connection, query, true, sessionIssue);
-  const channel = renderHook(useMember);
+  const channel = renderHook(() =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue),
+  );
   await waitFor(() =>
     expect(channel.result.current.mentionUsernames?.member).toBe(member.id),
   );
-  const thread = renderHook(useMember);
+  const thread = renderHook(() =>
+    useWorkspaceProfiles(connection, query, true, sessionIssue),
+  );
   await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(thread.result.current.mentionUsernames).toEqual({}),
