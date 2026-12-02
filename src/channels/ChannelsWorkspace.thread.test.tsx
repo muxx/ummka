@@ -419,6 +419,7 @@ function mount(
       teamId,
     })),
     recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn<Connection["recordChannelUnread"]>(),
     refreshTeamSidebar: vi.fn(),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
     selectSidebarChannel: vi.fn().mockResolvedValue({
@@ -13970,4 +13971,73 @@ test("reopening a channel thread retains replies and the draft while its members
   );
   expect(reopened.getByText(reply.message)).toBeTruthy();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test("a manual mark from the channel menu waits for confirmation and survives a change of focus", async () => {
+  const account = mount(true);
+  const held =
+    deferred<Awaited<ReturnType<Connection["recordChannelUnread"]>>>();
+  account.recordChannelUnread.mockReturnValueOnce(held.promise);
+  const origin = await rowActions(root.message);
+  fireEvent.click(origin);
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      general,
+      root.id,
+    ),
+  );
+  expect(
+    screen.queryByRole("separator", { name: "Unread messages" }),
+  ).toBeNull();
+  fireEvent.click(origin);
+  const pending = (await savingMenu()).getByRole("button", {
+    name: "Mark as unread",
+  });
+  expect(pending.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pending);
+  fireEvent.click((await savingMenu()).getByRole("button", { name: "Close" }));
+  const stored = await account.readTeamSidebar();
+  await act(async () => held.resolve(stored));
+  const marker = await screen.findByRole("separator", {
+    name: "Unread messages",
+  });
+  expect(
+    marker
+      .closest("[data-live-unread]")
+      ?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe(root.id);
+  account.recordChannelVisit.mockClear();
+  fireEvent(window, new Event("blur"));
+  fireEvent(window, new Event("focus"));
+  expect(account.recordChannelVisit).not.toHaveBeenCalled();
+  expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
+});
+
+test("checking an unconfirmed channel mark reads the directory without resending the write", async () => {
+  const account = mount(true);
+  account.recordChannelUnread.mockRejectedValueOnce(Error("response lost"));
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  const check = await screen.findByRole("button", {
+    name: "Check unread mark",
+  });
+  expect(
+    screen.queryByRole("separator", { name: "Unread messages" }),
+  ).toBeNull();
+  account.refreshTeamSidebar.mockResolvedValueOnce(true);
+  const before = account.refreshTeamSidebar.mock.calls.length;
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Check unread mark" }),
+    ).toBeNull(),
+  );
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before + 1);
+  expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
 });

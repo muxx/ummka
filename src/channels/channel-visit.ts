@@ -1,11 +1,13 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { unreadVisitTime } from "../mattermost/sidebar-rows.ts";
 import type {
   ChannelVisitReceipt,
   TeamSidebar,
@@ -23,9 +25,19 @@ export function channelVisitQueue(account: View) {
   let intended: string | null = null;
   let active: string | null = null;
   let generation = 0;
+  function enqueue<T>(operation: () => Promise<T>) {
+    const next = tail.then(operation);
+    // A failed operation must still release the next navigation or manual mark.
+    tail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
   return {
+    enqueue,
     snapshot: () => marks,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -48,7 +60,7 @@ export function channelVisitQueue(account: View) {
       if (intended === target && (channel !== null || active === null)) return;
       intended = target;
       const request = ++generation;
-      tail = tail.then(async () => {
+      void enqueue(async () => {
         if (generation !== request || (channel === null && active === null))
           return;
         // A lost response can still have changed the server's active channel.
@@ -118,16 +130,39 @@ const foreground = () =>
   document.visibilityState === "visible" && document.hasFocus();
 
 export function useChannelVisit(
-  account: View,
+  account: View &
+    Pick<
+      WorkspaceConnection,
+      "recordChannelUnread" | "readTeamSidebar" | "refreshTeamSidebar"
+    >,
   teamId: string,
   channel: string | null,
   ready: boolean,
   online: boolean,
+  publish: (sidebar: TeamSidebar) => void,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
   const queue = useMemo(() => visits(account), [account]);
   const connected = useRef(online);
+  const scope = useMemo(
+    () => ({ channel, teamId, account, held: false, pending: false }),
+    [channel, teamId, account],
+  );
+  const current = useRef<typeof scope | null>(null);
+  useLayoutEffect(() => {
+    current.current = scope;
+    return () => {
+      current.current = null;
+    };
+  }, [scope]);
+  const [manual, setManual] = useState<{
+    scope: typeof scope;
+    status: "writing" | "confirmed" | "unknown" | "checking";
+    postId?: string;
+    checkedAt?: number | null;
+  }>();
+  const ownManual = manual?.scope === scope ? manual : undefined;
   const [failed, setFailed] = useState<{
     teamId: string;
     channel: string;
@@ -145,7 +180,10 @@ export function useChannelVisit(
     },
   );
   const selected =
-    focused && channel && (ready || queue.intended === teamId + "/" + channel)
+    !scope.held &&
+    focused &&
+    channel &&
+    (ready || queue.intended === teamId + "/" + channel)
       ? channel
       : null;
   useEffect(() => {
@@ -157,15 +195,98 @@ export function useChannelVisit(
     () => () => queue.select(teamId, null, connected.current, () => {}),
     [queue, teamId],
   );
-  return failed?.teamId === teamId &&
+  async function markUnread(postId: string) {
+    if (
+      !channel ||
+      current.current !== scope ||
+      scope.pending ||
+      !online ||
+      ownManual?.status === "unknown"
+    )
+      return;
+    scope.pending = true;
+    scope.held = true;
+    setManual({ scope, status: "writing", postId: ownManual?.postId });
+    queue.select(teamId, null, true, receive);
+    try {
+      return await queue.enqueue(async () => {
+        if (current.current !== scope) return;
+        try {
+          const sidebar = await account.recordChannelUnread(
+            teamId,
+            channel,
+            postId,
+          );
+          if (current.current !== scope) return;
+          if (!sidebar) {
+            setManual({ scope, status: "unknown", postId: ownManual?.postId });
+            return;
+          }
+          publish(sidebar);
+          setManual({ scope, status: "confirmed", postId });
+          return true;
+        } catch (error) {
+          if (current.current !== scope) return;
+          const cause = workspaceFailure(error, "network");
+          if (cause === "unauthorized" || cause === "session")
+            sessionIssue(cause);
+          else if (cause === "forbidden") {
+            scope.held = Boolean(ownManual?.postId);
+            setManual(ownManual);
+          } else
+            setManual({ scope, status: "unknown", postId: ownManual?.postId });
+          throw error;
+        }
+      });
+    } finally {
+      scope.pending = false;
+    }
+  }
+  async function checkUnread(collapsed: boolean) {
+    if (
+      !channel ||
+      !online ||
+      current.current !== scope ||
+      scope.pending ||
+      ownManual?.status !== "unknown"
+    )
+      return;
+    scope.pending = true;
+    setManual({ ...ownManual, status: "checking" });
+    try {
+      if (!(await account.refreshTeamSidebar(teamId)))
+        throw Error("Channel observation superseded");
+      const sidebar = await account.readTeamSidebar(teamId);
+      if (current.current !== scope || !sidebar) return;
+      publish(sidebar);
+      setManual({
+        scope,
+        status: "confirmed",
+        checkedAt: unreadVisitTime(
+          sidebar.data.channels.find((row) => row.id === channel),
+          collapsed,
+        ),
+      });
+    } finally {
+      scope.pending = false;
+      setManual((value) =>
+        value?.scope === scope && value.status === "checking"
+          ? ownManual
+          : value,
+      );
+    }
+  }
+  const retry =
+    failed?.teamId === teamId &&
     failed.channel === channel &&
     channel &&
     online &&
     focused
-    ? () => {
-        queue.select(teamId, null, online, receive);
-        queue.select(teamId, channel, online, receive);
-        setFailed(null);
-      }
-    : null;
+      ? () => {
+          queue.select(teamId, null, online, receive);
+          queue.select(teamId, channel, online, receive);
+          setFailed(null);
+        }
+      : null;
+  return { retry, markUnread, checkUnread, manual: ownManual };
 }

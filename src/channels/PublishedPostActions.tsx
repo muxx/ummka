@@ -541,6 +541,39 @@ function ActionDialog({
             {scope.canReply ? text.reply : text.openThread}
           </button>
         )}
+        {surface === "channel" &&
+          scope.personalUnread?.channelId === post.channelId && (
+            <button
+              type="button"
+              aria-disabled={scope.personalUnread.busy || undefined}
+              aria-busy={scope.personalUnread.busy || undefined}
+              onClick={() => {
+                if (
+                  dismissed.current ||
+                  !scope.isCurrent(anchor) ||
+                  !scope.personalUnread ||
+                  scope.personalUnread.busy
+                )
+                  return;
+                dismiss();
+                scope.personalUnread.mark(post);
+              }}
+            >
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+              >
+                <path d="M3 8v11h18V8L12 3 3 8Zm0 0 9 6 9-6" />
+              </svg>
+              {text.markUnread}
+            </button>
+          )}
         <SaveButton
           bookmark={bookmark}
           control={saveAction}

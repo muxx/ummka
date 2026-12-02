@@ -1921,6 +1921,20 @@ export async function openAccountRestConnection(
       );
     },
     ...channelReads,
+    recordChannelUnread(teamId: string, channelId: string, postId: string) {
+      return withAccountLifetime(async (signal) => {
+        assertKnownConversationIdentity(teamId, channelId);
+        const stored = await refreshNavigation(
+          signal,
+          () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+          () => channelReads.markPostUnread(channelId, postId, signal),
+          (load, mark) =>
+            invoke<boolean>("store_sidebar_unread", { rid, load, mark }),
+          (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
+        );
+        return stored ? readTeamSidebar(teamId) : null;
+      });
+    },
     recordChannelVisit(teamId: string, channelId: string | null) {
       return withAccountLifetime(async (signal) => {
         if (!isMattermostId(teamId))

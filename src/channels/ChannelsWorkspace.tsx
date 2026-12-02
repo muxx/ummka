@@ -179,6 +179,7 @@ import type { openThreadReplyWindow } from "./thread-reply-window.ts";
 import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
+  firstChannelUnread,
   type RetainedChannelWindow,
   restrictedPage,
   type TimelineRequest,
@@ -1295,7 +1296,7 @@ export function ChannelsWorkspace({
     !draftVisible &&
     !collections.view &&
     (!compact || page === "conversation");
-  const retryVisit = useChannelVisit(
+  const channelVisit = useChannelVisit(
     connection,
     team.id,
     channelVisible &&
@@ -1312,6 +1313,7 @@ export function ChannelsWorkspace({
       : null,
     timeline.status === "ready" && !!timeline.page,
     online,
+    publishSidebar,
     sessionIssue,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
@@ -3871,6 +3873,35 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     reportFeedback,
+    channelVisible && channel?.deleteAt === 0 && !historyDenied
+      ? {
+          channelId: channel.id,
+          busy: ["writing", "unknown", "checking"].includes(
+            channelVisit.manual?.status ?? "",
+          ),
+          mark(post) {
+            if (!online) {
+              reportFeedback(text.unreadOffline);
+              return;
+            }
+            void channelVisit.markUnread(post.rootId || post.id).then(
+              (applied) => {
+                if (applied)
+                  reportFeedback(text.unreadConfirmed, {
+                    announcementOnly: true,
+                    route: presentationScope,
+                  });
+              },
+              (error: unknown) => {
+                if (workspaceFailure(error, "network") === "forbidden")
+                  reportFeedback(text.unreadRefused, {
+                    route: presentationScope,
+                  });
+              },
+            );
+          },
+        }
+      : undefined,
   );
   const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
     null,
@@ -5878,7 +5909,25 @@ export function ChannelsWorkspace({
               retry={timeline.showLatest}
             />
           )}
-          {retryVisit && notice(text.visitFailed, retryVisit, true)}
+          {channelVisit.retry &&
+            notice(text.visitFailed, channelVisit.retry, true)}
+          {(channelVisit.manual?.status === "unknown" ||
+            channelVisit.manual?.status === "checking") && (
+            <p role="status">
+              {text.unreadUnknown}{" "}
+              <button
+                type="button"
+                disabled={!online || channelVisit.manual.status === "checking"}
+                onClick={() => {
+                  void channelVisit
+                    .checkUnread(settings?.collapsedThreads ?? false)
+                    .catch(() => reportFeedback(text.unreadUnknown));
+                }}
+              >
+                {text.checkUnread}
+              </button>
+            </p>
+          )}
           {historyIssue &&
             notice(
               historyIssue,
@@ -5893,6 +5942,19 @@ export function ChannelsWorkspace({
           {chosen && settings && showTimeline && (
             <ConversationTimeline
               initialUnreadId={timeline.initialUnreadId}
+              manualUnreadId={
+                channelVisit.manual?.checkedAt === undefined
+                  ? channelVisit.manual?.postId
+                  : firstChannelUnread(
+                      timeline.page,
+                      channelVisit.manual.checkedAt === null
+                        ? null
+                        : {
+                            userId,
+                            lastViewedAt: channelVisit.manual.checkedAt,
+                          },
+                    )
+              }
               visible={channelVisible}
               viewport={timeline.viewport}
               unread={channelUnread}

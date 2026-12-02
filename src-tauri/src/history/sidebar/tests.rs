@@ -1060,3 +1060,41 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         );
     }
 }
+
+#[test]
+fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
+    let dir = tempdir().unwrap();
+    let mut db = open(dir.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let data = sidebar(2);
+    save(&mut db, TEAM, &data);
+    save(&mut db, OTHER, &data);
+    let mark = SidebarUnreadMark {
+        team_id: TEAM.into(),
+        channel_id: data.channels[1].id.clone(),
+        user_id: USER.into(),
+        last_viewed_at: 20,
+        msg_count: 7,
+        msg_count_root: 4,
+        mention_count: 1,
+        mention_count_root: 0,
+        urgent_mention_count: 0,
+    };
+    let stale = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+    let current = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+    assert!(!db.store_sidebar_unread(stale, &mark).unwrap());
+    assert!(db.store_sidebar_unread(current, &mark).unwrap());
+    drop(db);
+    let mut db = open(dir.path());
+    let saved = db.read_sidebar(TEAM).unwrap().unwrap().data;
+    assert_eq!(saved.channels[0], data.channels[0]);
+    assert_eq!(saved.categories, data.categories);
+    assert_eq!(saved.channels[1].msg_count_root, Some(4));
+    assert_eq!(saved.channels[1].last_viewed_at, Some(20));
+    assert_eq!(db.read_sidebar(OTHER).unwrap().unwrap().data, data);
+    let foreign = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+    assert!(matches!(
+        db.store_sidebar_unread(foreign, &mark),
+        Err(HistoryError::InvalidDirectory)
+    ));
+}

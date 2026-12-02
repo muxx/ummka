@@ -100,6 +100,20 @@ pub struct SidebarSelectionReceipt {
     pub previous: SidebarSelectionDestination,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarUnreadMark {
+    pub channel_id: String,
+    pub team_id: String,
+    pub user_id: String,
+    pub last_viewed_at: i64,
+    pub msg_count: i64,
+    pub msg_count_root: i64,
+    pub mention_count: i64,
+    pub mention_count_root: i64,
+    pub urgent_mention_count: i64,
+}
+
 pub struct SidebarLoad {
     owner: HistoryOwner,
     team: String,
@@ -504,6 +518,46 @@ impl AccountHistory {
                 ],
             )?;
             Ok((changed == 1).then(|| load.observation.to_string()))
+        })
+    }
+
+    pub fn store_sidebar_unread(
+        &mut self,
+        load: SidebarLoad,
+        mark: &SidebarUnreadMark,
+    ) -> Result<bool, HistoryError> {
+        if self.owner != load.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        if mark.user_id != self.owner.account.user_id()
+            || !is_mattermost_id(&mark.channel_id)
+            || (!mark.team_id.is_empty() && mark.team_id != load.team)
+            || [
+                mark.last_viewed_at,
+                mark.msg_count,
+                mark.msg_count_root,
+                mark.mention_count,
+                mark.mention_count_root,
+                mark.urgent_mention_count,
+            ]
+            .into_iter()
+            .any(|count| !(0..(1i64 << 53)).contains(&count))
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            let current = tx.execute("UPDATE sidebar_team SET pending=NULL WHERE team_id=?1 AND pending=?2 AND published=1",
+                params![load.team,load.id])?;
+            if current == 0 { return Ok(false); }
+            let visible: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sidebar_channel
+                WHERE team_id=?1 AND channel_id=?2 AND delete_at=0 AND
+                ((?3='' AND kind IN ('D','G')) OR (?3=team_id AND kind IN ('O','P'))))",
+                params![load.team,mark.channel_id,mark.team_id], |row| row.get(0))?;
+            if !visible { return Ok(false); }
+            let rows = tx.prepare_cached(STORE_MEMBER_COUNTS)?.execute(params![
+                mark.channel_id,load.observation,mark.last_viewed_at,mark.msg_count,mark.msg_count_root,
+                mark.mention_count,mark.mention_count_root,mark.urgent_mention_count])?;
+            Ok(rows == 1)
         })
     }
 

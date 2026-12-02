@@ -1,5 +1,10 @@
 export const workspaceCopy = {
   en: {
+    unreadConfirmed: "Unread messages start at this message.",
+    unreadOffline: "You’re offline. The unread mark hasn’t changed.",
+    unreadRefused: "The server refused the unread mark.",
+    unreadUnknown: "Couldn’t confirm the unread mark.",
+    checkUnread: "Check unread mark",
     visitFailed: "Couldn’t confirm that this channel was read.",
     nav: "Channels",
     account: "Account",
@@ -51,6 +56,11 @@ export const workspaceCopy = {
     },
   },
   ru: {
+    unreadConfirmed: "Непрочитанное начинается с этого сообщения.",
+    unreadOffline: "Нет связи. Отметка не изменилась.",
+    unreadRefused: "Сервер отклонил отметку.",
+    unreadUnknown: "Не удалось подтвердить отметку.",
+    checkUnread: "Проверить отметку",
     visitFailed: "Не удалось подтвердить прочтение канала.",
     positionLost: "Сообщения, которые вы читали, здесь больше недоступны.",
     latest: "К последним сообщениям",

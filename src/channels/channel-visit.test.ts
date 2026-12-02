@@ -100,15 +100,32 @@ test("a signed visit updates only its visible row until an equally recent catalo
     mentionCountRoot: 0,
     urgentMentionCount: 0,
   };
+  const manual = {
+    recordChannelUnread: vi.fn(),
+    readTeamSidebar: vi.fn(),
+    refreshTeamSidebar: vi.fn(),
+  };
   const account = {
+    ...manual,
     recordChannelVisit: vi.fn(async (_team: string, id: string | null) =>
       id ? { channelId: id, order: "10", counts } : null,
     ),
   };
-  const foreign = { recordChannelVisit: vi.fn().mockResolvedValue(null) };
+  const foreign = {
+    ...manual,
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+  };
   const hook = renderHook(
     ({ snapshot, owner }) => {
-      useChannelVisit(owner, "team", "A", true, true, () => {});
+      useChannelVisit(
+        owner,
+        "team",
+        "A",
+        true,
+        true,
+        () => {},
+        () => {},
+      );
       return useVisitedSidebar(owner, snapshot);
     },
     { initialProps: { snapshot: sidebar, owner: account } },
@@ -132,4 +149,36 @@ test("a signed visit updates only its visible row until an equally recent catalo
     hook.unmount();
     focus.mockRestore();
   }
+});
+
+test("a manual mark follows a pending view and departure, before the next channel view", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queue = channelVisitQueue({
+    async recordChannelVisit(_team, id) {
+      calls.push(id ?? "leave");
+      if (id === "A") await held;
+      return null;
+    },
+  });
+  const receipt = vi.fn();
+  queue.select("team", "A", true, receipt);
+  await vi.waitFor(() => expect(calls).toEqual(["A"]));
+  queue.select("team", null, true, receipt);
+  const mark = queue.enqueue(async () => {
+    calls.push("mark-A");
+  });
+  release();
+  await mark;
+  queue.select("team", "B", true, receipt);
+  await vi.waitFor(() => expect(calls).toEqual(["A", "leave", "mark-A", "B"]));
+  await expect(
+    queue.enqueue(async () => {
+      throw Error("lost");
+    }),
+  ).rejects.toThrow("lost");
+  await expect(queue.enqueue(async () => "ready")).resolves.toBe("ready");
 });
