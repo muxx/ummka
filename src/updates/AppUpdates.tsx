@@ -138,7 +138,8 @@ export function UpdateNotice({
 }) {
   const update = useContext(Updates);
   const previousFocus = useRef<HTMLElement | null>(null);
-  const stripRef = useCallback((strip: HTMLElement | null) => {
+  const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
+    const strip = controls?.parentElement;
     if (!strip) return;
     return () => {
       const previous = previousFocus.current;
@@ -159,12 +160,11 @@ export function UpdateNotice({
         if (document.activeElement === button) close.current?.focus();
       };
   }, []);
-  if (!update?.notice) return null;
+  if (!update) return null;
   const { notice } = update;
   const w = words[update.language];
   return (
     <section
-      ref={stripRef}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
         if (
@@ -175,31 +175,35 @@ export function UpdateNotice({
           previousFocus.current = from;
         }
       }}
-      className="app-update-strip"
+      className={notice ? "app-update-strip" : "app-update-idle"}
       data-android={isAndroid || undefined}
-      aria-label={w.area}
+      aria-label={notice ? w.area : undefined}
     >
-      <p role="status">{notice.text}</p>
-      {notice.action && (
-        <button
-          type="button"
-          ref={actionRef}
-          aria-disabled={!notice.run || undefined}
-          onClick={() => notice.run?.(saveDrafts)}
-        >
-          {notice.action}
-        </button>
+      <p role="status">{notice?.text}</p>
+      {notice && (
+        <span className="app-update-actions" ref={controlsRef}>
+          {notice.action && (
+            <button
+              type="button"
+              ref={actionRef}
+              aria-disabled={!notice.run || undefined}
+              onClick={() => notice.run?.(saveDrafts)}
+            >
+              {notice.action}
+            </button>
+          )}
+          <button
+            ref={close}
+            className="update-dismiss"
+            aria-disabled={update.installing || undefined}
+            type="button"
+            aria-label={w.hide}
+            onClick={update.dismiss}
+          >
+            ×
+          </button>
+        </span>
       )}
-      <button
-        ref={close}
-        className="update-dismiss"
-        aria-disabled={update.installing || undefined}
-        type="button"
-        aria-label={w.hide}
-        onClick={update.dismiss}
-      >
-        ×
-      </button>
     </section>
   );
 }

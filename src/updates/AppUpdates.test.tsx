@@ -62,11 +62,15 @@ test("an arriving release leaves focus in the editor and stays dismissed until t
     )
     .mockResolvedValue(available);
   mount();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
   const editor = screen.getByRole("textbox");
   editor.focus();
   fireEvent.change(editor, { target: { value: "Черновик" } });
   await act(async () => found(available));
   await screen.findByText("Доступна Ummka 0.1.6");
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Доступна Ummka 0.1.6");
   expect(document.activeElement).toBe(editor);
   expect(screen.queryByRole("dialog")).toBeNull();
   click("Скрыть до следующей проверки");
@@ -141,7 +145,7 @@ test("closing the strip during a request keeps its late result hidden", async ()
   expect(checkUpdate).toHaveBeenCalledTimes(1);
   click("Скрыть до следующей проверки");
   await act(async () => fail());
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("");
   click("Проверить обновления");
   await screen.findByText(/Установлена Ummka/);
 });
