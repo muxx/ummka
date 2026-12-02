@@ -366,6 +366,13 @@
     "id": "GetPostsForChannel"
   },
   {
+    "file": "posts.yaml",
+    "method": "GET",
+    "path": "/api/v4/users/{user_id}/channels/{channel_id}/posts/unread",
+    "id": "GetPostsAroundLastUnread",
+    "selfOnly": true
+  },
+  {
     "file": "channels.yaml",
     "method": "GET",
     "path": "/api/v4/channels/{channel_id}/pinned",

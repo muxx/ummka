@@ -346,6 +346,56 @@ export class PostsApi extends runtime.BaseAPI {
         const response = await this.getPostThreadRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async getPostsAroundLastUnreadRequestOpts(requestParameters) {
+        if (requestParameters['userId'] == null) {
+            throw new runtime.RequiredError('userId', 'Required parameter "userId" was null or undefined when calling getPostsAroundLastUnread().');
+        }
+        if (requestParameters['channelId'] == null) {
+            throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling getPostsAroundLastUnread().');
+        }
+        const queryParameters = {};
+        if (requestParameters['limitBefore'] != null) {
+            queryParameters['limit_before'] = requestParameters['limitBefore'];
+        }
+        if (requestParameters['limitAfter'] != null) {
+            queryParameters['limit_after'] = requestParameters['limitAfter'];
+        }
+        if (requestParameters['skipFetchThreads'] != null) {
+            queryParameters['skipFetchThreads'] = requestParameters['skipFetchThreads'];
+        }
+        if (requestParameters['collapsedThreads'] != null) {
+            queryParameters['collapsedThreads'] = requestParameters['collapsedThreads'];
+        }
+        if (requestParameters['collapsedThreadsExtended'] != null) {
+            queryParameters['collapsedThreadsExtended'] = requestParameters['collapsedThreadsExtended'];
+        }
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/users/{user_id}/channels/{channel_id}/posts/unread`;
+        urlPath = urlPath.replace('{user_id}', encodeURIComponent(String(requestParameters['userId'])));
+        urlPath = urlPath.replace('{channel_id}', encodeURIComponent(String(requestParameters['channelId'])));
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getPostsAroundLastUnreadRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.getPostsAroundLastUnreadRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => PostListFromJSON(jsonValue));
+    }
+    async getPostsAroundLastUnread(requestParameters, initOverrides) {
+        const response = await this.getPostsAroundLastUnreadRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
     async getPostsForChannelRequestOpts(requestParameters) {
         if (requestParameters['channelId'] == null) {
             throw new runtime.RequiredError('channelId', 'Required parameter "channelId" was null or undefined when calling getPostsForChannel().');
