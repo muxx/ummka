@@ -48,7 +48,7 @@ test("uses the prototype breakpoints and fits a conversation between the panels"
       width: 420,
     });
     for (const navigation of [168, 240, 420, 1200]) {
-      const bounds = paneGeometry(width, { navigation, right: 999 }, "right");
+      const bounds = paneGeometry(width, { navigation, right: 2000 }, "right");
       if (!bounds) throw Error("Expected desktop geometry.");
       const { right, navigation: left } = bounds;
       expect(right.width).toBe(right.max);
@@ -61,7 +61,7 @@ test("uses the prototype breakpoints and fits a conversation between the panels"
   }
   expect(paneGeometry(1440, {}, "right")).toEqual({
     navigation: { width: 244, min: 168, max: 420 },
-    right: { width: 400, min: 304, max: 464, expanded: 864 },
+    right: { width: 400, min: 304, max: 598, expanded: 864 },
   });
   expect(paneGeometry(901, {}, "right")?.navigation.width).toBe(216);
   expect(paneGeometry(900, {}, "right")?.navigation.width).toBe(180);
@@ -85,20 +85,32 @@ test("changes the default and upper bounds at the documented breakpoints", () =>
     [168, 264, 264, 264],
     [180, 264, 300, 368],
     [216, 304, 333, 333],
-    [216, 304, 400, 400],
-    [244, 304, 400, 400],
-    [244, 304, 400, 400],
-    [244, 304, 400, 464],
-    [244, 304, 400, 464],
+    [216, 304, 400, 442],
+    [244, 304, 400, 428],
+    [244, 304, 400, 478],
+    [244, 304, 400, 478],
+    [244, 304, 400, 718],
     [244, 304, 500, 776],
   ]);
 });
 
+test("uses the actual navigation width and preserves earlier limits", () => {
+  expect(paneGeometry(1440, { navigation: 420 }, "right")?.right.max).toBe(510);
+  expect(paneGeometry(1441, {}, "right")?.right.max).toBe(598);
+  expect(
+    paneGeometry(1681, { navigation: 420, right: 776 }, "right")?.right,
+  ).toMatchObject({ width: 776, max: 776 });
+  expect(paneGeometry(4096, {}, "right")?.right).toMatchObject({
+    max: 1488,
+    expanded: 1536,
+  });
+});
+
 test("a temporary resize leaves the user's preferred width intact", () => {
-  const stored = { right: 450, thread: 375, navigation: 320 };
-  expect(paneGeometry(1440, stored, "right")?.right.width).toBe(450);
+  const stored = { right: 560, thread: 375, navigation: 320 };
+  expect(paneGeometry(1440, stored, "right")?.right.width).toBe(560);
   expect(paneGeometry(820, stored, "right")?.right.width).toBe(264);
-  expect(paneGeometry(1440, stored, "right")?.right.width).toBe(450);
+  expect(paneGeometry(1440, stored, "right")?.right.width).toBe(560);
   const thread = { thread: 800, navigation: 320 };
   expect(paneGeometry(1440, thread, "thread")?.right.width).toBe(800);
   expect(paneGeometry(820, thread, "thread")?.single).toBe(true);

@@ -417,17 +417,19 @@ export async function checkChannelsFrame() {
         const range = ["orientation", "valuemin", "valuemax"].map((field) =>
           right().getAttribute(`aria-${field}`),
         );
-        if (range.join("/") !== "vertical/304/464")
+        if (range.join("/") !== "vertical/304/598")
           throw Error(
             `frame-right-range ${range.join("/")} at ${scene.clientWidth}px`,
           );
       });
       right().focus();
       key(right(), "End");
-      value(464);
+      value(598);
+      if (main.getBoundingClientRect().width !== 598)
+        throw Error("frame-right-equal-split");
       key(right(), "ArrowRight", true);
-      value(416);
-      if (localStorage.getItem(storageKey) !== "416")
+      value(550);
+      if (localStorage.getItem(storageKey) !== "550")
         throw Error("frame-right-storage");
       const expand = frameUi.getByRole("button", { name: "Expand panel" });
       flushSync(() => expand.click());
@@ -439,7 +441,7 @@ export async function checkChannelsFrame() {
       )
         throw Error("frame-right-expand");
       flushSync(() => expand.click());
-      value(416);
+      value(550);
       right().focus();
       host.style.width = "390px";
       await waitFor(() => {
@@ -451,7 +453,7 @@ export async function checkChannelsFrame() {
           throw Error("frame-compact-thread-width-or-focus");
       });
       host.style.width = "1440px";
-      await waitFor(() => value(416));
+      await waitFor(() => value(550));
       flushSync(() =>
         right().dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
       );

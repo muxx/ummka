@@ -90,10 +90,11 @@ export function paneGeometry(
       available - Math.min(240, minConversation - 48),
     ),
   );
-  const maxNormal = width > 1680 ? 776 : width > 1200 ? 464 : 400;
+  const fixedMax = width > 1680 ? 776 : width > 1200 ? 464 : 400;
+  const normalLimit = Math.max(fixedMax, Math.floor(available / 2));
   const maxRight = Math.max(
     minRight,
-    Math.min(maxNormal, expanded - 48, available - minConversation),
+    Math.min(normalLimit, expanded - 48, available - minConversation),
   );
   const defaultRight = width > 1680 ? 500 : width > 900 ? 400 : 300;
   const right = clamp(preferences.right ?? defaultRight, minRight, maxRight);
