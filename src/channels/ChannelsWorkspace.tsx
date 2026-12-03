@@ -17,6 +17,7 @@ import {
 } from "react";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -299,6 +300,48 @@ function Notice({
     </div>
   );
 }
+function focusedPostRow(control: HTMLElement) {
+  // A link in the destination can receive focus before its first visible frame.
+  return control.matches("a[href]")
+    ? control.closest<HTMLElement>("[data-post-id]")
+    : control;
+}
+
+type LinkDestinationPosition = "absent" | "positioned" | "visible";
+
+function targetPostRow(
+  request: SystemPostRequest,
+  scene: HTMLElement,
+  control: HTMLElement,
+  inThread: boolean,
+) {
+  const row = focusedPostRow(control);
+  if (
+    row?.dataset.postId === request.target.postId &&
+    scene.contains(row) &&
+    Boolean(row.closest(".thread-feed")) === inThread
+  )
+    return row;
+}
+
+function intersectsVisibleWindow(bounds: DOMRect[]) {
+  return (
+    Math.min(window.innerWidth, ...bounds.map((rect) => rect.right)) >
+      Math.max(0, ...bounds.map((rect) => rect.left)) &&
+    Math.min(window.innerHeight, ...bounds.map((rect) => rect.bottom)) >
+      Math.max(0, ...bounds.map((rect) => rect.top))
+  );
+}
+
+function postPositionVisible(row: HTMLElement, control: HTMLElement) {
+  const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
+  const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
+  if (!pane || !workspace) return false;
+  const box = row.getBoundingClientRect();
+  const focus = control === row ? box : control.getBoundingClientRect();
+  return intersectsVisibleWindow([pane, workspace, box, focus]);
+}
+
 function confirmVisiblePost(
   request: SystemPostRequest,
   scene: HTMLElement,
@@ -312,64 +355,32 @@ function confirmVisiblePost(
     !document.hasFocus()
   )
     return;
-  // Activating a link can move focus inside the destination before its first visible frame.
-  const row = control.matches("a[href]")
-    ? control.closest<HTMLElement>("[data-post-id]")
-    : control;
-  if (
-    !row ||
-    row.dataset.postId !== request.target.postId ||
-    !scene.contains(row) ||
-    Boolean(row.closest(".thread-feed")) !== inThread
-  )
-    return;
-  const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
-  const box = row.getBoundingClientRect();
-  const focus = control === row ? box : control.getBoundingClientRect();
-  if (
-    pane &&
-    Math.min(pane.right, box.right, focus.right) >
-      Math.max(pane.left, box.left, focus.left) &&
-    Math.min(pane.bottom, box.bottom, focus.bottom) >
-      Math.max(pane.top, box.top, focus.top)
-  ) {
+  const row = targetPostRow(request, scene, control, inThread);
+  if (row?.dataset.postId && postPositionVisible(row, control)) {
     onVisible?.();
     request.shown(row.dataset.postId);
   }
 }
 
-function confirmVisibleChannel(
-  request: SystemPostRequest,
-  scene: HTMLElement,
-  channelId: string,
-  onVisible?: () => void,
-) {
-  if (
-    request.signal.aborted ||
-    document.visibilityState !== "visible" ||
-    !document.hasFocus() ||
-    document.querySelector("dialog[open]")
-  )
-    return;
+function channelPositionVisible(scene: HTMLElement, channelId: string) {
+  if (document.querySelector("dialog[open]")) return false;
   const feed = scene.querySelector<HTMLElement>(
-    '.channels-panes[data-page="conversation"] .channels-conversation .timeline-scroll',
+    ".channels-conversation .timeline-scroll",
   );
   if (
     feed?.dataset.channelId !== channelId ||
     feed.closest("[inert], [hidden]")
   )
-    return;
-  const box = feed.getBoundingClientRect();
-  const windowBox = scene.getBoundingClientRect();
-  if (
-    Math.min(window.innerWidth, box.right, windowBox.right) >
-      Math.max(0, box.left, windowBox.left) &&
-    Math.min(window.innerHeight, box.bottom, windowBox.bottom) >
-      Math.max(0, box.top, windowBox.top)
-  ) {
-    onVisible?.();
-    request.shown(channelId);
-  }
+    return false;
+  const workspace = feed.closest(".channels-panes")?.getBoundingClientRect();
+  return Boolean(
+    workspace &&
+      intersectsVisibleWindow([
+        feed.getBoundingClientRect(),
+        workspace,
+        scene.getBoundingClientRect(),
+      ]),
+  );
 }
 
 function signedChannelPage(
@@ -416,6 +427,10 @@ export function ChannelsWorkspace({
     null,
   );
   const host = useRef<HTMLDivElement>(null);
+  const linkDestination = useRef<{
+    request: SystemPostRequest;
+    position: LinkDestinationPosition;
+  }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const createdComposer = useRef<string | null>(null);
@@ -3865,8 +3880,22 @@ export function ChannelsWorkspace({
   );
   useEffect(() => {
     const request = position?.system;
-    if (!request || request !== workspace.systemPost || request.signal.aborted)
+    if (
+      !request ||
+      request !== workspace.systemPost ||
+      request.signal.aborted
+    ) {
+      const previous = linkDestination.current;
+      if (previous && previous.request === workspace.systemPost)
+        previous.request.showPendingActions();
+      linkDestination.current = null;
       return;
+    }
+    const destination =
+      linkDestination.current?.request === request
+        ? linkDestination.current
+        : { request, position: "absent" as LinkDestinationPosition };
+    linkDestination.current = destination;
     if (
       ["unavailable", "forbidden", "inaccessible"].includes(timeline.status)
     ) {
@@ -3883,6 +3912,13 @@ export function ChannelsWorkspace({
       request.stop("failed");
       return;
     }
+    if (
+      !settings &&
+      (policyIssue || (channelRequest && status === "network"))
+    ) {
+      request.stop("failed");
+      return;
+    }
     if (channelRequest) {
       if (directoryDenied || (status === "ready" && !chosen)) {
         request.stop("unavailable");
@@ -3890,45 +3926,77 @@ export function ChannelsWorkspace({
       }
       if (
         (timeline.status === "ready" && !timeline.page) ||
-        status === "storage" ||
-        (!settings && (policyIssue || status === "network"))
+        status === "storage"
       ) {
         request.stop("failed");
         return;
       }
-      if (
-        timeline.status !== "ready" ||
-        chosen !== channelRequest.channelId ||
-        overlayOpen ||
-        search.dialog ||
-        appearanceOpen
-      )
-        return;
-    } else if (
-      !timeline.focus ||
-      (timeline.focus.focusedReply && confirmedThread !== request)
-    )
-      return;
+    }
     const scene = host.current;
-    if (!scene) return;
+    const panes = scene?.querySelector<HTMLElement>(".channels-panes");
+    if (!scene || !panes) return;
     const inThread = Boolean(timeline.focus?.focusedReply);
-    const reopenLanded = () => {
-      if (position.reopenConversation && chosen)
-        reopenLandedConversation(chosen);
-    };
-    const check = () => {
+    const expectsThread =
+      inThread ||
+      (settings?.collapsedThreads &&
+        position.request.kind === "focus" &&
+        Boolean(position.request.post.rootId));
+    const targetChannel =
+      channelRequest?.channelId ??
+      (position.request.kind === "focus"
+        ? position.request.post.channelId
+        : null);
+    const destinationId = channelRequest?.channelId ?? request.target.postId;
+    if (!destinationId) return;
+
+    const destinationPosition = (): LinkDestinationPosition => {
       if (channelRequest) {
-        confirmVisibleChannel(
-          request,
-          scene,
-          channelRequest.channelId,
-          reopenLanded,
-        );
-        return;
+        return timeline.status === "ready" &&
+          chosen === channelRequest.channelId &&
+          (!compact || panes.dataset.page === "conversation") &&
+          !overlayOpen &&
+          !search.dialog &&
+          !appearanceOpen &&
+          channelPositionVisible(scene, channelRequest.channelId)
+          ? "visible"
+          : "absent";
       }
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement)
-        confirmVisiblePost(request, scene, focused, inThread, reopenLanded);
+      if (!timeline.focus || !(focused instanceof HTMLElement)) return "absent";
+      const row = targetPostRow(request, scene, focused, inThread);
+      if (!row) return "absent";
+      return postPositionVisible(row, focused) ? "visible" : "positioned";
+    };
+    const check = () => {
+      if (
+        request.signal.aborted ||
+        document.visibilityState !== "visible" ||
+        !document.hasFocus() ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const page = panes.dataset.page;
+      const covered =
+        (page === "details" && (compact || expectsThread)) ||
+        (compact &&
+          (page === "navigation" || (channelRequest && page === "thread")));
+      if (covered && chosen && chosen === targetChannel) {
+        request.showPendingActions();
+        return;
+      }
+      const location = destinationPosition();
+      if (location === "visible") {
+        if (inThread && confirmedThread !== request) return;
+        if (position.reopenConversation && chosen)
+          reopenLandedConversation(chosen);
+        request.shown(destinationId);
+        return;
+      }
+      if (
+        destination.position === "visible" ||
+        (destination.position === "positioned" && location === "absent")
+      )
+        request.showPendingActions();
     };
     let frame: number | null = null;
     function cancel() {
@@ -3937,12 +4005,22 @@ export function ChannelsWorkspace({
         frame = null;
       }
     }
-    function schedule() {
-      if (
-        document.visibilityState !== "visible" ||
-        !document.hasFocus() ||
-        request?.signal.aborted
-      ) {
+    const schedule = () => {
+      if (request.signal.aborted) {
+        cancel();
+        return;
+      }
+      // The WebView can position the destination before its window has focus.
+      const location = destinationPosition();
+      if (location === "visible") destination.position = location;
+      else if (destination.position === "absent") {
+        // A modal can have intercepted the ready row's only focus attempt.
+        destination.position =
+          timeline.focus && document.querySelector("dialog[open]")
+            ? "positioned"
+            : location;
+      }
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
         return;
       }
@@ -3951,22 +4029,29 @@ export function ChannelsWorkspace({
           frame = null;
           check();
         });
-    }
+    };
     window.addEventListener("focus", schedule);
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", schedule);
+    document.addEventListener("close", schedule, true);
     scene.addEventListener("focusin", schedule);
+    scene.addEventListener("focusout", schedule);
     scene.addEventListener("scroll", schedule, true);
     const observer = new ResizeObserver(schedule);
     observer.observe(scene);
+    const pageObserver = new MutationObserver(schedule);
+    pageObserver.observe(panes, { attributeFilter: ["data-page"] });
     schedule();
     return () => {
       window.removeEventListener("focus", schedule);
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", schedule);
+      document.removeEventListener("close", schedule, true);
       scene.removeEventListener("focusin", schedule);
+      scene.removeEventListener("focusout", schedule);
       scene.removeEventListener("scroll", schedule, true);
       observer.disconnect();
+      pageObserver.disconnect();
       cancel();
     };
   }, [
@@ -3976,6 +4061,7 @@ export function ChannelsWorkspace({
     timeline.status,
     confirmedThread,
     channelRequest,
+    compact,
     chosen,
     directoryDenied,
     status,
@@ -5557,6 +5643,7 @@ export function ChannelsWorkspace({
               }
               onOpenThread={(post) => {
                 channelLink?.stop("paused");
+                position?.system?.showPendingActions();
                 publishedReading?.interrupt();
                 setClosedRequest(position?.request.requestId ?? null);
                 collections.close(false);
@@ -5703,16 +5790,13 @@ export function ChannelsWorkspace({
         }
       />
       {resultRevocation && (
-        <span
-          className="post-action-notice workspace-feedback saved-return-notice"
-          role="status"
-        >
+        <FeedbackNotice role="status">
           {resultRevocation.team
             ? searchCopy[language].revokedOrigin(resultRevocation.team)
             : resultRevocation.row
               ? searchCopy[language].rowUnavailable
               : searchCopy[language].returnUnavailable}
-        </span>
+        </FeedbackNotice>
       )}
       {closePrompt && channel && (
         <CloseConversationPrompt
@@ -5740,29 +5824,24 @@ export function ChannelsWorkspace({
         />
       )}
       {editUnavailable && (
-        <div className="post-action-notice" role="status">
+        <FeedbackNotice role="status">
           {editTeamChannelCopy[language].unavailable}
-        </div>
+        </FeedbackNotice>
       )}
       {archiveNotice && (
-        <div className="post-action-notice" role="status">
-          {archiveNotice}
-        </div>
+        <FeedbackNotice role="status">{archiveNotice}</FeedbackNotice>
       )}
       {(savedSource || savedRevoked) && (
         <div role="status">
           {savedReminder && savedReminder.source === savedSource && (
-            <span
-              key={savedReminder.sequence}
-              className="post-action-notice workspace-feedback saved-return-notice"
-            >
+            <FeedbackNotice key={savedReminder.sequence}>
               {collectionLabels.savedIn(savedReminder.source.teamName)}
-            </span>
+            </FeedbackNotice>
           )}
           {revocationActive && (
-            <span className="post-action-notice workspace-feedback saved-return-notice">
+            <FeedbackNotice>
               {collectionLabels.revokedSource(savedRevoked.name)}
-            </span>
+            </FeedbackNotice>
           )}
         </div>
       )}
@@ -5788,9 +5867,9 @@ export function ChannelsWorkspace({
                             </CardImageConnection>
                             <div role="status">
                               {publishedReactions.notice && (
-                                <span className="post-action-notice workspace-feedback">
+                                <FeedbackNotice>
                                   {publishedReactions.notice}
-                                </span>
+                                </FeedbackNotice>
                               )}
                             </div>
                           </PublishedReactions>

@@ -93,7 +93,7 @@ export async function checkSystemPostApp(
             ".channels-conversation .timeline-scroll",
           )
         : post?.closest<HTMLElement>(".timeline-scroll");
-    const notice = host.querySelector(".system-post-notice [role=status]");
+    const notice = host.querySelector(".workspace-feedback[data-actionable] p");
     function bounds(element: Element | null | undefined) {
       if (!element) return "missing";
       const { x, y, width, height } = element.getBoundingClientRect();
@@ -498,7 +498,11 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   refusal.click();
   await page.findByText("This type of link is not supported yet.");
   if (opener) {
-    page.getByRole("dialog", { name: "Message link" });
+    const dialog = page.getByRole("dialog", { name: "Message link" });
+    const description = dialog.getAttribute("aria-describedby");
+    const alert = within(dialog).getByRole("alert");
+    if (!description || alert.id !== description)
+      throw Error("The link error dialog did not describe the failure");
     await nativeBack("notice");
   } else {
     page.getByRole("button", { name: "Don’t open this link" }).click();
@@ -574,7 +578,7 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
       onTimeout: (error) => {
         const active = document.activeElement;
         return Error(
-          `${error.message} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} active=${active?.tagName}.${active?.className} row=${Boolean(channelRoot())} tabIndex=${channelRoot()?.tabIndex} table=${opener ? table.isConnected : "inline"} source=${rootLink.isConnected} status=${host.querySelector(".system-post-notice [role=status]")?.textContent}`,
+          `${error.message} pane=${host.querySelector<HTMLElement>(".channels-panes")?.dataset.page} active=${active?.tagName}.${active?.className} row=${Boolean(channelRoot())} tabIndex=${channelRoot()?.tabIndex} table=${opener ? table.isConnected : "inline"} source=${rootLink.isConnected} status=${host.querySelector(".workspace-feedback[data-actionable] p")?.textContent}`,
         );
       },
     },
@@ -650,8 +654,6 @@ async function checkPublishedLinks(host: HTMLElement, server: string) {
   } else {
     const back = await waitFor(() => {
       // The focused reply can precede the acknowledgement that records its source.
-      if (host.querySelector(".system-post-notice"))
-        throw Error("The linked reply was not acknowledged");
       const button = page.getByRole<HTMLButtonElement>("button", {
         name: /^Back to link/,
       });

@@ -85,7 +85,7 @@ export function useComposerCommandSuggestions({
   const read = source?.read;
   const { channelId, rootId } = location;
   const id = useId();
-  const listbox = useRef<HTMLDivElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -204,6 +204,61 @@ export function useComposerCommandSuggestions({
     }
   }
 
+  const popupKind = options.length
+    ? "choices"
+    : hint
+      ? "hint"
+      : missing
+        ? "missing"
+        : null;
+  useLayoutEffect(() => {
+    if (!popupKind) return;
+    const panel = popup.current;
+    const editor = field.current?.closest(".draft-box");
+    const viewport = editor?.closest(
+      ".channels-pane-body, .channels-conversation",
+    );
+    if (!panel || !editor || !viewport) return;
+    const panes = viewport.closest(".channels-panes");
+    const history = viewport.querySelector(
+      ":scope > .channels-conversation-body",
+    );
+    const update = () => {
+      const area = viewport.getBoundingClientRect();
+      const clip = panes?.getBoundingClientRect() ?? area;
+      const top = Math.max(
+        0,
+        area.top,
+        clip.top,
+        history?.getBoundingClientRect().top ?? area.top,
+      );
+      const edge = Math.min(window.innerHeight, area.bottom, clip.bottom);
+      const anchor = editor.getBoundingClientRect().top - 4;
+      const minimum = Math.min(60, Math.max(0, edge - top));
+      const bottom = Math.min(edge, Math.max(top + minimum, anchor));
+      panel.style.setProperty(
+        "--draft-command-space",
+        `${Math.max(0, bottom - top)}px`,
+      );
+      panel.style.setProperty("--draft-command-shift", `${bottom - anchor}px`);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    if (panes) observer.observe(panes);
+    observer.observe(editor);
+    const onScroll = (event: Event) => {
+      if (event.target !== panel) update();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", update);
+    update();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", update);
+    };
+  }, [field, popupKind]);
+
   const selected = Math.min(cursor, options.length - 1);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
@@ -308,7 +363,7 @@ export function useComposerCommandSuggestions({
       (selected + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
       options.length;
     setCursor(index);
-    const list = listbox.current;
+    const list = popup.current;
     const row = list?.children[index];
     if (list && row) {
       const viewport = list.getBoundingClientRect();
@@ -337,7 +392,7 @@ export function useComposerCommandSuggestions({
         {options.length > 0 && (
           <div
             className="draft-command-popup draft-command-list"
-            ref={listbox}
+            ref={popup}
             id={listId}
             role="listbox"
             aria-label={copy[language].list}
@@ -376,7 +431,11 @@ export function useComposerCommandSuggestions({
           </div>
         )}
         {hint && (
-          <div className="draft-command-popup draft-command-hint" id={hintId}>
+          <div
+            className="draft-command-popup draft-command-hint"
+            ref={popup}
+            id={hintId}
+          >
             <span className="draft-command-title">{hint.title}</span>
             <span className="draft-command-description">
               {hint.description}
@@ -386,6 +445,7 @@ export function useComposerCommandSuggestions({
         {missingText && (
           <div
             className="draft-command-popup draft-command-hint draft-command-missing"
+            ref={popup}
             id={hintId}
           >
             <DraftFileIcon name="failure" />

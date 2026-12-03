@@ -5,11 +5,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PublishedPostBody } from "../channels/PublishedPostBody";
 import { PublishedLinkNavigation } from "../channels/PublishedPostLink";
+import "../channels/workspace-dom.test-utils.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import {
   listInstallations,
@@ -79,7 +81,7 @@ function Window({
           </button>
         </>
       )}
-      {links.notice(false, false)}
+      {links.notice(false)}
       {links.request && (
         <>
           <button
@@ -135,6 +137,28 @@ test("Tab and Enter activate the exact signed permalink; dismissal restores the 
   await user.click(screen.getByText("Don’t open this link"));
   expect(document.activeElement).toBe(anchor);
   expect(openExternalPostLink).not.toHaveBeenCalled();
+});
+test("an in-app permalink stays silent during lookup and navigation", async () => {
+  const selection = { installations: [server, nested], selected: server };
+  let release!: () => void;
+  vi.mocked(readInstallationSelection).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = () => resolve(selection);
+    }),
+  );
+  render(<Window />);
+  await userEvent.click(screen.getByRole("link", { name: "post" }));
+  await waitFor(() => expect(readInstallationSelection).toHaveBeenCalled());
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  await act(async () => release());
+  const target = await screen.findByRole("button", { name: "Show target" });
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  fireEvent.click(target);
+  expect(screen.queryByRole("button", { name: "Show target" })).toBeNull();
 });
 test("a linked image routes once through the matching nested installation", async () => {
   render(<Window />);
@@ -289,6 +313,25 @@ test.each([
     expect(openExternalPostLink).not.toHaveBeenCalled();
   },
 );
+
+test("a link error opened from a dialog describes its reason and dismiss action", async () => {
+  render(
+    <dialog open>
+      <Window body="[destination](/mm/team/threads)" />
+    </dialog>,
+  );
+  fireEvent.click(screen.getByRole("link", { name: "destination" }));
+  const dialog = await screen.findByRole("dialog", { name: "Message link" });
+  const reason = within(dialog).getByRole("alert");
+  expect(reason.textContent).toBe("This type of link is not supported yet.");
+  expect(dialog.getAttribute("aria-describedby")).toBe(reason.id);
+  const dismiss = within(dialog).getByRole("button", {
+    name: "Don’t open this link",
+  });
+  expect(dismiss.getAttribute("aria-describedby")).toBe(reason.id);
+  fireEvent.click(dismiss);
+  expect(screen.queryByRole("dialog", { name: "Message link" })).toBeNull();
+});
 
 test("a registry read failure does not hand the link to the operating system", async () => {
   vi.mocked(listInstallations).mockRejectedValue("storage");

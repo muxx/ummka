@@ -20,7 +20,7 @@
 .private-channel-access > [hidden] {
   display: none;
 }
-:root:has(.private-channel-access:modal) .system-post-notice {
+:root:has(.private-channel-access:modal) .workspace-feedback[data-actionable] {
   visibility: hidden;
 }
 .private-channel-access::backdrop {

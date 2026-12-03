@@ -3,7 +3,10 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  height: 100dvh;
+  height: calc(
+    var(--feedback-viewport-height, 100vh) -
+    var(--actionable-feedback-space, 0px)
+  );
   min-width: 0;
   --bar-safe-top: 0px;
   padding-block-start: env(safe-area-inset-top);
@@ -681,4 +684,10 @@
   .channels-panes[data-drawer-open] > :not(.channels-sidebar) {
     display: none;
   }
+}
+
+/* Keep overflowing pane content above the reserved footer. */
+:root[data-actionable-feedback] .channels-panes {
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

@@ -3,7 +3,7 @@ import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
 import { EntryWindow } from "./entry/EntryWindow";
-import type { EntryLanguage } from "./entry/language";
+import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
@@ -15,7 +15,6 @@ import {
   type ThreadReadCoordination,
 } from "./mattermost/thread-read-coordination";
 import { AppUpdates } from "./updates/AppUpdates";
-import "./entry/system-post-notice.css";
 
 type DeviceLaunch = Awaited<ReturnType<typeof getDeviceLaunchContext>>;
 type Launch =
@@ -179,7 +178,7 @@ function EntryRoute({
         <EntryWindow>
           <p role="status">{text.opening}</p>
         </EntryWindow>
-        {inbox.notice(false, false)}
+        {inbox.notice(false, { blockingStartup: true })}
       </>
     );
   const request =
@@ -199,10 +198,10 @@ function EntryRoute({
   const notice =
     signInLink || (resultInEntry && inbox.entryResult)
       ? null
-      : inbox.notice(
-          needsSignIn,
-          Boolean(inbox.request && address && !request),
-        );
+      : inbox.notice(needsSignIn, {
+          visibleServer: address,
+          blockingStartup: launch === "reading",
+        });
   function screen() {
     if (launch === "reading")
       return (
@@ -221,6 +220,15 @@ function EntryRoute({
           >
             {text.retry}
           </button>
+          {inbox.request && !notice && (
+            <button
+              type="button"
+              className="entry-secondary"
+              onClick={inbox.request.dismiss}
+            >
+              {entryText[language].declineLink}
+            </button>
+          )}
         </EntryWindow>
       );
     if (launch.status === "ready") {
@@ -240,7 +248,7 @@ function EntryRoute({
             onSessionEnded={reopen}
             systemPost={request}
             opening={opening}
-            linkNotice={opening ? notice : null}
+            linkNotice={notice}
             siteName={identity?.siteName}
             deviceServers={{
               installations: launch.installations,

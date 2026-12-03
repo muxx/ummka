@@ -14,6 +14,7 @@ import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
+import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import {
   cancelBrowserSignIn,
@@ -43,6 +44,8 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 import { createPublishedReadingHistory } from "./published-reading-history.ts";
+
+vi.mock("../entry/use-system-permalink.tsx", { spy: true });
 
 vi.mock("./published-reading-history.ts", async (actual) => {
   const module =
@@ -1348,6 +1351,93 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
+test("blurring a focused reply during its history check lets the next link proceed", async () => {
+  const { account } = publishedConversation("Source message");
+  const readThreadPage = account.readThreadPage.getMockImplementation();
+  if (!readThreadPage) throw Error("Missing thread history fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readThreadPage.mockImplementation(async (query) => {
+    await new Promise<void>((resolve) => {
+      releaseHistory = resolve;
+    });
+    return readThreadPage(query);
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => {
+    expect(releaseHistory).toBeTypeOf("function");
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      reply.id,
+    );
+  });
+  act(() => (document.activeElement as HTMLElement).blur());
+  act(() => enqueue("next", href(root.id)));
+  await act(async () => releaseHistory?.());
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
+test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account, source } = publishedConversation("Another timeline thread");
+  await openSyntheticDesign();
+  const alternateOpener = () => {
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${source.id}"]`,
+    );
+    if (!row) throw Error("Missing the alternate thread");
+    return within(row).getByRole("button", { name: "Open thread" });
+  };
+  await waitFor(alternateOpener);
+  const readThreadPage = account.readThreadPage.getMockImplementation();
+  if (!readThreadPage) throw Error("Missing thread history fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readThreadPage.mockImplementation(async (query) => {
+    if (query.rootId === root.id) {
+      await new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+      });
+      return readThreadPage(query);
+    }
+    return {
+      kind: "page",
+      root: { ...source, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [],
+      next: null,
+    };
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await waitFor(alternateOpener));
+  await act(async () => releaseHistory?.());
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
 test("losing the position before acknowledging a system post offers an explicit retry", async () => {
   visible = false;
   queue.push({ id: "1", href: href(root.id) });
@@ -1402,6 +1492,405 @@ test.each(["Cancel", "Close", "Escape"] as const)(
   },
 );
 
+test("a device launch error lets the user release the queued link", async () => {
+  queue.push({ id: "launch", href: href(root.id) });
+  const { account } = fixture({
+    launch: async () => {
+      throw new Error("Unavailable startup storage");
+    },
+  });
+  await screen.findByRole("alert");
+  const decline = screen.getByRole("button", {
+    name: "Don’t open this link",
+  });
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  fireEvent.click(decline);
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["launch"]));
+});
+
+test("a routed cold link can be declined while the device account is still loading", async () => {
+  queue.push({ id: "first", href: href(reply.id) });
+  const held = deferred();
+  const launch = vi.fn(async () => {
+    await held.promise;
+    return {
+      status: "ready" as const,
+      serverUrl: base,
+      userId: user,
+      installations: saved,
+    };
+  });
+  const { account } = fixture({ launch });
+  await waitFor(() =>
+    expect(
+      vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+        ?.deliveryId,
+    ).toBe("first"),
+  );
+  expect(launch).toHaveBeenCalledOnce();
+  expect(screen.getByText("Opening Ummka…")).toBeTruthy();
+  act(() => enqueue("next", href(root.id)));
+  closeLink();
+  await waitFor(() =>
+    expect(
+      vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+        ?.deliveryId,
+    ).toBe("next"),
+  );
+  expect(acks.map(({ id }) => id)).toEqual(["first"]);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
+test("a failed launch after changing servers presents one decline", async () => {
+  saved.push(nested);
+  sessions.set(nested, user);
+  fixture({
+    launch: async () => {
+      if (selected === nested)
+        throw Error("Unavailable storage on the linked server");
+      return {
+        status: "ready",
+        serverUrl: base,
+        userId: user,
+        installations: saved,
+      };
+    },
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("another", href(reply.id, nested)));
+  await screen.findByText(/Couldn’t read or save this device’s account data/);
+  expect(selected).toBe(nested);
+  expect(
+    screen.getAllByRole("button", { name: "Don’t open this link" }),
+  ).toHaveLength(1);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["another"]));
+});
+
+test("a startup directory error lets a user decline the queued link", async () => {
+  queue.push({ id: "first", href: href(root.id) });
+  const { account } = boot();
+  account.readJoinedTeams.mockRejectedValueOnce(
+    new TypeError("directory offline"),
+  );
+  await screen.findByRole("alert");
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
+});
+
+test.each([
+  "empty directory",
+  "no selected team",
+  "cached teams refreshing",
+  "team directory loading",
+] as const)(
+  "startup with $0 lets a pending lookup release the next link",
+  async (state) => {
+    queue.push({ id: "first", href: href(root.id) });
+    const { account } = boot({ initialTeam: null });
+    if (state === "empty directory")
+      account.readJoinedTeams.mockResolvedValue({
+        teams: [],
+        selectedTeam: null,
+      });
+    if (state === "cached teams refreshing") {
+      account.refreshJoinedTeams.mockImplementationOnce(
+        () => new Promise<never>(() => undefined),
+      );
+    }
+    if (state === "team directory loading") {
+      account.readJoinedTeams.mockImplementationOnce(
+        () => new Promise<never>(() => undefined),
+      );
+    }
+    account.readPostDestination.mockImplementationOnce(
+      () => new Promise<never>(() => undefined),
+    );
+    if (state === "cached teams refreshing")
+      await waitFor(() =>
+        expect(account.refreshJoinedTeams).toHaveBeenCalledOnce(),
+      );
+    if (state === "empty directory") {
+      await screen.findByText(
+        "You haven’t joined any teams on this server yet.",
+      );
+    } else {
+      await screen.findByRole("heading", { name: "Choose a team" });
+      expect(
+        screen.queryByText("You haven’t joined any teams on this server yet."),
+      ).toBeNull();
+    }
+    const decline = await screen.findByRole("button", {
+      name: "Don’t open this link",
+    });
+    if (state === "team directory loading") {
+      expect(account.readJoinedTeams).toHaveBeenCalledOnce();
+      await waitFor(() =>
+        expect(
+          vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+            ?.deliveryId,
+        ).toBe("first"),
+      );
+    } else {
+      await waitFor(() =>
+        expect(account.readPostDestination).toHaveBeenCalledOnce(),
+      );
+    }
+    act(() => enqueue("next", href(reply.id)));
+    expect(acks).toEqual([]);
+    fireEvent.click(decline);
+    if (state === "team directory loading") {
+      await waitFor(() =>
+        expect(
+          vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+            ?.deliveryId,
+        ).toBe("next"),
+      );
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(
+          account.readPostDestination.mock.calls.map(([id]) => id),
+        ).toEqual([root.id, reply.id]),
+      );
+    }
+    expect(acks[0]?.id).toBe("first");
+  },
+);
+
+test.skipIf(isMobile)(
+  "copy feedback gets space while a link error is open",
+  async () => {
+    const user = userEvent.setup();
+    const { account } = boot();
+    const cached = account.readChannelWindow.getMockImplementation();
+    account.readChannelWindow.mockImplementation(async (request) => ({
+      ...(await cached?.(request)),
+      posts: [{ ...root, channelId: home }],
+      firstInaccessiblePostTime: 0,
+      newer: { kind: "end" },
+      older: { kind: "end" },
+    }));
+    const opener = await screen.findAllByRole("button", {
+      name: /^Message actions/,
+    });
+    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => enqueue("failed", href(root.id)));
+    await screen.findByText(/Couldn’t open the linked message/);
+    fireEvent.click(opener[0]);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    const result = await screen.findByText("Message link copied.");
+    expect(
+      result.closest(".workspace-feedback")?.getAttribute("data-shown"),
+    ).toBe("true");
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--actionable-feedback-offset",
+      ),
+    ).toBe("512px");
+    expect(
+      document.documentElement.hasAttribute("data-actionable-feedback"),
+    ).toBe(true);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    closeLink();
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--actionable-feedback-offset",
+      ),
+    ).toBe("");
+    expect(screen.getByText("Message link copied.")).toBe(result);
+  },
+);
+
+test("link recovery clears a compact reply composer opened from the timeline", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: true }),
+  );
+  const { account } = publishedConversation("Ordinary channel message");
+  account.readStoredCommandCatalog.mockResolvedValue(
+    ["header", "health", "hello", "helm", "help", "here"].map((trigger) => ({
+      trigger,
+      autoComplete: true,
+    })),
+  );
+  await openSyntheticDesign();
+  const post = await waitFor(() => {
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${root.id}"]`,
+    );
+    if (!row) throw Error("Missing timeline post");
+    return row;
+  });
+  fireEvent.click(
+    await within(post).findByRole("button", { name: "Open thread" }),
+  );
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  act(() => enqueue("failed", href(root.id)));
+  await screen.findByText(/Couldn’t open the linked message/);
+  expect(
+    document.documentElement.hasAttribute("data-actionable-feedback"),
+  ).toBe(true);
+  fireEvent.change(draft, { target: { value: "Keep typing a reply" } });
+  expect(draft.value).toBe("Keep typing a reply");
+  const editor = draft.closest(".draft-box");
+  const viewport = draft.closest(".channels-pane-body");
+  if (!editor || !viewport) throw Error("Missing reply layout");
+  Object.defineProperty(viewport, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 100, 390, 105),
+  });
+  let editorTop = 144;
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(12, editorTop, 366, 60),
+  });
+  act(() => draft.focus());
+  fireEvent.change(draft, { target: { value: "/he" } });
+  const commands = await screen.findByRole("listbox", {
+    name: "Composer suggestions",
+  });
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("20px");
+  editorTop = 260;
+  fireEvent.scroll(viewport);
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe(
+    "105px",
+  );
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe(
+    "-51px",
+  );
+  editorTop = 78;
+  fireEvent.scroll(viewport);
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("86px");
+  const options = within(commands).getAllByRole("option");
+  expect(options).toHaveLength(6);
+  fireEvent.click(options[5]);
+  expect(draft.value).toBe("/here ");
+  fireEvent.change(draft, { target: { value: "/nope" } });
+  const validation = await screen.findByText("Command “/nope” was not found.", {
+    selector: ".draft-command-missing span",
+  });
+  const hint = validation.closest<HTMLElement>(".draft-command-popup");
+  expect(hint?.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(hint?.style.getPropertyValue("--draft-command-shift")).toBe("86px");
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
+});
+
+test("link recovery keeps compact channel command options inside a scrolled workspace", async () => {
+  const { account } = boot();
+  account.readStoredCommandCatalog.mockResolvedValue(
+    ["header", "health", "hello", "helm", "help", "here"].map((trigger) => ({
+      trigger,
+      autoComplete: true,
+    })),
+  );
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const editor = draft.closest(".draft-box");
+  const conversation = draft.closest(".channels-conversation");
+  const panes = draft.closest(".channels-panes");
+  const history = conversation?.querySelector(".channels-conversation-body");
+  if (!editor || !conversation || !panes || !history)
+    throw Error("Missing channel layout");
+  let offset = 0;
+  Object.defineProperty(panes, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 46, 390, 278),
+  });
+  Object.defineProperty(conversation, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 46 - offset, 390, 378),
+  });
+  Object.defineProperty(history, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 100 - offset, 390, 20),
+  });
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(12, 120 - offset, 366, 260),
+  });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  act(() => enqueue("failed", href(root.id)));
+  await screen.findByText(/Couldn’t open the linked message/);
+  act(() => draft.focus());
+  fireEvent.change(draft, { target: { value: "/he" } });
+  const commands = await screen.findByRole("listbox", {
+    name: "Composer suggestions",
+  });
+  offset = 100;
+  fireEvent.scroll(panes);
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("90px");
+  const options = within(commands).getAllByRole("option");
+  expect(options).toHaveLength(6);
+  fireEvent.click(options[0]);
+  expect(draft.value).toBe("/header ");
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
+});
+
+test("a permalink waits for preferences despite a failed sidebar refresh", async () => {
+  queue.push({ id: "room", href: href(root.id) });
+  const { account } = boot();
+  const readSettings = account.readWorkspaceSettings.getMockImplementation();
+  if (!readSettings) throw Error("Missing workspace settings fixture");
+  let releaseSettings: (() => void) | undefined;
+  account.readWorkspaceSettings.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      releaseSettings = resolve;
+    });
+    return readSettings();
+  });
+  account.refreshTeamSidebar.mockRejectedValue(
+    new TypeError("sidebar offline"),
+  );
+  await waitFor(() => {
+    expect(releaseSettings).toBeTypeOf("function");
+    expect(account.refreshTeamSidebar).toHaveBeenCalled();
+    expect(account.readPostAnchor).toHaveBeenCalled();
+  });
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
+  await act(async () => releaseSettings?.());
+  await waitFor(() => expect(acks[0]?.row).toBe(root.id));
+});
+
+test("a workspace settings failure lets the pending permalink queue advance", async () => {
+  queue.push({ id: "first", href: href(root.id) });
+  const { account } = boot();
+  account.readWorkspaceSettings.mockRejectedValue(
+    new TypeError("storage unavailable"),
+  );
+  await screen.findByText(/Couldn’t open the linked message/);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    root.id,
+  ]);
+  act(() => enqueue("next", href(reply.id)));
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() =>
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      root.id,
+      reply.id,
+    ]),
+  );
+  expect(acks.map(({ id }) => id)).toEqual(["first"]);
+});
+
 test("cached network failure requires an explicit retry", async () => {
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();
@@ -1451,7 +1940,7 @@ test("missing retained installation never routes to its parent", async () => {
   closeLink();
   await waitFor(() => expect(queue).toHaveLength(0));
 });
-test("skipping a pending server read suppresses its late result and lets the next same URL complete", async () => {
+test("a pending post read stays silent and lets the next same URL complete in order", async () => {
   queue.push(
     { id: "1", href: href(root.id) },
     { id: "2", href: href(root.id) },
@@ -1467,11 +1956,17 @@ test("skipping a pending server read suppresses its late result and lets the nex
   await waitFor(() =>
     expect(account.readPostDestination).toHaveBeenCalledOnce(),
   );
-  closeLink();
-  await waitFor(() => expect(acks.at(-1)?.row).toBe(root.id));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
   await act(async () => release(targetInfo));
-  expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  expect(acks.map((x) => x.id)).toEqual(["1", "2"]);
+  await waitFor(() =>
+    expect(acks.map(({ id, row }) => [id, row])).toEqual([
+      ["1", root.id],
+      ["2", root.id],
+    ]),
+  );
 });
 test("a saved server with a pending link keeps sign-in and dismissal in the same card", async () => {
   saved = [base];
@@ -1597,7 +2092,9 @@ test("successful linked sign-in shows one stage until the exact post can open", 
   expect(screen.getByRole("status").textContent).toBe("Waiting for the server");
   expect(screen.getByText(tooltipText(base)).textContent).toBe("example.test");
   expect(screen.getByText("Winter")).toBeTruthy();
-  expect(document.querySelector(".system-post-notice")).toBeNull();
+  expect(
+    document.querySelector(".workspace-feedback[data-actionable]"),
+  ).toBeNull();
   expect(screen.queryByRole("heading", { name: "Choose a team" })).toBeNull();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
@@ -2105,14 +2602,14 @@ test("replacing the current user before resolution pauses until the new account 
     return user;
   });
   const { account } = boot();
-  await screen.findByText(/linked message is waiting/);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  expect(acks).toEqual([]);
-  fireEvent.click(
+  const retry = await waitFor(() =>
     within(
       screen.getByRole("complementary", { name: "Message link" }),
     ).getByRole("button", { name: "Try again" }),
   );
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+  fireEvent.click(retry);
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
   expect(openAccountRestConnection).toHaveBeenCalledWith(base, otherUser);
 });
@@ -2219,8 +2716,10 @@ test("a link received during a manual team selection reaches its post in the cho
     expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
   );
   act(() => enqueue("1", href(root.id)));
-  await screen.findByRole("button", { name: "Don’t open this link" });
   await waitFor(() => expect(getCurrentAccountId).toHaveBeenCalledWith(base));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
   expect(acks).toEqual([]);
   await act(async () => release());
   await waitFor(() =>
@@ -2229,7 +2728,7 @@ test("a link received during a manual team selection reaches its post in the cho
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
   expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
 });
-test("dismissing a link during team persistence lets the next post return to its own team", async () => {
+test("a link waits silently for team persistence before the next post returns to its own team", async () => {
   const { account, targetInfo } = boot({ cross: true });
   await screen.findByRole("textbox", { name: "Message #Home…" });
   const release = delayFirstTeamSelection(account);
@@ -2275,11 +2774,16 @@ test("dismissing a link during team persistence lets the next post return to its
   await waitFor(() =>
     expect(account.selectJoinedTeam).toHaveBeenCalledWith(summer),
   );
-  closeLink();
-  await waitFor(() => expect(acks.map((a) => a.id)).toContain("1"));
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  expect(acks).toEqual([]);
   await act(async () => release());
   await waitFor(() =>
-    expect(acks.at(-1)).toEqual({ id: "2", row: next.id, thread: false }),
+    expect(acks).toEqual([
+      { id: "1", row: root.id, thread: false },
+      { id: "2", row: next.id, thread: false },
+    ]),
   );
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer], [winter]]);
   expect(await account.readJoinedTeams()).toMatchObject({
@@ -2343,7 +2847,7 @@ test("a hidden WebView can lay out and focus the root, but only confirms it afte
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
 });
 
-test("hidden scrolls and a stale visible notification never schedule or acknowledge a superseded row", async () => {
+test("hidden scrolls and a stale visible notification never acknowledge a row before visibility returns", async () => {
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
     .mockReturnValue("hidden");
@@ -2363,17 +2867,100 @@ test("hidden scrolls and a stale visible notification never schedule or acknowle
   fireEvent(document, new Event("visibilitychange"));
   expect(frames).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
+  expect(
+    screen.queryByRole("complementary", { name: "Message link" }),
+  ).toBeNull();
+  visibility.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "1", row: root.id, thread: false },
+      { id: "2", row: reply.id, thread: true },
+    ]),
+  );
+});
+
+test("a modal intercepting the initial post focus leaves the link dismissible after close", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Source message");
+  await openSyntheticDesign();
+  await screen.findByText("Source message");
+  const ready = deferred();
+  const readChannelWindow = account.readChannelWindow.getMockImplementation();
+  if (!readChannelWindow) throw Error("Missing channel window fixture");
+  let held = false;
+  account.readChannelWindow.mockImplementation(async (query) => {
+    if (!held && query.kind === "around" && query.postId === root.id) {
+      held = true;
+      await ready.promise;
+    }
+    return readChannelWindow(query);
+  });
+  const blockedFocus = vi.fn();
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    options,
+  ) {
+    if (
+      this.dataset.postId === root.id &&
+      document.querySelector("dialog[open]")
+    ) {
+      blockedFocus();
+      return;
+    }
+    focus.call(this, options);
+  });
+  act(() => enqueue("first", href(root.id)));
+  await waitFor(() => expect(held).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  await act(async () => ready.resolve());
+  await waitFor(() => expect(blockedFocus).toHaveBeenCalled());
+  expect(acks).toEqual([]);
+  act(() => enqueue("next", href(reply.id)));
+  fireEvent(appearance, new Event("cancel", { cancelable: true }));
+  await screen.findByText(/The linked message is waiting/);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    root.id,
+  ]);
   closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(reply.id);
+});
+
+test("a focused reply only confirms after it enters the outer workspace scroller", async () => {
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({ id: "reply", href: href(reply.id) });
+  boot();
   await waitFor(() =>
     expect((document.activeElement as HTMLElement).dataset.postId).toBe(
       reply.id,
     ),
   );
-  expect(acks.map((row) => row.id)).toEqual(["1"]);
-  visibility.mockReturnValue("visible");
-  fireEvent(document, new Event("visibilitychange"));
+  const workspace = document.activeElement?.closest(".channels-panes");
+  if (!workspace) throw Error("Missing workspace scroller");
+  let clipped = true;
+  Object.defineProperty(workspace, "getBoundingClientRect", {
+    value: () => new DOMRect(0, clipped ? 90 : 0, 400, 500),
+  });
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  fireEvent.scroll(workspace);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(acks).toEqual([]);
+  clipped = false;
+  fireEvent.scroll(workspace);
   await waitFor(() =>
-    expect(acks[1]).toEqual({ id: "2", row: reply.id, thread: true }),
+    expect(acks).toEqual([{ id: "reply", row: reply.id, thread: true }]),
   );
 });
 
@@ -2395,6 +2982,186 @@ test("a visible window waits for native input focus even with its destination al
   await waitFor(() =>
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
   );
+});
+
+test.each(["composer", "body", "scrolled row"] as const)(
+  "leaving the focused system destination for %s before confirmation lets the next link proceed",
+  async (nextFocus) => {
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    queue.push(
+      { id: "first", href: href(root.id) },
+      { id: "next", href: href(reply.id) },
+    );
+    const { account } = boot();
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        root.id,
+      ),
+    );
+    expect(
+      screen.queryByRole("complementary", { name: "Message link" }),
+    ).toBeNull();
+    const composer = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
+    if (nextFocus === "composer") {
+      act(() => composer.focus());
+      nativeFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    } else if (nextFocus === "scrolled row") {
+      visible = false;
+      nativeFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+      fireEvent.scroll(document.activeElement as Element);
+    } else {
+      // A non-focusable pointer target sends focusout with no replacement focusin.
+      nativeFocus.mockReturnValue(true);
+      act(() => (document.activeElement as HTMLElement).blur());
+    }
+    await screen.findByText(/The linked message is waiting/);
+    expect(document.activeElement).toBe(
+      nextFocus === "composer"
+        ? composer
+        : nextFocus === "body"
+          ? document.body
+          : document.querySelector(`[data-post-id="${root.id}"]`),
+    );
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+    if (nextFocus === "scrolled row") {
+      visible = true;
+      act(() => composer.focus());
+    }
+    closeLink();
+    await waitFor(() =>
+      expect(acks).toEqual([
+        { id: "first", row: undefined, thread: false },
+        { id: "next", row: reply.id, thread: true },
+      ]),
+    );
+  },
+);
+
+test.each(["cold", "warm"] as const)(
+  "a $0 link to another server can be declined during the installation read",
+  async (start) => {
+    saved.push(nested);
+    sessions.set(nested, user);
+    if (start === "cold")
+      queue.push({ id: "another", href: href(reply.id, nested) });
+    boot();
+    if (start === "warm")
+      await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    const started = deferred();
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    let reads = 0;
+    native.mockImplementation(async (command, args, options) => {
+      if (command === "read_installation_selection" && ++reads === 1) {
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    if (start === "warm") act(() => enqueue("another", href(reply.id, nested)));
+    await act(async () => started.promise);
+    act(() => enqueue("current", href(root.id)));
+    const notice = await screen.findByRole("complementary", {
+      name: "Message link",
+    });
+    expect(within(notice).getByText(nested)).toBeTruthy();
+    expect(acks).toEqual([]);
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["another", "current"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(selected).toBe(base);
+  },
+);
+
+test.each(["installation read", "destination lookup"] as const)(
+  "retrying a same-account link leaves decline available during the $0",
+  async (stage) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => enqueue("first", href(reply.id)));
+    await screen.findByText(/Couldn’t open the linked message/);
+    const held = deferred();
+    let started = false;
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    if (stage === "installation read") {
+      let reads = 0;
+      native.mockImplementation(async (command, args, options) => {
+        if (command === "read_installation_selection" && ++reads === 1) {
+          started = true;
+          await held.promise;
+        }
+        return original(command, args, options);
+      });
+    } else {
+      const readDestination =
+        account.readPostDestination.getMockImplementation();
+      if (!readDestination) throw Error("Missing destination fixture");
+      account.readPostDestination.mockImplementationOnce(async (id) => {
+        started = true;
+        await held.promise;
+        return readDestination(id);
+      });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(started).toBe(true));
+    act(() => enqueue("next", href(root.id)));
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      ...(stage === "destination lookup" ? [reply.id] : []),
+    ]);
+    expect(acks).toEqual([]);
+    if (stage === "destination lookup") {
+      const notice = screen.getByRole("complementary", {
+        name: "Message link",
+      });
+      expect(
+        within(notice).getByText("The linked message is waiting."),
+      ).toBeTruthy();
+    }
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(selected).toBe(base);
+  },
+);
+
+test("the team chooser offers one decline while retrying the pending lookup", async () => {
+  queue.push({ id: "first", href: href(reply.id) });
+  const { account } = boot({ initialTeam: null });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  const retry = await waitFor(() =>
+    within(
+      screen.getByRole("complementary", { name: "Message link" }),
+    ).getByRole("button", { name: "Try again" }),
+  );
+  account.readPostDestination.mockImplementationOnce(
+    () => new Promise<never>(() => undefined),
+  );
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledTimes(2),
+  );
+  expect(
+    screen.getAllByRole("button", { name: "Don’t open this link" }),
+  ).toHaveLength(1);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
 });
 
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
@@ -3367,60 +4134,79 @@ test("returning after removal of the only saved item focuses the empty heading",
   expect(pane.queryByText("This message is no longer saved")).toBeNull();
 });
 
-test("published links share signed post navigation without consuming any system delivery", async () => {
-  const { account } = boot();
-  const source = {
-    ...root,
-    id: "v".repeat(26),
-    channelId: home,
-    message: `[Open reply](${href(reply.id)})`,
-  };
-  const linkedReply = { ...reply, message: `[Open root](${href(root.id)})` };
-  account.readChannelWindow.mockImplementation(async (q) => ({
-    posts:
-      q.kind === "latest" && q.channelId === home
-        ? [source]
-        : q.kind === "around"
-          ? [q.postId === root.id ? root : linkedReply]
-          : [],
-    newer: { kind: "end" },
-    older: { kind: "end" },
-    firstInaccessiblePostTime: 0,
-  }));
-  account.readPostAnchor.mockImplementation(async (postId) => ({
-    postId,
-    rootId: postId === reply.id ? root.id : null,
-    channelId: design,
-    post: postId === reply.id ? linkedReply : root,
-  }));
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
-    replies: [{ ...linkedReply, messageSource: undefined, deleteAt: 0 }],
-    next: null,
-  });
-  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-  const toRoot = await screen.findByRole("link", { name: "Open root" });
-  expect(toRoot.closest(".thread-feed")).toBeTruthy();
-  await waitFor(() =>
-    expect(document.activeElement).toBe(toRoot.closest("[data-post-id]")),
-  );
-  // The visible destination can be activated before the next focused-frame receipt.
-  hasFocus.mockReturnValue(true);
-  fireEvent.click(toRoot);
-  await waitFor(() => {
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-      root.id,
+test.each(["consecutive", "interrupted"] as const)(
+  "published links share the delivery gate for %s navigation",
+  async (scenario) => {
+    const { account } = boot();
+    const source = {
+      ...root,
+      id: "v".repeat(26),
+      channelId: home,
+      message: `[Open reply](${href(reply.id)})`,
+    };
+    const linkedReply = { ...reply, message: `[Open root](${href(root.id)})` };
+    account.readChannelWindow.mockImplementation(async (q) => ({
+      posts:
+        q.kind === "latest" && q.channelId === home
+          ? [source]
+          : q.kind === "around"
+            ? [q.postId === root.id ? root : linkedReply]
+            : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.readPostAnchor.mockImplementation(async (postId) => ({
+      postId,
+      rootId: postId === reply.id ? root.id : null,
+      channelId: design,
+      post: postId === reply.id ? linkedReply : root,
+    }));
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [{ ...linkedReply, messageSource: undefined, deleteAt: 0 }],
+      next: null,
+    });
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    const toRoot = await screen.findByRole("link", { name: "Open root" });
+    expect(toRoot.closest(".thread-feed")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(toRoot.closest("[data-post-id]")),
     );
-    expect(document.activeElement?.closest(".thread-feed")).toBeNull();
-  });
-  expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-    root.id,
-  ]);
-  expect(acks).toEqual([]);
-});
+    if (scenario === "interrupted") {
+      act(() => (document.activeElement as HTMLElement).blur());
+      act(() => enqueue("next", href(root.id)));
+      hasFocus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+      await screen.findByText(/The linked message is waiting/);
+      expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+        reply.id,
+      ]);
+      expect(acks).toEqual([]);
+      closeLink();
+      await waitFor(() =>
+        expect(acks).toEqual([{ id: "next", row: root.id, thread: false }]),
+      );
+      return;
+    }
+    // The visible destination can be activated before the next focused-frame receipt.
+    hasFocus.mockReturnValue(true);
+    fireEvent.click(toRoot);
+    await waitFor(() => {
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        root.id,
+      );
+      expect(document.activeElement?.closest(".thread-feed")).toBeNull();
+    });
+    expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      root.id,
+    ]);
+    expect(acks).toEqual([]);
+  },
+);
 
 test("a focused published link in the incoming destination allows its visible OS receipt and then opens the link", async () => {
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -3536,9 +4322,9 @@ async function openSyntheticDesign() {
 async function waitForPublishedReceipt(id: string) {
   await waitFor(() => {
     expect((document.activeElement as HTMLElement).dataset.postId).toBe(id);
-    expect(
-      screen.queryByRole("complementary", { name: "Message link" }),
-    ).toBeNull();
+    const latest = vi.mocked(useSystemPermalink).mock.results.at(-1);
+    expect(latest?.type).toBe("return");
+    expect(latest?.value?.request).toBeUndefined();
   });
 }
 
@@ -3602,6 +4388,77 @@ test("successive published links remember the exact channel and thread origins i
 
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
+
+test.each(["already focused", "still loading"] as const)(
+  "opening a pinned post while a system destination is %s lets the next link proceed",
+  async (position) => {
+    const { account, source } = publishedConversation("Pinned source");
+    account.readPinnedChannelPosts.mockResolvedValue({
+      items: [
+        {
+          id: source.id,
+          channelId: source.channelId,
+          message: source.message,
+          cards: [],
+        },
+      ],
+      firstInaccessiblePostTime: 0,
+    });
+    await openSyntheticDesign();
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    let releaseRead: (() => void) | undefined;
+    if (position === "still loading") {
+      const readChannelWindow =
+        account.readChannelWindow.getMockImplementation();
+      if (!readChannelWindow) throw Error("Missing channel window fixture");
+      account.readChannelWindow.mockImplementation(async (query) => {
+        if (!releaseRead && query.kind === "around" && query.postId === root.id)
+          await new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          });
+        return readChannelWindow(query);
+      });
+    }
+    act(() => enqueue("first", href(root.id)));
+    if (position === "already focused") {
+      await waitFor(() =>
+        expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+          root.id,
+        ),
+      );
+    } else {
+      await waitFor(() => expect(releaseRead).toBeTypeOf("function"));
+    }
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Channel info" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Pinned messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Pinned source/ }),
+    );
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        source.id,
+      ),
+    );
+    await act(async () => releaseRead?.());
+    act(() => enqueue("next", href(reply.id)));
+    nativeFocus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await screen.findByText(/The linked message is waiting/);
+    expect(acks).toEqual([]);
+    expect(
+      account.readPostDestination.mock.calls.map(([id]) => id),
+    ).not.toContain(reply.id);
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(reply.id);
+  },
+);
 
 test("returning to a link in a pinned post keeps a single action back to its row", async () => {
   const { account, source } = publishedConversation(
@@ -4671,6 +5528,135 @@ test("a warm link opens the main feed after a thread and waits while the window 
     expect(acks.map((row) => row.id)).toEqual(["reply", "same-room"]),
   );
 });
+test.skipIf(process.env.TAURI_ENV_PLATFORM !== "android").each([
+  { history: "ready", button: "Open channels" },
+  { history: "loading", button: "Open channels" },
+  { history: "loading", button: "Channel info" },
+] as const)(
+  "covering a $history channel with $button before confirmation lets the next link proceed",
+  async ({ history, button }) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: true }),
+    );
+    const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    queue.push({ id: "room", href: `${base}/winter/channels/design` });
+    const { account } = namedPost();
+    let releaseHistory: (() => void) | undefined;
+    if (history === "loading") {
+      account.refreshChannelHistory.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseHistory = () => resolve({ kind: "applied" });
+          }),
+      );
+      await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+    } else {
+      await waitFor(() =>
+        expect(
+          document
+            .querySelector(
+              '.channels-panes[data-page="conversation"] [data-channel-id]',
+            )
+            ?.getAttribute("data-channel-id"),
+        ).toBe(design),
+      );
+    }
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    await act(async () => releaseHistory?.());
+    act(() => enqueue("next", href(root.id)));
+    nativeFocus.mockReturnValue(true);
+    fireEvent.focus(window);
+    await screen.findByText("The channel link is waiting.");
+    expect(acks).toEqual([]);
+    expect(account.readPostDestination).not.toHaveBeenCalled();
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["room", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+  },
+);
+
+test("a visible wide channel confirms beside Channel info while a permalink waits", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("workspace-window") ? 1200 : 0;
+    },
+  );
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({ id: "room", href: `${base}/winter/channels/design` });
+  const { account } = namedPost();
+  let releaseHistory: (() => void) | undefined;
+  account.refreshChannelHistory.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseHistory = () => resolve({ kind: "applied" });
+      }),
+  );
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("details"),
+  );
+  await act(async () => releaseHistory?.());
+  expect(
+    document.querySelector(".channels-panes")?.getAttribute("data-page"),
+  ).toBe("details");
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["room", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
+test("wide Channel info covering a pending reply lets the next link proceed after decline", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
+    function (this: Element) {
+      return this.classList.contains("workspace-window") ? 1200 : 0;
+    },
+  );
+  const { account } = publishedConversation("Source message");
+  await openSyntheticDesign();
+  await screen.findByText("Source message");
+  const readChannelWindow = account.readChannelWindow.getMockImplementation();
+  if (!readChannelWindow) throw Error("Missing channel window fixture");
+  let releaseHistory: (() => void) | undefined;
+  account.readChannelWindow.mockImplementation(async (query) => {
+    if (!releaseHistory && query.kind === "around" && query.postId === root.id)
+      await new Promise<void>((resolve) => {
+        releaseHistory = resolve;
+      });
+    return readChannelWindow(query);
+  });
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => enqueue("first", href(reply.id)));
+  await waitFor(() => expect(releaseHistory).toBeTypeOf("function"));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("details"),
+  );
+  await act(async () => releaseHistory?.());
+  act(() => enqueue("next", href(root.id)));
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  await screen.findByText(/The linked message is waiting/);
+  expect(acks).toEqual([]);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+});
+
 test("a manual sidebar selection pauses an unresolved channel link without redirecting when the lookup completes", async () => {
   const { account } = namedPost();
   await screen.findByRole("textbox", { name: "Message #Home…" });
@@ -5885,7 +6871,7 @@ test("a bare group link loses its destination after consent without treating it 
   const notice = within(
     await screen.findByRole("complementary", { name: "Conversation link" }),
   );
-  expect(notice.getByRole("status").textContent).toContain(
+  expect(notice.getByRole("alert").textContent).toContain(
     "You joined the team “Winter”. This conversation is unavailable.",
   );
   expect(notice.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -6059,7 +7045,7 @@ test("an unpublished sidebar leaves a bare personal link retryable as a conversa
   const notice = within(
     await screen.findByRole("complementary", { name: "Conversation link" }),
   );
-  expect(notice.getByRole("status").textContent).toContain(
+  expect(notice.getByRole("alert").textContent).toContain(
     "Couldn’t confirm the linked conversation.",
   );
   expect(draft.value).toBe("Original unfinished draft");

@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,7 +11,8 @@ import type { ConversationLinkScope } from "../channels/named-channel-navigation
 import type { BookmarkLinkTarget } from "../channels/PublishedPostLink.tsx";
 import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
+import { PromptDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
 import {
@@ -29,6 +31,7 @@ import {
 } from "../mattermost/system-channels-links.ts";
 import type { EntryLanguage } from "./language.ts";
 import { membershipConfirmationText } from "./use-message-navigation";
+import "./destination-dialog.css";
 
 type Target =
   | Extract<ChannelsTarget, { kind: "permalink" }>
@@ -76,6 +79,7 @@ export type SystemPostRequest = {
   rememberMembership: (membership: MembershipReceipt) => void;
   positioned: (channelId?: string) => void;
   shown: (postId: string) => void;
+  showPendingActions: () => void;
   dismiss: () => void;
   handoffPublishedLink?: (
     href: string,
@@ -92,14 +96,21 @@ export type SignedLinkOpening = {
   dismiss: () => void;
 };
 type State =
+  | { kind: "switching"; serverUrl: string; initialCheck?: true }
   | {
-      kind: "switching" | "external" | Exclude<Stop, "unsupported">;
+      kind: "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
       memberships?: readonly MembershipReceipt[];
       offline?: boolean;
     }
   | (RejectedLink & { id: string; close: () => void })
-  | { kind: "target"; request: SystemPostRequest; installations: string[] }
+  | {
+      kind: "target";
+      request: SystemPostRequest;
+      installations: string[];
+      pendingDecline?: true;
+      showActions?: true;
+    }
   | { kind: "inbox"; id?: string };
 type PublishedSource =
   | {
@@ -149,12 +160,15 @@ function makeGate(
 function TableLinkNotice({
   label,
   dismiss,
+  actions,
   children,
 }: {
   label: string;
   dismiss: () => void;
+  actions: (description?: string) => ReactNode;
   children: ReactNode;
 }) {
+  const description = useId();
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -163,18 +177,26 @@ function TableLinkNotice({
     return () => dialog.close();
   }, []);
   return (
-    <WindowDialog
+    <PromptDialog
       presentation="alert"
       ref={ref}
-      className="system-post-notice"
+      className="destination-dialog"
+      data-layout="notice"
+      heading={<h2>{label}</h2>}
+      action={actions(description)}
       aria-label={label}
+      aria-describedby={description}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
       }}
     >
-      {children}
-    </WindowDialog>
+      <div className="destination-form modal-scroll">
+        <p id={description} role="alert">
+          {children}
+        </p>
+      </div>
+    </PromptDialog>
   );
 }
 
@@ -204,7 +226,6 @@ const copy = {
     unknown: "This link does not match a supported address on a saved server.",
     unsupported: "This type of system link is not supported yet.",
     switching: "Opening the linked server…",
-    target: "This link opens a message on",
     wait: "Sign in to open the linked message on",
     paused: "The linked message is waiting.",
     failed: "Couldn’t open the linked message.",
@@ -220,7 +241,6 @@ const copy = {
     unknown: "Не удалось распознать адрес среди сохранённых серверов.",
     unsupported: "Этот тип системной ссылки пока не поддерживается.",
     switching: "Открываем сервер из ссылки…",
-    target: "Ссылка ведёт к сообщению на",
     wait: "Войдите, чтобы открыть сообщение на",
     paused: "Ссылка на сообщение ожидает продолжения.",
     failed: "Не удалось открыть сообщение по ссылке.",
@@ -234,7 +254,6 @@ const copy = {
 
 const channelCopy = {
   en: {
-    target: "This link opens a channel on",
     wait: "Sign in to open the channel on",
     paused: "The channel link is waiting.",
     failed: "Couldn’t open the linked channel.",
@@ -243,7 +262,6 @@ const channelCopy = {
     label: "Channel link",
   },
   ru: {
-    target: "Ссылка ведёт в канал на",
     wait: "Войдите, чтобы открыть канал на",
     paused: "Переход в канал приостановлен.",
     failed: "Не удалось открыть канал по ссылке.",
@@ -254,7 +272,6 @@ const channelCopy = {
 };
 const conversationCopy = {
   en: {
-    target: "This link opens a conversation on",
     wait: "Sign in to open the conversation on",
     paused: "The conversation link is waiting.",
     failed: "Couldn’t confirm the linked conversation. Retry to check.",
@@ -263,7 +280,6 @@ const conversationCopy = {
     label: "Conversation link",
   },
   ru: {
-    target: "Ссылка ведёт в беседу на",
     wait: "Войдите, чтобы открыть беседу на",
     paused: "Переход в беседу приостановлен.",
     failed: "Открытие беседы не подтверждено. Повторите, чтобы проверить.",
@@ -460,7 +476,11 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
-        setState({ kind: "switching", serverUrl: target.serverUrl });
+        setState({
+          kind: "switching",
+          serverUrl: target.serverUrl,
+          ...(first && { initialCheck: true }),
+        });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
         if (sourceCancelled()) return;
@@ -479,6 +499,7 @@ export function useSystemPermalink(
           return;
         }
         if (selected !== target.serverUrl) {
+          setState({ kind: "switching", serverUrl: target.serverUrl });
           const selection = enqueueSelection(() => {
             signal.throwIfAborted();
             return selectInstallation(target.serverUrl);
@@ -541,6 +562,16 @@ export function useSystemPermalink(
               return;
             sameAccount?.shown();
             finish(gate, "shown");
+          },
+          showPendingActions: () => {
+            if (signal.aborted || current.current !== gate) return;
+            setState((current) =>
+              current?.kind === "target" &&
+              current.request === request &&
+              !current.showActions
+                ? { ...current, showActions: true }
+                : current,
+            );
           },
           dismiss: () => {
             if (!signal.aborted) finish(gate, "dismissed");
@@ -606,7 +637,14 @@ export function useSystemPermalink(
               });
           },
         };
-        setState({ kind: "target", request, installations });
+        setState({
+          kind: "target",
+          request,
+          installations,
+          ...((!first || selected !== target.serverUrl) && {
+            pendingDecline: true,
+          }),
+        });
       } catch {
         if (!signal.aborted) {
           if (
@@ -774,8 +812,35 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
-  function notice(needsSignIn: boolean, otherServer: boolean) {
+  function notice(
+    needsSignIn: boolean,
+    {
+      visibleServer,
+      blockingStartup,
+    }: {
+      visibleServer?: string | null;
+      blockingStartup?: boolean;
+    } = {},
+  ) {
     if (!state) return null;
+    const otherServer = Boolean(
+      state.kind === "target" &&
+        visibleServer &&
+        state.request.target.serverUrl !== visibleServer,
+    );
+    if (
+      (state.kind === "target" &&
+        !state.showActions &&
+        !state.pendingDecline &&
+        !needsSignIn &&
+        !blockingStartup &&
+        !otherServer) ||
+      (state.kind === "switching" &&
+        state.initialCheck &&
+        !blockingStartup &&
+        (!visibleServer || state.serverUrl === visibleServer))
+    )
+      return null;
     const target = route?.target;
     const place =
       state.kind !== "inbox" && !gate?.source && isChannelTarget(target)
@@ -789,6 +854,7 @@ export function useSystemPermalink(
       state.kind === "external" ||
       state.kind === "paused" ||
       state.kind === "inbox" ||
+      (state.kind === "target" && state.showActions) ||
       otherServer;
     const address =
       state.kind === "target"
@@ -798,8 +864,10 @@ export function useSystemPermalink(
           : undefined;
     const source = state.kind === "inbox" ? undefined : current.current?.source;
     const message =
-      state.kind === "target" && needsSignIn
-        ? text.wait
+      state.kind === "target"
+        ? needsSignIn
+          ? text.wait
+          : text.paused
         : state.kind === "unsupported" && source
           ? text.publishedUnsupported
           : text[state.kind];
@@ -808,17 +876,33 @@ export function useSystemPermalink(
       (language === "ru" ? "Ссылка на сообщение" : "Message link");
     const content = (
       <>
-        <p role="status">
-          {membership && `${membership} `}
-          {message} {address && <bdi>{address}</bdi>}
-        </p>
+        {membership && `${membership} `}
+        {message}
+        {address && (
+          <>
+            {" "}
+            <bdi>{address}</bdi>
+          </>
+        )}
+      </>
+    );
+    const actions = (description?: string) => (
+      <>
         {canRetry && (
-          <button type="button" onClick={() => retry(otherServer)}>
+          <button
+            type="button"
+            aria-describedby={description}
+            onClick={() => retry(otherServer)}
+          >
             {text.retry}
           </button>
         )}
         {(state.kind !== "inbox" || state.id) && (
-          <button type="button" onClick={dismiss}>
+          <button
+            type="button"
+            aria-describedby={description}
+            onClick={dismiss}
+          >
             {text.close}
           </button>
         )}
@@ -827,14 +911,20 @@ export function useSystemPermalink(
     const table = source?.origin.closest("dialog[open]");
     if (table && state.kind !== "switching" && state.kind !== "target")
       return (
-        <TableLinkNotice label={label} dismiss={dismiss}>
+        <TableLinkNotice label={label} dismiss={dismiss} actions={actions}>
           {content}
         </TableLinkNotice>
       );
+    const role =
+      state.kind === "target" ||
+      state.kind === "switching" ||
+      (state.kind === "paused" && !state.offline)
+        ? "status"
+        : "alert";
     return (
-      <aside className="system-post-notice" aria-label={label}>
+      <FeedbackNotice label={label} actions={actions()} role={role}>
         {content}
-      </aside>
+      </FeedbackNotice>
     );
   }
   return {

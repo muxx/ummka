@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 
 type FeedbackOptions = {
   check?: boolean;
@@ -88,21 +89,12 @@ export function WorkspaceFeedback({
 }) {
   return (
     <div role="status" aria-atomic="true">
-      {notice && (
-        <div
-          key={notice.sequence}
-          className={
-            notice.options.announcementOnly
-              ? "post-action-announcement"
-              : "workspace-feedback"
-          }
-          data-shown={
-            notice.options.announcementOnly ? undefined : notice.shown
-          }
-          aria-hidden={
-            (!notice.shown && !notice.options.announcementOnly) || undefined
-          }
-        >
+      {notice?.options.announcementOnly ? (
+        <span key={notice.sequence} className="post-action-announcement">
+          {notice.message}
+        </span>
+      ) : notice ? (
+        <FeedbackNotice key={notice.sequence} shown={notice.shown}>
           {notice.options.check && (
             <svg
               className="workspace-feedback-check"
@@ -119,8 +111,8 @@ export function WorkspaceFeedback({
             </svg>
           )}
           <span>{notice.message}</span>
-        </div>
-      )}
+        </FeedbackNotice>
+      ) : null}
     </div>
   );
 }

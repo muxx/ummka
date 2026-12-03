@@ -8,7 +8,10 @@ body {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: calc(
+    var(--feedback-viewport-height, 100vh) -
+    var(--actionable-feedback-space, 0px)
+  );
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
   background:
