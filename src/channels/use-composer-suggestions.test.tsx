@@ -106,7 +106,7 @@ function Editor({
     sessionIssue,
   });
   return (
-    <div className="draft-box">
+    <div className={edited ? "own-post-editor" : "draft-box"}>
       {suggestions.panel}
       <textarea
         ref={field}
@@ -351,4 +351,36 @@ test("incoming people do not change a special mention selected with the keyboard
   await screen.findByRole("option", { name: "@alice. Алиса" });
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("@channel ");
+});
+
+test("an inline edit sizes its picker to the history scroller", () => {
+  const view = render(
+    <div className="channels-conversation">
+      <div className="timeline-scroll">
+        <Editor mentions={source()} edited />
+      </div>
+    </div>,
+  );
+  const field = input();
+  const pane = view.container.querySelector<HTMLElement>(
+    ".channels-conversation",
+  );
+  const history = view.container.querySelector<HTMLElement>(".timeline-scroll");
+  const editor = view.container.querySelector<HTMLElement>(".own-post-editor");
+  if (!pane || !history || !editor) throw Error("Missing inline edit fixture");
+  const rect = (y: number, height: number) => new DOMRect(0, y, 390, height);
+  pane.getBoundingClientRect = () => rect(0, 700);
+  history.getBoundingClientRect = () => rect(50, 260);
+  editor.getBoundingClientRect = () => rect(150, 147);
+  field.focus();
+  typeAt(field, "@");
+  const list = screen.getByRole("listbox");
+  Object.defineProperty(list, "scrollHeight", { value: 240 });
+  fireEvent.scroll(history);
+  expect(list.dataset.placement).toBeUndefined();
+  expect(list.style.getPropertyValue("--draft-command-space")).toBe("96px");
+  editor.getBoundingClientRect = () => rect(60, 100);
+  fireEvent.scroll(history);
+  expect(list.dataset.placement).toBe("below");
+  expect(list.style.getPropertyValue("--draft-command-space")).toBe("146px");
 });

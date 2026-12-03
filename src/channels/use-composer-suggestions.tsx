@@ -293,16 +293,24 @@ export function useComposerSuggestions({
     const history = viewport.querySelector(
       ":scope > .channels-conversation-body",
     );
+    const scroll = editor.closest(".timeline-scroll");
     const update = () => {
       const area = viewport.getBoundingClientRect();
+      const bounds = scroll?.getBoundingClientRect() ?? area;
       const clip = panes?.getBoundingClientRect() ?? area;
       const top = Math.max(
         0,
         area.top,
         clip.top,
+        bounds.top,
         history?.getBoundingClientRect().top ?? area.top,
       );
-      const edge = Math.min(window.innerHeight, area.bottom, clip.bottom);
+      const edge = Math.min(
+        window.innerHeight,
+        area.bottom,
+        clip.bottom,
+        bounds.bottom,
+      );
       const box = editor.getBoundingClientRect();
       const anchor = box.top - 4;
       const above = anchor - top;
@@ -330,6 +338,7 @@ export function useComposerSuggestions({
     };
     const observer = new ResizeObserver(update);
     observer.observe(viewport);
+    if (scroll) observer.observe(scroll);
     if (panes) observer.observe(panes);
     observer.observe(editor);
     const onScroll = (event: Event) => {

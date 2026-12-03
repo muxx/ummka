@@ -329,7 +329,7 @@ function DraftField({
     postContext,
     audience.status === "ready" ? audience.value : undefined,
   );
-  const quietId = quiet ? `${id}-quiet-mention` : undefined;
+  const quietId = `${id}-quiet-mention`;
   const resultText =
     feedback && (!pending || answer?.kind === "answered")
       ? draftActionFeedback(feedback, language)
@@ -770,7 +770,7 @@ function DraftField({
               state.conflict
                 ? id + "-hint"
                 : suggestions.fieldProps["aria-describedby"],
-              quietId,
+              quiet && quietId,
             ]
               .filter(Boolean)
               .join(" ") || undefined
@@ -917,11 +917,9 @@ function DraftField({
           language={language}
           disabled={toolsDisabled}
         />
-        {quiet && (
-          <p className="draft-quiet-mention" id={quietId} role="status">
-            {quiet}
-          </p>
-        )}
+        <p className="draft-quiet-mention" id={quietId} role="status">
+          {quiet}
+        </p>
         <div className="draft-send-row">
           <ComposerToolButtons
             language={language}
@@ -974,7 +972,7 @@ function DraftField({
             type="button"
             aria-label={labelSend}
             aria-describedby={
-              [blockedByFiles && fileStateId, quietId]
+              [blockedByFiles && fileStateId, quiet && quietId]
                 .filter(Boolean)
                 .join(" ") || undefined
             }

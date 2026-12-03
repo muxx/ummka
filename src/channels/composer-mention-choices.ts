@@ -17,10 +17,10 @@ export function composerMentionTerm(
   const before = message.slice(0, caret);
   const match = termPattern.exec(before);
   if (!match) return null;
-  // Code, autolinks and addresses drop out of mentionable text. A private-use
-  // mark at the caret shows whether this @ survives as plain text.
-  let caretMark = "\uE000";
-  while (message.includes(caretMark)) caretMark += "\uE001";
+  // ASCII letters preserve Markdown email and URL autolinks when the caret
+  // is inside their domain. The marker must be absent from the source.
+  let caretMark = "ummkacaret";
+  while (message.includes(caretMark)) caretMark += "x";
   const marked = before + caretMark + message.slice(caret);
   if (!mentionableText(marked).includes(match[0] + caretMark)) return null;
   return { from: caret - match[0].length, term: match[1].toLowerCase() };

@@ -38,6 +38,9 @@ test.each([
 
 test.each([
   ["mail@al", 7],
+  ["first+@he.re", 9],
+  ["last-@example.org", 8],
+  ["<name+@he.re>", 9],
   ["путь_@al", 8],
   ["@al ", 4],
   ["`@al`", 4],

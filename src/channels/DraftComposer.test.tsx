@@ -2061,11 +2061,20 @@ test("the composer describes a suppressed broadcast before send and removes the 
     <DraftComposer {...props} sendContext={{ ...props.sendContext, post }} />,
   );
   const input = await field();
+  const notice = input
+    .closest(".draft-box")
+    ?.querySelector(".draft-quiet-mention");
+  expect(notice?.getAttribute("role")).toBe("status");
+  expect(notice?.textContent).toBe("");
+  expect(
+    input.getAttribute("aria-describedby")?.split(" ") ?? [],
+  ).not.toContain(notice?.id);
   for (const token of ["@all", "@channel", "@here"]) {
     fireEvent.change(input, { target: { value: token } });
     const text = screen.getByText(
       `${token} никого не уведомит: нет права упоминать весь канал.`,
     );
+    expect(text).toBe(notice);
     expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
       text.id,
     );
