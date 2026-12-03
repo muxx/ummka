@@ -1,5 +1,3 @@
-import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
-import { channelVisitsFor } from "./channel-visit.ts";
 import {
   type ComponentProps,
   type ReactNode,
@@ -21,6 +19,8 @@ import {
   managedSidebarChannelIds,
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
+import { channelVisitsFor } from "./channel-visit.ts";
 import { copyToClipboard } from "./post-action-scope.ts";
 import {
   SidebarActionIcon,

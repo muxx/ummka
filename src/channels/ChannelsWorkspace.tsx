@@ -215,7 +215,6 @@ import {
   ChannelEventTargetContext,
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
-import { useTeamThreadRead } from "./use-team-thread-read.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
@@ -243,6 +242,7 @@ import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useTeamThreadRead } from "./use-team-thread-read.ts";
 import {
   useObserveWorkingDrafts,
   useWorkingDraftList,
