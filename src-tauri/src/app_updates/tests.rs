@@ -18,6 +18,64 @@ fn detects_a_read_only_installation_volume() {
     assert!(!super::read_only_volume(writable.path()).unwrap());
 }
 
+#[test]
+fn relaunch_opens_the_installed_bundle_only_after_confirmation_and_exit() {
+    use std::{os::unix::fs::PermissionsExt, process::Command, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Dock's update test.app");
+    let macos = bundle.join("Contents/MacOS");
+    fs::create_dir_all(&macos).unwrap();
+    let identifier = uuid::Uuid::new_v4();
+    fs::write(
+        bundle.join("Contents/Info.plist"),
+        format!(
+            r#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>test.ummka.relaunch.{identifier}</string>
+        <key>CFBundleExecutable</key><string>probe</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>LSBackgroundOnly</key><true/>
+        </dict></plist>"#
+        ),
+    )
+    .unwrap();
+    let probe = macos.join("probe");
+    fs::write(&probe, "#!/bin/sh\ntouch \"$(dirname \"$0\")/opened\"\n").unwrap();
+    fs::set_permissions(probe, fs::Permissions::from_mode(0o755)).unwrap();
+    let opened = macos.join("opened");
+
+    let mut old = Command::new("/bin/sleep").arg("8").spawn().unwrap();
+    let mut cancelled = super::prepare_relaunch(old.id(), &bundle).unwrap();
+    drop(cancelled.stdin.take());
+    assert!(cancelled.wait().unwrap().success());
+    assert!(!opened.exists());
+
+    let mut launcher = super::prepare_relaunch(old.id(), &bundle).unwrap();
+    launcher
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"installed\n")
+        .unwrap();
+    thread::sleep(Duration::from_millis(300));
+    let before_exit = launcher.try_wait().unwrap();
+    old.kill().unwrap();
+    old.wait().unwrap();
+    assert!(
+        before_exit.is_none(),
+        "opened while the prior process was alive"
+    );
+    assert!(launcher.wait().unwrap().success());
+    // open returns as soon as LaunchServices accepts the request.
+    for _ in 0..100 {
+        if opened.exists() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("LaunchServices did not start the installed bundle");
+}
+
 #[tokio::test]
 async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
     let dir = tempfile::tempdir().unwrap();
