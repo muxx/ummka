@@ -580,6 +580,7 @@ export function ChannelsFrame({
       ref={root}
       className="channels-frame"
       data-android={isAndroid || undefined}
+      data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
       onFocusCapture={(event) => {
@@ -593,9 +594,10 @@ export function ChannelsFrame({
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
       >
-        {chrome === "fullscreen" && (
+        {overlay && (
           <img
             className="channels-fullscreen-brand"
+            data-visible={chrome === "fullscreen" || undefined}
             src={compactLockup}
             alt=""
             width="74"

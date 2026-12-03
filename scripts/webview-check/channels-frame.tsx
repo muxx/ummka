@@ -12,6 +12,48 @@ import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 
 import "../../src/channels/search.css";
 
+function checkFullscreenBrandTransition(host: HTMLElement) {
+  const mark = host.querySelector<HTMLElement>(".channels-fullscreen-brand");
+  if (!mark) throw Error("Missing the fullscreen lockup");
+  const opacity = () => Number(getComputedStyle(mark).opacity);
+  const startReveal = () => {
+    if (opacity() !== 0) throw Error("The fullscreen lockup flashed");
+    const [transition] = mark.getAnimations();
+    if (!transition) throw Error("Missing the fullscreen reveal transition");
+    transition.pause();
+    transition.currentTime = 200;
+    if (opacity() !== 0)
+      throw Error("The fullscreen lockup appeared too early");
+    return transition;
+  };
+
+  host.style.width = "680px";
+  if (getComputedStyle(mark).visibility !== "hidden" || opacity() !== 0)
+    throw Error("The fullscreen lockup is visible in the compact layout");
+  mark.setAttribute("data-visible", "");
+  host.style.width = "1180px";
+  const interrupted = startReveal();
+  mark.removeAttribute("data-visible");
+  if (opacity() !== 0 || mark.getAnimations().length !== 0)
+    throw Error("The system controls did not cancel the pending reveal");
+
+  mark.setAttribute("data-visible", "");
+  const fresh = startReveal();
+  if (fresh === interrupted)
+    throw Error("The fullscreen delay did not restart");
+  fresh.currentTime = 300;
+  const progress = opacity();
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduced ? progress !== 1 : progress <= 0 || progress >= 1)
+    throw Error("The fullscreen lockup did not appear after its delay");
+  fresh.finish();
+  if (opacity() !== 1)
+    throw Error("The fullscreen lockup did not finish appearing");
+  mark.removeAttribute("data-visible");
+  if (opacity() !== 0)
+    throw Error("The fullscreen lockup did not hide immediately");
+}
+
 export async function checkChannelsFrame() {
   const host = document.createElement("div");
   document.body.append(host);
@@ -258,7 +300,7 @@ export async function checkChannelsFrame() {
                   ),
               ) > 1) ||
             toolBounds.left - search.right < 7 ||
-            (overlay && search.left - bar.getBoundingClientRect().left < 76)
+            (overlay && search.left - barBounds.left !== 88)
           )
             throw Error(`frame-compact-header-${width}`);
           for (const [index, box] of actionBounds.entries()) {
@@ -388,6 +430,7 @@ export async function checkChannelsFrame() {
         }
       }
     }
+    if (overlay) checkFullscreenBrandTransition(host);
     host.style.width = "820px";
     await waitFor(() => {
       if (scene.style.getPropertyValue("--navigation-choice") !== "180px")
