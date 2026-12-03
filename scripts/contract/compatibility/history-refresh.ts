@@ -21,6 +21,7 @@ export async function verifyHistoryRefresh(
     const result = await refreshChannelHistory(
       api,
       {
+        publishAfterCommit: (operation) => operation(),
         async begin(id) {
           assert.equal(id, channelId);
           begun = true;

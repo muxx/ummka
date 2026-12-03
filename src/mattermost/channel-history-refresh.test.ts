@@ -38,6 +38,7 @@ function setup(fetchApi: typeof fetch) {
     new Configuration({ basePath: "https://team.example.test", fetchApi }),
   );
   const writer = {
+    publishAfterCommit: <T>(operation: () => Promise<T>) => operation(),
     begin: vi.fn(async (_channel: string) => 17),
     store: vi.fn(
       async (

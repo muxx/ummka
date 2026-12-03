@@ -82,6 +82,7 @@ export async function checkFocusedConversation(
           return refreshChannelHistory(
             reader,
             {
+              publishAfterCommit: (operation) => operation(),
               async begin(id) {
                 assert.equal(id, channelId);
                 return 1;

@@ -118,7 +118,9 @@ fn empty_page(
             });
         }
         WindowSource::Latest => {
-            if !accept_recent(tx, page, observation)? {
+            // A cutoff-free empty response preserves existing posts and carries no evidence
+            // that could displace a populated tail, whichever response commits first.
+            if cutoff.unwrap_or(0) > 0 && !accept_recent(tx, page, observation)? {
                 return Ok(PageWrite::Applied);
             }
             // WebApp leaves a populated recent block alone on an empty refresh.

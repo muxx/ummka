@@ -106,7 +106,7 @@ test("a replaced account discards a managed category map returned by its old con
   }
 });
 
-test("an open account owns and releases its channel commit listeners", async () => {
+test("connections to the same account share commits and release their own listeners", async () => {
   ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(28);
   const account = await openAccountRestConnection(
     "https://chat.example.test",
@@ -122,13 +122,17 @@ test("an open account owns and releases its channel commit listeners", async () 
   other.subscribeToChannelHistory(localQuery.channelId, second);
   account.notifyChannelHistoryChanged(localQuery.channelId);
   expect(first).toHaveBeenCalledTimes(1);
-  expect(second).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledTimes(1);
   stop();
   account.notifyChannelHistoryChanged(localQuery.channelId);
   expect(first).toHaveBeenCalledTimes(1);
+  expect(second).toHaveBeenCalledTimes(2);
+  const active = vi.fn();
+  account.subscribeToChannelHistory(localQuery.channelId, active);
   await other.close();
   other.notifyChannelHistoryChanged(localQuery.channelId);
-  expect(second).not.toHaveBeenCalled();
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(active).not.toHaveBeenCalled();
   await account.close();
 });
 

@@ -35,6 +35,7 @@ export type ChannelRefreshResult =
     };
 
 interface ChannelHistoryWriter {
+  publishAfterCommit<T>(operation: () => Promise<T>): Promise<T>;
   begin(channelId: string): Promise<number>;
   store(
     load: number,
@@ -169,42 +170,48 @@ export async function refreshChannelHistory(
     signal?.removeEventListener("abort", abort);
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
-  const { page, source } = snapshot;
-  const { confirmed, withheld, ...result } = await writer.store(load, page);
-  const accepted = new Set(confirmed);
-  const changes = page.changes.filter((change) => accepted.has(change.id));
-  if (!signal?.aborted && changes.length && observePosts)
-    observePosts(currentPosts(changes, source));
-  const forward =
-    result.kind === "applied" &&
-    (page.source.kind === "latest" ||
-      page.source.kind === "after" ||
-      ((page.source.kind === "focused" || page.source.kind === "unread") &&
-        page.nextPostId === ""));
-  const order = forward
-    ? page.order.filter((id) => accepted.has(id))
-    : undefined;
-  if (withheld?.length) {
-    committed?.(changes, order, withheldBodies(withheld));
-  } else if (result.kind !== "superseded" || changes.length) {
-    committed?.(changes, order);
-  } else if (
-    page.firstInaccessiblePostTime ||
-    (page.source.kind === "focused" && page.source.threadCutoff)
-  ) {
-    committed?.([]);
-  }
-  if (
-    result.kind === "inaccessible" &&
-    page.source.kind === "focused" &&
-    page.source.threadCutoff
-  ) {
-    return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
-  }
-  // An entirely inaccessible recent page can leave a populated window in SQLite.
-  return result.kind === "applied" && page.firstInaccessiblePostTime
-    ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
-    : result;
+  return writer.publishAfterCommit(async () => {
+    if (signal?.aborted) {
+      await writer.cancel(load);
+      throw signal.reason;
+    }
+    const { page, source } = snapshot;
+    const { confirmed, withheld, ...result } = await writer.store(load, page);
+    const accepted = new Set(confirmed);
+    const changes = page.changes.filter((change) => accepted.has(change.id));
+    if (!signal?.aborted && changes.length && observePosts)
+      observePosts(currentPosts(changes, source));
+    const forward =
+      result.kind === "applied" &&
+      (page.source.kind === "latest" ||
+        page.source.kind === "after" ||
+        ((page.source.kind === "focused" || page.source.kind === "unread") &&
+          page.nextPostId === ""));
+    const order = forward
+      ? page.order.filter((id) => accepted.has(id))
+      : undefined;
+    if (withheld?.length) {
+      committed?.(changes, order, withheldBodies(withheld));
+    } else if (result.kind !== "superseded" || changes.length) {
+      committed?.(changes, order);
+    } else if (
+      page.firstInaccessiblePostTime ||
+      (page.source.kind === "focused" && page.source.threadCutoff)
+    ) {
+      committed?.([]);
+    }
+    if (
+      result.kind === "inaccessible" &&
+      page.source.kind === "focused" &&
+      page.source.threadCutoff
+    ) {
+      return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
+    }
+    // An entirely inaccessible recent page can leave a populated window in SQLite.
+    return result.kind === "applied" && page.firstInaccessiblePostTime
+      ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
+      : result;
+  });
 }
 
 function* currentPosts(

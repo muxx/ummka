@@ -1055,35 +1055,12 @@ fn write_page(
     page: Option<&ChannelHistoryPage>,
     confirmed: &mut Vec<String>,
 ) -> Result<PageWrite, HistoryError> {
+    let mut current = true;
     if let Some(page) = page {
         page.validate(&load.channel_id)?;
-        if !super::read_access::observe(tx, page, load.observation_order)? {
-            // This page cannot move the cursor. A later observation may concern a
-            // different post, so evaluate each signed body at its original order.
-            let mut seen = HashSet::new();
-            let mut accepted = Vec::new();
-            for change in changes {
-                change.checked_id(&load.channel_id, &mut seen)?;
-                match change {
-                    PostChange::Save(post)
-                        if !super::read_access::observe_edit(tx, post, load.observation_order)? =>
-                    {
-                        continue;
-                    }
-                    _ => accepted.push(change),
-                }
-            }
-            // Apply the batch together: a root deletion also removes a reply from this page.
-            write_changes(tx, load, accepted.iter().copied(), page.collapsed_threads)?;
-            super::read_access::confirm_bodies(
-                tx,
-                accepted.iter().copied(),
-                load.observation_order,
-            )?;
-            confirm_visible_changes(tx, accepted, confirmed)?;
-            return Ok(PageWrite::Superseded);
-        }
-        if matches!(page.source, WindowSource::Thread { .. })
+        current = super::read_access::observe(tx, page, load.observation_order)?;
+        if current
+            && matches!(page.source, WindowSource::Thread { .. })
             && let Some(cutoff) = page.first_inaccessible_post_time
         {
             return Ok(PageWrite::Inaccessible {
@@ -1091,15 +1068,33 @@ fn write_page(
             });
         }
     }
+    let independent_bodies =
+        !current || page.is_some_and(|p| matches!(p.source, WindowSource::Thread { .. }));
+    let mut accepted = Vec::with_capacity(changes.len());
+    let mut seen = HashSet::new();
+    for change in changes {
+        if independent_bodies {
+            change.checked_id(&load.channel_id, &mut seen)?;
+            if let PostChange::Save(post) = change
+                && !super::read_access::observe_edit(tx, post, load.observation_order)?
+            {
+                continue;
+            }
+        }
+        accepted.push(change);
+    }
     let removed = write_changes(
         tx,
         load,
-        changes,
-        page.is_some_and(|page| page.collapsed_threads),
+        accepted.iter().copied(),
+        page.is_some_and(|p| p.collapsed_threads),
     )?;
     if let Some(page) = page {
-        super::read_access::confirm_bodies(tx, changes, load.observation_order)?;
-        confirm_visible_changes(tx, changes, confirmed)?;
+        super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
+        confirm_visible_changes(tx, accepted, confirmed)?;
+        if !current {
+            return Ok(PageWrite::Superseded);
+        }
         if page.order.is_empty()
             && let WindowSource::Focused { thread_cutoff, .. } = page.source
             && thread_cutoff > 0
@@ -1139,6 +1134,13 @@ fn write_page(
                     {
                         newer_bodies.insert(id.to_owned(), stored);
                     }
+                }
+                if !accepted.contains(id) && !newer_bodies.contains_key(id) {
+                    cards.push(None);
+                    reactions.push(None);
+                    acknowledgements.push(None);
+                    reminders.push(None);
+                    continue;
                 }
                 let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
                     read.query_row(params![id, channel], |row| {

@@ -57,6 +57,7 @@ export function openPostEventFlow(
       return refreshChannelHistory(
         viewer,
         {
+          publishAfterCommit: (operation) => operation(),
           ...permits,
           async store(permit, page) {
             for (const id of page.order) ordered.add(id);

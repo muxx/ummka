@@ -72,6 +72,7 @@ export async function checkPostReactions(
       await refreshChannelHistory(
         observed,
         {
+          publishAfterCommit: (operation) => operation(),
           async begin() {
             return 1;
           },

@@ -256,7 +256,12 @@ test.each([403, 404])(
     a.refreshChannelHistory.mockImplementation((req, signal) =>
       refreshChannelHistory(
         api,
-        { begin: async () => 1, cancel: cancelled, store: vi.fn() },
+        {
+          publishAfterCommit: (operation) => operation(),
+          begin: async () => 1,
+          cancel: cancelled,
+          store: vi.fn(),
+        },
         req,
         signal,
       ),

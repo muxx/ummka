@@ -269,6 +269,11 @@ pub(super) fn observe(
     // Mattermost filters the posts map, including roots omitted from the timeline order.
     for change in &page.changes {
         if let PostChange::Save(p) = change {
+            // Thread pagination belongs to its root. Each reply's own signature
+            // determines its visibility independently in write_page.
+            if matches!(&page.source, WindowSource::Thread { root_id } if &p.id != root_id) {
+                continue;
+            }
             confirm_post(&mut scopes, &p.id, p.root_id.as_deref(), p.create_at);
         }
     }

@@ -1646,3 +1646,76 @@ fn existing_recent_window_survives_the_tail_observation_upgrade_and_failed_attem
     );
     Ok(())
 }
+
+#[test]
+fn empty_latest_without_a_limit_preserves_the_unread_tail() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for reverse in [false, true] {
+        let path = dir.path().join(reverse.to_string());
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let mut unread = page(WindowSource::Unread, &[(B, 100), (A, 90)]);
+        for change in &mut unread.changes {
+            if let PostChange::Save(post) = change {
+                post.user_id = B.into();
+            }
+        }
+        unread.next_post_id = Some(String::new());
+        let empty = page(WindowSource::Latest, &[]);
+        let first = store.begin_channel_load(CHANNEL)?;
+        let second = store.begin_channel_load(CHANNEL)?;
+        if reverse {
+            store.apply_channel_window(second, &empty)?;
+            store.apply_channel_window(first, &unread)?;
+        } else {
+            store.apply_channel_window(first, &unread)?;
+            store.apply_channel_window(second, &empty)?;
+        }
+        drop(store);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        let latest = view.read_latest_window(CHANNEL, false, 4)?.unwrap();
+        let unread = view.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
+        for window in [latest, unread] {
+            assert_eq!(ids(&window), [B, A]);
+            assert_eq!(window.newer, WindowEdge::End);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_exact_denial_filters_only_its_reply_from_a_held_thread_page() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let held = store.begin_channel_load(CHANNEL)?;
+    let later = store.begin_cached_post_observation(C.into())?;
+    store.archive_cached_post(later)?;
+    let mut batch = page(
+        WindowSource::Thread { root_id: A.into() },
+        &[(A, 100), (B, 101), (C, 102)],
+    );
+    batch.order.clear();
+    for change in &mut batch.changes {
+        if let PostChange::Save(post) = change {
+            post.root_id = (post.id != A).then(|| A.into());
+        }
+    }
+    let receipt = store.commit_channel_window(held, &batch)?;
+    let PageWrite::Thread {
+        cards, reactions, ..
+    } = receipt.window
+    else {
+        panic!("one missing reply invalidated the thread cursor")
+    };
+    assert_eq!(receipt.confirmed, [A, B]);
+    assert_eq!(cards.len(), 3);
+    assert_eq!(reactions.len(), 3);
+    assert!(cards[2].is_none() && reactions[2].is_none());
+    drop(store);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(view.read_post(A)?.is_some());
+    assert!(view.read_post(B)?.is_some());
+    assert!(view.read_post(C)?.is_none());
+    Ok(())
+}
