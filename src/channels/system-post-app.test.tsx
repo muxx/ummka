@@ -1508,6 +1508,32 @@ test("a device launch error lets the user release the queued link", async () => 
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["launch"]));
 });
 
+test("a failed launch after changing servers presents one decline", async () => {
+  saved.push(nested);
+  sessions.set(nested, user);
+  fixture({
+    launch: async () => {
+      if (selected === nested)
+        throw Error("Unavailable storage on the linked server");
+      return {
+        status: "ready",
+        serverUrl: base,
+        userId: user,
+        installations: saved,
+      };
+    },
+  });
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  act(() => enqueue("another", href(reply.id, nested)));
+  await screen.findByText(/Couldn’t read or save this device’s account data/);
+  expect(selected).toBe(nested);
+  expect(
+    screen.getAllByRole("button", { name: "Don’t open this link" }),
+  ).toHaveLength(1);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["another"]));
+});
+
 test("a startup directory error lets a user decline the queued link", async () => {
   queue.push({ id: "first", href: href(root.id) });
   const { account } = boot();
@@ -2900,40 +2926,46 @@ test.each(["composer", "body", "scrolled row"] as const)(
   },
 );
 
-test("another server link can be declined while reading the current installation", async () => {
-  saved.push(nested);
-  sessions.set(nested, user);
-  boot();
-  await screen.findByRole("textbox", { name: "Message #Home…" });
-  const held = deferred();
-  const started = deferred();
-  const native = vi.mocked(invoke);
-  const original = native.getMockImplementation();
-  if (!original) throw Error("Missing installation fixture");
-  let reads = 0;
-  native.mockImplementation(async (command, args, options) => {
-    if (command === "read_installation_selection" && ++reads === 1) {
-      started.resolve();
-      await held.promise;
-    }
-    return original(command, args, options);
-  });
-  act(() => enqueue("another", href(reply.id, nested)));
-  await act(async () => started.promise);
-  act(() => enqueue("current", href(root.id)));
-  const notice = await screen.findByRole("complementary", {
-    name: "Message link",
-  });
-  expect(within(notice).getByText(nested)).toBeTruthy();
-  expect(acks).toEqual([]);
-  closeLink();
-  await waitFor(() =>
-    expect(acks.map(({ id }) => id)).toEqual(["another", "current"]),
-  );
-  expect(acks[1]?.row).toBe(root.id);
-  await act(async () => held.resolve());
-  expect(selected).toBe(base);
-});
+test.each(["cold", "warm"] as const)(
+  "a $0 link to another server can be declined during the installation read",
+  async (start) => {
+    saved.push(nested);
+    sessions.set(nested, user);
+    if (start === "cold")
+      queue.push({ id: "another", href: href(reply.id, nested) });
+    boot();
+    if (start === "warm")
+      await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    const started = deferred();
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    let reads = 0;
+    native.mockImplementation(async (command, args, options) => {
+      if (command === "read_installation_selection" && ++reads === 1) {
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    if (start === "warm") act(() => enqueue("another", href(reply.id, nested)));
+    await act(async () => started.promise);
+    act(() => enqueue("current", href(root.id)));
+    const notice = await screen.findByRole("complementary", {
+      name: "Message link",
+    });
+    expect(within(notice).getByText(nested)).toBeTruthy();
+    expect(acks).toEqual([]);
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["another", "current"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(selected).toBe(base);
+  },
+);
 
 test.each(["installation read", "destination lookup"] as const)(
   "retrying a same-account link leaves decline available during the $0",

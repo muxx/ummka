@@ -812,7 +812,16 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
-  function notice(needsSignIn: boolean, visibleServer?: string | null) {
+  function notice(
+    needsSignIn: boolean,
+    {
+      visibleServer,
+      blockingStartup,
+    }: {
+      visibleServer?: string | null;
+      blockingStartup?: true;
+    } = {},
+  ) {
     if (!state) return null;
     const otherServer = Boolean(
       state.kind === "target" &&
@@ -827,6 +836,7 @@ export function useSystemPermalink(
         !otherServer) ||
       (state.kind === "switching" &&
         state.initialCheck &&
+        !blockingStartup &&
         (!visibleServer || state.serverUrl === visibleServer))
     )
       return null;

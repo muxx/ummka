@@ -175,7 +175,7 @@ function EntryRoute({
         <EntryWindow>
           <p role="status">{text.opening}</p>
         </EntryWindow>
-        {inbox.notice(false)}
+        {inbox.notice(false, { blockingStartup: true })}
       </>
     );
   const request =
@@ -195,7 +195,7 @@ function EntryRoute({
   const notice =
     signInLink || (resultInEntry && inbox.entryResult)
       ? null
-      : inbox.notice(needsSignIn, address);
+      : inbox.notice(needsSignIn, { visibleServer: address });
   function screen() {
     if (launch === "reading")
       return (
@@ -214,7 +214,7 @@ function EntryRoute({
           >
             {text.retry}
           </button>
-          {inbox.request && (
+          {inbox.request && !notice && (
             <button
               type="button"
               className="entry-secondary"
