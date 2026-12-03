@@ -25,7 +25,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
-import type { ComposerCommandSource } from "./use-composer-command-suggestions.tsx";
+import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -2080,4 +2080,55 @@ test("the composer describes a suppressed broadcast before send and removes the 
     expect(screen.queryByText(/никого не уведомит/)).toBeNull();
   }
   expect(post.account.readChannelMemberCount).not.toHaveBeenCalled();
+});
+
+test("the channel composer completes @ from its signed scope without sending", async () => {
+  const { connection } = storage();
+  const readMentionPeople = vi.fn().mockResolvedValue({
+    users: [
+      {
+        id: "u".repeat(26),
+        username: "alice",
+        firstName: "Алиса",
+        lastName: "",
+        nickname: "",
+        remoteUsername: "",
+      },
+    ],
+    outOfChannel: [],
+  });
+  const props = {
+    ...inputs(connection),
+    online: true,
+    mentions: {
+      teamId: "t".repeat(26),
+      account: {
+        readMentionPeople,
+        searchMentionGroups: vi.fn(),
+        readAssociatedMentionGroups: vi.fn(),
+        readMentionGroupCounts: vi.fn(),
+      },
+      channel: { id: "c".repeat(26) },
+      team: null,
+      groups: undefined,
+      channelPermission: "denied" as const,
+      groupPermission: "denied" as const,
+    },
+  };
+  render(<DraftComposer {...props} />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: "Привет @al" } });
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("Привет @alice ");
+  expect(readMentionPeople).toHaveBeenCalledExactlyOnceWith(
+    "t".repeat(26),
+    "c".repeat(26),
+    "al",
+    expect.any(AbortSignal),
+  );
+  expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
+  expect(props.sendContext.route).not.toHaveBeenCalled();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
 });

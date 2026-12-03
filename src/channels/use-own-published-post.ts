@@ -33,6 +33,7 @@ import {
   postFileIds,
   samePostContent,
 } from "./own-post-presentation.ts";
+import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -98,6 +99,8 @@ type Settings = {
   channelIds: readonly string[];
   threadRootId?: string;
   getChannel: (id: string) => OwnPostChannel | undefined;
+  /** People and groups the edit field may offer after @ in this channel. */
+  mentions?: (channelId: string) => ComposerMentionSource | undefined;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   onDeleteRoot: (post: LocalPost) => void;
   visiblePost: (id: string) => PostOpening | undefined;
@@ -859,6 +862,8 @@ export function useOwnPublishedPost(settings: Settings) {
     start,
     online,
     keys: settings.keys,
+    mentions: (post: LocalPost) => settings.mentions?.(post.channelId),
+    sessionIssue: settings.sessionIssue,
     emojiAccount: connection,
     editFiles:
       attachments &&

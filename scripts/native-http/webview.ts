@@ -4975,6 +4975,7 @@ export function webviewServers(
           "live-show-personal-conversation",
           "live-posts-" + "s".repeat(26),
           "live-posts-" + "d".repeat(26),
+          "live-composer-mention-people",
           "live-window-send",
           "live-window-thread",
           ...clipboardPolicySteps.map((action) => `copy-${action}`),

@@ -249,6 +249,24 @@ export async function respondToWorkspace(
         : "channel-visit-clear",
     );
   }
+  if (path === "users/autocomplete") {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      in_team: team,
+      in_channel: town,
+      name: "fixture",
+      limit: "25",
+    });
+    return json(
+      {
+        users: [{ id: member, username: "fixture-author" }],
+        out_of_channel: [{ id: self, username: "fixture-peer" }],
+      },
+      "live-composer-mention-people",
+    );
+  }
   if (
     visible?.ownProfileActive &&
     (path === "users/me" || path === "users/me/patch")

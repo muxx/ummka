@@ -28,7 +28,7 @@ import {
 } from "./own-channel-membership.ts";
 import { projectComposerPreferences } from "./saved-composer-preferences.ts";
 
-type DirectoryRequest = <T>(
+export type DirectoryRequest = <T>(
   send: (options: { signal: AbortSignal }) => Promise<T>,
 ) => Promise<T>;
 

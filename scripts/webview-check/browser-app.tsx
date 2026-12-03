@@ -23,6 +23,7 @@ import {
   checkChannelFilePicker,
   checkThreadFilePicker,
 } from "./composer-file-picker.ts";
+import { checkComposerMentionPicker } from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
@@ -321,6 +322,9 @@ async function checkBrowserWorkspace(
   const townDraft = await ui.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Town Square…",
   });
+  await fixtureStep("channel-mention-picker", () =>
+    checkComposerMentionPicker(host, townDraft),
+  );
   const sentText = "Posted from the channel window";
   flushSync(() => fireEvent.input(townDraft, { target: { value: sentText } }));
   const sendButton = ui.getByRole<HTMLButtonElement>("button", {

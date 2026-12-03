@@ -1,0 +1,148 @@
+import { expect, test } from "vitest";
+import {
+  composerMentionChoices,
+  composerMentionTerm,
+  mentionAvatarName,
+  mentionPersonName,
+} from "./composer-mention-choices.ts";
+
+const person = (
+  id: string,
+  username: string,
+  names: { firstName?: string; lastName?: string; nickname?: string } = {},
+) => ({
+  id: id.repeat(26),
+  username,
+  firstName: names.firstName ?? "",
+  lastName: names.lastName ?? "",
+  nickname: names.nickname ?? "",
+  remoteUsername: "",
+});
+const alice = person("a", "alice", { firstName: "Алиса", lastName: "Лидделл" });
+const bob = person("b", "bob", { nickname: "Боб" });
+const design = { id: "d".repeat(26), name: "design", displayName: "Дизайн" };
+const docs = { id: "e".repeat(26), name: "docs", displayName: "Документация" };
+
+test.each([
+  ["@", 1, { from: 0, term: "" }],
+  ["Привет, @", 9, { from: 8, term: "" }],
+  ["Привет @Al и пока", 10, { from: 7, term: "al" }],
+  ["(@al", 4, { from: 1, term: "al" }],
+  ["**@al", 5, { from: 2, term: "al" }],
+  ["@@al", 4, { from: 1, term: "al" }],
+  ["первая\n@ли", 10, { from: 7, term: "ли" }],
+  ["@first.last-name_x", 18, { from: 0, term: "first.last-name_x" }],
+])("finds the @ term before the caret in %j", (message, caret, expected) => {
+  expect(composerMentionTerm(message, caret)).toEqual(expected);
+});
+
+test.each([
+  ["mail@al", 7],
+  ["путь_@al", 8],
+  ["@al ", 4],
+  ["`@al`", 4],
+  ["```\n@al", 7],
+  ["    @al", 7],
+  ["<https://example.com/@al>", 24],
+  ["@al", 0],
+  [`@${"a".repeat(65)}`, 66],
+])("does not intercept %j at %i", (message, caret) => {
+  expect(composerMentionTerm(message, caret)).toBeNull();
+});
+
+test("orders non-empty sections and lets channel mentions follow permission and prefix", () => {
+  const choices = composerMentionChoices({
+    term: "",
+    people: { term: "", rows: { users: [alice], outOfChannel: [bob, alice] } },
+    groups: { term: "", rows: [docs, design] },
+    channelMentions: true,
+    edited: false,
+    language: "ru",
+  });
+  const rows = choices.map(({ section, handle, name }) => [
+    section,
+    handle,
+    name,
+  ]);
+  expect(rows).toEqual([
+    ["members", "alice", "Алиса Лидделл"],
+    ["groups", "design", "Дизайн"],
+    ["groups", "docs", "Документация"],
+    ["special", "here", "Уведомит тех, кто в сети"],
+    ["special", "channel", "Уведомит весь канал"],
+    ["special", "all", "Уведомит весь канал"],
+    ["outside", "bob", "(Боб)"],
+  ]);
+
+  const narrowed = composerMentionChoices({
+    term: "ch",
+    people: null,
+    groups: null,
+    channelMentions: true,
+    edited: true,
+    language: "en",
+  });
+  expect(narrowed).toEqual([
+    {
+      kind: "special",
+      section: "special",
+      handle: "channel",
+      name: "Everyone in the channel",
+    },
+  ]);
+  expect(
+    composerMentionChoices({
+      term: "",
+      people: null,
+      groups: null,
+      channelMentions: false,
+      edited: false,
+      language: "ru",
+    }),
+  ).toEqual([]);
+});
+
+test("rows read for an earlier term stay only while they still match", () => {
+  const people = {
+    term: "",
+    rows: { users: [alice, bob], outOfChannel: [] },
+  };
+  const groups = { term: "", rows: [design, docs] };
+  const shown = (term: string) =>
+    composerMentionChoices({
+      term,
+      people,
+      groups,
+      channelMentions: false,
+      edited: false,
+      language: "ru",
+    }).map(({ handle }) => handle);
+  expect(shown("ал")).toEqual(["alice"]);
+  expect(shown("лид")).toEqual(["alice"]);
+  expect(shown("бо")).toEqual(["bob"]);
+  expect(shown("док")).toEqual(["docs"]);
+  expect(shown("zz")).toEqual([]);
+
+  // The server is the authority for its own term, including matches the
+  // client cannot see.
+  expect(
+    composerMentionChoices({
+      term: "zz",
+      people: { term: "zz", rows: { users: [alice], outOfChannel: [] } },
+      groups: null,
+      channelMentions: false,
+      edited: false,
+      language: "ru",
+    }).map(({ handle }) => handle),
+  ).toEqual(["alice"]);
+});
+
+test("a person is named by full name and nickname", () => {
+  expect(mentionPersonName(alice)).toBe("Алиса Лидделл");
+  const carol = person("c", "carol", { firstName: "Кэрол", nickname: "К" });
+  expect(mentionPersonName(carol)).toBe("Кэрол (К)");
+  expect(mentionPersonName(person("d", "dan"))).toBe("");
+  expect(mentionAvatarName(alice)).toBe("Алиса Лидделл");
+  expect(mentionAvatarName(bob)).toBe("Боб");
+  expect(mentionAvatarName(person("d", "dan"))).toBe("dan");
+});

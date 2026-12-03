@@ -44,6 +44,11 @@ export function profileNames(user: User) {
 
 type ProfileNames = ReturnType<typeof profileNames>;
 
+/** Resetting an avatar stores the negative Unix millisecond timestamp in Mattermost. */
+export function profilePictureVersion(user: User) {
+  return timeField(user.lastPictureUpdate, Number.MIN_SAFE_INTEGER);
+}
+
 export function channelProfile(user: User) {
   const names = profileNames(user);
   if (user.isBot !== undefined && typeof user.isBot !== "boolean")
@@ -56,11 +61,7 @@ export function channelProfile(user: User) {
     position: textField(user.position),
     updateAt: timeField(user.updateAt),
     deleteAt: timeField(user.deleteAt),
-    // Resetting an avatar stores the negative Unix millisecond timestamp in Mattermost.
-    lastPictureUpdate: timeField(
-      user.lastPictureUpdate,
-      Number.MIN_SAFE_INTEGER,
-    ),
+    lastPictureUpdate: profilePictureVersion(user),
     isBot,
     ...(botDescription && { botDescription }),
     isGuest: textField(user.roles).split(" ").includes("system_guest"),

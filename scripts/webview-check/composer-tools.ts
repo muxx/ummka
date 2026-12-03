@@ -181,3 +181,29 @@ export async function checkComposerTools({
   });
   flushSync(() => fireEvent.input(reply, { target: { value: start } }));
 }
+
+export async function checkComposerMentionPicker(
+  host: HTMLElement,
+  field: HTMLTextAreaElement,
+) {
+  field.focus();
+  flushSync(() =>
+    fireEvent.input(field, { target: { value: "Hello @fixture" } }),
+  );
+  const outside = await within(host).findByRole(
+    "group",
+    { name: "Not in channel" },
+    { timeout: 8000 },
+  );
+  const peer = within(outside).getByRole("option", { name: /@fixture-peer/ });
+  flushSync(() => fireEvent.click(peer));
+  await waitFor(() => {
+    if (
+      field.value !== "Hello @fixture-peer " ||
+      document.activeElement !== field
+    )
+      throw Error(
+        "Picking a person outside the channel did not preserve the draft and focus",
+      );
+  });
+}

@@ -14,10 +14,28 @@ import type {
   AutocompleteSuggestion,
 } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import {
+  composerMentionTerm,
+  type MentionChoice,
+  type MentionSection,
+  mentionAvatarName,
+  mentionChoiceCopy,
+} from "./composer-mention-choices.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { initials } from "./profile-initials.ts";
+import {
+  type ComposerMentionSource,
+  useComposerMentionChoices,
+} from "./use-composer-mention-choices.ts";
+import { currentBadge } from "./use-own-presence.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./draft-command-suggestions.css";
+import "./composer-mention.css";
+
+export type { ComposerMentionSource };
 
 export type ComposerCommandSource = {
   teamId: string;
@@ -27,7 +45,13 @@ export type ComposerCommandSource = {
 
 type Input = { message: string; start: number; end: number };
 type Hint = { title: string; description: string };
-type Option = Hint & { hint?: string; completion: string };
+type Option = Hint & {
+  hint?: string;
+  completion: string;
+  /** The completion replaces the text from here to the caret. */
+  from: number;
+  mention?: MentionChoice;
+};
 
 const copy = {
   en: {
@@ -42,6 +66,12 @@ const copy = {
   },
 };
 const noOptions: readonly Option[] = [];
+const sectionOrder: readonly MentionSection[] = [
+  "members",
+  "groups",
+  "special",
+  "outside",
+];
 
 function fieldInput(field: HTMLTextAreaElement): Input {
   return {
@@ -59,8 +89,15 @@ function sample(
   return { title: hint ? `${trigger} ${hint}` : trigger, description };
 }
 
-export function useComposerCommandSuggestions({
-  source,
+/**
+ * Suggestions for the text before the caret: slash commands at the start of a
+ * draft, people and groups after @ elsewhere. Both share one list, keyboard
+ * navigation and completion.
+ */
+export function useComposerSuggestions({
+  commands: source,
+  mentions,
+  edited = false,
   location,
   field,
   language,
@@ -70,7 +107,10 @@ export function useComposerCommandSuggestions({
   change,
   sessionIssue,
 }: {
-  source?: ComposerCommandSource;
+  commands?: ComposerCommandSource;
+  mentions?: ComposerMentionSource;
+  /** Completion edits a saved post, which doesn't notify anyone. */
+  edited?: boolean;
   location: { channelId: string; rootId?: string };
   field: RefObject<HTMLTextAreaElement | null>;
   language: EntryLanguage;
@@ -91,7 +131,7 @@ export function useComposerCommandSuggestions({
   const request = useRef<AbortController | null>(null);
   const selection = useRef<{ node: HTMLTextAreaElement; input: Input }>(null);
   const [input, setInput] = useState<Input | null>(null);
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState<string | number>(0);
   const [response, setResponse] = useState<{
     input: Input;
     signal: AbortSignal;
@@ -103,7 +143,11 @@ export function useComposerCommandSuggestions({
       ? input
       : null;
   const beforeCaret = eligible?.message.slice(0, eligible.start) ?? "";
-  const slash = beforeCaret.startsWith("/") && !/[\r\n]/u.test(beforeCaret);
+  // Text that starts with a slash is a command while commands are available.
+  const commandText =
+    source !== undefined && eligible?.message.startsWith("/") === true;
+  const slash =
+    commandText && beforeCaret.startsWith("/") && !/[\r\n]/u.test(beforeCaret);
   const split = beforeCaret.search(/\s/u);
   const argumentsStarted = slash && split >= 0;
   const trigger = (split < 0 ? beforeCaret : beforeCaret.slice(0, split))
@@ -124,6 +168,22 @@ export function useComposerCommandSuggestions({
     argumentsStarted && trigger && online && (command || catalog === null)
       ? beforeCaret
       : null;
+  const mentionable = Boolean(mentions) && !commandText;
+  const mentionTerm = useMemo(
+    () =>
+      mentionable && eligible
+        ? composerMentionTerm(eligible.message, eligible.start)
+        : null,
+    [mentionable, eligible],
+  );
+  const mentioned = useComposerMentionChoices({
+    source: mentions,
+    term: mentionTerm?.term ?? null,
+    online,
+    edited,
+    language,
+    sessionIssue,
+  });
 
   const issue = useEffectEvent((error: unknown) => {
     const problem = workspaceFailure(error, "network");
@@ -169,6 +229,7 @@ export function useComposerCommandSuggestions({
       .map((entry) => ({
         title: `/${entry.trigger}`,
         completion: `/${entry.trigger}`,
+        from: 0,
         hint: entry.autoCompleteHint,
         description: entry.autoCompleteDesc ?? "",
       }));
@@ -191,6 +252,7 @@ export function useComposerCommandSuggestions({
           .map((row) => ({
             title: `${name} ${row.suggestion}`,
             completion: `/${row.complete}`,
+            from: 0,
             hint: row.hint,
             description: row.description ?? "",
           })) ?? noOptions;
@@ -202,6 +264,14 @@ export function useComposerCommandSuggestions({
           free.description || command?.autoCompleteDesc || "",
         );
     }
+  } else if (mentionTerm) {
+    options = mentioned.choices.map((choice) => ({
+      title: `@${choice.handle}`,
+      completion: `@${choice.handle}`,
+      from: mentionTerm.from,
+      description: choice.name,
+      mention: choice,
+    }));
   }
 
   const popupKind = options.length
@@ -214,7 +284,7 @@ export function useComposerCommandSuggestions({
   useLayoutEffect(() => {
     if (!popupKind) return;
     const panel = popup.current;
-    const editor = field.current?.closest(".draft-box");
+    const editor = field.current?.closest(".draft-box, .own-post-editor");
     const viewport = editor?.closest(
       ".channels-pane-body, .channels-conversation",
     );
@@ -233,8 +303,24 @@ export function useComposerCommandSuggestions({
         history?.getBoundingClientRect().top ?? area.top,
       );
       const edge = Math.min(window.innerHeight, area.bottom, clip.bottom);
-      const anchor = editor.getBoundingClientRect().top - 4;
+      const box = editor.getBoundingClientRect();
+      const anchor = box.top - 4;
+      const above = anchor - top;
+      const below = Math.max(0, edge - box.bottom - 4);
       const minimum = Math.min(60, Math.max(0, edge - top));
+      // An editor inside history can sit near the top. The list then opens
+      // below it when there is more room there.
+      if (
+        editor.matches(".own-post-editor") &&
+        above < Math.min(panel.scrollHeight, 160) &&
+        below > above
+      ) {
+        panel.dataset.placement = "below";
+        panel.style.setProperty("--draft-command-space", `${below}px`);
+        panel.style.setProperty("--draft-command-shift", "0px");
+        return;
+      }
+      delete panel.dataset.placement;
       const bottom = Math.min(edge, Math.max(top + minimum, anchor));
       panel.style.setProperty(
         "--draft-command-space",
@@ -259,7 +345,22 @@ export function useComposerCommandSuggestions({
     };
   }, [field, popupKind]);
 
-  const selected = Math.min(cursor, options.length - 1);
+  function optionCursor(option: Option, index: number) {
+    return option.mention
+      ? `${option.mention.section}:${option.completion}`
+      : index;
+  }
+  const selected =
+    typeof cursor === "number"
+      ? Math.min(cursor, options.length - 1)
+      : options.length
+        ? Math.max(
+            0,
+            options.findIndex(
+              (option, i) => optionCursor(option, i) === cursor,
+            ),
+          )
+        : -1;
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
@@ -282,7 +383,12 @@ export function useComposerCommandSuggestions({
     retain(null);
   }
   function type(node: HTMLTextAreaElement) {
-    if (source && enabled && !composing.current && node.value.startsWith("/"))
+    const value = node.value;
+    if (
+      enabled &&
+      !composing.current &&
+      ((source && value.startsWith("/")) || (mentions && value.includes("@")))
+    )
       retain(fieldInput(node));
     else dismiss();
   }
@@ -311,10 +417,14 @@ export function useComposerCommandSuggestions({
     const completion = option.completion.endsWith(" ")
       ? option.completion
       : `${option.completion} `;
+    const caret = option.from + completion.length;
     const next = {
-      message: completion + node.value.slice(eligible.start),
-      start: completion.length,
-      end: completion.length,
+      message:
+        node.value.slice(0, option.from) +
+        completion +
+        node.value.slice(eligible.start),
+      start: caret,
+      end: caret,
     };
     selection.current = { node, input: next };
     retain(next);
@@ -341,7 +451,11 @@ export function useComposerCommandSuggestions({
     }
     if (
       event.key === "Escape" &&
-      (options.length || hint || missing || (query && rows === null))
+      (options.length ||
+        hint ||
+        missing ||
+        (query && rows === null) ||
+        (mentionTerm && mentioned.pending))
     ) {
       event.preventDefault();
       event.stopPropagation();
@@ -362,17 +476,112 @@ export function useComposerCommandSuggestions({
     const index =
       (selected + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
       options.length;
-    setCursor(index);
+    setCursor(optionCursor(options[index], index));
     const list = popup.current;
-    const row = list?.children[index];
+    const row = list?.ownerDocument.getElementById(optionId(index));
     if (list && row) {
       const viewport = list.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
+      // A section heading stays visible above the first row of its section.
+      const heading = row.previousElementSibling;
+      const headingHeight =
+        heading instanceof HTMLElement &&
+        heading.classList.contains("composer-mention__heading")
+          ? heading.getBoundingClientRect().height
+          : 0;
       list.scrollTop +=
-        Math.min(0, bounds.top - viewport.top) ||
+        Math.min(0, bounds.top - headingHeight - viewport.top) ||
         Math.max(0, bounds.bottom - viewport.bottom);
     }
     return true;
+  }
+
+  const presenceCopy = workspaceCopy[language].presence;
+  function renderOption(option: Option, index: number) {
+    const mention = option.mention;
+    const presence =
+      mention?.kind === "person"
+        ? currentBadge(mentions?.presence?.get(mention.person.id))
+        : undefined;
+    const shown = presence === "invisible" ? "offline" : presence;
+    return (
+      <button
+        type="button"
+        className={
+          mention
+            ? "draft-command-option composer-mention__option"
+            : "draft-command-option"
+        }
+        id={optionId(index)}
+        key={optionId(index)}
+        role="option"
+        tabIndex={-1}
+        aria-selected={selected === index}
+        aria-label={[
+          [option.title, option.hint].filter(Boolean).join(" "),
+          option.description,
+          shown && presenceCopy[shown],
+        ]
+          .filter(Boolean)
+          .join(". ")}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => choose(option)}
+      >
+        {mention && (
+          <span
+            className="composer-mention__avatar"
+            data-kind={mention.kind}
+            data-presence={shown}
+            aria-hidden="true"
+          >
+            {mention.kind === "person" ? (
+              <ProfileAvatar
+                profile={{
+                  id: mention.person.id,
+                  lastPictureUpdate: mention.person.lastPictureUpdate ?? null,
+                }}
+              >
+                {initials(mentionAvatarName(mention.person))}
+              </ProfileAvatar>
+            ) : (
+              <MentionGlyph kind={mention.kind} />
+            )}
+          </span>
+        )}
+        <span className="draft-command-title">
+          {option.title}
+          {option.hint && (
+            <span className="draft-command-args"> {option.hint}</span>
+          )}
+        </span>
+        {option.description && (
+          <span className="draft-command-description">
+            {option.description}
+          </span>
+        )}
+      </button>
+    );
+  }
+  function renderSection(section: MentionSection) {
+    const rows = options.flatMap((option, index) =>
+      option.mention?.section === section ? [index] : [],
+    );
+    if (!rows.length) return null;
+    const title = mentionChoiceCopy[language].sections[section];
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: A listbox section groups options, independent of form controls.
+      <div
+        key={section}
+        className="composer-mention__section"
+        role="group"
+        aria-label={title}
+      >
+        <div className="composer-mention__heading" aria-hidden="true">
+          {title}
+        </div>
+        {rows.map((index) => renderOption(options[index], index))}
+      </div>
+    );
   }
 
   return {
@@ -382,7 +591,8 @@ export function useComposerCommandSuggestions({
     composition,
     keyDown,
     fieldProps: {
-      "aria-autocomplete": source && enabled ? ("list" as const) : undefined,
+      "aria-autocomplete":
+        (source || mentions) && enabled ? ("list" as const) : undefined,
       "aria-controls": options.length ? listId : undefined,
       "aria-activedescendant": selected >= 0 ? optionId(selected) : undefined,
       "aria-describedby": hint || missing ? hintId : undefined,
@@ -391,43 +601,19 @@ export function useComposerCommandSuggestions({
       <>
         {options.length > 0 && (
           <div
-            className="draft-command-popup draft-command-list"
+            className={
+              mentionTerm
+                ? "draft-command-popup draft-command-list composer-mention"
+                : "draft-command-popup draft-command-list"
+            }
             ref={popup}
             id={listId}
             role="listbox"
             aria-label={copy[language].list}
           >
-            {options.map((option, index) => (
-              <button
-                type="button"
-                className="draft-command-option"
-                id={optionId(index)}
-                key={optionId(index)}
-                role="option"
-                tabIndex={-1}
-                aria-selected={selected === index}
-                aria-label={[
-                  [option.title, option.hint].filter(Boolean).join(" "),
-                  option.description,
-                ]
-                  .filter(Boolean)
-                  .join(". ")}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => choose(option)}
-              >
-                <span className="draft-command-title">
-                  {option.title}
-                  {option.hint && (
-                    <span className="draft-command-args"> {option.hint}</span>
-                  )}
-                </span>
-                {option.description && (
-                  <span className="draft-command-description">
-                    {option.description}
-                  </span>
-                )}
-              </button>
-            ))}
+            {mentionTerm
+              ? sectionOrder.map(renderSection)
+              : options.map(renderOption)}
           </div>
         )}
         {hint && (
@@ -460,4 +646,26 @@ export function useComposerCommandSuggestions({
       </>
     ),
   };
+}
+
+function MentionGlyph({ kind }: { kind: "group" | "special" }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {kind === "group" ? (
+        <path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.8c1.9.7 3.2 2.5 3.5 5.2" />
+      ) : (
+        <path d="M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm0 0v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1" />
+      )}
+    </svg>
+  );
 }

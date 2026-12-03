@@ -106,6 +106,7 @@ import {
   composerFileCopy,
   draftFileAnnouncement,
 } from "./composer-file-copy.ts";
+import { composerMentionSource } from "./composer-mention-source.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
@@ -4014,6 +4015,10 @@ export function ChannelsWorkspace({
         }
       );
     },
+    mentions(id) {
+      const room = ownPostRoom(id);
+      return room && composerMentionSource(workspace, room, permission);
+    },
     sessionIssue,
     composerField: (surface) =>
       surface === "thread" ? replyField.current : draftField.current,
@@ -4638,6 +4643,7 @@ export function ChannelsWorkspace({
           catalog: workspace.commandCatalog,
           read: connection.readCommandSuggestions,
         }}
+        mentions={composerMentionSource(workspace, target, permission)}
         attachments={composerFiles?.draft({ channelId: target.id, rootId })}
         upload={channelUploadCapability(
           policy.server.value,

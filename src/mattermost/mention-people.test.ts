@@ -74,6 +74,7 @@ test("returns the signed in-channel and out-of-channel rows in server order and 
           first_name: "Zeta",
           last_name: "User",
           email: "hidden@example.test",
+          last_picture_update: 1_700_000_000_000,
         },
         {
           id: remote,
@@ -98,6 +99,7 @@ test("returns the signed in-channel and out-of-channel rows in server order and 
         lastName: "User",
         nickname: "",
         remoteUsername: "",
+        lastPictureUpdate: 1_700_000_000_000,
       },
       {
         id: remote,

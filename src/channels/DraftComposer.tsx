@@ -51,8 +51,9 @@ import { PendingCommandActions } from "./PendingCommandActions.tsx";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import {
   type ComposerCommandSource,
-  useComposerCommandSuggestions,
-} from "./use-composer-command-suggestions.tsx";
+  type ComposerMentionSource,
+  useComposerSuggestions,
+} from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
@@ -66,6 +67,7 @@ type FieldProps = {
   formattingKey?: FormattingBarContext;
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
+  mentions?: ComposerMentionSource;
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
@@ -207,6 +209,7 @@ function DraftField({
   const {
     attachments,
     commands,
+    mentions,
     editLast,
     upload,
     selections,
@@ -299,9 +302,6 @@ function DraftField({
       : null;
   const pending =
     state.stored.commandPending && state.message === state.stored.message;
-  const resultText =
-    feedback && (!pending || answer?.kind === "answered")
-      ? draftActionFeedback(feedback, language)
   const wide = useMemo(
     () =>
       !deletedRoot && (!state.message.startsWith("/") || textRevision)
@@ -330,6 +330,9 @@ function DraftField({
     audience.status === "ready" ? audience.value : undefined,
   );
   const quietId = quiet ? `${id}-quiet-mention` : undefined;
+  const resultText =
+    feedback && (!pending || answer?.kind === "answered")
+      ? draftActionFeedback(feedback, language)
       : "";
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
@@ -406,8 +409,9 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
-  const suggestions = useComposerCommandSuggestions({
-    source: commands,
+  const suggestions = useComposerSuggestions({
+    commands,
+    mentions,
     location: editor.location,
     field: fieldRef,
     language,
@@ -913,15 +917,15 @@ function DraftField({
           language={language}
           disabled={toolsDisabled}
         />
-        <div className="draft-send-row">
-          <ComposerToolButtons
-            language={language}
-            tools={tools}
         {quiet && (
           <p className="draft-quiet-mention" id={quietId} role="status">
             {quiet}
           </p>
         )}
+        <div className="draft-send-row">
+          <ComposerToolButtons
+            language={language}
+            tools={tools}
             disabled={toolsDisabled}
             attachment={
               attachments &&

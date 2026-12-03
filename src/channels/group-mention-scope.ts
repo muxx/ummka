@@ -38,17 +38,16 @@ type GroupDirectory =
 type MentionedGroup = { id: string; handle: string };
 
 /** The directory always supplies custom groups. Synced groups follow the selected scope. */
-export function matchGroupMentions(
-  candidates: readonly string[],
+export function referenceableGroups(
   policy: GroupPolicy,
   rows: GroupDirectory,
-): MentionedGroup[] {
-  if (!candidates.length || !policy.canMentionGroups) return [];
-  const byName = new Map<string, Group>();
+): ReadonlyMap<string, Group & { name: string }> {
+  const byName = new Map<string, Group & { name: string }>();
+  if (!policy.canMentionGroups) return byName;
 
   function add(group: Group) {
     if (group.name && group.deleteAt === 0 && group.allowReference === true)
-      byName.set(group.name, group);
+      byName.set(group.name, { ...group, name: group.name });
   }
 
   if (policy.customGroups)
@@ -61,6 +60,16 @@ export function matchGroupMentions(
       if (group.source === "ldap" || group.source?.startsWith("plugin_"))
         add(group);
   }
+  return byName;
+}
+
+export function matchGroupMentions(
+  candidates: readonly string[],
+  policy: GroupPolicy,
+  rows: GroupDirectory,
+): MentionedGroup[] {
+  if (!candidates.length || !policy.canMentionGroups) return [];
+  const byName = referenceableGroups(policy, rows);
 
   const matched = new Map<string, MentionedGroup>();
   for (const candidate of candidates) {

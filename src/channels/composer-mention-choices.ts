@@ -1,0 +1,205 @@
+import type { EntryLanguage } from "../entry/language.ts";
+import type { MentionPerson } from "../mattermost/mention-people.ts";
+import { mentionableText } from "../mattermost/post-mentions.ts";
+import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
+
+// Mattermost usernames and group names are at most 64 characters. A letter,
+// digit or underscore before @ belongs to an address, not a mention.
+const termPattern = /(?<![\p{L}\p{N}_])@([\p{L}\p{N}._-]{0,64})$/u;
+
+type MentionTerm = { from: number; term: string };
+
+/** Finds the @ term that ends at the caret in text that Mattermost reads for mentions. */
+export function composerMentionTerm(
+  message: string,
+  caret: number,
+): MentionTerm | null {
+  const before = message.slice(0, caret);
+  const match = termPattern.exec(before);
+  if (!match) return null;
+  // Code, autolinks and addresses drop out of mentionable text. A private-use
+  // mark at the caret shows whether this @ survives as plain text.
+  let caretMark = "\uE000";
+  while (message.includes(caretMark)) caretMark += "\uE001";
+  const marked = before + caretMark + message.slice(caret);
+  if (!mentionableText(marked).includes(match[0] + caretMark)) return null;
+  return { from: caret - match[0].length, term: match[1].toLowerCase() };
+}
+
+const specialMentions = ["here", "channel", "all"] as const;
+type SpecialMention = (typeof specialMentions)[number];
+export type MentionSection = "members" | "groups" | "special" | "outside";
+
+export type MentionChoice =
+  | {
+      kind: "person";
+      section: "members" | "outside";
+      handle: string;
+      name: string;
+      person: MentionPerson;
+    }
+  | {
+      kind: "group";
+      section: "groups";
+      handle: string;
+      name: string;
+      id: string;
+    }
+  | {
+      kind: "special";
+      section: "special";
+      handle: SpecialMention;
+      name: string;
+    };
+
+export const mentionChoiceCopy = {
+  en: {
+    sections: {
+      members: "Channel members",
+      groups: "Groups",
+      special: "Special mentions",
+      outside: "Not in channel",
+    },
+    special: {
+      here: "Notifies everyone online in the channel",
+      channel: "Notifies everyone in the channel",
+      all: "Notifies everyone in the channel",
+    },
+    editedSpecial: {
+      here: "Everyone online in the channel",
+      channel: "Everyone in the channel",
+      all: "Everyone in the channel",
+    },
+  },
+  ru: {
+    sections: {
+      members: "В канале",
+      groups: "Группы",
+      special: "Специальные упоминания",
+      outside: "Вне канала",
+    },
+    special: {
+      here: "Уведомит тех, кто в сети",
+      channel: "Уведомит весь канал",
+      all: "Уведомит весь канал",
+    },
+    // A saved edit doesn't notify anyone, so the purpose stays neutral.
+    editedSpecial: {
+      here: "Те, кто в сети",
+      channel: "Весь канал",
+      all: "Весь канал",
+    },
+  },
+} satisfies Record<EntryLanguage, unknown>;
+
+function startsWord(text: string, term: string) {
+  const value = text.toLowerCase();
+  return (
+    value.startsWith(term) ||
+    value.split(/\s+/u).some((word) => word.startsWith(term))
+  );
+}
+
+/** Mattermost matches the username, names and nickname by prefix. */
+function personMatches(person: MentionPerson, term: string) {
+  if (!term) return true;
+  return [
+    person.username,
+    person.remoteUsername,
+    person.nickname,
+    `${person.firstName} ${person.lastName}`,
+  ].some((field) => startsWord(field, term));
+}
+
+function groupMatches(group: SuggestedMentionGroup, term: string) {
+  return (
+    !term ||
+    group.name.toLowerCase().startsWith(term) ||
+    startsWord(group.displayName, term)
+  );
+}
+
+export function mentionPersonName(person: MentionPerson) {
+  const full = `${person.firstName} ${person.lastName}`.trim();
+  const nickname = person.nickname.trim();
+  return [full, nickname && `(${nickname})`].filter(Boolean).join(" ");
+}
+
+/** The name behind the avatar initials while the picture loads. */
+export function mentionAvatarName(person: MentionPerson) {
+  const full = `${person.firstName} ${person.lastName}`.trim();
+  return full || person.nickname.trim() || person.username;
+}
+
+type Answer<T> = { term: string; rows: T };
+
+/**
+ * Builds the @ list in a fixed section order. Rows read for an earlier term
+ * stay visible only while they still match the current term.
+ */
+export function composerMentionChoices({
+  term,
+  people,
+  groups,
+  channelMentions,
+  edited,
+  language,
+}: {
+  term: string;
+  people?: Answer<{
+    users: readonly MentionPerson[];
+    outOfChannel: readonly MentionPerson[];
+  }> | null;
+  groups?: Answer<readonly SuggestedMentionGroup[]> | null;
+  channelMentions: boolean;
+  edited: boolean;
+  language: EntryLanguage;
+}): MentionChoice[] {
+  const exact = people?.term === term;
+  const keep = (person: MentionPerson) => exact || personMatches(person, term);
+  const person =
+    (section: "members" | "outside") =>
+    (row: MentionPerson): MentionChoice => ({
+      kind: "person",
+      section,
+      handle: row.username,
+      name: mentionPersonName(row),
+      person: row,
+    });
+  const named = new Set<string>();
+  const members = (people?.rows.users ?? [])
+    .filter(keep)
+    .map(person("members"));
+  for (const row of members) named.add(row.handle);
+  const outside = (people?.rows.outOfChannel ?? [])
+    .filter((row) => keep(row) && !named.has(row.username))
+    .map(person("outside"));
+  const groupChoices = (groups?.rows ?? [])
+    .filter((group) => groupMatches(group, term))
+    .sort((a, b) => a.name.localeCompare(b.name, "en"))
+    .slice(0, 25)
+    .map(
+      (group): MentionChoice => ({
+        kind: "group",
+        section: "groups",
+        handle: group.name,
+        name: group.displayName,
+        id: group.id,
+      }),
+    );
+  const copy = mentionChoiceCopy[language];
+  const purpose = edited ? copy.editedSpecial : copy.special;
+  const special = channelMentions
+    ? specialMentions
+        .filter((handle) => handle.startsWith(term))
+        .map(
+          (handle): MentionChoice => ({
+            kind: "special",
+            section: "special",
+            handle,
+            name: purpose[handle],
+          }),
+        )
+    : [];
+  return [...members, ...groupChoices, ...special, ...outside];
+}
