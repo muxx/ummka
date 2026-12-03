@@ -97,7 +97,11 @@ type Packet =
       kind: "notice";
       receipt: string;
       generation: number;
-      notice: ChannelEventNotice;
+      notice:
+        | Exclude<ChannelEventNotice, { kind: "typing" }>
+        | (Extract<ChannelEventNotice, { kind: "typing" }> & {
+            decodedAtMs: number;
+          });
     }
   | { kind: "cancel"; receipt: string }
   | {
@@ -251,7 +255,18 @@ async function observe(
     const attempt = new AbortController();
     const delivery = AbortSignal.any([signal, attempt.signal]);
     current = { receipt: packet.receipt, attempt };
-    const notice = packet.notice;
+    const wire = packet.notice;
+    // The WebView can suspend channel callbacks after Rust sends the packet.
+    const notice: ChannelEventNotice =
+      wire.kind === "typing"
+        ? {
+            kind: wire.kind,
+            channelId: wire.channelId,
+            userId: wire.userId,
+            rootId: wire.rootId,
+            ageMs: Math.max(wire.ageMs, Date.now() - wire.decodedAtMs),
+          }
+        : wire;
     const receivedAt = notice.kind === "typing" ? performance.now() : 0;
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
     applying = applying.then(async () => {

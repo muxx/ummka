@@ -42,6 +42,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   const received = deferred<(packet: unknown) => void>(),
     stopped = deferred<void>();
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  vi.spyOn(Date, "now").mockReturnValue(10_000);
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "prepare_channel_observer") return "observer";
@@ -90,7 +91,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   expect(await sendTyping(channel)).toBe(false);
   send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
   expect(await sendTyping(channel)).toBe(true);
-  send(packet);
+  send({ ...packet, notice: { ...packet.notice, decodedAtMs: Date.now() } });
   await started.promise;
   const audience = {
     kind: "audience",
@@ -137,7 +138,12 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   const direct = "d".repeat(26);
   expect(await sendTyping(direct, root, null)).toBe(true);
   clock.mockReturnValue(100);
-  send({ ...packet, notice: nextNotice, receipt: "new", generation: 2 });
+  send({
+    ...packet,
+    notice: { ...nextNotice, decodedAtMs: Date.now() - nextNotice.ageMs },
+    receipt: "new",
+    generation: 2,
+  });
   send({ kind: "cancel", receipt: "old" });
   clock.mockReturnValue(1200);
   released.resolve();
@@ -1092,6 +1098,7 @@ test.each([true, false])(
       root: string | null,
       generation: number,
       ageMs = 0,
+      decodedAtMs = Date.now() - ageMs,
     ) {
       send({
         kind: "notice",
@@ -1103,6 +1110,7 @@ test.each([true, false])(
           userId: authorId,
           rootId: root,
           ageMs,
+          decodedAtMs,
         },
       });
     }
@@ -1186,7 +1194,7 @@ test.each([true, false])(
       document.dispatchEvent(new Event("visibilitychange"));
       send({ kind: "reader", active: true, generation });
       socket("socket2", generation);
-      typing("queued-before-restore", null, generation, 1000);
+      typing("queued-before-restore", null, generation, 1, Date.now() - 1000);
       await ack("queued-before-restore");
       expect(main.snapshot()).toEqual([]);
       typing("stale", null, generation + 1);

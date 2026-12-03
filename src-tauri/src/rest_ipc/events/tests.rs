@@ -432,6 +432,9 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             if index != 0 {
                 assert!(age >= 50, "decoded during the previous receipt: {age} ms");
             }
+            let decoded = packet["notice"]["decodedAtMs"].as_u64().unwrap();
+            assert!(decoded > 0);
+            notice["decodedAtMs"] = json!(decoded);
             notice["ageMs"] = json!(age);
         }
         assert_eq!(packet["notice"], notice);

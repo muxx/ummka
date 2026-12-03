@@ -6,7 +6,7 @@ use crate::realtime::{
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod membership;
 use membership::{ActiveMembers, ChannelAudienceChange, OwnChannelMembership, own_membership};
@@ -34,6 +34,8 @@ pub(crate) enum Notice {
         address: ChannelTyping,
         #[serde(rename = "ageMs")]
         age_ms: u64,
+        #[serde(rename = "decodedAtMs")]
+        decoded_at_ms: u64,
     },
     Reconcile,
 }
@@ -437,7 +439,7 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     ProfilePicture(ProfilePictureChange),
-    Typing(ChannelTyping, Instant),
+    Typing(ChannelTyping, Instant, SystemTime),
     Reconcile,
 }
 
@@ -615,7 +617,11 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(Some(Address::Reaction(change)));
         }
         if let Some(typing) = event.channel_typing(self.account.user_id())? {
-            return Ok(Some(Address::Typing(typing, Instant::now())));
+            return Ok(Some(Address::Typing(
+                typing,
+                Instant::now(),
+                SystemTime::now(),
+            )));
         }
         event
             .channel_post_change(self.account.user_id())
@@ -665,8 +671,15 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),
-                Address::Typing(address, received) => Notice::Typing {
+                Address::Typing(address, received, decoded_at) => Notice::Typing {
                     address,
+                    decoded_at_ms: u64::try_from(
+                        decoded_at
+                            .duration_since(UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis(),
+                    )
+                    .unwrap_or(u64::MAX),
                     age_ms: u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX),
                 },
                 Address::Reconcile => Notice::Reconcile,
