@@ -14,10 +14,12 @@ type Participant = { id: string; name: string; bot: boolean };
 
 function TypingGroup({
   people,
+  active = true,
   language,
   limit,
 }: {
   people: Participant[];
+  active?: boolean;
   language: EntryLanguage;
   limit: number;
 }) {
@@ -68,7 +70,7 @@ function TypingGroup({
             <span>{listSeparator(language, index, names.length)}</span>
           )}
           <span
-            data-tooltip={index < visible.length ? name : undefined}
+            data-tooltip={active && index < visible.length ? name : undefined}
             data-tooltip-overflow={index < visible.length ? "" : undefined}
             className={
               index === visible.length ? "typing-count" : "typing-name-list"
@@ -149,9 +151,19 @@ export function EditorTypingLine({
           className="typing-line"
           aria-hidden={limit !== count || undefined}
         >
-          <TypingGroup people={humans} language={language} limit={count} />
+          <TypingGroup
+            people={humans}
+            language={language}
+            limit={count}
+            active={limit === count}
+          />
           {mixed && <span>{" · "}</span>}
-          <TypingGroup people={bots} language={language} limit={count} />
+          <TypingGroup
+            people={bots}
+            language={language}
+            limit={count}
+            active={limit === count}
+          />
         </div>
       ))}
       {limit === 0 && (

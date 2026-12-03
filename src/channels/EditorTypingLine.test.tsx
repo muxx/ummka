@@ -82,6 +82,11 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
       expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
         "Печатают: 2 · Работают: 2",
       );
+      expect(
+        screen
+          .getByRole("status")
+          .querySelector('[aria-hidden="true"] [data-tooltip]'),
+      ).toBeNull();
       for (const authorId of ["human", "human2"]) {
         act(() =>
           state.apply(
