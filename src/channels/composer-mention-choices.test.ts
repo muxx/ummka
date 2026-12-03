@@ -26,6 +26,7 @@ const docs = { id: "e".repeat(26), name: "docs", displayName: "Документ�
 test.each([
   ["@", 1, { from: 0, term: "" }],
   ["＠Анна Се", 8, { from: 0, term: "анна се" }],
+  ["@A\u0301l", 4, { from: 0, term: "a\u0301l" }],
   ["Привет @Anna Se", 15, { from: 7, term: "anna se" }],
   ["Привет, @", 9, { from: 8, term: "" }],
   ["Привет @Al и пока", 10, { from: 7, term: "al" }],
@@ -51,6 +52,10 @@ test.each([
   ["first&#33;@he.re", 13],
   ['"two words"@he.re', 14],
   ['"inside @he.re"@example.org', 11],
+  ['"inside @he.re"@**example.org**', 11],
+  ['"inside **@he.re**"@example.org', 13],
+  ['> "inside @he.re"@_example.org_', 13],
+  ['| a | b |\n|---|---|\n| "inside @he.re"@**example.org** | b |', 33],
   ["first!@[127.0.0.1]", 7],
   ["last-@example.org", 8],
   ["<name+@he.re>", 9],

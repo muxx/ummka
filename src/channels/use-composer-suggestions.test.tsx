@@ -340,8 +340,9 @@ test("groups follow the permission and a refused read leaves no people", async (
   expect(field.value).toBe("@");
 });
 
-test("a refined search keeps the selected person when groups settle first", async () => {
-  const mentions = source([alice, mallory]);
+test("a refined search keeps an accented name selected when groups settle first", async () => {
+  const alvaro = person(13, "releaselead", "Álvaro");
+  const mentions = source([alvaro, mallory]);
   render(<Editor mentions={mentions} />);
   const field = input();
   field.focus();
@@ -358,10 +359,10 @@ test("a refined search keeps the selected person when groups settle first", asyn
     screen.queryByRole("option", { name: "@mallory. Мэллори" }),
   ).toBeNull();
   expect(screen.getByRole("option", { selected: true }).textContent).toContain(
-    "@alice",
+    "@releaselead",
   );
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(field.value).toBe("@alice ");
+  expect(field.value).toBe("@releaselead ");
 });
 
 test("matching groups remain available when a refined people search settles first", async () => {

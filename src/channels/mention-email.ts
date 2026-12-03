@@ -1,4 +1,5 @@
 import { decodeHTMLStrict } from "entities/decode";
+import { type MarkedToken, marked, type Token } from "marked";
 
 // A visible dot-atom can span decoded references and Markdown escape tokens.
 // Terminal periods belong to the surrounding prose, including an ellipsis.
@@ -56,18 +57,78 @@ export function* quotedEmailSpans(source: string) {
 
 const hostAtStart = new RegExp(`^(?:${addressLiteral}|[a-z0-9.-]+)`, "iu");
 
-/** Inspect the original line, including the domain past the caret. */
-export function insideQuotedSourceEmail(message: string, at: number) {
-  const beginning = message.lastIndexOf("\n", at - 1) + 1;
-  const newline = message.indexOf("\n", at);
-  const line = message.slice(beginning, newline === -1 ? undefined : newline);
-  const offset = at - beginning;
-  if (possibleEmailQuote.test(line)) {
-    for (const span of quotedEmailSpans(line)) {
-      if (span.start <= offset && offset < span.end) return true;
+/** Inline formatting belongs to the address. Code, links and line breaks separate it. */
+export function quotedEmailSource(
+  inlines: readonly Token[],
+  offsets?: Map<MarkedToken, number>,
+) {
+  const chunks: string[] = [];
+  let length = 0;
+  function collect(tokens: readonly Token[]) {
+    for (const token of tokens as readonly MarkedToken[]) {
+      if (
+        token.type === "strong" ||
+        token.type === "em" ||
+        token.type === "del"
+      ) {
+        collect(token.tokens);
+        continue;
+      }
+      let raw = "\n";
+      if (
+        (token.type === "text" && !token.escaped) ||
+        (token.type === "link" && token.autolink)
+      ) {
+        // An implicit link can split the raw local part. Include its source
+        // before deciding which pieces of authored text can become actions.
+        offsets?.set(token, length);
+        raw = token.raw;
+      } else if (token.type === "escape") {
+        // Keep the escape so a quoted pair cannot end an address early.
+        raw = token.raw;
+      }
+      chunks.push(raw);
+      length += raw.length;
     }
   }
-  return false;
+  collect(inlines);
+  return chunks.join("");
+}
+
+/** Find the marked @ in the same inline context used for a published post. */
+export function insideQuotedSourceEmail(
+  tokens: Token[],
+  term: string,
+  marker: string,
+) {
+  let found = false;
+  function inspect(inlines: Token[]) {
+    const source = quotedEmailSource(inlines);
+    const at = source.indexOf(term + marker);
+    if (at < 0) return;
+    const unmarked = source.replace(marker, "");
+    for (const span of quotedEmailSpans(unmarked)) {
+      if (span.start <= at && at < span.end) {
+        found = true;
+        break;
+      }
+    }
+  }
+  marked.walkTokens(tokens, (token) => {
+    if (
+      found ||
+      !token.raw.includes(marker) ||
+      !possibleEmailQuote.test(token.raw)
+    )
+      return;
+    if (token.type === "table") {
+      for (const row of [token.header, ...token.rows]) {
+        for (const cell of row)
+          if (cell.text.includes(marker)) inspect(cell.tokens);
+      }
+    } else if ("tokens" in token && token.tokens) inspect(token.tokens);
+  });
+  return found;
 }
 
 /** The plain local part excludes Markdown delimiters around a mention. */

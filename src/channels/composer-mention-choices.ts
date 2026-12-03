@@ -1,15 +1,17 @@
 import type { EntryLanguage } from "../entry/language.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { mentionableText } from "../mattermost/post-mentions.ts";
 import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
 import {
   emailAfterLocalPart,
   insideQuotedSourceEmail,
+  possibleEmailQuote,
 } from "./mention-email.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
-const termPattern = /(?<![\p{L}\p{N}_])[@＠]([\p{L}\p{N}._ -]{0,64})$/u;
+const termPattern = /(?<![\p{L}\p{N}_])[@＠]([\p{L}\p{M}\p{N}._ -]{0,64})$/u;
 
 type MentionTerm = { from: number; term: string };
 
@@ -22,13 +24,18 @@ export function composerMentionTerm(
   const match = termPattern.exec(before);
   if (!match || match[1] !== match[1].trim()) return null;
   const from = caret - match[0].length;
-  if (insideQuotedSourceEmail(message, from)) return null;
   // ASCII letters preserve Markdown email and URL autolinks when the caret
   // is inside their domain. The marker must be absent from the source.
   let caretMark = "ummkacaret";
   while (message.includes(caretMark)) caretMark += "x";
   const marked = before + caretMark + message.slice(caret);
-  const visible = mentionableText(marked);
+  const tokens = lexPostMarkdown(marked);
+  if (
+    possibleEmailQuote.test(marked) &&
+    insideQuotedSourceEmail(tokens, match[0], caretMark)
+  )
+    return null;
+  const visible = mentionableText(tokens);
   const position = visible.indexOf(match[0] + caretMark);
   if (position === -1) return null;
   if (
@@ -115,13 +122,20 @@ function matchesPrefix(text: string, term: string, separators: string) {
   return false;
 }
 
+// The Web client strips these combining accents when comparing person profiles.
+function withoutAccents(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/gu, "");
+}
+
 /** Web searches handles from each dot, hyphen or underscore, and names by word. */
-function personMatches(person: MentionPerson, term: string) {
+function personMatches(person: MentionPerson, prefix: string) {
+  const matches = (value: string, separators: string) =>
+    matchesPrefix(withoutAccents(value), prefix, separators);
   return (
-    matchesPrefix(person.username, term, ".-_") ||
-    matchesPrefix(person.remoteUsername, term, ".-_") ||
-    matchesPrefix(person.nickname, term, " ") ||
-    matchesPrefix(`${person.firstName} ${person.lastName}`, term, " ")
+    matches(person.username, ".-_") ||
+    matches(person.remoteUsername, ".-_") ||
+    matches(person.nickname, " ") ||
+    matches(`${person.firstName} ${person.lastName}`, " ")
   );
 }
 
@@ -169,7 +183,9 @@ export function composerMentionChoices({
   language: EntryLanguage;
 }): MentionChoice[] {
   const exact = people?.term === term;
-  const keep = (person: MentionPerson) => exact || personMatches(person, term);
+  const profileTerm = withoutAccents(term);
+  const keep = (person: MentionPerson) =>
+    exact || personMatches(person, profileTerm);
   const person =
     (section: "members" | "outside") =>
     (row: MentionPerson): MentionChoice => ({

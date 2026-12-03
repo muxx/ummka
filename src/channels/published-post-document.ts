@@ -9,6 +9,7 @@ import {
 import {
   followsEmailLocalPart,
   possibleEmailQuote,
+  quotedEmailSource,
   quotedEmailSpans,
 } from "./mention-email.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -143,37 +144,7 @@ function appendAuthoredText(
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
-  const chunks: string[] = [];
-  let length = 0;
-  function collect(tokens: readonly Token[]) {
-    for (const token of tokens as readonly MarkedToken[]) {
-      if (
-        token.type === "strong" ||
-        token.type === "em" ||
-        token.type === "del"
-      ) {
-        collect(token.tokens);
-        continue;
-      }
-      let raw = "\n";
-      if (
-        (token.type === "text" && !token.escaped) ||
-        (token.type === "link" && token.autolink)
-      ) {
-        // An implicit link can split the raw local part. Include its source
-        // before deciding which pieces of authored text can become actions.
-        offsets.set(token, length);
-        raw = token.raw;
-      } else if (token.type === "escape") {
-        // Keep the escape so a quoted pair cannot end an address early.
-        raw = token.raw;
-      }
-      chunks.push(raw);
-      length += raw.length;
-    }
-  }
-  collect(inlines);
-  const addresses = quotedEmailSpans(chunks.join(""));
+  const addresses = quotedEmailSpans(quotedEmailSource(inlines, offsets));
   let address = addresses.next().value;
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
