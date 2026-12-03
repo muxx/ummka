@@ -96,7 +96,7 @@ export type SignedLinkOpening = {
   dismiss: () => void;
 };
 type State =
-  | { kind: "switching"; serverUrl: string; checkingSelection?: true }
+  | { kind: "switching"; serverUrl: string; initialCheck?: true }
   | {
       kind: "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
@@ -478,7 +478,7 @@ export function useSystemPermalink(
         setState({
           kind: "switching",
           serverUrl: target.serverUrl,
-          checkingSelection: true,
+          ...(first && { initialCheck: true }),
         });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
@@ -817,7 +817,7 @@ export function useSystemPermalink(
         !needsSignIn &&
         !otherServer) ||
       (state.kind === "switching" &&
-        state.checkingSelection &&
+        state.initialCheck &&
         (!visibleServer || state.serverUrl === visibleServer))
     )
       return null;
