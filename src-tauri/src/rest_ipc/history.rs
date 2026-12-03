@@ -522,6 +522,19 @@ pub(crate) async fn store_live_reactions<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn check_thread_previews<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    previews: Vec<crate::history::ThreadPreview>,
+) -> Result<std::collections::HashMap<String, Option<StoredPost>>, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.check_thread_previews(&previews)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_saved_post<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

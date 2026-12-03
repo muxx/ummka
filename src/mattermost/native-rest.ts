@@ -673,6 +673,7 @@ export async function openAccountRestConnection(
     acquireOriginal,
   );
   const commands = new CommandsApi(config);
+  const followedThreads = accountFollowedThreads(config, readWhileOpen);
   const search = accountSearch(config, readWhileOpen);
   const publishedEmoji = publishedCustomEmojiIds(
     (name, signal) => readCustomEmoji(config, name, signal),
@@ -1257,7 +1258,47 @@ export async function openAccountRestConnection(
         );
       },
     }),
-    ...accountFollowedThreads(config, readWhileOpen),
+    ...followedThreads,
+    async readFollowedThreads(
+      ...args: Parameters<typeof followedThreads.readFollowedThreads>
+    ) {
+      const [query, signal] = args;
+      const page = await followedThreads.readFollowedThreads(query, signal);
+      const previews = page.items.flatMap(({ post }) =>
+        post
+          ? [
+              {
+                id: post.id,
+                channelId: post.channelId,
+                createAt: post.createAt,
+                updateAt: post.updateAt,
+              },
+            ]
+          : [],
+      );
+      if (!previews.length) return page;
+      return readWhileOpen(
+        () =>
+          historyChanges.publishAfterCommit(async () => {
+            signal?.throwIfAborted();
+            const checked = await invoke<
+              Record<string, (typeof page.items)[number]["post"]>
+            >("check_thread_previews", { rid, previews });
+            signal?.throwIfAborted();
+            return {
+              ...page,
+              items: page.items.map((row) => {
+                if (!row.post || !Object.hasOwn(checked, row.id)) return row;
+                const post = checked[row.id];
+                return post
+                  ? { ...row, post }
+                  : { ...row, post: null, limitedChannel: row.post.channelId };
+              }),
+            };
+          }),
+        signal,
+      );
+    },
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
     getSavedPostPresentation: savedPosts.getPresentation,

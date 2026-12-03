@@ -5,6 +5,7 @@ import {
   ResponseError,
   ThreadsApi,
   type UserThreads,
+  UserThreadsFromJSON,
 } from "../../vendor/mattermost/index.js";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -288,4 +289,48 @@ test("keeps thread-list display fields separate from a complete integration-card
   expect(items[0].post?.cards).toBeUndefined();
   expect(items[0].post?.attachments).toEqual({ fileIds: [second] });
   expect(fetchApi).toHaveBeenCalledTimes(1);
+});
+
+test("an account reopens thread previews through a single local history check", async () => {
+  const raw = UserThreadsFromJSON({
+    ...zero,
+    threads: [thread(first), thread(second)],
+  });
+  vi.spyOn(ThreadsApi.prototype, "getUserThreads").mockResolvedValue(raw);
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(470)
+    .mockResolvedValueOnce({
+      [first]: {
+        ...raw.threads?.[0].post,
+        rootId: null,
+        messageSource: null,
+        message: "Body confirmed in history",
+      },
+      [second]: null,
+    });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/sub",
+    user,
+  );
+  const page = await account.readFollowedThreads({ ...query, perPage: 2 });
+  expect(invoke).toHaveBeenLastCalledWith("check_thread_previews", {
+    rid: 470,
+    previews: [first, second].map((id) => ({
+      id,
+      channelId: channel,
+      createAt: 70,
+      updateAt: 70,
+    })),
+  });
+  expect(page.items[0].post).toMatchObject({
+    id: first,
+    message: "Body confirmed in history",
+  });
+  expect(page.items[1]).toMatchObject({
+    id: second,
+    post: null,
+    limitedChannel: channel,
+  });
+  expect(page.nextBefore).toBe(second);
+  await account.close();
 });

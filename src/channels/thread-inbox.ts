@@ -21,6 +21,7 @@ type Row = Awaited<
   ReturnType<Reader["readFollowedThreads"]>
 >["items"][number] & {
   removedRoot?: RemovedThreadRoot;
+  limitedChannel?: string;
 };
 type Read = Awaited<ReturnType<Account["markFollowedThreadRead"]>>;
 type Totals = Awaited<ReturnType<Reader["readFollowedThreadTotals"]>>;
@@ -234,7 +235,8 @@ export function openThreadInbox(
   }
   function observeRoot(id: string, post: Row["post"], order: number) {
     const prior = roots.get(id);
-    if (deniedRoots.has(id) || removedRoots.has(id)) return;
+    if (deniedRoots.has(id) || removedRoots.has(id) || prior?.limitedChannel)
+      return;
     if (prior && order < prior.order) {
       // Later visibility wins; two visible roots can also be ordered by their server revisions.
       if (!post || !prior.post || post.updateAt <= prior.post.updateAt) return;
@@ -400,7 +402,7 @@ export function openThreadInbox(
       if (change.kind === "remove") {
         previewsChanged = denyRoot(change.id) || previewsChanged;
       } else if (!change.cachedProjection && change.rootId === null) {
-        observeRoot(change.id, change, ++pageReadOrder);
+        roots.set(change.id, { order: ++pageReadOrder, post: change });
         previewsChanged = true;
       }
     }
@@ -647,7 +649,19 @@ export function openThreadInbox(
         for (const { row, order } of observed.values()) {
           if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
             deniedRoots.delete(row.id);
-          observeRoot(row.id, row.post, order);
+          if (
+            row.limitedChannel &&
+            !deniedRoots.has(row.id) &&
+            !removedRoots.has(row.id) &&
+            (roots.get(row.id)?.order ?? 0) <= order
+          ) {
+            roots.set(row.id, {
+              order,
+              post: null,
+              limitedChannel: row.limitedChannel,
+            });
+            discardRootWindow(row.id);
+          } else observeRoot(row.id, row.post, order);
         }
         cursors[filter] = nextCursors;
         pages[filter] = {

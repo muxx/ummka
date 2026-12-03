@@ -3179,10 +3179,10 @@ export function ChannelsWorkspace({
           (post) => isPostHidden(unavailablePosts, post.id, post.rootId),
         );
       }
+      if (channelId === chosen) timeline.restrictHistory(access);
       if (channelId !== eventChannel) return;
       channelUnread.restrict(access);
       threadUnread.restrict(access);
-      if (channelId === chosen) timeline.restrictHistory(access);
       const reader = eventThread.current;
       if (reader?.channelId === channelId)
         reader.restrictHistory(
@@ -3203,6 +3203,7 @@ export function ChannelsWorkspace({
   const watchedHistoryChannels = JSON.stringify([
     ...new Set([
       ...retainedChannels.keys(),
+      ...(chosen ? [chosen] : []),
       ...(eventLocation && eventChannel ? [eventChannel] : []),
     ]),
   ]);

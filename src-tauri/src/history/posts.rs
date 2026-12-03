@@ -15,6 +15,15 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ThreadPreview {
+    pub id: String,
+    pub channel_id: String,
+    pub create_at: i64,
+    pub update_at: i64,
+}
+
 /// The text and identifying fields stored for a channel post, independent of its timeline position.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -267,6 +276,10 @@ pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cac
      WHERE s.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
        (SELECT 1 FROM history_post p WHERE p.id=s.post_id)
      ORDER BY 1";
+
+pub(super) const THREAD_PREVIEW_LIMIT: &str =
+    "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
+     OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
 pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
@@ -868,6 +881,49 @@ impl AccountHistory {
                     None => CachedPostRead::Unavailable,
                 })
             })
+    }
+
+    /// The thread index does not enforce history limits. For a previously restricted root,
+    /// only the accepted SQLite body can supply its preview.
+    pub(crate) fn check_thread_previews(
+        &mut self,
+        previews: &[ThreadPreview],
+    ) -> Result<HashMap<String, Option<StoredPost>>, HistoryError> {
+        if previews.iter().any(|p| {
+            !is_mattermost_id(&p.id)
+                || !is_mattermost_id(&p.channel_id)
+                || p.create_at <= 0
+                || p.update_at <= 0
+        }) {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.read(|tx| {
+            let mut query = tx.prepare_cached(THREAD_PREVIEW_LIMIT)?;
+            let mut checked = HashMap::new();
+            for preview in previews {
+                if !query.query_row(
+                    params![preview.id, preview.channel_id, preview.create_at],
+                    |row| row.get::<_, bool>(0),
+                )? {
+                    continue;
+                }
+                let post = if super::read_access::visible(tx, &preview.id)? {
+                    tx.prepare_cached(READ)?
+                        .query_row([&preview.id], StoredPost::from_row)
+                        .optional()?
+                        .filter(|post| {
+                            post.channel_id == preview.channel_id
+                                && post.root_id.is_none()
+                                && post.create_at == preview.create_at
+                                && post.update_at >= preview.update_at
+                        })
+                } else {
+                    None
+                };
+                checked.insert(preview.id.clone(), post);
+            }
+            Ok(checked)
+        })
     }
 
     pub fn read_post(&mut self, id: &str) -> Result<Option<StoredPost>, HistoryError> {

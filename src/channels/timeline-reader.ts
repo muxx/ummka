@@ -724,13 +724,25 @@ export function createTimelineReader(
     }
   }
 
+  function restrictHistory(access: LiveHistoryAccess) {
+    if (access.kind === "cutoff") {
+      if (access.time <= confirmedCutoff) return;
+      confirmedCutoff = access.time;
+    } else {
+      if (!hidePost(unavailable, access)) return;
+    }
+    publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
+    changed = true;
+    void readChanges();
+  }
   return {
     viewport,
     watchChanges() {
       if (!channelId || !eligible || collapsedThreads === null) return;
       return account.subscribeToChannelHistory(
         channelId,
-        (source, posts, _order, _dispatch, reaction) => {
+        (source, posts, _order, _dispatch, reaction, access) => {
+          for (const restriction of access ?? []) restrictHistory(restriction);
           if (posts)
             confirmedCutoff = confirmHistoryBodies(
               posts,
@@ -829,17 +841,7 @@ export function createTimelineReader(
       pending = undefined;
       clearPage("forbidden");
     },
-    restrictHistory(access: LiveHistoryAccess) {
-      if (access.kind === "cutoff") {
-        if (access.time <= confirmedCutoff) return;
-        confirmedCutoff = access.time;
-      } else {
-        if (!hidePost(unavailable, access)) return;
-      }
-      publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
-      changed = true;
-      void readChanges();
-    },
+    restrictHistory,
     retry() {
       if (activeEdge) return;
       if (!retryChange) return read();

@@ -13391,6 +13391,13 @@ test("a signed history limit in Threads keeps its reader for the confirmed root"
   ).toBeNull();
   expect(pane.queryByText(/Review this build/)).toBeNull();
   account.readThreadPage.mockReturnValue(deferred<typeof page>().promise);
+  fireEvent.click(screen.getByRole("tab", { name: /Unread/ }));
+  await waitFor(() =>
+    expect(account.readFollowedThreads.mock.lastCall?.[0].unread).toBe(true),
+  );
+  expect(
+    screen.queryByRole("button", { name: /Review this build/ }),
+  ).toBeNull();
   const confirmed = {
     ...post,
     kind: "save" as const,
@@ -13403,4 +13410,35 @@ test("a signed history limit in Threads keeps its reader for the confirmed root"
   expect(await pane.findByText(confirmed.message)).toBeTruthy();
   expect(pane.queryByText("Unread proof")).toBeNull();
   expect(screen.getByRole("complementary", { name: "Thread" })).toBe(element);
+});
+
+test("a channel still mounted under another channel's inbox thread observes a restricted body", async () => {
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  await screen.findByText(root.message);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText("Unread proof");
+  expect(post.channelId).not.toBe(general);
+  account.readChannelWindow.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>().promise,
+  );
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  if (isMobile)
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+  fireEvent.click(await screen.findByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  expect(screen.queryByText(root.message)).toBeNull();
 });

@@ -413,6 +413,11 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
             SELECT printf('%026d',n),?1,?2,n,n,0,'','indexed','',0 FROM s", params![CHANNEL,ALICE])?;
         tx.execute("INSERT INTO history_window_post SELECT id,0,?1,create_at,1 FROM history_post WHERE id<>?2",params![window,A])?;
         tx.execute_batch("ANALYZE")?;
+        let details=tx.prepare(&format!("EXPLAIN QUERY PLAN {}",crate::history::posts::THREAD_PREVIEW_LIMIT))?
+            .query_map(params![A,CHANNEL,1], |row| row.get::<_,String>(3))?.collect::<Result<Vec<_>,_>>()?;
+        for entry in ["history_body_access","history_signed_cutoff"] {
+            assert!(details.iter().any(|step| step.contains(&format!("SEARCH {entry} USING PRIMARY KEY"))),"{details:?}");
+        }
         for (sql,args) in [(LATEST,vec![window,61]),(OLDER,vec![window,2048,1,31]),(NEWER,vec![window,2048,1,31])] {
             let mut query=tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
             let plan=query.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
@@ -1215,6 +1220,16 @@ fn archived_point_is_ordered_and_survives_reopen(dir: &Path) -> Result<(), Histo
     drop(view);
     let mut view = AccountHistory::open(dir, &owner)?;
     assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+    let preview = |id: &str, time| crate::history::ThreadPreview {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        create_at: time,
+        update_at: time,
+    };
+    let previews = [preview(A, 100), preview(B, 110), preview(C, 120)];
+    let checked = view.check_thread_previews(&previews)?;
+    assert_eq!(checked.len(), 1);
+    assert!(checked[B].is_none());
     let result = view.apply_channel_window(old_page, &page(WindowSource::Unread, &[(B, 110)]))?;
     assert_eq!(result, PageWrite::Superseded);
     let late = serde_json::from_value(
@@ -1232,6 +1247,42 @@ fn archived_point_is_ordered_and_survives_reopen(dir: &Path) -> Result<(), Histo
         CachedPostRead::Superseded
     );
     assert!(view.read_post(B)?.is_some());
+    assert_eq!(
+        view.check_thread_previews(&previews)?[B]
+            .as_ref()
+            .unwrap()
+            .message,
+        B
+    );
+    let mut stale = preview(B, 110);
+    stale.update_at = 111;
+    assert!(view.check_thread_previews(&[stale])?[B].is_none());
+    Ok(())
+}
+
+#[test]
+fn followed_thread_previews_respect_a_saved_cutoff_for_previously_unseen_roots()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let previews = [(A, 100), (B, 90), (C, 160)].map(|(id, time)| crate::history::ThreadPreview {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        create_at: time,
+        update_at: time,
+    });
+    assert!(store.check_thread_previews(&previews)?.is_empty());
+    let mut limit = page(WindowSource::Unread, &[]);
+    limit.first_inaccessible_post_time = Some(150);
+    apply(&mut store, &limit)?;
+    apply(&mut store, &page(WindowSource::Unread, &[(A, 100)]))?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let checked = store.check_thread_previews(&previews)?;
+    assert_eq!(checked[A].as_ref().unwrap().message, A);
+    assert!(checked[B].is_none());
+    assert!(!checked.contains_key(C));
     Ok(())
 }
 
