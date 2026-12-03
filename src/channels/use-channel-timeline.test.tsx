@@ -382,6 +382,41 @@ test.each([
   },
 );
 
+test("returning directly to a saved event position rechecks its channel page online", async () => {
+  const native = account();
+  const first = {
+    ...old,
+    type: "system_add_to_channel",
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  };
+  const last = {
+    ...first,
+    threadSummary: { ...first.threadSummary, replyCount: 1 },
+  };
+  let cached = page(first);
+  native.readChannelWindow.mockImplementation(async () => cached);
+  native.refreshChannelHistory.mockImplementation(async () => {
+    cached = page(last);
+    return { kind: "applied" };
+  });
+  const request = {
+    kind: "restore" as const,
+    requestId: 3,
+    position: [first.id],
+  };
+  const view = open(native, { request, online: false });
+  await waitFor(() =>
+    expect(view.result.current.page?.posts[0]).toEqual(first),
+  );
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  view.unmount();
+  const back = open(native, { request, online: true });
+  await waitFor(() => expect(back.result.current.page?.posts[0]).toEqual(last));
+  expect(native.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual([
+    "before",
+  ]);
+});
+
 test("advances to an already saved edge window while offline", async () => {
   const native = account();
   const initial = page(root);

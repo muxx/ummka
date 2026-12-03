@@ -194,6 +194,80 @@ test.each([true, false])(
   },
 );
 
+test("returning online to a cached event observes its first reply after a failed count refresh", async () => {
+  const a = account();
+  let count = 0;
+  const event = (): LocalPost =>
+    ({
+      id: rootId,
+      channelId,
+      type: "system_add_to_channel",
+      threadSummary: {
+        replyCount: count,
+        lastReplyAt: 0,
+        participantIds: null,
+      },
+    }) as LocalPost;
+  const boundary = { id: id("b"), channelId, type: "" } as LocalPost;
+  const current: LocalChannelWindow = {
+    posts: [boundary],
+    newer: { kind: "end" },
+    older: { kind: "more", postId: boundary.id },
+    firstInaccessiblePostTime: 0,
+  };
+  const connection = {
+    ...a,
+    readChannelWindow: async () => ({ ...current, posts: [boundary, event()] }),
+  };
+  a.readSavedPost.mockImplementation(async () => event());
+  a.refreshChannelHistory.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 503 })),
+  );
+  await applyOpenChannelEvents(
+    connection,
+    { ...opened, page: current },
+    {
+      kind: "posts",
+      changes: [change("created", postId, rootId)],
+    },
+    signal,
+  );
+  const revisit = (online: boolean) =>
+    readTimelineEdge(
+      connection,
+      channelId,
+      true,
+      current,
+      "older",
+      boundary.id,
+      online,
+      signal,
+    );
+  const oldCount = {
+    status: "ready",
+    page: {
+      posts: [boundary, { id: rootId, threadSummary: { replyCount: 0 } }],
+    },
+  };
+  expect(await revisit(false)).toMatchObject(oldCount);
+  expect(a.refreshChannelHistory).toHaveBeenCalledTimes(1);
+  a.refreshChannelHistory.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 429 })),
+  );
+  expect(await revisit(true)).toMatchObject(oldCount);
+  a.refreshChannelHistory.mockImplementation(async () => {
+    count = 1;
+    return { kind: "applied" };
+  });
+  const result = await revisit(true);
+  expect(result).toMatchObject({
+    status: "ready",
+    page: {
+      posts: [boundary, { id: rootId, threadSummary: { replyCount: 1 } }],
+    },
+  });
+});
+
 test.each([
   new FetchError(new TypeError("fetch", { cause: "network" })),
   new ResponseError(new Response(null, { status: 503 })),

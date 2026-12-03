@@ -15,7 +15,7 @@ import type {
 } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-import { historyPageFailure } from "./workspace-data.ts";
+import { temporaryHistoryFailure } from "./workspace-data.ts";
 
 type Scope = {
   channelId: string;
@@ -223,12 +223,7 @@ export async function applyOpenChannelEvents(
       if (!(await isUnavailable(error, signal))) {
         // A signed deletion already invalidated the count. Keep delivering the
         // batch when only its replacement count could not be fetched.
-        if (
-          purpose === "event-count" &&
-          (historyPageFailure(error, undefined) !== "unknown" ||
-            (error instanceof ResponseError &&
-              [408, 429].includes(error.response.status)))
-        ) {
+        if (purpose === "event-count" && temporaryHistoryFailure(error)) {
           if (error instanceof ResponseError)
             void error.response.body?.cancel().catch(() => {});
           continue;

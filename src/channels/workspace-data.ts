@@ -1,5 +1,8 @@
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
-import { eventProfileIds } from "../mattermost/channel-event-details.ts";
+import {
+  eventProfileIds,
+  isChannelSystemEvent,
+} from "../mattermost/channel-event-details.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -39,6 +42,14 @@ export function historyPageFailure(
   if (typeof code === "string" && localErrors.has(code)) return "unknown";
   if (online === false || code === "network") return "offline";
   return "unknown";
+}
+
+export function temporaryHistoryFailure(error: unknown) {
+  return (
+    historyPageFailure(error, undefined) !== "unknown" ||
+    (error instanceof ResponseError &&
+      [408, 429].includes(error.response.status))
+  );
 }
 
 export function collectionReadFailure(error: unknown) {
@@ -175,6 +186,22 @@ type TimelineConnection = Pick<
   Connection,
   "readChannelWindow" | "refreshChannelHistory"
 >;
+// A previously confirmed window remains readable during a temporary refusal.
+export async function refreshRevisitedHistory(
+  connection: Pick<TimelineConnection, "refreshChannelHistory">,
+  query: Parameters<TimelineConnection["refreshChannelHistory"]>[0],
+  signal: AbortSignal,
+) {
+  try {
+    return await connection.refreshChannelHistory(query, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!temporaryHistoryFailure(error)) throw error;
+    if (error instanceof ResponseError)
+      void error.response.body?.cancel().catch(() => {});
+    return null;
+  }
+}
 export type EdgeResult =
   | { status: "ready"; page: LocalChannelWindow }
   | { status: "offline" | "unavailable" | "missing" | "superseded" }
@@ -220,20 +247,34 @@ export async function readTimelineEdge(
   };
   const cached = await connection.readChannelWindow(query);
   signal.throwIfAborted();
-  if (cached && advanced(cached)) return { status: "ready", page: cached };
+  const saved = cached && advanced(cached) ? cached : null;
+  // A socket notice can precede its confirmed count. Recheck the newly
+  // entered part of an event window in one ordinary channel page request.
+  if (saved) {
+    const index = anchorIndex(saved);
+    const entered =
+      direction === "older"
+        ? saved.posts.slice(index + 1)
+        : saved.posts.slice(0, index);
+    if (
+      !online ||
+      !entered.some((post) => !post.rootId && isChannelSystemEvent(post.type))
+    )
+      return { status: "ready", page: saved };
+  }
   if (!online) return { status: "offline" };
-  const write = await connection.refreshChannelHistory(
-    {
-      ...scope,
-      kind: direction === "older" ? "before" : "after",
-      postId: boundary.id,
-      perPage: channelPageSize,
-    },
-    signal,
-  );
+  const request = {
+    ...scope,
+    kind: direction === "older" ? ("before" as const) : ("after" as const),
+    postId: boundary.id,
+    perPage: channelPageSize,
+  };
+  const write = saved
+    ? await refreshRevisitedHistory(connection, request, signal)
+    : await connection.refreshChannelHistory(request, signal);
   signal.throwIfAborted();
-  if (write.kind === "superseded") return { status: "superseded" };
-  if (write.kind === "inaccessible")
+  if (write?.kind === "superseded") return { status: "superseded" };
+  if (write?.kind === "inaccessible")
     return {
       status: "inaccessible",
       firstInaccessiblePostTime: write.firstInaccessiblePostTime,

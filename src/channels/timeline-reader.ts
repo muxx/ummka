@@ -14,7 +14,10 @@ import {
   type PreparedConversation,
   prepareFocusedConversation,
 } from "./prepare-focused-conversation.ts";
-import { readCommittedTimeline } from "./timeline-reprojection.ts";
+import {
+  readCommittedTimeline,
+  readRevisitedTimeline,
+} from "./timeline-reprojection.ts";
 import {
   isTimelineAtEnd,
   type ReadingPosition,
@@ -629,11 +632,12 @@ export function createTimelineReader(
                 .filter(({ published }) => published)
                 .map(({ id }) => id);
         const before = place && pane?.clientHeight ? position(pane) : saved;
-        const result = await readCommittedTimeline(
+        const result = await readRevisitedTimeline(
           account,
           scope,
           before,
           signal,
+          online,
         );
         if (signal.aborted) return;
         if (
@@ -660,11 +664,12 @@ export function createTimelineReader(
           });
         }
       } else if (restored) {
-        const result = await readCommittedTimeline(
+        const result = await readRevisitedTimeline(
           account,
           scope,
           restored,
           signal,
+          online,
         );
         if (signal.aborted) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
