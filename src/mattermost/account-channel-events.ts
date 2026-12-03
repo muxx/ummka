@@ -17,13 +17,19 @@ export type ChannelPostChange = {
 } & (
   | {
       kind: "created";
+      authorId?: string;
       audience: {
         mentioned: boolean | null;
         following: boolean | null;
       };
       notification: PostNotificationMetadata;
     }
-  | { kind: "edited" | "deleted"; audience?: never; notification?: never }
+  | {
+      kind: "edited" | "deleted";
+      audience?: never;
+      notification?: never;
+      authorId?: never;
+    }
 );
 
 export type ChannelHistoryNotice =
@@ -47,6 +53,13 @@ type ChannelAudienceChange =
 export type ChannelEventNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
+  | {
+      kind: "typing";
+      channelId: string;
+      userId: string;
+      rootId: string | null;
+      ageMs: number;
+    }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";
@@ -230,17 +243,27 @@ async function observe(
     const attempt = new AbortController();
     const delivery = AbortSignal.any([signal, attempt.signal]);
     current = { receipt: packet.receipt, attempt };
+    const notice = packet.notice;
+    const receivedAt = notice.kind === "typing" ? performance.now() : 0;
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
     applying = applying.then(async () => {
       if (delivery.aborted) return;
       try {
-        const notice = packet.notice;
         const receiptId =
           notice.kind === "ownPostReminderReceipt"
             ? notice.receiptId
             : undefined;
         if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
-          await apply(notice, delivery);
+          await apply(
+            notice.kind === "typing"
+              ? {
+                  ...notice,
+                  ageMs:
+                    notice.ageMs + Math.trunc(performance.now() - receivedAt),
+                }
+              : notice,
+            delivery,
+          );
           if (!delivery.aborted && receiptId !== undefined) {
             reminderReceipts.add(receiptId);
             if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {

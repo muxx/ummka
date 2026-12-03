@@ -3,6 +3,7 @@ import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
 const channelId = "c".repeat(26);
 const rootId = "r".repeat(26);
+const otherRootId = "w".repeat(26);
 
 function scheduled(
   change: "upserted" | "deleted",
@@ -17,7 +18,11 @@ function scheduled(
   };
 }
 
-function post(number: number): ChannelEventNotice {
+function post(
+  number: number,
+  root: string | null = null,
+  authorId?: string,
+): ChannelEventNotice {
   return {
     kind: "posts",
     changes: [
@@ -27,10 +32,15 @@ function post(number: number): ChannelEventNotice {
         notification: { image: false, otherFile: false },
         channelId,
         postId: String(number).padStart(26, "0"),
-        rootId: null,
+        rootId: root,
+        ...(authorId && { authorId }),
       },
     ],
   };
+}
+
+function typing(userId: string, root: string | null): ChannelEventNotice {
+  return { kind: "typing", channelId, userId, rootId: root, ageMs: 0 };
 }
 
 function compare(
@@ -42,6 +52,11 @@ function compare(
     "kind",
     "change",
     "channelId",
+    "userId",
+    "authorId",
+    "audience",
+    "mentioned",
+    "following",
     "teamId",
     "rootId",
     "changes",
@@ -54,6 +69,11 @@ function compare(
   if (actual !== stripped(expected))
     throw Error(`Unexpected signed draft event sequence: ${actual}`);
   for (const notice of received) {
+    if (
+      notice.kind === "typing" &&
+      (!Number.isSafeInteger(notice.ageMs) || notice.ageMs < 0)
+    )
+      throw Error("Typing event IPC must report a monotonic age");
     if (
       notice.kind === "ownDraftChange" &&
       Object.keys(notice).sort().join() !== "change,channelId,kind,rootId"
@@ -150,6 +170,10 @@ export async function checkOwnDraftEvents(
       post(10),
       { kind: "reconcile" },
       post(1),
+      typing(peerId, null),
+      typing(peerId, rootId),
+      post(6, rootId, peerId),
+      typing(peerId, otherRootId),
       scheduled("upserted"),
     ];
     const evidence: ChannelEventNotice[] = [];
@@ -207,15 +231,34 @@ export async function checkOwnDraftEvents(
 
     const resumed = new AbortController();
     const evidence: ChannelEventNotice[] = [];
-    await peer.observeChannelEvents(
-      async (notice) => {
+    let startTyping!: () => void;
+    const typingStarted = new Promise<void>((resolve) => {
+      startTyping = resolve;
+    });
+    let interrupted = false;
+    const observing = peer.observeChannelEvents(
+      async (notice, signal) => {
         evidence.push(notice);
-        if (evidence.length === 2) resumed.abort();
+        if (notice.kind !== "typing") return;
+        const cancelled = new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        startTyping();
+        await cancelled;
+        interrupted = signal.aborted;
       },
       AbortSignal.any([deadline, resumed.signal]),
     );
-    deadline.throwIfAborted();
-    compare(evidence, [deleted, post(7)]);
+    try {
+      await Promise.race([typingStarted, observing]);
+      deadline.throwIfAborted();
+      compare(evidence, [deleted, post(7), typing(ownerId, rootId)]);
+    } finally {
+      resumed.abort();
+      await observing;
+    }
+    if (!interrupted)
+      throw Error("The held typing callback missed cancellation");
     if ((await peer.readDraft({ channelId, rootId })).revision !== null)
       throw Error(
         "The replacement login read the retired account's local draft",

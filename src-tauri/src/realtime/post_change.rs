@@ -15,6 +15,8 @@ pub struct ChannelPostChange {
     pub audience: Option<PostAudience>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification: Option<PostNotificationMetadata>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -70,6 +72,8 @@ struct Address {
     id: String,
     #[serde(default)]
     channel_id: String,
+    #[serde(default)]
+    user_id: Value,
     #[serde(default)]
     root_id: String,
     #[serde(default, rename = "type")]
@@ -133,7 +137,15 @@ impl ServerEvent {
             channel_id: post.channel_id,
             post_id: post.id,
             root_id: (!post.root_id.is_empty()).then_some(post.root_id),
-            audience: created.then(|| PostAudience {
+            author_id: if created {
+                post.user_id
+                    .as_str()
+                    .filter(|id| is_mattermost_id(id))
+                    .map(str::to_owned)
+            } else {
+                None
+            },
+            audience: (created).then(|| PostAudience {
                 mentioned: includes_account(self.data.get("mentions"), account_user),
                 following: includes_account(self.data.get("followers"), account_user),
             }),
@@ -186,6 +198,31 @@ mod tests {
                     expected["notification"] = json!({"image":false,"otherFile":false});
                 }
                 assert_eq!(value, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_valid_author_on_a_created_post_is_forwarded_without_changing_the_address() {
+        for (author, expected) in [
+            (json!(USER), Some(USER)),
+            (json!("bad"), None),
+            (json!(42), None),
+            (Value::Null, None),
+        ] {
+            for name in ["posted", "post_edited", "post_deleted"] {
+                let post = json!({"id":POST,"channel_id":CHANNEL,"root_id":ROOT,"user_id":author});
+                let event = frame(name, post, json!({"channel_id":CHANNEL}));
+                let forwarded =
+                    serde_json::to_value(event.channel_post_change(USER).unwrap().unwrap())
+                        .unwrap();
+                assert_eq!(forwarded["postId"], POST);
+                assert_eq!(forwarded["channelId"], CHANNEL);
+                assert_eq!(forwarded["rootId"], ROOT);
+                assert_eq!(
+                    forwarded.get("authorId").and_then(Value::as_str),
+                    if name == "posted" { expected } else { None }
+                );
             }
         }
     }

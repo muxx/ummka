@@ -42,6 +42,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   const received = deferred<(packet: unknown) => void>(),
     stopped = deferred<void>();
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "prepare_channel_observer") return "observer";
     if (command === "run_channel_observer") {
@@ -57,9 +58,11 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   });
   const owner = new AbortController();
   const attempts: AbortSignal[] = [];
+  const notices: ChannelEventNotice[] = [];
   const audienceChanged = vi.fn();
-  const apply = async (_notice: ChannelEventNotice, signal: AbortSignal) => {
+  const apply = async (notice: ChannelEventNotice, signal: AbortSignal) => {
     attempts.push(signal);
+    notices.push(notice);
     if (attempts.length === 1) {
       started.resolve();
       await released.promise;
@@ -73,8 +76,15 @@ test("offline cancels application and an earlier generation cannot acknowledge t
     kind: "notice",
     receipt: "old",
     generation: 0,
-    notice: { kind: "reconcile" },
+    notice: {
+      kind: "typing",
+      channelId: "c".repeat(26),
+      userId: "u".repeat(26),
+      rootId: "r".repeat(26),
+      ageMs: 0,
+    } satisfies ChannelEventNotice,
   };
+  const nextNotice = { ...packet.notice, rootId: null, ageMs: 1600 };
   const channel = "a".repeat(26),
     root = "b".repeat(26);
   expect(await sendTyping(channel)).toBe(false);
@@ -126,11 +136,14 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   expect(audienceChanged).toHaveBeenCalledTimes(2);
   const direct = "d".repeat(26);
   expect(await sendTyping(direct, root, null)).toBe(true);
-  send({ ...packet, receipt: "new", generation: 2 });
+  clock.mockReturnValue(100);
+  send({ ...packet, notice: nextNotice, receipt: "new", generation: 2 });
   send({ kind: "cancel", receipt: "old" });
+  clock.mockReturnValue(1200);
   released.resolve();
   await applied.promise;
   expect(attempts).toHaveLength(2);
+  expect(notices).toEqual([packet.notice, { ...nextNotice, ageMs: 2700 }]);
   expect(attempts[1].aborted).toBe(false);
   expect(
     vi
