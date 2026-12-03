@@ -77,15 +77,16 @@ export function useProfileTrigger(
     retainSource,
     open:
       canOpen && key
-        ? (element: HTMLButtonElement) => {
-            if (!scope.account.lifetime.aborted && !denied())
-              setOpening({
-                account: scope.account,
-                id,
-                origin: element,
-                route: scope.route,
-                key,
-              });
+        ? (element: HTMLButtonElement, present?: () => void) => {
+            if (scope.account.lifetime.aborted || denied()) return;
+            if (present) return present();
+            setOpening({
+              account: scope.account,
+              id,
+              origin: element,
+              route: scope.route,
+              key,
+            });
           }
         : undefined,
     card:
@@ -135,8 +136,9 @@ function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
   dialog.style.top = `${Math.max(topBound, Math.min(top, bottomBound - height))}px`;
 }
 
-function ParticipantProfileDialog({
+export function ParticipantProfileDialog({
   origin,
+  returnControl,
   id,
   scope,
   locale,
@@ -144,6 +146,7 @@ function ParticipantProfileDialog({
   onClose,
 }: {
   origin: HTMLButtonElement;
+  returnControl?: () => HTMLElement | null;
   id: string;
   scope: ProfileTriggerScope;
   locale: EntryLanguage;
@@ -169,14 +172,14 @@ function ParticipantProfileDialog({
     return () => {
       const target = origin.isConnected
         ? origin
-        : (sourceRef?.current ?? fallback?.current);
+        : (returnControl?.() ?? sourceRef?.current ?? fallback?.current);
       const returnFocus =
         restore.current && target ? capturePostBodyFocus(target) : undefined;
       element.close();
       register(null);
       returnFocus?.();
     };
-  }, [origin, register, sourceRef, fallback]);
+  }, [origin, register, sourceRef, fallback, returnControl]);
   useLayoutEffect(() => {
     if (!trackAnchor) return;
     function resize() {

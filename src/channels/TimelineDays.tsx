@@ -6,6 +6,8 @@ import {
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
+  PresentEventProfile,
+  useEventProfileDialog,
 } from "./SystemEvent.tsx";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 
@@ -127,9 +129,11 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
-  const [profileGroup, setProfileGroup] = useState<EventProfileGroup | null>(
+  const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
     null,
   );
+  const dialog = useEventProfileDialog(messages, setProfileGroup);
+  const profileGroup = dialog.group ?? focusGroup;
   const formats = useMemo(
     () => ({
       key: new Intl.DateTimeFormat("sv-SE", {
@@ -231,26 +235,33 @@ export function TimelineDays({
     previous = valid ? member : undefined;
   }
   return (
-    <EventProfileFocus.Provider value={setProfileGroup}>
-      {boundary?.index === 0 && boundary.node}
-      {days.map(({ key, full, label, iso, rows }) => (
-        <div key={key} className="timeline-day-group">
-          <div className="timeline-day">
-            {iso ? (
-              <time dateTime={iso} aria-description={full} data-tooltip={full}>
-                {label}
-              </time>
-            ) : (
-              <span>{label}</span>
-            )}
+    <PresentEventProfile value={separateEvents ? dialog.present : null}>
+      <EventProfileFocus.Provider value={setProfileGroup}>
+        {boundary?.index === 0 && boundary.node}
+        {days.map(({ key, full, label, iso, rows }) => (
+          <div key={key} className="timeline-day-group">
+            <div className="timeline-day">
+              {iso ? (
+                <time
+                  dateTime={iso}
+                  aria-description={full}
+                  data-tooltip={full}
+                >
+                  {label}
+                </time>
+              ) : (
+                <span>{label}</span>
+              )}
+            </div>
+            {rows}
           </div>
-          {rows}
-        </div>
-      ))}
-      {boundary &&
-        boundary.index > 0 &&
-        boundary.index === messages.length &&
-        boundary.node}
-    </EventProfileFocus.Provider>
+        ))}
+        {boundary &&
+          boundary.index > 0 &&
+          boundary.index === messages.length &&
+          boundary.node}
+      </EventProfileFocus.Provider>
+      {dialog.card}
+    </PresentEventProfile>
   );
 }

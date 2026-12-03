@@ -12,7 +12,11 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { HideGuestTags } from "./display-preferences.ts";
-import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
+import {
+  ParticipantProfileDialog,
+  type ProfileTriggerScope,
+  useProfileTrigger,
+} from "./ParticipantProfileDialog.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import "./system-event.css";
@@ -28,12 +32,77 @@ export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
 export const EventProfileFocus = createContext<Dispatch<
   SetStateAction<EventProfileGroup | null>
 > | null>(null);
+type EventProfileRequest = {
+  id: string;
+  postId: string;
+  group: EventProfileGroup;
+  origin: HTMLButtonElement;
+  scope: ProfileTriggerScope;
+  locale: EntryLanguage;
+};
+export const PresentEventProfile = createContext<
+  ((request: EventProfileRequest) => void) | null
+>(null);
+
+export function useEventProfileDialog(
+  messages: readonly Pick<LocalPost, "id" | "channelEvent" | "userId">[],
+  holdFocus: (group: EventProfileGroup) => void,
+) {
+  const scope = useContext(PublishedMentionProfiles);
+  const [opening, setOpening] = useState<
+    EventProfileRequest & {
+      returnControl: () => HTMLButtonElement | null;
+    }
+  >();
+  const post = opening && messages.find((row) => row.id === opening.postId);
+  const active =
+    opening &&
+    scope &&
+    scope.account === opening.scope.account &&
+    scope.route === opening.scope.route &&
+    !scope.account.lifetime.aborted &&
+    post?.channelEvent &&
+    (post.userId === opening.id ||
+      (post.channelEvent.kind === "member" &&
+        post.channelEvent.memberId === opening.id));
+  useLayoutEffect(() => {
+    if (opening && !active) setOpening(undefined);
+  }, [opening, active]);
+  function present(request: EventProfileRequest) {
+    const list = request.origin.closest(".timeline-day-group")?.parentElement;
+    const key = request.origin.dataset.eventProfile;
+    setOpening({
+      ...request,
+      returnControl: () =>
+        Array.from(
+          list?.querySelectorAll<HTMLButtonElement>("[data-event-profile]") ??
+            [],
+        ).find((button) => button.dataset.eventProfile === key) ?? null,
+    });
+  }
+  return {
+    present,
+    group: active ? opening.group : undefined,
+    card: active && (
+      <ParticipantProfileDialog
+        id={opening.id}
+        origin={opening.origin}
+        scope={scope}
+        locale={opening.locale}
+        returnControl={opening.returnControl}
+        onClose={() => {
+          if (opening.origin.isConnected) holdFocus(opening.group);
+          setOpening(undefined);
+        }}
+      />
+    ),
+  };
+}
 export function useEventProfileFocus(
   id: string | undefined,
   members?: readonly GroupedMember[],
 ) {
   const hold = useContext(EventProfileFocus);
-  const inside = useRef(false);
   return {
     onFocusCapture(event: React.FocusEvent<HTMLDivElement>) {
       if (
@@ -43,7 +112,6 @@ export function useEventProfileFocus(
         !event.target.closest('button[aria-haspopup="dialog"], dialog')
       )
         return;
-      inside.current = true;
       hold((current) =>
         current?.id === id
           ? current
@@ -54,12 +122,11 @@ export function useEventProfileFocus(
             },
       );
     },
-    onBlurCapture() {
-      if (!inside.current || !hold || !id) return;
-      inside.current = false;
-      // Focus goes through the portal when the profile opens, and back to the name on close.
+    onBlurCapture(event: React.FocusEvent<HTMLDivElement>) {
+      if (!hold || !id) return;
+      const row = event.currentTarget;
       queueMicrotask(() => {
-        if (!inside.current)
+        if (!row.contains(row.ownerDocument.activeElement))
           hold((current) => (current?.id === id ? null : current));
       });
     },
@@ -99,14 +166,19 @@ function Person({
   author,
   locale,
   you,
+  postId,
+  group,
 }: {
   id: string;
   handle: string;
   author: TimelineAuthor;
   locale: EntryLanguage;
   you?: boolean;
+  postId: string;
+  group: { id: string; members?: readonly GroupedMember[] };
 }) {
   const scope = useContext(PublishedMentionProfiles);
+  const present = useContext(PresentEventProfile);
   const person = author(id);
   const label =
     you && scope?.userId === id
@@ -123,7 +195,29 @@ function Person({
         type="button"
         className="system-event__link"
         aria-haspopup="dialog"
-        onClick={(e) => open(e.currentTarget)}
+        data-event-profile={`${postId}/${id}`}
+        onClick={(event) => {
+          const origin = event.currentTarget;
+          open(
+            origin,
+            present && scope
+              ? () =>
+                  present({
+                    id,
+                    postId,
+                    scope,
+                    locale,
+                    origin,
+                    group: {
+                      id: group.id,
+                      members:
+                        group.members &&
+                        new Set(group.members.map((member) => member.postId)),
+                    },
+                  })
+              : undefined,
+          );
+        }}
       >
         <bdi>{label}</bdi>
       </button>
@@ -159,8 +253,11 @@ export function SystemEventText({
   const data = post.channelEvent;
   if (!data) return null;
   const ru = locale === "ru";
+  const group = { id: post.id, members };
   const actor = (
     <Person
+      postId={post.id}
+      group={group}
       id={post.userId}
       handle={data.actorName}
       author={author}
@@ -174,8 +271,10 @@ export function SystemEventText({
         <bdi>{data.before}</bdi>» → «<bdi>{data.after}</bdi>» · {actor}
       </>
     );
-  const member = (entry: Member, you = false) => (
+  const member = (entry: Member & { postId?: string }, you = false) => (
     <Person
+      postId={entry.postId ?? post.id}
+      group={group}
       id={entry.memberId}
       handle={entry.memberName}
       author={author}
