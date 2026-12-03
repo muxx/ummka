@@ -5,6 +5,7 @@ import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 const events = vi.hoisted(
   () => new Set<(event: { payload: object }) => void>(),
 );
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("../build-platform.ts", () => ({ usesMacOSOverlay: true }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (_: string, handler: (event: { payload: object }) => void) => {
@@ -46,6 +47,9 @@ test("only the topmost enabled composer receives the drop in window coordinates"
   );
   const view = render(ui(true));
   const field = screen.getByRole("textbox", { name: "thread" });
+  vi.spyOn(field.parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(700, 220, 100, 100),
+  );
   let hit: Element = field;
   const hitTest = vi.fn(() => hit);
   Object.defineProperty(document, "elementFromPoint", {
@@ -64,6 +68,8 @@ test("only the topmost enabled composer receives the drop in window coordinates"
   send({ kind: "drop", x: 703, y: 242, token: "reply" });
   expect(thread).toHaveBeenCalledExactlyOnceWith("reply");
   expect(channel).not.toHaveBeenCalled();
+  hit = field; // A popup can extend outside the bounds of its composer.
+  send({ kind: "drop", x: 703, y: 180, token: "suggestion" });
   hit = document.body;
   send({ kind: "drop", x: 50, y: 20, token: "outside" });
   hit = field;
