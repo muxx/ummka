@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
-import type { EntryLanguage } from "../entry/language.ts";
+import { type EntryLanguage, formatList } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchCopy } from "./search-copy.ts";
 
@@ -87,9 +87,7 @@ export function SearchScopeNote({
 }) {
   return (
     <p role="status" className="search-scope-note">
-      {searchCopy[language].scopeReset(
-        new Intl.ListFormat(language).format(removed),
-      )}
+      {searchCopy[language].scopeReset(formatList(language, removed))}
     </p>
   );
 }

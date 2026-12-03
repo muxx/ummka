@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
+import { formatList } from "../entry/language.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
@@ -49,10 +50,6 @@ type Post = Pick<
 >;
 type Source = { post: Post; surface: PostSurface };
 const empty: NonNullable<Post["reactions"]> = [];
-const participantLists = {
-  en: new Intl.ListFormat("en"),
-  ru: new Intl.ListFormat("ru"),
-};
 const unavailableAccess = {
   online: false,
   archived: true,
@@ -357,7 +354,7 @@ function Badge({
     ? scope.text.participantCount(totalParticipants)
     : remaining > 0
       ? `${visibleNames.join(", ")} ${scope.text.andOthers(remaining)}`
-      : participantLists[scope.language].format(visibleNames);
+      : formatList(scope.language, visibleNames);
 
   function clearHold() {
     window.clearTimeout(touch.current?.timer);

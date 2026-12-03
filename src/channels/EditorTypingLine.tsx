@@ -1,11 +1,12 @@
 import {
+  Fragment,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { EntryLanguage } from "../entry/language.ts";
+import { type EntryLanguage, listSeparator } from "../entry/language.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -55,23 +56,22 @@ function TypingGroup({
     names.push(
       ru ? `ещё ${extra}` : `${extra} ${extra === 1 ? "other" : "others"}`,
     );
-  let index = 0;
   return (
     <>
-      {new Intl.ListFormat(language).formatToParts(names).map((part) => {
-        const id = visible[index]?.id ?? "count";
-        if (part.type === "literal")
-          return <span key={`before-${id}`}>{part.value}</span>;
-        const count = index++ === visible.length;
-        return (
+      {names.map((name, index) => (
+        <Fragment key={visible[index]?.id ?? "count"}>
+          {index > 0 && (
+            <span>{listSeparator(language, index, names.length)}</span>
+          )}
           <span
-            key={id}
-            className={count ? "typing-count" : "typing-name-list"}
+            className={
+              index === visible.length ? "typing-count" : "typing-name-list"
+            }
           >
-            {part.value}
+            {name}
           </span>
-        );
-      })}
+        </Fragment>
+      ))}
       <span> {verb[single ? 0 : 1]}</span>
     </>
   );

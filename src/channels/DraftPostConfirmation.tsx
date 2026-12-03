@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef } from "react";
-import type { EntryLanguage } from "../entry/language.ts";
+import { type EntryLanguage, formatList } from "../entry/language.ts";
 import type { mentionConfirmation } from "./mention-confirmation.ts";
 
 export type MentionConfirmation = NonNullable<
@@ -22,10 +22,7 @@ function describe({
   const { kind, members, timezones, mentions } = confirmation;
   const group = kind === "groups";
   const many = mentions.length > 1;
-  const list = new Intl.ListFormat(language, {
-    style: "long",
-    type: "conjunction",
-  }).format(mentions);
+  const list = formatList(language, mentions);
   if (language === "ru") {
     const verb = many ? "уведомят" : "уведомит";
     const title = group

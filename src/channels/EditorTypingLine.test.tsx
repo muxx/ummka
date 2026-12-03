@@ -6,6 +6,9 @@ import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import { EditorTypingLine } from "./EditorTypingLine.tsx";
 
 test("renewing a bot signal keeps a single activity beside human typing", () => {
+  const listFormat = vi.spyOn(Intl, "ListFormat").mockImplementation(() => {
+    throw new Error("ListFormat unavailable in this WebView");
+  });
   const life = new AbortController();
   const state = createEditorTyping(life.signal);
   const channelId = "c".repeat(26);
@@ -111,5 +114,6 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
   } finally {
     view.unmount();
     life.abort();
+    listFormat.mockRestore();
   }
 });
