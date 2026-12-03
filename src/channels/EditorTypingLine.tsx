@@ -97,20 +97,26 @@ export function EditorTypingLine({
   const ids = useSyncExternalStore(view.subscribe, view.snapshot);
   const row = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(1);
+  const names = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reobserve the rendered names and translated labels when their inputs change.
   useLayoutEffect(() => {
     const node = row.current;
-    if (!node) return;
+    const namedLine = names.current;
+    if (!node || !namedLine) return;
     const measure = () => {
       const rem =
         parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const width = node.clientWidth / rem;
-      setLimit(width > 29 ? 3 : width > 0 && width <= 20 ? 0 : 1);
+      setLimit(node.clientWidth > 29 * rem ? 3 : 1);
+      setOverflow(namedLine.scrollWidth > namedLine.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
+    // Text-only scaling changes the labels even when the editor width stays fixed.
+    for (const part of namedLine.children) observer.observe(part);
     return () => observer.disconnect();
-  }, []);
+  }, [ids, author, language, limit]);
   const people = ids.map((id) => {
     const person = author(id);
     return {
@@ -121,12 +127,26 @@ export function EditorTypingLine({
   });
   const humans = people.filter((person) => !person.bot);
   const bots = people.filter((person) => person.bot);
-  const groupLimit = humans.length && bots.length ? limit : Math.max(1, limit);
+  const mixed = humans.length > 0 && bots.length > 0;
+  const totals = mixed && overflow;
   return (
     <div ref={row} role="status" aria-atomic="true" className="composer-typing">
-      <TypingGroup people={humans} language={language} limit={groupLimit} />
-      {humans.length > 0 && bots.length > 0 && <span>{" · "}</span>}
-      <TypingGroup people={bots} language={language} limit={groupLimit} />
+      <div
+        ref={names}
+        className="typing-line"
+        aria-hidden={totals || undefined}
+      >
+        <TypingGroup people={humans} language={language} limit={limit} />
+        {mixed && <span>{" · "}</span>}
+        <TypingGroup people={bots} language={language} limit={limit} />
+      </div>
+      {totals && (
+        <div className="typing-line">
+          <TypingGroup people={humans} language={language} limit={0} />
+          <span>{" · "}</span>
+          <TypingGroup people={bots} language={language} limit={0} />
+        </div>
+      )}
     </div>
   );
 }

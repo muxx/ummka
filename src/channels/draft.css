@@ -283,8 +283,8 @@
 }
 
 .composer-typing {
-  display: flex;
-  align-items: baseline;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   block-size: 1.25rem;
   padding-inline: 2px;
   overflow: hidden;
@@ -293,10 +293,20 @@
   line-height: 1.25rem;
   color: var(--muted);
 }
-.composer-typing > span {
+.typing-line {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.typing-line[aria-hidden="true"] {
+  visibility: hidden;
+}
+.typing-line > span {
   flex: none;
 }
-.composer-typing > .typing-name-list {
+.typing-line > .typing-name-list {
   white-space: nowrap;
   flex: 0 1 auto;
   min-inline-size: 2ch;

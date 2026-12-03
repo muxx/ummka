@@ -58,6 +58,9 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
       .mockReturnValue(224);
+    const intrinsic = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockReturnValue(260);
     try {
       view.unmount();
       act(() => {
@@ -73,11 +76,12 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
           language="ru"
         />,
       );
-      expect(screen.getByRole("status").textContent).toBe(
+      expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
         "Печатают: 2 · Работают: 2",
       );
       narrow.unmount();
     } finally {
+      intrinsic.mockRestore();
       width.mockRestore();
     }
   } finally {
