@@ -100,7 +100,7 @@ type Packet =
       notice:
         | Exclude<ChannelEventNotice, { kind: "typing" }>
         | (Extract<ChannelEventNotice, { kind: "typing" }> & {
-            decodedAtMs: number;
+            decodedOffsetMs: number;
           });
     }
   | { kind: "cancel"; receipt: string }
@@ -197,6 +197,7 @@ async function observe(
   }
 
   let applying = Promise.resolve();
+  let observerStart = 0;
   function receive(packet: Packet) {
     if (packet.kind === "cancel") {
       if (current?.receipt === packet.receipt) current.attempt.abort();
@@ -264,7 +265,12 @@ async function observe(
             channelId: wire.channelId,
             userId: wire.userId,
             rootId: wire.rootId,
-            ageMs: Math.max(wire.ageMs, Date.now() - wire.decodedAtMs),
+            ageMs: Math.max(
+              wire.ageMs,
+              Math.trunc(
+                performance.now() - observerStart - wire.decodedOffsetMs,
+              ),
+            ),
           }
         : wire;
     const receivedAt = notice.kind === "typing" ? performance.now() : 0;
@@ -317,6 +323,9 @@ async function observe(
     window.addEventListener("offline", availabilityChanged);
     window.addEventListener("online", availabilityChanged);
     availabilityChanged();
+    // The Rust observer starts after this call. Using the sending side of the
+    // boundary conservatively includes the initial IPC transit in the age.
+    observerStart = performance.now();
     const stream = invoke<void>("run_channel_observer", {
       ...owner,
       events: new Channel(receive),

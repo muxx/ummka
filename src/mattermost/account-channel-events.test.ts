@@ -42,7 +42,6 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   const received = deferred<(packet: unknown) => void>(),
     stopped = deferred<void>();
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  vi.spyOn(Date, "now").mockReturnValue(10_000);
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "prepare_channel_observer") return "observer";
@@ -91,7 +90,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   expect(await sendTyping(channel)).toBe(false);
   send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
   expect(await sendTyping(channel)).toBe(true);
-  send({ ...packet, notice: { ...packet.notice, decodedAtMs: Date.now() } });
+  send({ ...packet, notice: { ...packet.notice, decodedOffsetMs: 0 } });
   await started.promise;
   const audience = {
     kind: "audience",
@@ -140,7 +139,7 @@ test("offline cancels application and an earlier generation cannot acknowledge t
   clock.mockReturnValue(100);
   send({
     ...packet,
-    notice: { ...nextNotice, decodedAtMs: Date.now() - nextNotice.ageMs },
+    notice: { ...nextNotice, decodedOffsetMs: 0 },
     receipt: "new",
     generation: 2,
   });
@@ -1045,6 +1044,7 @@ test.each([true, false])(
       .spyOn(document, "visibilityState", "get")
       .mockReturnValue("visible");
     const acknowledged: string[] = [];
+    let observerStart = 0;
     ipc.mockImplementation(async (command, args) => {
       const request = args as {
         receipt: string;
@@ -1060,6 +1060,7 @@ test.each([true, false])(
         case "prepare_channel_observer":
           return "observer";
         case "run_channel_observer":
+          observerStart = performance.now();
           ready.resolve(request.events.onmessage);
           return stopped.promise;
         case "acknowledge_channel_notice":
@@ -1098,7 +1099,7 @@ test.each([true, false])(
       root: string | null,
       generation: number,
       ageMs = 0,
-      decodedAtMs = Date.now() - ageMs,
+      decodedOffsetMs = Math.max(0, performance.now() - observerStart - ageMs),
     ) {
       send({
         kind: "notice",
@@ -1110,7 +1111,7 @@ test.each([true, false])(
           userId: authorId,
           rootId: root,
           ageMs,
-          decodedAtMs,
+          decodedOffsetMs,
         },
       });
     }
@@ -1194,10 +1195,12 @@ test.each([true, false])(
       document.dispatchEvent(new Event("visibilitychange"));
       send({ kind: "reader", active: true, generation });
       socket("socket2", generation);
-      typing("queued-before-restore", null, generation, 1, Date.now() - 1000);
+      vi.spyOn(Date, "now").mockReturnValue(123);
+      typing("queued-before-restore", null, generation, 1, 0);
       await ack("queued-before-restore");
       expect(main.snapshot()).toEqual([]);
       typing("stale", null, generation + 1);
+      vi.spyOn(Date, "now").mockReturnValue(9_000_000_000_000);
       typing("current", rootId, generation);
       await ack("current");
       expect(acknowledged).not.toContain("stale");
