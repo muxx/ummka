@@ -59,6 +59,7 @@ function Permalink({
     profile?: ProfileAvatarIdentity;
   }>();
   useEffect(() => {
+    setQuoted(undefined);
     if (!account) return;
     const { connection, online, nameFormat } = account;
     const owner = new AbortController();
@@ -70,7 +71,6 @@ function Permalink({
       if (!teamVisible || (!remote && signedRead === revision)) return;
       const version = ++revision;
       if (remote) signedRead = version;
-      setQuoted(undefined);
       try {
         const post = await connection.readPermalinkPost(
           reference.channelId,
@@ -82,7 +82,11 @@ function Permalink({
             : undefined,
         );
         if (signedRead === version) signedRead = undefined;
-        if (!post || version !== revision || owner.signal.aborted) return;
+        if (version !== revision || owner.signal.aborted) return;
+        if (!post) {
+          setQuoted(undefined);
+          return;
+        }
         sourceRoot = post.rootId;
         const query = { ids: [post.userId], usernames: [] };
         const saved = await connection.readSavedProfiles(query);
@@ -107,7 +111,7 @@ function Permalink({
             });
         }
       } catch {
-        /* An unreadable source has no quote. */
+        if (version === revision && !owner.signal.aborted) setQuoted(undefined);
       } finally {
         if (signedRead === version) signedRead = undefined;
       }
@@ -133,7 +137,8 @@ function Permalink({
     }
     const unsubscribe = connection.subscribeToChannelHistory(
       reference.channelId,
-      (source, changes, _order, _started, _reaction, access) => {
+      (source, changes, _order, _started, reaction, access) => {
+        if (reaction && !changes?.length && !access?.length) return;
         if (
           removed(
             changes

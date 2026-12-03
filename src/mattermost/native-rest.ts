@@ -708,6 +708,7 @@ export async function openAccountRestConnection(
             channelId,
             "member",
             active,
+            historyChanges.sourceChanged,
           );
           if (state === "localPending") throw "history_storage_unavailable";
           if (state === "superseded")
@@ -2198,6 +2199,7 @@ export async function openAccountRestConnection(
             channelId,
             expected,
             active,
+            historyChanges.sourceChanged,
           ),
         signal,
       );
@@ -2208,6 +2210,7 @@ export async function openAccountRestConnection(
       userId,
       withAccountLifetime,
       membershipChanges,
+      historyChanges.sourceChanged,
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(
