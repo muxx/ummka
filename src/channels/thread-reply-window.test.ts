@@ -103,7 +103,7 @@ test("removes a committed reply from an open event discussion before the count r
   expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
     lastReply.id,
   ]);
-  const failure = new Error("offline");
+  const failure = new FetchError(new TypeError("fetch", { cause: "network" }));
   const refreshChannelHistory = vi.fn(async () => {
     expect(reader.getSnapshot().replies).toEqual([]);
     throw failure;
@@ -132,7 +132,7 @@ test("removes a committed reply from an open event discussion before the count r
       },
       new AbortController().signal,
     ),
-  ).rejects.toBe(failure);
+  ).resolves.toBeUndefined();
   expect(reader.getSnapshot().replies).toEqual([]);
   expect(refreshChannelHistory).toHaveBeenCalledOnce();
   reader.close();

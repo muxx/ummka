@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import {
   Configuration,
+  FetchError,
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
@@ -193,31 +194,59 @@ test.each([true, false])(
   },
 );
 
-test("commits a signed deletion before a failed network read in the same group", async () => {
-  const a = account();
-  const deleted = change("deleted", postId, rootId);
-  a.readSavedPost.mockResolvedValue({
-    id: rootId,
-    type: "system_displayname_change",
-  } as LocalPost);
-  a.refreshChannelHistory.mockRejectedValue(new Error("offline"));
-  await expect(
-    applyOpenChannelEvents(
+test.each([
+  new FetchError(new TypeError("fetch", { cause: "network" })),
+  new ResponseError(new Response(null, { status: 503 })),
+])(
+  "delivers other signed changes when refreshing an event count fails (%s)",
+  async (failure) => {
+    const a = account();
+    const deleted = change("deleted", postId, rootId);
+    const edited = change("edited", id("e"));
+    a.readSavedPost.mockResolvedValue({
+      id: rootId,
+      type: "system_displayname_change",
+    } as LocalPost);
+    a.refreshChannelHistory.mockRejectedValue(failure);
+    await applyOpenChannelEvents(
       a,
-      { ...opened, collapsedThreads: false },
-      { kind: "posts", changes: [change("edited", id("e")), deleted] },
+      { ...opened, collapsedThreads: false, visibleIds: [edited.postId] },
+      { kind: "posts", changes: [edited, deleted] },
       signal,
-    ),
-  ).rejects.toThrow("offline");
-  expect(a.applyChannelPostEvents).toHaveBeenCalledExactlyOnceWith(
-    channelId,
-    [deleted],
-    signal,
-  );
-  expect(a.applyChannelPostEvents.mock.invocationCallOrder[0]).toBeLessThan(
-    a.refreshChannelHistory.mock.invocationCallOrder[0],
-  );
-});
+    );
+    expect(a.applyChannelPostEvents.mock.calls).toEqual([
+      [channelId, [deleted], signal],
+      [channelId, [edited], signal],
+    ]);
+    expect(a.applyChannelPostEvents.mock.invocationCallOrder[0]).toBeLessThan(
+      a.refreshChannelHistory.mock.invocationCallOrder[0],
+    );
+  },
+);
+
+test.each([
+  new ResponseError(new Response(null, { status: 401 })),
+  new FetchError(new TypeError("fetch", { cause: "session_unavailable" })),
+  new Error("storage"),
+])(
+  "propagates account and storage errors from event count refresh (%s)",
+  async (failure) => {
+    const a = account();
+    a.readSavedPost.mockResolvedValue({
+      id: rootId,
+      type: "system_join_channel",
+    } as LocalPost);
+    a.refreshChannelHistory.mockRejectedValue(failure);
+    await expect(
+      applyOpenChannelEvents(
+        a,
+        { ...opened, collapsedThreads: false },
+        { kind: "posts", changes: [change("deleted", postId, rootId)] },
+        signal,
+      ),
+    ).rejects.toBe(failure);
+  },
+);
 
 test("CRT refreshes a visible root once whereas the flat stream refreshes its latest page", async () => {
   const a = account(),

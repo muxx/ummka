@@ -15,6 +15,8 @@ import type {
 } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
+import { historyPageFailure } from "./workspace-data.ts";
+
 type Scope = {
   channelId: string;
   collapsedThreads: boolean;
@@ -89,7 +91,7 @@ export async function applyOpenChannelEvents(
   if (thread && rootChange && thread.deleteRoot(rootChange))
     scope.onThreadDeleted?.(thread.rootId);
   const visible = new Set(scope.visibleIds);
-  const roots = new Set<string>();
+  const roots = new Map<string, "thread" | "event-count">();
   async function refresh(
     query: Parameters<Account["refreshChannelHistory"]>[0],
   ) {
@@ -165,13 +167,13 @@ export async function applyOpenChannelEvents(
       collapsedThreads &&
       (mounted || visible.has(id) || thread?.rootId === id)
     ) {
-      roots.add(id);
+      roots.set(id, "thread");
       continue;
     }
     // A cached event still gates its discussion when the reader pages back to it.
     const root = mounted ?? (await account.readSavedPost(channelId, id));
     signal.throwIfAborted();
-    if (root && isChannelSystemEvent(root.type)) roots.add(id);
+    if (root && isChannelSystemEvent(root.type)) roots.set(id, "event-count");
   }
   signal.throwIfAborted();
   // A deleted root can no longer prove access to its channel on an inbox
@@ -205,7 +207,7 @@ export async function applyOpenChannelEvents(
       }
     }
   }
-  for (const postId of roots) {
+  for (const [postId, purpose] of roots) {
     try {
       const result = await refresh({
         ...query,
@@ -218,7 +220,19 @@ export async function applyOpenChannelEvents(
       if (result.kind === "inaccessible" && thread?.rootId === postId)
         thread.unavailable("limited", result.firstInaccessiblePostTime);
     } catch (error) {
-      if (!(await isUnavailable(error, signal))) throw error;
+      if (!(await isUnavailable(error, signal))) {
+        // A signed deletion already invalidated the count. Keep delivering the
+        // batch when only its replacement count could not be fetched.
+        if (
+          purpose === "event-count" &&
+          historyPageFailure(error, undefined) !== "unknown"
+        ) {
+          if (error instanceof ResponseError)
+            void error.response.body?.cancel().catch(() => {});
+          continue;
+        }
+        throw error;
+      }
       // Focused reads combine the thread and its neighbors. Check each scope
       // separately before withholding the channel or the exact root.
       if (!(await confirmChannelRead())) return "forbidden";
