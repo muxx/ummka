@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { isAndroid } from "../../src/build-platform.ts";
+import { isAndroid, isMobile } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
@@ -11,6 +11,7 @@ import {
 } from "../../src/channels/post-action-scope.ts";
 import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
+import "../../src/channels/draft.css";
 
 const groupedChannel = "b".repeat(26);
 const noChange = () => {};
@@ -211,6 +212,73 @@ export async function checkChannelTimeline() {
     checkShort();
     await resize(820, 320);
     checkShort();
+    const composer = document.createElement("div");
+    composer.className = "draft-wrap";
+    const typing = document.createElement("div");
+    typing.className = isMobile
+      ? "composer-typing composer-typing--above"
+      : "composer-typing";
+    const field = document.createElement("div");
+    field.className = "draft-box";
+    field.append(document.createElement("textarea"));
+    if (isMobile) composer.append(typing, field);
+    else composer.append(field, typing);
+    fixture.append(composer);
+    fixture.style.height = `${fixture.getBoundingClientRect().height}px`;
+    fixture.style.display = "flex";
+    fixture.style.flexDirection = "column";
+    host.style.flex = "1";
+    host.style.minHeight = "0";
+    const fieldTop = () => field.getBoundingClientRect().top;
+    const editorGap = () => field.getBoundingClientRect().top - row(20).bottom;
+    const idleFieldTop = fieldTop();
+    const emptyGap = editorGap();
+    if (Math.abs(emptyGap - 2) > 1)
+      throw Error(
+        `The idle editor should leave a 2px focus inset, got ${emptyGap}px`,
+      );
+    const height = () => typing.getBoundingClientRect().height;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    if (Math.abs(height() - (isMobile ? 0 : rem)) > 1)
+      throw Error("Unexpected idle typing line height");
+    async function setTyping(active: boolean) {
+      typing.textContent = active ? "Ada is typing…" : "";
+      typing.toggleAttribute("data-active", active);
+      height();
+      await Promise.all(
+        typing.getAnimations().map((animation) => animation.finished),
+      );
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (
+        Math.abs(fieldTop() - idleFieldTop) > 0.5 ||
+        Math.abs(bottomGap()) > 1
+      )
+        throw Error("Typing moved the field or lost the end of the timeline");
+    }
+    await setTyping(true);
+    if (Math.abs(height() - (isMobile ? rem + 2 : rem)) > 1)
+      throw Error("Unexpected active typing line height");
+    if (isMobile) {
+      if (Math.abs(editorGap() - emptyGap - rem - 2) > 1)
+        throw Error("Mobile typing should open a line above the field");
+    } else {
+      const gap =
+        typing.getBoundingClientRect().top -
+        field.getBoundingClientRect().bottom;
+      if (Math.abs(editorGap() - emptyGap) > 0.5 || Math.abs(gap - 2) > 1)
+        throw Error("Desktop typing should stay 2px below the field");
+    }
+    await setTyping(false);
+    if (Math.abs(editorGap() - emptyGap) > 0.5)
+      throw Error("Clearing typing left a gap above the field");
+    composer.remove();
+    fixture.style.removeProperty("height");
+    fixture.style.removeProperty("display");
+    fixture.style.removeProperty("flex-direction");
+    host.style.removeProperty("flex");
+    host.style.removeProperty("min-height");
     draw("short", 65, 1);
     if (Math.abs(bottomGap()) > 1)
       throw Error("Lost end when short conversation grew");
