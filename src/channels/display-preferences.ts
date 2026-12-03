@@ -4,6 +4,8 @@ import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts"
 export const DisplayPreferences =
   createContext<SidebarPreferences["display"]>(undefined);
 
+export const HideGuestTags = createContext(false);
+
 export function useAccountHourCycle() {
   const military = useContext(DisplayPreferences)?.useMilitaryTime;
   if (military === undefined) return undefined;

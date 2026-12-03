@@ -451,6 +451,7 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
     load: ResourceId,
     changes: serde_json::Value,
     archived: Option<Vec<String>>,
+    deleted_reply_roots: Option<Vec<String>>,
 ) -> Result<PostEventWrite, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session.take_history_load(load)?;
@@ -463,7 +464,16 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
             }
             let changes: Vec<PostChange> =
                 serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_events(ticket, changes, archived)
+            let roots = deleted_reply_roots.unwrap_or_default();
+            if roots.len()
+                > changes
+                    .iter()
+                    .filter(|row| matches!(row, PostChange::Remove { .. }))
+                    .count()
+            {
+                return Err(HistoryError::InvalidPost);
+            }
+            view.apply_channel_events(ticket, changes, archived, &roots)
         })
         .await
 }

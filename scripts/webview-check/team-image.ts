@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { waitFor } from "@testing-library/dom";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
@@ -16,6 +17,97 @@ export async function checkTeamImage(
 ) {
   const id = "Team0123456789012345678901";
   const current = { id, lastTeamIconUpdate: 23 };
+  const grant = (version = 27, reader = account) =>
+    invoke<string>("grant_image_source", {
+      rid: reader.rid,
+      source: { kind: "team", id, version },
+    });
+  const imageFrom = (path: string) => {
+    const image = new Image();
+    const origin =
+      import.meta.env.UMMKA_PLATFORM === "android"
+        ? "http://ummka-image.localhost"
+        : "ummka-image://localhost";
+    image.src = origin + "/" + path;
+    return image;
+  };
+  for (const [letter, status, version] of [
+    ["p", 200, 32],
+    ["q", 200, -32],
+    ["r", 200, 0],
+    ["r", 200, undefined],
+    ["r", 200, null],
+    ["a", 200],
+    ["b", 415],
+    ["c", 413],
+    ["d", 404],
+    ["e", 501],
+    ["f", 502],
+  ] as const) {
+    const source =
+      letter === "p" || letter === "q" || letter === "r"
+        ? { kind: "profile", id: letter.repeat(26), version }
+        : { kind: "emoji", id: letter.repeat(26) };
+    const resource = await invoke<string>("grant_image_source", {
+      rid: account.rid,
+      source,
+    });
+    try {
+      const image = imageFrom(resource);
+      const decoded = await image.decode().then(
+        () => true,
+        () => false,
+      );
+      const result = await invoke<{ status: number }>("image_source_result", {
+        path: resource,
+      });
+      if (
+        result.status !== status ||
+        decoded !== (status === 200) ||
+        (decoded && image.naturalWidth !== 48)
+      ) {
+        throw Error(
+          `Unexpected ${source.kind} image result ${result.status} for ${letter}`,
+        );
+      }
+    } finally {
+      await invoke("revoke_image_source", { path: resource });
+    }
+  }
+  const path = await grant();
+  try {
+    const image = imageFrom(path);
+    await image.decode();
+    if (image.naturalWidth !== 48)
+      throw Error("Internal URL did not load the signed team picture");
+  } finally {
+    await invoke("revoke_image_source", { path });
+  }
+  for (const version of [28, 29]) {
+    const invalid = await grant(version);
+    try {
+      await failed(imageFrom(invalid).decode());
+    } finally {
+      await invoke("revoke_image_source", { path: invalid });
+    }
+  }
+  const held = await grant(30);
+  const loading = failed(imageFrom(held).decode());
+  await observed("received", "revoked-team-resource");
+  await invoke("revoke_image_source", { path: held });
+  await loading;
+  await observed("closed", "revoked-team-resource");
+  const unseen = await grant();
+  await invoke("revoke_image_source", { path: unseen });
+  if (
+    await imageFrom(unseen)
+      .decode()
+      .then(
+        () => true,
+        () => false,
+      )
+  )
+    throw Error("WebView loaded a revoked cold team URL");
   if ((await account.readTeamImage({ id })) !== null)
     throw Error("Missing version generated an image");
   await withVisibleTestWindow(async () => {
@@ -83,25 +175,60 @@ export async function checkTeamImage(
     await observed("closed", name);
   }
 
-  const retiring = await openAccountRestConnection(account.basePath, userId);
-  const pending = failed(
-    retiring.readTeamImage({ id, lastTeamIconUpdate: 26 }),
-  );
+  const base = `${account.basePath}/image-lifetime`;
+  const port = Number(new URL(base).port);
+  async function activate(peer: boolean) {
+    await invoke("activate_image_fixture_account", { port, peer });
+    return openAccountRestConnection(base, peer ? "b".repeat(26) : userId);
+  }
+  const retiring = await activate(false);
   try {
+    const unused = await grant(27, retiring);
+    const pending = failed(imageFrom(await grant(26, retiring)).decode());
     await Promise.race([
       observed("received", "retired-team-image"),
       pending.then(() => {
         throw Error("Team image ended before retirement");
       }),
     ]);
+    if ((await retiring.signOutOnDevice()) !== "removed")
+      throw Error("Image owner did not sign out");
+    await pending;
+    await observed("closed", "retired-team-image");
+    await failed(imageFrom(unused).decode());
+
+    let displayed: string | undefined;
+    for (const peer of [false, true]) {
+      const owner = await activate(peer);
+      let cleanup: Awaited<ReturnType<Account["signOutOnDevice"]>> | undefined;
+      try {
+        const fresh = await grant(27, owner);
+        const image = imageFrom(fresh);
+        await image.decode();
+        if (image.naturalWidth !== 48 || fresh === unused)
+          throw Error("New account generation did not load its own team image");
+        await failed(imageFrom(unused).decode());
+        if (displayed) {
+          const reused = await imageFrom(displayed)
+            .decode()
+            .then(
+              () => true,
+              () => false,
+            );
+          console.info(`Retired team URL showed a decoded image: ${reused}`);
+          if (reused && import.meta.env.UMMKA_PLATFORM === "android")
+            throw Error("Android reused a retired team URL");
+        }
+        displayed = fresh;
+      } finally {
+        cleanup = await owner.signOutOnDevice().catch(() => undefined);
+      }
+      if (cleanup !== "removed")
+        throw Error("Fixture account did not sign out");
+    }
   } finally {
     await retiring.close();
   }
-  if ((await pending) !== "cancelled")
-    throw Error("Retired team image returned bytes");
-  await observed("closed", "retired-team-image");
-  if ((await failed(retiring.readTeamImage(current))) !== "unknown_connection")
-    throw Error("Closed account started a team image request");
 }
 
 async function failed(request: Promise<unknown>) {

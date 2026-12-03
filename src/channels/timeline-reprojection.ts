@@ -4,7 +4,12 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
-import { channelPageSize } from "./workspace-data.ts";
+import {
+  channelPageSize,
+  eventRootIds,
+  type RevisitedWindowObserver,
+  refreshRevisitedHistory,
+} from "./workspace-data.ts";
 
 export async function readCommittedTimeline(
   account: Pick<TimelineAccount, "readChannelWindow">,
@@ -51,4 +56,39 @@ export async function readCommittedTimeline(
       return { page, positionLost: false };
   }
   return { page: null, positionLost: true };
+}
+
+// A saved scroll position can be well outside the latest server page.
+export async function readRevisitedTimeline(
+  account: TimelineAccount,
+  scope: { channelId: string; collapsedThreads: boolean },
+  position: ReadingPosition,
+  signal: AbortSignal,
+  online: boolean,
+  observer: RevisitedWindowObserver,
+) {
+  const read = () => readCommittedTimeline(account, scope, position, signal);
+  const saved = await read();
+  const page = saved.page;
+  if (!online || position === "latest" || !page) return saved;
+  const events = eventRootIds(page.posts);
+  if (!events.length) return saved;
+  signal.throwIfAborted();
+  observer.showSaved(page);
+  // A known exterior neighbor includes the entire saved slice in one channel read.
+  const cursor =
+    page.newer.kind === "more"
+      ? { kind: "before" as const, postId: page.newer.postId }
+      : page.older.kind === "more"
+        ? { kind: "after" as const, postId: page.older.postId }
+        : { kind: "latest" as const };
+  await refreshRevisitedHistory(
+    account,
+    { ...scope, ...cursor, perPage: page.posts.length },
+    events,
+    signal,
+    observer.restrict,
+  );
+  signal.throwIfAborted();
+  return read();
 }

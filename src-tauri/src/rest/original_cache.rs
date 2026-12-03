@@ -158,9 +158,31 @@ impl OriginalCache<'_> {
     ) -> Result<File, OriginalError> {
         let key = cache_key(file_id, representation)?;
         let owner = self.connection.lifetime();
+        let turn = if representation == FileRepresentation::Original {
+            None
+        } else {
+            let session = self
+                .connection
+                .account
+                .as_ref()
+                .ok_or(OriginalError::Cancelled)?;
+            let lock = session.image_transfer(key.clone());
+            Some(tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
+                _ = owner.cancelled() => return Err(OriginalError::Cancelled),
+                turn = lock.lock_owned() => turn,
+            })
+        };
         active(&owner, cancel)?;
         let start = self
-            .local(move |history| history.start_original(&key))
+            .local(move |history| {
+                let mut start = history.start_original(&key)?;
+                if let OriginalStart::Write(attempt, _) = &mut start {
+                    attempt.image_turn = turn;
+                }
+                Ok(start)
+            })
             .await?;
         active(&owner, cancel)?;
         let (attempt, file) = match start {

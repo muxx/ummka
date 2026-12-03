@@ -146,6 +146,7 @@ type ReadingSnapshot = {
 };
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
+  focusedEventId?: string;
   edge?: TimelineDirection;
 };
 
@@ -248,7 +249,9 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || !row) return false;
     this.lastCorrection = undefined;
     this.followedEndAt = undefined;
-    row.focus({ preventScroll: true });
+    (row.closest<HTMLElement>("article[data-post-id]") ?? row).focus({
+      preventScroll: true,
+    });
     const bounds = row.getBoundingClientRect();
     setTimelineScrollTop(
       pane,
@@ -524,6 +527,9 @@ class TimelineScroller extends Component<ScrollProps> {
         edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
           ? focused
           : undefined,
+      focusedEventId: focused?.closest<HTMLElement>(
+        "article[data-system-event]",
+      )?.dataset.postId,
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -574,6 +580,19 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
+    if (
+      snapshot !== "hidden" &&
+      snapshot.focusedEventId &&
+      document.activeElement === document.body
+    ) {
+      // A newly formed group can replace the focused row with a member anchor.
+      pane
+        .querySelector(
+          `[data-post-id="${CSS.escape(snapshot.focusedEventId)}"]`,
+        )
+        ?.closest<HTMLElement>("article")
+        ?.focus({ preventScroll: true });
+    }
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
     else if (
@@ -640,10 +659,14 @@ class TimelineScroller extends Component<ScrollProps> {
         (anchors.find((row) => row.offset >= 0) ?? anchors[0])?.id ??
         boundary?.id;
     }
-    const row =
-      target &&
-      pane.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(target)}"]`);
-    (row || pane).focus({ preventScroll: true });
+    const row = target
+      ? pane.querySelector<HTMLElement>(
+          `[data-post-id="${CSS.escape(target)}"]`,
+        )
+      : null;
+    (row?.closest<HTMLElement>("article[data-post-id]") ?? pane).focus({
+      preventScroll: true,
+    });
   }
 
   private restore(
@@ -1004,18 +1027,27 @@ export function ChannelTimeline({
         {localNotice}
         <TimelineDays
           messages={ordered}
+          separateEvents={
+            new Set([
+              address?.anchorId,
+              openThreadPostId,
+              live.marker,
+              live.first,
+            ])
+          }
           locale={locale}
           timeZone={timeZone}
           author={author}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation) => (
+          {(post, continuation, members) => (
             <Fragment key={post.localId ?? post.id}>
               {post.id === live.marker && (
                 <LiveUnreadDivider language={locale} />
               )}
               <TimelinePost
                 post={post}
+                eventMembers={members}
                 continuation={continuation && post.id !== live.marker}
                 addressed={address?.anchorId === post.id}
                 focusable

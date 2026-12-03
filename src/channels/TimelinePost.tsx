@@ -7,6 +7,7 @@ import {
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -32,6 +33,12 @@ import { PostActionScope } from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import {
+  EventIcon,
+  type GroupedMember,
+  SystemEventText,
+  useEventProfileFocus,
+} from "./SystemEvent.tsx";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
@@ -201,6 +208,7 @@ export function TimelinePost({
   focusable,
   addressed,
   continuation = false,
+  eventMembers,
   inThread,
   mentionProfiles,
   threadInbox,
@@ -222,6 +230,7 @@ export function TimelinePost({
   focusable?: boolean;
   addressed?: boolean;
   continuation?: boolean;
+  eventMembers?: readonly GroupedMember[];
   inThread?: boolean;
   mentionProfiles?: MentionProfiles | null;
   threadInbox?: boolean;
@@ -256,6 +265,8 @@ export function TimelinePost({
   );
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
+  const system = !post.outgoing && isChannelSystemEvent(post.type);
+  const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const postElement = useRef<HTMLElement>(null);
@@ -268,7 +279,9 @@ export function TimelinePost({
     card: authorCard,
     retainSource,
   } = useProfileTrigger(
-    !continuation && !post.outgoing ? person?.profile?.id : undefined,
+    !system && !continuation && !post.outgoing
+      ? person?.profile?.id
+      : undefined,
     mentionProfiles === undefined ? workspaceProfiles : mentionProfiles,
     locale,
     { key: post.userId, element: authorElement, fallback: postElement },
@@ -327,20 +340,24 @@ export function TimelinePost({
     post.outgoing.state.kind !== "sending" &&
     post.outgoing.state.kind !== "delivered";
   const priority = post.outgoing ? undefined : post.displayPriority;
-  const open =
-    !post.outgoing && onOpenThread ? () => onOpenThread(post) : undefined;
-  const bodyOpensThread = Boolean(
-    onOpenThread &&
-      !post.outgoing &&
-      (post.type === "system_auto_responder" ||
-        !post.type.startsWith("system_")) &&
-      post.type !== "burn_on_read",
-  );
   const summary =
-    !post.outgoing && !post.rootId && collapsedThreads
+    !post.outgoing && !post.rootId && (collapsedThreads || system)
       ? post.threadSummary
       : undefined;
   const showCount = Boolean(summary && summary.replyCount > 0);
+  const knownDiscussion =
+    system && !post.outgoing && !summary && post.hasSavedEventReply;
+  const showDiscussion = showCount || knownDiscussion;
+  const open =
+    !post.outgoing &&
+    (!system || showDiscussion) &&
+    !eventMembers &&
+    onOpenThread
+      ? () => onOpenThread(post)
+      : undefined;
+  const bodyOpensThread = Boolean(
+    onOpenThread && !post.outgoing && !system && post.type !== "burn_on_read",
+  );
   const hasMenu = Boolean(
     actionScope &&
       (post.outgoing ||
@@ -351,7 +368,7 @@ export function TimelinePost({
   );
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
-    Number(Boolean(onOpenThread && !showCount)) +
+    Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
     (hasMenu ? (isMobile ? 1 : 2) : 0);
   const attachments = !post.outgoing && post.attachments;
   const hasAttachments =
@@ -359,10 +376,42 @@ export function TimelinePost({
     (attachments.fileIds?.length ||
       attachments.files?.length ||
       attachments.redactedFileCount);
+  const replyCount =
+    open && knownDiscussion ? (
+      <button
+        type="button"
+        className="timeline-thread-count"
+        aria-expanded={expanded}
+        onClick={open}
+      >
+        {text.open}
+      </button>
+    ) : (
+      open &&
+      summary &&
+      showCount && (
+        <ReplyCount
+          summary={summary}
+          locale={locale}
+          time={time}
+          author={author}
+          open={open}
+          expanded={expanded}
+        />
+      )
+    );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
       className="timeline-post"
+      data-system-event={system || undefined}
+      aria-label={
+        system
+          ? locale === "ru"
+            ? "Системное событие"
+            : "System event"
+          : undefined
+      }
       ref={postElement}
       data-post-id={post.id}
       data-body-opens-thread={bodyOpensThread || undefined}
@@ -390,7 +439,17 @@ export function TimelinePost({
           : undefined
       }
     >
-      {continuation ? (
+      {eventMembers?.slice(1).map((member) => (
+        <span
+          key={member.postId}
+          aria-hidden="true"
+          className="system-event__anchor"
+          data-post-id={member.postId}
+        />
+      ))}
+      {system && !post.outgoing ? (
+        <EventIcon type={post.type} />
+      ) : continuation ? (
         sending ||
         (stamp && (
           <time
@@ -409,29 +468,31 @@ export function TimelinePost({
       )}
       <div className="timeline-post-body">
         <header>
-          <strong
-            ref={retainSource && !continuation ? rememberAuthor : undefined}
-            tabIndex={retainSource && !continuation ? -1 : undefined}
-            className={
-              continuation ? "timeline-continuation-author" : undefined
-            }
-          >
-            {openProfile ? (
-              <button
-                type="button"
-                className="timeline-author-profile"
-                aria-haspopup="dialog"
-                ref={rememberAuthor}
-                onClick={(event) => openProfile(event.currentTarget)}
-              >
-                {name}
-              </button>
-            ) : (
-              name
-            )}
-          </strong>
+          {!system && (
+            <strong
+              ref={retainSource && !continuation ? rememberAuthor : undefined}
+              tabIndex={retainSource && !continuation ? -1 : undefined}
+              className={
+                continuation ? "timeline-continuation-author" : undefined
+              }
+            >
+              {openProfile ? (
+                <button
+                  type="button"
+                  className="timeline-author-profile"
+                  aria-haspopup="dialog"
+                  ref={rememberAuthor}
+                  onClick={(event) => openProfile(event.currentTarget)}
+                >
+                  {name}
+                </button>
+              ) : (
+                name
+              )}
+            </strong>
+          )}
           {authorCard}
-          {person?.isBot && !continuation && (
+          {!system && person?.isBot && !continuation && (
             <span className="timeline-bot">{text.bot}</span>
           )}
           {!continuation && stamp && (
@@ -472,7 +533,7 @@ export function TimelinePost({
           )}
           {post.outgoing && toolbarButtons > 0 && (
             <span className="timeline-pending-tools" aria-hidden="true">
-              {onOpenThread && !showCount && <span />}
+              {onOpenThread && !showDiscussion && <span />}
               {hasMenu && !isMobile && (
                 <span className="timeline-pending-save" />
               )}
@@ -481,7 +542,7 @@ export function TimelinePost({
           )}
           {!post.outgoing && (
             <div className="timeline-post-tools">
-              {open && !showCount && (
+              {open && !showDiscussion && (
                 <button
                   type="button"
                   className="timeline-open-thread"
@@ -559,7 +620,20 @@ export function TimelinePost({
             {text[priority]}
           </div>
         )}
-        {editor ||
+        {system &&
+        !post.outgoing &&
+        post.channelEvent &&
+        !(addressed && search?.postId === post.id) ? (
+          <div className="system-event__text" {...profileFocus}>
+            <SystemEventText
+              post={post}
+              author={author}
+              locale={locale}
+              members={eventMembers}
+            />
+          </div>
+        ) : (
+          editor ||
           (recovery ? (
             <p className="timeline-attempt-text">{post.message}</p>
           ) : (
@@ -578,7 +652,8 @@ export function TimelinePost({
                 inThread={inThread}
               />
             </PostBodyDisclosure>
-          ))}
+          ))
+        )}
         {!edit &&
           !post.outgoing &&
           Boolean(post.cards?.length) &&
@@ -602,15 +677,10 @@ export function TimelinePost({
         {!stored.outgoing && (
           <PublishedPostReactions post={stored} surface={surface} />
         )}
-        {open && summary && showCount && (
-          <ReplyCount
-            summary={summary}
-            locale={locale}
-            time={time}
-            author={author}
-            open={open}
-            expanded={expanded}
-          />
+        {system && replyCount ? (
+          <div className="system-event__thread">{replyCount}</div>
+        ) : (
+          replyCount
         )}
         {verification &&
           own &&

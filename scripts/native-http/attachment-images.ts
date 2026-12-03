@@ -84,6 +84,7 @@ export function attachmentImages(trusted: https.ServerOptions) {
         "pixel-logout/h/thumbnail",
         "pixels/b/thumbnail",
         "pixels/d/preview",
+        "pixels/d/preview",
         "pixels/e/thumbnail",
         "pixels/f/preview",
         "pixels/f/thumbnail",

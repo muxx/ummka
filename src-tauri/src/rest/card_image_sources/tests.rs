@@ -153,7 +153,10 @@ async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardIm
     })))
     .boxed()
     .shared();
-    assert!(observed.confirmation.set(confirmation).is_ok());
+    *observed.confirmation.lock().unwrap() = Some(PendingConfirmation {
+        ready: confirmation,
+        expired: Default::default(),
+    });
     let place = [CardImagePlace {
         card: 1,
         role: CardImageRole::Image,

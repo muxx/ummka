@@ -240,6 +240,66 @@ test.each(["edited", "deleted"] as const)(
   },
 );
 
+test("sends a signed reply's parent with its deletion to the same history transaction", async () => {
+  const { account } = await fixture();
+  const rootId = "r".repeat(26);
+  await account.applyChannelPostEvents(
+    channelId,
+    [{ kind: "deleted", channelId, postId: target.id, rootId }],
+    new AbortController().signal,
+  );
+  expect(ipc).toHaveBeenCalledWith(
+    "store_channel_history_changes",
+    expect.objectContaining({
+      changes: [{ kind: "remove", id: target.id, channelId }],
+      deletedReplyRoots: [rootId],
+    }),
+  );
+});
+
+test.each([true, false])(
+  "refreshes the saved event count after own deletion without a socket (online %s)",
+  async (online) => {
+    const { account } = await fixture();
+    const ordinary = ipc.getMockImplementation();
+    if (!ordinary) throw new Error("Missing history fixture");
+    const rootId = "r".repeat(26);
+    ipc.mockImplementation(async (command, args, options) => {
+      if (command === "store_own_post_history_change")
+        return { kind: "removed", eventRoot: rootId };
+      if (command === "begin_cached_post_observation") return 35;
+      if (command === "finish_cached_post_observation")
+        return { kind: "cached", changed: true };
+      return ordinary(command, args, options);
+    });
+    vi.spyOn(PostsApi.prototype, "deletePostRaw").mockResolvedValue(
+      confirm({ status: "OK" }),
+    );
+    const get = vi.spyOn(PostsApi.prototype, "getPost");
+    if (online)
+      get.mockResolvedValue({
+        ...post("Renamed", 2),
+        id: rootId,
+        type: "system_displayname_change",
+        replyCount: 1,
+      });
+    else get.mockRejectedValue(new Error("offline"));
+    await account.deleteOwnPost({ ...target, rootId });
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "finish_cached_post_observation",
+        expect.objectContaining({
+          load: 35,
+          observation: online
+            ? expect.objectContaining({ eventReplyCount: 1 })
+            : null,
+        }),
+      ),
+    );
+    expect(get).toHaveBeenCalledTimes(1);
+  },
+);
+
 test("an edit and a deletion are stored before observers reread without any WebSocket event", async () => {
   const { account, updates } = await fixture();
   const put = vi

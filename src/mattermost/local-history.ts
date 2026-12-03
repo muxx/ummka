@@ -25,6 +25,7 @@ export type ChannelWindowQuery = ChannelScope &
 type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };
 
 export type LocalPost = Omit<Saved, "kind"> & {
+  hasSavedEventReply?: true;
   reactionObservation?: string;
   reminderObservation?: string;
   reminderUpdateAt?: number;

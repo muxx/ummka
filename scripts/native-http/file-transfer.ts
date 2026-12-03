@@ -1,7 +1,66 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+
+export function signedImageFixture(
+  request: IncomingMessage,
+  response: ServerResponse,
+  prefix: string,
+  authorization: string,
+) {
+  if (!request.url?.startsWith(prefix)) return false;
+  const otherImage =
+    /^(users\/(?:p{26}\/image\?_=32|q{26}\/image\?_=-32|r{26}\/image)|emoji\/([a-f])\2{25}\/image)$/.exec(
+      request.url.slice(prefix.length),
+    );
+  if (otherImage) {
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.authorization, authorization);
+    const variant = otherImage[2];
+    if (variant === "d" || variant === "e" || variant === "f") {
+      const status = variant === "e" ? 501 : 404;
+      response.writeHead(status, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          id:
+            variant === "d"
+              ? "app.emoji.get.no_result"
+              : variant === "e"
+                ? "api.emoji.disabled.app_error"
+                : "fixture.not_a_missing_emoji",
+          status_code: status,
+        }),
+      );
+    } else if (variant === "c") {
+      response
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Content-Length": 17 * 1024 * 1024,
+        })
+        .flushHeaders();
+      response.end();
+    } else {
+      response
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Cache-Control": "private",
+        })
+        .end(
+          variant === "b"
+            ? ""
+            : readFileSync(
+                new URL(
+                  "../../src-tauri/icons/linux/hicolor/48x48/apps/ummka.png",
+                  import.meta.url,
+                ),
+              ),
+        );
+    }
+    return true;
+  }
+  return false;
+}
 
 export function fileTransferFixture() {
   const visits: string[] = [];
@@ -16,6 +75,42 @@ export function fileTransferFixture() {
 
   function handle(request: IncomingMessage, response: ServerResponse) {
     const path = request.url ?? "";
+    if (
+      signedImageFixture(
+        request,
+        response,
+        "/Files%20Site//A%2FB/api/v4/",
+        "Bearer file-fixture-Files",
+      )
+    )
+      return true;
+    const teamImage =
+      /^\/Files%20Site\/\/A%2FB\/api\/v4\/teams\/t{26}\/image\?_=([0-9]+)$/.exec(
+        path,
+      );
+    if (teamImage) {
+      assert.equal(request.method, "GET");
+      assert.equal(request.headers.authorization, "Bearer file-fixture-Files");
+      const version = teamImage[1];
+      response
+        .writeHead(version === "31" ? 403 : 200, {
+          "Content-Type": "image/png",
+          "Cache-Control": ["no-store", "private, max-age=86400"],
+          ETag:
+            version === "28" ? ["28", "0"] : version === "29" ? "0" : version,
+        })
+        .end(
+          version === "30"
+            ? "broken"
+            : readFileSync(
+                new URL(
+                  "../../src-tauri/icons/linux/hicolor/48x48/apps/ummka.png",
+                  import.meta.url,
+                ),
+              ),
+        );
+      return true;
+    }
     if (path === "/file-transfer-check/headers") {
       void headers.then(() => response.end("OK"));
       return true;

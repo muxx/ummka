@@ -1,0 +1,247 @@
+use super::{
+    exchange::{ExchangeError, Session},
+    image_pixels::{self, ImageRequest},
+};
+use crate::rest::RestConnection;
+#[cfg(any(target_os = "macos", target_os = "android"))]
+use crate::rest::card_image_sources::{CardImageObservation, CardImagePlace, CardImageRole};
+use crate::sessions::AccountSessions;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tauri::http::{Response, StatusCode};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum RasterSource {
+    Attachment {
+        request: ImageRequest,
+    },
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Card {
+        view: u32,
+        update_at: i64,
+        card: u32,
+        role: CardImageRole,
+        max_width: i32,
+        max_height: i32,
+    },
+}
+pub(super) enum Raster {
+    Attachment(ImageRequest),
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Card {
+        observation: Arc<CardImageObservation>,
+        place: CardImagePlace,
+        width: i32,
+        height: i32,
+    },
+}
+
+impl RasterSource {
+    pub(super) fn bind(
+        self,
+        owner: &Session,
+    ) -> Result<(Raster, CancellationToken), ExchangeError> {
+        let invalid = ExchangeError::InvalidExchangeState;
+        match self {
+            Self::Attachment { request } => {
+                if !crate::rest::is_mattermost_id(&request.file_id)
+                    || request.max_width <= 0
+                    || request.max_height <= 0
+                {
+                    return Err(invalid);
+                }
+                Ok((Raster::Attachment(request), owner.lifetime.child_token()))
+            }
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Card {
+                view,
+                update_at,
+                card,
+                role,
+                max_width,
+                max_height,
+            } => {
+                if max_width <= 0 || max_height <= 0 {
+                    return Err(invalid);
+                }
+                let observation = super::card_image::observe_resource(owner, view, update_at)
+                    .map_err(|_| invalid)?;
+                let lifetime = observation.lifetime();
+                Ok((
+                    Raster::Card {
+                        observation,
+                        place: CardImagePlace {
+                            card: card as usize,
+                            role,
+                        },
+                        width: max_width,
+                        height: max_height,
+                    },
+                    lifetime,
+                ))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PictureInfo {
+    source_width: u32,
+    source_height: u32,
+    format: u32,
+}
+
+fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
+    use StatusCode as S;
+    use image_pixels::ImageError as E;
+    match error {
+        E::Server { error, .. } => S::from_u16(error.status_code)
+            .ok()
+            .filter(|status| status.is_client_error() || status.is_server_error())
+            .unwrap_or(S::BAD_GATEWAY),
+        E::Invalid => S::UNPROCESSABLE_ENTITY,
+        E::Bounds => S::PAYLOAD_TOO_LARGE,
+        E::Unsupported => S::UNSUPPORTED_MEDIA_TYPE,
+        E::Storage => S::INTERNAL_SERVER_ERROR,
+        E::Busy => S::SERVICE_UNAVAILABLE,
+        E::Transport { .. } | E::UnexpectedStatus { .. } => S::BAD_GATEWAY,
+        E::Closed => S::GONE,
+        #[cfg(any(target_os = "macos", target_os = "android"))]
+        E::Cancelled | E::Superseded | E::Unavailable => S::GONE,
+    }
+}
+
+impl Raster {
+    pub(super) async fn read(
+        &self,
+        http: &RestConnection,
+        sessions: &AccountSessions,
+        cancel: &CancellationToken,
+    ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
+        use StatusCode as S;
+        let (width, height, pixels, info) = match self {
+            Self::Attachment(request) => {
+                let mut bytes = image_pixels::representation(http, sessions, request, cancel)
+                    .await
+                    .map_err(attachment_status)?;
+                if bytes.is_empty() {
+                    return Err(S::NO_CONTENT);
+                }
+                let header = bytes.get(..8).ok_or(S::UNPROCESSABLE_ENTITY)?;
+                let w = u32::from_le_bytes(header[..4].try_into().unwrap());
+                let h = u32::from_le_bytes(header[4..].try_into().unwrap());
+                (w, h, bytes.split_off(8), None)
+            }
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Card {
+                observation,
+                place,
+                width,
+                height,
+            } => {
+                let frame = observation
+                    .raster(*place, *width, *height, cancel)
+                    .await
+                    .map_err(|error| {
+                        use crate::rest::card_image_delivery::CardImageDeliveryError::Selection;
+                        use crate::rest::card_image_sources::{
+                            CardImageError, CardImageRasterError,
+                        };
+                        match error {
+                            CardImageRasterError::Delivery(Selection(CardImageError::Status(
+                                504,
+                            ))) => S::GATEWAY_TIMEOUT,
+                            _ => S::BAD_GATEWAY,
+                        }
+                    })?
+                    .ok_or(S::NO_CONTENT)?;
+                let info = PictureInfo {
+                    source_width: frame.source_width,
+                    source_height: frame.source_height,
+                    format: frame.format as u32,
+                };
+                (frame.width, frame.height, frame.rgba, Some(info))
+            }
+        };
+        let png = tauri::async_runtime::spawn_blocking(move || encode_png(width, height, &pixels))
+            .await
+            .map_err(|_| S::INTERNAL_SERVER_ERROR)??;
+        // Ownership may change while the validated pixels are being encoded.
+        match self {
+            Self::Attachment(_) => http
+                .original_cache(sessions)
+                .await
+                .map_err(|error| attachment_status(error.into()))?
+                .check_current_owner()
+                .await
+                .map_err(|error| attachment_status(error.into()))?,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Card {
+                observation, place, ..
+            } => {
+                observation
+                    .select(&[*place])
+                    .await
+                    .map_err(|_| S::FORBIDDEN)?;
+            }
+        }
+        let response = Response::builder();
+        // The native fixture samples the returned PNG in a canvas.
+        #[cfg(feature = "webview-check")]
+        let response = response.header("Access-Control-Allow-Origin", "*");
+        Ok((
+            response
+                .header("Content-Type", "image/png")
+                .header("Cache-Control", "private, no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(png)
+                .unwrap(),
+            info,
+        ))
+    }
+}
+fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, StatusCode> {
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels == 0 || pixels > 1_048_576 || rgba.len() != pixels as usize * 4 {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    writer
+        .write_image_data(rgba)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    writer
+        .finish()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(png)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prepared_raster_preserves_pixels_and_bounds() {
+        let rgba = [11, 121, 73, 127, 241, 0, 9, 255];
+        let bytes = super::encode_png(2, 1, &rgba).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut decoded).unwrap();
+        assert_eq!(decoded, rgba);
+        assert!(super::encode_png(1, 1, &rgba).is_err());
+    }
+}

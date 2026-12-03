@@ -107,7 +107,7 @@ import {
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
-import { DisplayPreferences } from "./display-preferences.ts";
+import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
@@ -6200,7 +6200,13 @@ export function ChannelsWorkspace({
                           <PublishedReactions value={publishedReactions}>
                             <CardImageConnection value={cardImages}>
                               <PostActionScope value={actions}>
-                                {content}
+                                <HideGuestTags
+                                  value={
+                                    policy.server.value?.hideGuestTags === true
+                                  }
+                                >
+                                  {content}
+                                </HideGuestTags>
                               </PostActionScope>
                             </CardImageConnection>
                             <div role="status">

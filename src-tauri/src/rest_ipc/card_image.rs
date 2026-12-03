@@ -115,10 +115,7 @@ pub(crate) fn prepare_card_image_frame<R: Runtime>(
     let resources = owner.open_resources()?;
     let view = active_view(&resources, view)?;
     let mut state = view.state.lock().unwrap();
-    if state.current.as_ref().map(|(version, _)| *version) != Some(update_at) {
-        // The same view and post version reuse the signed GET, including across roles.
-        state.current = Some((update_at, Arc::new(view.window.observe(update_at)?)));
-    }
+    observe(&view, &mut state, update_at)?;
     Ok(state.operations.add(PendingFrame {
         version: update_at,
         operation: ImageOperation::new(&view.lifetime),
@@ -202,6 +199,29 @@ pub(crate) async fn read_card_image_frame<R: Runtime>(
         return Err(ImageError::Superseded);
     }
     result.map_err(Into::into)
+}
+
+fn observe(
+    view: &CardImageView,
+    state: &mut ViewState,
+    update_at: i64,
+) -> Result<Arc<CardImageObservation>, ImageError> {
+    if state.current.as_ref().map(|(version, _)| *version) != Some(update_at) {
+        // The same view and post version reuse the signed GET, including across roles.
+        state.current = Some((update_at, Arc::new(view.window.observe(update_at)?)));
+    }
+    Ok(state.current.as_ref().unwrap().1.clone())
+}
+
+pub(super) fn observe_resource(
+    owner: &super::exchange::Session,
+    view: ResourceId,
+    update_at: i64,
+) -> Result<Arc<CardImageObservation>, ImageError> {
+    let resources = owner.open_resources()?;
+    let view = active_view(&resources, view)?;
+    let mut state = view.state.lock().unwrap();
+    observe(&view, &mut state, update_at)
 }
 
 fn active_view(

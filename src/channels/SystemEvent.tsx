@@ -1,0 +1,371 @@
+import {
+  createContext,
+  type Dispatch,
+  Fragment,
+  type SetStateAction,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
+import { HideGuestTags } from "./display-preferences.ts";
+import {
+  ParticipantProfileDialog,
+  type ProfileTriggerScope,
+  useProfileTrigger,
+} from "./ParticipantProfileDialog.tsx";
+import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import type { TimelineAuthor } from "./TimelinePost.tsx";
+import "./system-event.css";
+
+type Member = Extract<
+  NonNullable<LocalPost["channelEvent"]>,
+  { kind: "member" }
+>;
+
+export type GroupedMember = Member & { postId: string };
+
+export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
+export const EventProfileFocus = createContext<Dispatch<
+  SetStateAction<EventProfileGroup | null>
+> | null>(null);
+type EventProfileRequest = {
+  id: string;
+  postId: string;
+  group: EventProfileGroup;
+  origin: HTMLButtonElement;
+  scope: ProfileTriggerScope;
+  locale: EntryLanguage;
+};
+export const PresentEventProfile = createContext<
+  ((request: EventProfileRequest) => void) | null
+>(null);
+
+export function useEventProfileDialog(
+  messages: readonly Pick<LocalPost, "id" | "channelEvent" | "userId">[],
+  holdFocus: (group: EventProfileGroup) => void,
+) {
+  const scope = useContext(PublishedMentionProfiles);
+  const [opening, setOpening] = useState<
+    EventProfileRequest & {
+      returnControl: () => HTMLElement | null;
+    }
+  >();
+  const post = opening && messages.find((row) => row.id === opening.postId);
+  const active =
+    opening &&
+    scope &&
+    scope.account === opening.scope.account &&
+    scope.route === opening.scope.route &&
+    !scope.account.lifetime.aborted &&
+    post?.channelEvent &&
+    (post.userId === opening.id ||
+      (post.channelEvent.kind === "member" &&
+        post.channelEvent.memberId === opening.id));
+  useLayoutEffect(() => {
+    if (opening && !active) setOpening(undefined);
+  }, [opening, active]);
+  function present(request: EventProfileRequest) {
+    const list = request.origin.closest(".timeline-day-group")?.parentElement;
+    const key = `${request.postId}/${request.id}`;
+    setOpening({
+      ...request,
+      returnControl: () => {
+        const article = list
+          ?.querySelector(`[data-post-id="${CSS.escape(request.postId)}"]`)
+          ?.closest("article");
+        if (!article) return null;
+        return (
+          article.querySelector<HTMLElement>(
+            `[data-event-profile="${CSS.escape(key)}"]`,
+          ) ??
+          article.querySelector<HTMLElement>(
+            ".system-event__link[aria-expanded]",
+          ) ??
+          article
+        );
+      },
+    });
+  }
+  return {
+    present,
+    group: active ? opening.group : undefined,
+    card: active && (
+      <ParticipantProfileDialog
+        id={opening.id}
+        origin={opening.origin}
+        scope={scope}
+        locale={opening.locale}
+        returnControl={opening.returnControl}
+        onClose={() => {
+          if (opening.origin.isConnected) holdFocus(opening.group);
+          setOpening(undefined);
+        }}
+      />
+    ),
+  };
+}
+export function useEventProfileFocus(
+  id: string | undefined,
+  members?: readonly GroupedMember[],
+) {
+  const hold = useContext(EventProfileFocus);
+  return {
+    onFocusCapture(event: React.FocusEvent<HTMLDivElement>) {
+      if (
+        !id ||
+        !hold ||
+        !(event.target instanceof Element) ||
+        !event.target.closest('button[aria-haspopup="dialog"], dialog')
+      )
+        return;
+      hold((current) =>
+        current?.id === id
+          ? current
+          : {
+              id,
+              members:
+                members && new Set(members.map((member) => member.postId)),
+            },
+      );
+    },
+    onBlurCapture(event: React.FocusEvent<HTMLDivElement>) {
+      if (!hold || !id) return;
+      const row = event.currentTarget;
+      queueMicrotask(() => {
+        if (!row.contains(row.ownerDocument.activeElement))
+          hold((current) => (current?.id === id ? null : current));
+      });
+    },
+  };
+}
+
+export function EventIcon({ type }: { type: string }) {
+  const path =
+    type === "system_displayname_change" ||
+    type === "system_header_change" ||
+    type === "system_purpose_change"
+      ? "M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4 M13.5 6.5l4 4"
+      : /_(join|leave|add|remove)_/.test(type)
+        ? channelKindIconPaths.group
+        : "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 8h.01 M11 12h1v4h1";
+  return (
+    <svg
+      className="system-event__icon"
+      aria-hidden="true"
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+function Person({
+  id,
+  handle,
+  author,
+  locale,
+  you,
+  postId,
+  group,
+}: {
+  id: string;
+  handle: string;
+  author: TimelineAuthor;
+  locale: EntryLanguage;
+  you?: boolean;
+  postId: string;
+  group: { id: string; members?: readonly GroupedMember[] };
+}) {
+  const scope = useContext(PublishedMentionProfiles);
+  const present = useContext(PresentEventProfile);
+  const person = author(id);
+  const label =
+    you && scope?.userId === id
+      ? locale === "ru"
+        ? "вы"
+        : "you"
+      : person?.name ||
+        (handle && "@" + handle) ||
+        (locale === "ru" ? "участник" : "member");
+  const { open, card } = useProfileTrigger(person?.profile?.id, scope, locale);
+  return open ? (
+    <>
+      <button
+        type="button"
+        className="system-event__link"
+        aria-haspopup="dialog"
+        data-event-profile={`${postId}/${id}`}
+        onClick={(event) => {
+          const origin = event.currentTarget;
+          open(
+            origin,
+            present && scope
+              ? () =>
+                  present({
+                    id,
+                    postId,
+                    scope,
+                    locale,
+                    origin,
+                    group: {
+                      id: group.id,
+                      members:
+                        group.members &&
+                        new Set(group.members.map((member) => member.postId)),
+                    },
+                  })
+              : undefined,
+          );
+        }}
+      >
+        <bdi>{label}</bdi>
+      </button>
+      {card}
+    </>
+  ) : (
+    <bdi>{label}</bdi>
+  );
+}
+
+export function SystemEventText({
+  post,
+  author,
+  locale,
+  members,
+}: {
+  post: LocalPost;
+  author: TimelineAuthor;
+  locale: EntryLanguage;
+  members?: readonly GroupedMember[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const revealed = useRef<HTMLSpanElement>(null);
+  const keyboardOpening = useRef(false);
+  useLayoutEffect(() => {
+    const names = revealed.current;
+    if (expanded && keyboardOpening.current && names)
+      (names.querySelector("button") ?? names).focus();
+    keyboardOpening.current = false;
+  }, [expanded]);
+  const self = useContext(PublishedMentionProfiles)?.userId;
+  const hideGuests = useContext(HideGuestTags);
+  const data = post.channelEvent;
+  if (!data) return null;
+  const ru = locale === "ru";
+  const group = { id: post.id, members };
+  const actor = (
+    <Person
+      postId={post.id}
+      group={group}
+      id={post.userId}
+      handle={data.actorName}
+      author={author}
+      locale={locale}
+    />
+  );
+  if (data.kind === "rename")
+    return (
+      <>
+        {ru ? "Название канала: " : "Channel renamed: "}«
+        <bdi>{data.before}</bdi>» → «<bdi>{data.after}</bdi>» · {actor}
+      </>
+    );
+  const member = (entry: Member & { postId?: string }, you = false) => (
+    <Person
+      postId={entry.postId ?? post.id}
+      group={group}
+      id={entry.memberId}
+      handle={entry.memberName}
+      author={author}
+      locale={locale}
+      you={you}
+    />
+  );
+  switch (post.type) {
+    case "system_join_channel":
+    case "system_guest_join_channel": {
+      const guest = !hideGuests && post.type === "system_guest_join_channel";
+      return (
+        <>
+          {member(data)}{" "}
+          {ru
+            ? guest
+              ? "теперь в канале как гость."
+              : "теперь в канале."
+            : guest
+              ? "joined the channel as a guest."
+              : "joined the channel."}
+        </>
+      );
+    }
+    case "system_leave_channel":
+      return ru ? (
+        <>Выход из канала · {member(data)}</>
+      ) : (
+        <>{member(data)} left the channel.</>
+      );
+    case "system_remove_from_channel":
+      return ru ? (
+        <>Исключение из канала · {member(data)}</>
+      ) : (
+        <>{member(data)} was removed from the channel.</>
+      );
+  }
+  const first = members?.find((p) => p.memberId === self) ?? data;
+  const others = members?.filter((p) => p.memberId !== first.memberId) ?? [];
+  const guest = !hideGuests && post.type === "system_add_guest_to_chan";
+  const toggle = others.length > 0 && (
+    <button
+      type="button"
+      className="system-event__link"
+      aria-expanded={expanded}
+      onClick={(event) => {
+        keyboardOpening.current = !expanded && event.detail === 0;
+        setExpanded(!expanded);
+      }}
+    >
+      {expanded
+        ? ru
+          ? "Свернуть"
+          : "Show less"
+        : ru
+          ? `и ещё ${others.length}`
+          : `and ${others.length} others`}
+    </button>
+  );
+  const destination = guest
+    ? others.length
+      ? " to the channel as guests."
+      : " to the channel as a guest."
+    : " to the channel.";
+  return (
+    <>
+      {ru ? guest ? "Гости канала: " : "Теперь в канале " : <>{actor} added </>}
+      {member(first, true)}
+      {expanded && (
+        <span ref={revealed} tabIndex={-1}>
+          {others.map((p, index) => (
+            <Fragment key={p.memberId}>
+              {!ru && index === others.length - 1 ? ", and " : ", "}
+              {member(p, true)}
+            </Fragment>
+          ))}
+        </span>
+      )}
+      {!ru && expanded && destination}
+      {toggle && <> {toggle}</>}
+      {ru ? <> · Инициатор — {actor}</> : !expanded && destination}
+    </>
+  );
+}

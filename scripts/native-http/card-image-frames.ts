@@ -19,6 +19,12 @@ const webp = readFileSync(
     import.meta.url,
   ),
 );
+const animated = readFileSync(
+  new URL(
+    "../../src-tauri/src/rest/card_image_sources/raster/fixtures/offset-6.webp",
+    import.meta.url,
+  ),
+);
 // A valid one-pixel, 24-bit BMP outside both card decoder allowlists.
 const bmp = Buffer.from(
   "424d3a0000000000000036000000280000000100000001000000010018000000000004000000000000000000000000000000000000000080ff00",
@@ -29,6 +35,7 @@ const files = new Map([
   ["a", { type: "image/jpeg", bytes: png }],
   ["b", { type: "image/jpeg", bytes: jpeg }],
   ["w", { type: "image/webp", bytes: webp }],
+  ["v", { type: "image/webp", bytes: animated }],
   ["u", { type: "image/bmp", bytes: bmp }],
 ]);
 type Hold = {
@@ -55,6 +62,7 @@ export function cardImageFrames(back: () => Promise<void>) {
       {
         version: 41,
         left: false,
+        replaced: false,
         holds: new Map<string, Hold>(),
         posts: 0,
         files: {} as Record<string, number>,
@@ -91,6 +99,8 @@ export function cardImageFrames(back: () => Promise<void>) {
         res.writeHead(204).end();
         return true;
       }
+      if (action === "replace-card-file") state.replaced = true;
+      if (action === "restore-card-file") state.replaced = false;
       if (action === "edit") state.version++;
       if (action === "arm" || action === "arm-failing-post") {
         assert((slot === "post" || files.has(slot)) && !state.holds.has(slot));
@@ -185,6 +195,7 @@ export function cardImageFrames(back: () => Promise<void>) {
               { image_url: image("u") },
               { image_url: image("m") },
               { image_url: image("w") },
+              { image_url: image("v") },
             ],
           },
           metadata: { embeds: [{ type: "message_attachment" }] },
@@ -196,7 +207,7 @@ export function cardImageFrames(back: () => Promise<void>) {
     const slot = id[0];
     assert.equal(id, slot.repeat(26));
     state.files[slot] = (state.files[slot] ?? 0) + 1;
-    const file = files.get(slot);
+    const file = files.get(state.replaced && slot === "a" ? "b" : slot);
     if (!file) {
       assert.equal(slot, "m");
       json({}, 404);

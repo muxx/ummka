@@ -1253,6 +1253,95 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
+test.each(["third addition", "pin", "group split"] as const)(
+  "an event profile and keyboard focus survive a %s in the live history",
+  async (change) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const split = change === "group split";
+    const names = split
+      ? ["amy", "bob", "cam", "dan", "eve", "fay"]
+      : ["amy", "bob", "cam"];
+    const people = names.map((username, index) =>
+      channelProfile({ id: String(index + 1).repeat(26), username }),
+    );
+    const profile = people[split ? 4 : 1];
+    const events: LocalPost[] = people.map((profile, index) => ({
+      ...root,
+      id: String(index + 4).repeat(26),
+      rootId: null,
+      createAt: 300 + index,
+      type: "system_add_to_channel",
+      messageSource: null,
+      channelEvent: {
+        kind: "member",
+        memberId: profile.id,
+        memberName: profile.username,
+        actorName: "actor",
+      },
+      threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+    }));
+    const account = mount(true, true, {
+      additionalProfiles: people,
+      additionalPosts: (change === "third addition"
+        ? events.slice(0, 2)
+        : [...events]
+      ).reverse(),
+    });
+    account.refreshVisiblePerson.mockResolvedValue(profile);
+    if (change !== "third addition")
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `and ${people.length - 1} others`,
+        }),
+      );
+    const name = await screen.findByRole("button", { name: profile.username });
+    fireEvent.click(name);
+    const dialog = await screen.findByRole("dialog");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    account.readChannelWindow.mockResolvedValue({
+      posts: events
+        .map((row, i) =>
+          change !== "third addition" && i === (split ? 2 : 1)
+            ? { ...row, isPinned: true }
+            : row,
+        )
+        .reverse(),
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    await act(async () => account.notifyChannelHistoryChanged(general));
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector(`[data-post-id="${events[2].id}"]`),
+      ).toBeTruthy(),
+    );
+    if (change !== "third addition")
+      await vi.waitFor(() => expect(name.isConnected).toBe(false));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
+    if (split) {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "and 2 others" }),
+      );
+      return;
+    }
+    if (change === "pin") {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "bob" }),
+      );
+      return;
+    }
+    expect(document.activeElement).toBe(name);
+    await act(async () => name.blur());
+    expect(
+      await screen.findByRole("button", { name: "and 2 others" }),
+    ).toBeTruthy();
+  },
+);
+
 test("an inaccessible thread leaves the visible channel mention active", async () => {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const person = channelProfile({

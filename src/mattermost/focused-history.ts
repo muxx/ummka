@@ -94,7 +94,13 @@ export function assembleFocusedHistory({
   }
   const changes = new Map<string, ChannelPostChange>();
   for (const page of missing ? [after, before] : [after, thread, before]) {
-    for (const row of channelPostChanges(channelId, page, collapsedThreads)) {
+    for (const row of channelPostChanges(
+      channelId,
+      page,
+      collapsedThreads,
+      // Both flat neighbor queries and the exact thread anchor calculate ReplyCount.
+      true,
+    )) {
       const previous = changes.get(row.id);
       if (previous?.kind === "remove") continue;
       // Deletions are unversioned in the writer protocol, so a stale visible

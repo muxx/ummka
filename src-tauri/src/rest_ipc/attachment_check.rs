@@ -99,6 +99,7 @@ pub(crate) async fn wire(client: &NativeHttp, base: &str) -> CheckResult {
         .await?;
     let peer = signed(client, &accounts, &peer_address).await?;
     let owner = signed(client, &accounts, &address).await?;
+    super::image_resource::check_signed_image(&owner.http).await;
     let cancel = CancellationToken::new();
     let id = |letter: &str| letter.repeat(26);
     let anonymous = RestConnection::with_client(&address, || Ok(client.clone()))?;

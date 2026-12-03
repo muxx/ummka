@@ -65,6 +65,65 @@ function decode(postRecord: object) {
   return row;
 }
 
+it("reads the subject of channel events separately from their author", () => {
+  const memberId = "b".repeat(26);
+  const source = {
+    ...post,
+    type: "system_add_to_channel",
+    message: "opaque server text",
+    props: { username: "vera", addedUsername: "egor", addedUserId: memberId },
+  };
+  expect(changes({ [root]: source })[0]).toMatchObject({
+    userId: post.user_id,
+    message: source.message,
+    channelEvent: {
+      kind: "member",
+      memberId,
+      memberName: "egor",
+      actorName: "vera",
+    },
+  });
+  expect(
+    changes({ [root]: { ...source, props: { addedUsername: "egor" } } })[0],
+  ).not.toHaveProperty("channelEvent");
+  expect(
+    changes({ [root]: { ...source, type: "system_join_channel" } })[0],
+  ).toMatchObject({ channelEvent: { memberId: post.user_id } });
+  expect(
+    changes({
+      [root]: {
+        ...source,
+        type: "system_displayname_change",
+        props: {
+          username: "vera",
+          old_displayname: "Design",
+          new_displayname: "Studio",
+        },
+      },
+    })[0],
+  ).toMatchObject({
+    channelEvent: { kind: "rename", before: "Design", after: "Studio" },
+  });
+  expect(changes({ [root]: { ...source, type: "" } })[0]).not.toHaveProperty(
+    "channelEvent",
+  );
+});
+
+it("accepts flat event counts only from a request that asked the server to count replies", () => {
+  const page = PostListFromJSON({
+    order: [root],
+    posts: {
+      [root]: { ...post, type: "system_add_to_channel", reply_count: 3 },
+    },
+  });
+  expect(channelPostChanges(channel, page, false, true)[0]).toMatchObject({
+    threadSummary: { replyCount: 3, lastReplyAt: 0, participantIds: null },
+  });
+  expect(channelPostChanges(channel, page, false, false)[0]).not.toHaveProperty(
+    "threadSummary",
+  );
+});
+
 describe("delivered reminder targets", () => {
   const target = "x".repeat(26);
   const props = {

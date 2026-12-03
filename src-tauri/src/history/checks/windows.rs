@@ -34,6 +34,8 @@ fn save(id: &str, stamp: i64) -> PostChange {
         message_source: None,
         hashtags: String::new(),
         is_pinned: false,
+        channel_event: None,
+        has_saved_event_reply: None,
         from_webhook: None,
         display_priority: None,
         ai_attribution: None,
@@ -1135,7 +1137,7 @@ fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<
         reply.update_at = 210;
         reply.message = "Held edit".into();
     }
-    let result = view.apply_channel_events(held, initial.changes, vec![])?;
+    let result = view.apply_channel_events(held, initial.changes, vec![], &[])?;
     assert!(
         matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
         if archived==[B] && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==A))
@@ -1150,7 +1152,7 @@ fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<
         p.message = "Current signed edit".into();
     }
     let fresh = view.begin_channel_load(CHANNEL)?;
-    let result = view.apply_channel_events(fresh, vec![reply], vec![])?;
+    let result = view.apply_channel_events(fresh, vec![reply], vec![], &[])?;
     assert!(
         matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
         if archived.is_empty() && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==B))
@@ -1182,7 +1184,7 @@ fn signed_edit_denial_preserves_known_version(dir: &Path) -> Result<(), HistoryE
     drop(view);
     let mut view = AccountHistory::open(dir, &owner)?;
     let edit = view.begin_channel_load(CHANNEL)?;
-    let result = view.apply_channel_events(edit, vec![], vec![B.into()])?;
+    let result = view.apply_channel_events(edit, vec![], vec![B.into()], &[])?;
     assert!(
         matches!(result, crate::history::PostEventWrite::Applied { archived, .. } if archived==[B])
     );
@@ -1532,7 +1534,7 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
     let edit = editor.begin_channel_load(CHANNEL)?;
     let mut changes = thread_page(210, "current edit").changes;
     changes.truncate(2);
-    editor.apply_channel_events(edit, changes, vec![])?;
+    editor.apply_channel_events(edit, changes, vec![], &[])?;
     let result = reader.commit_channel_window(held, &thread_page(110, "stale body"))?;
     let PageWrite::Thread { newer_bodies, .. } = result.window else {
         panic!("expected the original page cursor to remain usable")
@@ -1553,6 +1555,7 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
                 .take(2)
                 .collect(),
             vec![],
+            &[],
         )?;
         let crate::history::PostEventWrite::Applied {
             changes, confirmed, ..
@@ -2041,6 +2044,7 @@ fn restored_body_uses_only_previously_readable_page_membership() -> Result<(), H
                         e.take().unwrap(),
                         std::mem::take(&mut edit),
                         vec![],
+                        &[],
                     )?;
                 }
                 _ => unreachable!(),

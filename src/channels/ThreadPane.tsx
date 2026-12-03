@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
   type NameFormat,
   teammateName,
@@ -185,7 +186,7 @@ export function ThreadPane(props: Props) {
   const park = props.inboxWindow?.park;
   const removedRoot = "deleted" in post ? post : undefined;
   const published = "deleted" in post ? undefined : post;
-  const preview = props.inboxWindow ? published : undefined;
+  const preview = published?.rootId === null ? published : undefined;
   const feed = useRef<ThreadFeed>(null);
   const composer = useRef<HTMLDivElement>(null);
   const focus = useRef<ThreadReadingPlace["focus"]>(undefined);
@@ -650,8 +651,8 @@ function ThreadContent({
       : [
           ...new Set(
             [
-              ...(root ? [root.userId] : []),
-              ...state.replies.map((row) => row.userId),
+              ...(root ? eventProfileIds(root) : []),
+              ...state.replies.flatMap(eventProfileIds),
             ].filter((id) => !author(id)),
           ),
         ],
