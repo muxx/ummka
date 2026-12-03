@@ -798,7 +798,12 @@ export function ChannelsFrame({
             </header>
             {conversationNotice}
             {!returnInThread && resultReturn}
-            <div className="channels-conversation-body">{children}</div>
+            <div
+              className="channels-conversation-body"
+              data-workspace-section={workspaceSection || undefined}
+            >
+              {children}
+            </div>
             {composer}
           </main>
         </PublishedMentionProfiles>

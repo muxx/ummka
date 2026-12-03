@@ -167,6 +167,27 @@ export function UpdateNotice({
     const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
     let content: HTMLElement | null = null;
+    // Native focus scrolling does not account for a floating card covering a row.
+    const revealFocusedRow = () => {
+      const row = document.activeElement;
+      if (!(row instanceof HTMLElement)) return;
+      const list = row.closest<HTMLElement>(
+        ".channels-sidebar > .channels-pane-body, [data-update-content]",
+      );
+      if (!list || list === row || (anchor && !content)) return;
+      const item = row.getBoundingClientRect();
+      const overlay = card.getBoundingClientRect();
+      if (
+        item.right <= overlay.left ||
+        item.left >= overlay.right ||
+        item.bottom <= overlay.top ||
+        item.top >= overlay.bottom
+      )
+        return;
+      list.scrollTop += anchor
+        ? item.top - overlay.bottom - 4
+        : item.bottom - overlay.top + 4;
+    };
     const measure = () => {
       if (content) {
         const rect = content.getBoundingClientRect();
@@ -189,6 +210,7 @@ export function UpdateNotice({
         "--update-clearance",
         `${card.offsetHeight + 18}px`,
       );
+      revealFocusedRow();
     };
     const size = new ResizeObserver(measure);
     const layout = new MutationObserver(() => bind());
@@ -216,27 +238,6 @@ export function UpdateNotice({
       measure();
     };
     bind();
-    // Native focus scrolling does not account for a floating card covering a row.
-    const revealFocusedRow = (event: FocusEvent) => {
-      const row = event.target;
-      if (!(row instanceof HTMLElement)) return;
-      const list = row.closest<HTMLElement>(
-        ".channels-sidebar > .channels-pane-body, [data-update-content]",
-      );
-      if (!list || list === row || (anchor && !content)) return;
-      const item = row.getBoundingClientRect();
-      const overlay = card.getBoundingClientRect();
-      if (
-        item.right <= overlay.left ||
-        item.left >= overlay.right ||
-        item.bottom <= overlay.top ||
-        item.top >= overlay.bottom
-      )
-        return;
-      list.scrollTop += anchor
-        ? item.top - overlay.bottom - 4
-        : item.bottom - overlay.top + 4;
-    };
     panes.addEventListener("focusin", revealFocusedRow);
     return () => {
       panes.removeEventListener("focusin", revealFocusedRow);

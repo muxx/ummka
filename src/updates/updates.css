@@ -123,6 +123,12 @@
   flex: none;
   height: var(--update-clearance);
 }
+.channels-frame:has(> .app-update-card[data-reading-overlay])
+  .channels-panes[data-page="conversation"]
+  .channels-conversation-body[data-workspace-section] {
+  box-sizing: border-box;
+  padding-block-start: var(--update-clearance);
+}
 .app-update-card[data-reading-overlay] {
   visibility: var(--update-visibility, hidden);
   inset: var(--update-anchor) auto auto
