@@ -224,7 +224,15 @@ export async function checkChannelTimeline() {
     )
       throw Error("Empty channel explanation moved away from the start");
     const grouped: LocalChannelWindow["posts"] = (
-      ["standard", "standard", "important", "urgent", "standard"] as const
+      [
+        "standard",
+        "standard",
+        "standard",
+        "standard",
+        "important",
+        "urgent",
+        "standard",
+      ] as const
     ).map((displayPriority, index) => ({
       id: String(index),
       channelId: "groups",
@@ -236,7 +244,7 @@ export async function checkChannelTimeline() {
       isPinned: false,
       type: "",
       hashtags: "",
-      message: index === 4 ? "```sh\nnpm test\n```" : "Short message",
+      message: index === 2 ? "```sh\nnpm test\n```" : "Short message",
       messageSource: null,
       displayPriority,
       aiAttribution: { kind: "none" },
@@ -278,34 +286,51 @@ export async function checkChannelTimeline() {
         const first = body(rows[0]);
         const second = body(rows[1]);
         if (
-          continued !== "1,4" ||
+          continued !== "1,2,3,6" ||
           !first ||
           !second ||
           Math.abs(first.left - second.left) > 0.5 ||
           rows[1].getBoundingClientRect().height >=
             rows[0].getBoundingClientRect().height ||
-          rows[2].querySelector(".timeline-priority")?.textContent !==
+          rows[4].querySelector(".timeline-priority")?.textContent !==
             "Important" ||
-          rows[3].querySelector(".timeline-priority")?.textContent !== "Urgent"
+          rows[5].querySelector(".timeline-priority")?.textContent !== "Urgent"
         )
           throw Error(
             "Grouped channel changed its aligned body or priority headings",
           );
+        const code = rows[2]
+          .querySelector(".post-code-preview-box, .post-code-desktop > pre")
+          ?.getBoundingClientRect();
+        const fourth = body(rows[3]);
+        if (!code || !fourth) throw Error("Missing grouped code or text");
         if (isAndroid) {
-          const button = rows[4]
+          const button = rows[2]
             .querySelector(".post-code-preview")
-            ?.getBoundingClientRect();
-          const code = rows[4]
-            .querySelector(".post-code-preview-box")
             ?.getBoundingClientRect();
           if (
             !button ||
-            !code ||
             button.height < 44 ||
             Math.abs(code.top - button.top) > 0.5 ||
             Math.abs(code.bottom - button.bottom) > 0.5
           )
             throw Error("A single-line code box should fill its touch target");
+        }
+        if (
+          matchMedia(
+            "(hover: hover) and (pointer: fine), (max-width: 740px) and (pointer: coarse)",
+          ).matches
+        ) {
+          const firstGap = second.top - first.bottom;
+          const beforeCode = code.top - second.bottom;
+          const afterCode = fourth.top - code.bottom;
+          if (
+            Math.abs(firstGap - beforeCode) > 0.5 ||
+            Math.abs(firstGap - afterCode) > 0.5
+          )
+            throw Error(
+              `Grouped text and code should have equal gaps, got ${firstGap}, ${beforeCode}, ${afterCode}px`,
+            );
         }
         const clock = rows[1].querySelector(".timeline-continuation-time");
         if (!clock || !second) throw Error("Missing grouped channel clock");

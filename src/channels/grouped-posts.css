@@ -72,7 +72,8 @@
 .timeline-post[data-continuation] {
   padding-block: var(--timeline-group-start) var(--timeline-group-end);
 }
-@media not all and (min-width: 741px) and (pointer: coarse) {
+@media (hover: hover) and (pointer: fine),
+  (max-width: 740px) and (pointer: coarse) {
   .timeline-post[data-has-continuation] {
     padding-block-end: var(--timeline-group-end);
   }
