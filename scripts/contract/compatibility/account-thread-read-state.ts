@@ -67,7 +67,15 @@ export async function checkAccountThreadReadState(
     totalUnreadThreads: 1,
     totalUnreadMentions: 1,
   });
+  assert.deepEqual(
+    await counts(reader, otherTeamId, direct.scope.threadId),
+    [1, 1],
+  );
   await reader.markTeamThreadsRead(teamId);
+  assert.deepEqual(
+    await counts(reader, otherTeamId, direct.scope.threadId),
+    [0, 0],
+  );
   assert.deepEqual(await counts(reader, teamId, direct.scope.threadId), [0, 0]);
   // This reply races the consumer's next read of the confirmed team totals.
   await subject.mention();

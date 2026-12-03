@@ -658,6 +658,7 @@ export function openThreadInbox(
     if (
       filter === "unread" &&
       !before &&
+      !refreshing &&
       pages.unread.status === "idle" &&
       noUnreads()
     )
@@ -796,6 +797,15 @@ export function openThreadInbox(
       }
       return { ...row, ...mark };
     });
+  }
+  function refreshReadState() {
+    if (closed) return Promise.resolve();
+    cancelReads();
+    for (const filter of tabs)
+      if (pages[filter].rows || (showing && tab === filter))
+        refreshNeeded.add(filter);
+    counts = { ...counts, status: "idle" };
+    return showing ? show(tab) : refreshTotals();
   }
   return {
     getSnapshot: () => current,
@@ -941,6 +951,7 @@ export function openThreadInbox(
           );
     },
     refreshTotals,
+    refreshReadState,
     confirmRead,
     observeRead(mark: Read) {
       const changed = tabs.some((filter) =>

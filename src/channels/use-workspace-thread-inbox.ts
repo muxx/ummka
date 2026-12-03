@@ -226,7 +226,7 @@ export function useWorkspaceThreadInbox(
     setRestoring(undefined);
   }, [accessDenied, discardSelection, inbox]);
   useEffect(() => {
-    if (online && inbox) void inbox.refreshTotals();
+    if (online && inbox) void inbox.refreshReadState();
   }, [online, inbox]);
   useEffect(() => {
     for (const status of [state?.page.status, state?.totals.status]) {

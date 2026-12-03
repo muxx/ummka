@@ -1563,6 +1563,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshComposerPreferences",
     "refreshJoinedTeams",
     "refreshLivePostReactions",
+    "refreshReadSidebars",
     "refreshSavedProfiles",
     "refreshStoredScheduledPosts",
     "refreshStoredSyncedDrafts",
@@ -2574,6 +2575,51 @@ test("stores the exact signed unread counters and skips the POST after losing th
     expect(write).toHaveBeenCalledTimes(1);
   } finally {
     write.mockRestore();
+    await account.close();
+  }
+});
+
+test("personal read receipts recheck the selected catalogs and return only the active sidebar", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const team = "t".repeat(26),
+    other = "o".repeat(26),
+    channel = "c".repeat(26);
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockResolvedValue({ teamId: team, channels: [], categories: [] });
+  const signal = new AbortController().signal;
+  const sidebar = {
+    selectedChannel: channel,
+    data: { channels: [], categories: [] },
+  };
+  try {
+    ipc
+      .mockResolvedValueOnce([team, other])
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce(24)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(sidebar);
+    expect(await account.refreshReadSidebars(team, [channel], signal)).toEqual(
+      sidebar,
+    );
+    expect(ipc).toHaveBeenCalledWith("read_state_teams", {
+      rid: 7,
+      preferred: team,
+      channels: [channel],
+    });
+    expect(read.mock.calls.map((call) => call[2])).toEqual([team, other]);
+    ipc.mockResolvedValueOnce([]);
+    expect(
+      await account.refreshReadSidebars(team, [channel], signal),
+    ).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
     await account.close();
   }
 });

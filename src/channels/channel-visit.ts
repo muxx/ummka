@@ -87,7 +87,7 @@ export function channelVisitQueue(account: View) {
 }
 
 const queues = new WeakMap<View, ReturnType<typeof channelVisitQueue>>();
-function visits(account: View) {
+export function channelVisitsFor(account: View) {
   let queue = queues.get(account);
   if (!queue) {
     queue = channelVisitQueue(account);
@@ -98,7 +98,7 @@ function visits(account: View) {
 // A receipt changes only member counters. A concurrent catalog read still owns
 // its categories, channel metadata, selection and access confirmation.
 export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
-  const queue = visits(account);
+  const queue = channelVisitsFor(account);
   const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   return useMemo(() => {
     if (!sidebar || !marks.size) return sidebar;
@@ -144,7 +144,7 @@ export function useChannelVisit(
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
-  const queue = useMemo(() => visits(account), [account]);
+  const queue = useMemo(() => channelVisitsFor(account), [account]);
   const connected = useRef(online);
   const scope = useMemo(
     () => ({ channel, teamId, account, held: false, pending: false }),
@@ -304,5 +304,10 @@ export function useChannelVisit(
           setFailed(null);
         }
       : null;
-  return { retry, markUnread, checkUnread, manual: ownManual };
+  return {
+    retry,
+    markUnread,
+    checkUnread,
+    manual: ownManual,
+  };
 }

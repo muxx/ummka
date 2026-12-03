@@ -22,12 +22,14 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+type WorkspaceNotice =
+  | ChannelHistoryNotice
+  | ChannelReactionNotice
+  | Extract<ChannelEventNotice, { kind: "ownReadChange" }>;
+
 export type OpenEventTarget = {
   signal: AbortSignal;
-  apply: (
-    notice: ChannelHistoryNotice | ChannelReactionNotice,
-    signal: AbortSignal,
-  ) => Promise<void>;
+  apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
@@ -83,12 +85,13 @@ export function useAccountPostObserver(
         );
       }
       if (
+        notice.kind !== "ownReadChange" &&
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
         notice.kind !== "reactions"
       )
         return;
-      const history = applyHistory(notice, delivery);
+      const history = applyWorkspace(notice, delivery);
       if (notice.kind !== "reconcile") return history;
       await Promise.all([
         history,
@@ -99,8 +102,8 @@ export function useAccountPostObserver(
         ),
       ]);
     }
-    async function applyHistory(
-      notice: ChannelHistoryNotice | ChannelReactionNotice,
+    async function applyWorkspace(
+      notice: WorkspaceNotice,
       delivery: AbortSignal,
     ) {
       while (active.current) {

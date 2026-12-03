@@ -1311,3 +1311,34 @@ test("a partial list read never replaces a later server edit, even when it arriv
   await view.show("followed");
   expect(view.getSnapshot().page.rows?.[0].post).toBe(edited);
 });
+
+test("remote read changes replace stale reads and refresh the loaded depth in place", async () => {
+  const { account, view } = setup();
+  const stale = deferred<Page>();
+  const fresh = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b]))
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise)
+    .mockResolvedValueOnce(page([d]));
+  await view.show("unread");
+  await view.loadMore();
+  view.select(b.id);
+  const position = { top: 73, id: b.id, offset: -3 };
+  view.rememberListPosition("unread", position);
+  const old = view.refreshReadState();
+  await Promise.resolve();
+  const signal = account.readFollowedThreads.mock.calls.at(-1)?.[1];
+  const newer = view.refreshReadState();
+  expect(signal?.aborted).toBe(true);
+  stale.resolve(page([a]));
+  await old;
+  expect(view.getSnapshot().page.rows).toEqual([a, b]);
+  fresh.resolve(page([c], true));
+  await newer;
+  expect(view.getSnapshot().page.rows).toEqual([c, d]);
+  expect(view.listPosition("unread")).toBe(position);
+  expect(account.readFollowedThreads.mock.lastCall?.[0].before).toBe(c.id);
+  view.close();
+});

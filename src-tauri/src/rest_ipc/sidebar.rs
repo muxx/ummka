@@ -13,6 +13,20 @@ struct PendingSidebar(SidebarLoad);
 impl Resource for PendingSidebar {}
 
 #[tauri::command]
+pub(crate) async fn read_state_teams<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    preferred: String,
+    channels: Option<Vec<String>>,
+) -> Result<Vec<String>, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |db| {
+            db.read_state_teams(&preferred, channels.as_deref())
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_team_sidebar<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

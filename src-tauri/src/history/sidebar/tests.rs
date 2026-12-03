@@ -1161,3 +1161,51 @@ fn manually_moving_a_shared_read_mark_back_reaches_both_offline_catalogs() {
         }
     }
 }
+
+#[test]
+fn signed_channel_events_refresh_one_joined_catalog_for_each_known_channel() {
+    let dir = tempdir().unwrap();
+    let mut db = open(dir.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let first = sidebar(2);
+    let mut second = sidebar(2);
+    second.channels[1].id = USER.into();
+    second.categories[0].channel_ids[0] = USER.into();
+    save(&mut db, TEAM, &first);
+    save(&mut db, OTHER, &second);
+    let shared = first.channels[0].id.clone();
+    assert_eq!(
+        db.read_state_teams(OTHER, Some(std::slice::from_ref(&shared)))
+            .unwrap(),
+        [OTHER]
+    );
+    let addresses = [first.channels[1].id.clone(), shared, USER.into()];
+    assert_eq!(
+        db.read_state_teams(OTHER, Some(&addresses)).unwrap(),
+        [OTHER, TEAM]
+    );
+    assert!(db.read_state_teams(TEAM, Some(&[])).unwrap().is_empty());
+    assert_eq!(db.read_state_teams(TEAM, None).unwrap(), [TEAM, OTHER]);
+    teams(&mut db, &[TEAM]);
+    assert_eq!(
+        db.read_state_teams(OTHER, Some(&addresses)).unwrap(),
+        [TEAM]
+    );
+    assert_eq!(
+        db.read_state_teams(TEAM, Some(&["bad".into()])),
+        Err(HistoryError::InvalidDirectory)
+    );
+    db.read(|tx| {
+        let ops = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {READ_STATE_TEAMS}"))?
+            .query_map(
+                params![TEAM, serde_json::json!(addresses).to_string()],
+                |r| r.get::<_, String>(3),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(ops.contains("team_id=? AND channel_id=?"), "{ops}");
+        Ok(())
+    })
+    .unwrap();
+}

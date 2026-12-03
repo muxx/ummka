@@ -423,6 +423,9 @@ function mount(
     checkChannelMember: vi.fn<Connection["checkChannelMember"]>(),
     recordChannelUnread: vi.fn<Connection["recordChannelUnread"]>(),
     refreshTeamSidebar: vi.fn(),
+    refreshReadSidebars: vi
+      .fn<Connection["refreshReadSidebars"]>()
+      .mockResolvedValue(null),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
     selectSidebarChannel: vi.fn().mockResolvedValue({
       version: "2".repeat(32),
@@ -14726,3 +14729,107 @@ test.each([true, false])(
     }
   },
 );
+
+test("remote read state updates the thread list before a pane is opened and preserves an open draft", async () => {
+  const { account, target } = liveWorkspace();
+  const post = unreadInbox(account, true);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  const signalRead = async (changedTeam: string) => {
+    const owner = target();
+    await act(async () =>
+      owner.apply(
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: changedTeam,
+          timestamp: null,
+        },
+        owner.signal,
+      ),
+    );
+  };
+  account.readFollowedThreads.mockClear();
+  const renamed = { ...post, message: "Signed row after reading elsewhere" };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      { ...inboxItem(renamed), unreadReplies: 0 },
+      inboxItem({ ...localRoot(), message: "Local channel still unread" }),
+    ],
+    nextBefore: null,
+  });
+  await signalRead("q".repeat(26));
+  expect(
+    (
+      await screen.findByRole("button", { name: /Local channel still unread/ })
+    ).closest("[data-unread]"),
+  ).toBeTruthy();
+  const updated = await screen.findByRole("button", {
+    name: /Signed row after reading elsewhere/,
+  });
+  expect(updated.closest("[data-unread]")).toBeNull();
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+  fireEvent.click(updated);
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  const editor = await within(pane).findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(editor, { target: { value: "A draft on this device" } });
+  const before = account.markFollowedThreadRead.mock.calls.length;
+  await signalRead(team.id);
+  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
+  expect(
+    within(pane).getByRole("textbox", { name: "Reply in thread…" }),
+  ).toHaveProperty("value", "A draft on this device");
+  expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(before);
+});
+
+test("personal channel events refresh the signed sidebar even while only the Threads list is open", async () => {
+  const { account, target } = liveWorkspace();
+  inboxRow(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  const owner = target();
+  await act(async () =>
+    owner.apply(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [general]: 125 },
+      },
+      owner.signal,
+    ),
+  );
+  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    [general],
+    owner.signal,
+  );
+  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+});
+
+test("returning to Threads reads signed state once even without a socket notice", async () => {
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  account.readFollowedThreads.mockClear();
+  account.refreshTeamSidebar.mockClear();
+  focused.mockReturnValue(false);
+  fireEvent(window, new Event("blur"));
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  const locate = () =>
+    screen.getByRole("button", { name: /Review this build/ });
+  expect(locate().closest("[data-unread]")).toBeTruthy();
+  focused.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(locate().closest("[data-unread]")).toBeNull());
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+  expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

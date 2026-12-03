@@ -176,6 +176,12 @@ const STORE_CHANNEL_TOTALS: &str = "INSERT INTO channel_read_state
     ON CONFLICT(channel_id) DO UPDATE SET total_order=excluded.total_order,
         total_msg_count=excluded.total_msg_count, total_msg_count_root=excluded.total_msg_count_root
     WHERE excluded.total_order > channel_read_state.total_order";
+const READ_STATE_TEAMS: &str = "SELECT c.channel_id,t.team_id
+    FROM joined_team t JOIN sidebar_team s USING(team_id)
+    CROSS JOIN json_each(?2) id
+    CROSS JOIN sidebar_channel c ON c.team_id=t.team_id AND c.channel_id=id.value
+    WHERE s.published=1 AND c.delete_at=0
+    ORDER BY (t.team_id=?1) DESC,t.position";
 const READ_CATEGORIES: &str =
     "SELECT category_id, kind, display_name, sorting, collapsed, muted FROM sidebar_category
     WHERE team_id = ?1 ORDER BY position";
@@ -364,6 +370,43 @@ impl SidebarData {
 }
 
 impl AccountHistory {
+    /// One joined catalog per affected channel is enough to refresh shared DM counts.
+    pub fn read_state_teams(
+        &mut self,
+        preferred: &str,
+        channels: Option<&[String]>,
+    ) -> Result<Vec<String>, HistoryError> {
+        if !is_mattermost_id(preferred)
+            || channels.is_some_and(|ids| ids.iter().any(|id| !is_mattermost_id(id)))
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.read(|tx| {
+            if let Some(channels) = channels {
+                let mut teams = Vec::new();
+                let mut matched = HashSet::new();
+                let json = serde_json::Value::from(channels.to_vec()).to_string();
+                let mut stmt = tx.prepare_cached(READ_STATE_TEAMS)?;
+                let mut rows = stmt.query(params![preferred, json])?;
+                while let Some(row) = rows.next()? {
+                    let channel: String = row.get(0)?;
+                    let team: String = row.get(1)?;
+                    if matched.insert(channel) && teams.last() != Some(&team) {
+                        teams.push(team);
+                    }
+                }
+                Ok(teams)
+            } else {
+                tx.prepare_cached(
+                    "SELECT team_id FROM joined_team JOIN sidebar_team USING(team_id)
+                    WHERE sidebar_team.published=1 ORDER BY joined_team.position",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect()
+            }
+        })
+    }
+
     pub fn read_sidebar(&mut self, team: &str) -> Result<Option<SidebarSnapshot>, HistoryError> {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);

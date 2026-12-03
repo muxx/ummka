@@ -95,7 +95,11 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
-import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
+import {
+  channelVisitsFor,
+  useChannelVisit,
+  useVisitedSidebar,
+} from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -814,7 +818,10 @@ export function ChannelsWorkspace({
       const attempt =
         workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
       sidebarReadAttempt.current = attempt;
-      const stored = await connection.refreshTeamSidebar(team.id, signal);
+      const stored = await channelVisitsFor(connection).enqueue(() => {
+        signal.throwIfAborted();
+        return connection.refreshTeamSidebar(team.id, signal);
+      });
       return stored ? attempt : undefined;
     },
     [connection, team.id, workingDrafts],
@@ -3164,12 +3171,18 @@ export function ChannelsWorkspace({
     eventChannel && currentMode !== undefined
       ? JSON.stringify([
           connection.rid,
+          team.id,
           eventChannel,
           currentMode,
           paneId,
           inbox.visible,
         ])
-      : null;
+      : settings &&
+          (inbox.visible ||
+            directoryOpen ||
+            (isMobile && page !== "conversation"))
+        ? team.id
+        : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new timeline reader or sidebar surface starts a different reading visit.
   const channelUnread = useMemo(createLiveUnread, [
     timeline.viewport,
@@ -3323,8 +3336,27 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
-  const receive = useEffectEvent<OpenEventTarget["apply"]>(
-    async (notice, signal) => {
+  const refreshReadSidebars = useEffectEvent(
+    (channels: readonly string[] | null, signal: AbortSignal) =>
+      channelVisitsFor(connection).enqueue(async () => {
+        signal.throwIfAborted();
+        const sidebar = await connection.refreshReadSidebars(
+          team.id,
+          channels,
+          signal,
+        );
+        signal.throwIfAborted();
+        if (sidebar) directory.publish(sidebar);
+      }),
+  );
+  const receiveHistory = useEffectEvent(
+    async (
+      notice: Exclude<
+        Parameters<OpenEventTarget["apply"]>[0],
+        { kind: "ownReadChange" }
+      >,
+      signal: AbortSignal,
+    ) => {
       if (!eventChannel || !settings) return;
       const thread = eventThread.current;
       const activeReader =
@@ -3503,6 +3535,63 @@ export function ChannelsWorkspace({
       }
     },
   );
+  const receive = useEffectEvent<OpenEventTarget["apply"]>(
+    async (notice, signal) => {
+      if (notice.kind === "ownReadChange") {
+        if (
+          notice.scope === "channelViews" ||
+          notice.scope === "channelUnread"
+        ) {
+          await refreshReadSidebars(
+            notice.scope === "channelViews"
+              ? Object.keys(notice.channelTimes)
+              : [notice.channelId],
+            signal,
+          );
+        } else if (
+          notice.scope !== "thread" ||
+          notice.teamId === null ||
+          notice.teamId === team.id
+        ) {
+          // A team bulk read also updates memberships in shared D/G threads.
+          await inbox.model?.refreshReadState();
+        }
+        return;
+      }
+      await Promise.all([
+        receiveHistory(notice, signal),
+        ...(notice.kind === "reconcile"
+          ? [refreshReadSidebars(null, signal), inbox.model?.refreshReadState()]
+          : []),
+      ]);
+    },
+  );
+  const recheckOnReturn = useEffectEvent(() => {
+    directory.retry();
+    void inbox.model?.refreshReadState();
+  });
+  useEffect(() => {
+    if (!online) return;
+    let away = document.visibilityState === "hidden" || !document.hasFocus();
+    const leave = () => {
+      away = true;
+    };
+    const check = () => {
+      if (document.visibilityState === "hidden") leave();
+      else if (away && document.hasFocus()) {
+        away = false;
+        recheckOnReturn();
+      }
+    };
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [online]);
   useLayoutEffect(() => {
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();

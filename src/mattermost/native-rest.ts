@@ -2628,6 +2628,28 @@ export async function openAccountRestConnection(
       }
       return true;
     },
+    refreshReadSidebars(
+      teamId: string,
+      channels: readonly string[] | null,
+      signal: AbortSignal,
+    ) {
+      return readWhileOpen(async () => {
+        const teams = await invoke<string[]>("read_state_teams", {
+          rid,
+          preferred: teamId,
+          channels,
+        });
+        signal.throwIfAborted();
+        const refreshed = await Promise.all(
+          teams.map(
+            async (id) =>
+              (await refreshTeamSidebar(id, signal)) && id === teamId,
+          ),
+        );
+        signal.throwIfAborted();
+        return refreshed.includes(true) ? readTeamSidebar(teamId) : null;
+      }, signal);
+    },
     readTeamSidebar(teamId: string) {
       return readWhileOpen(() => readTeamSidebar(teamId));
     },
