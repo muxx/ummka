@@ -127,6 +127,15 @@ static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
     return window;
 }
 
+static void expect_fullscreen_exit(NSString *domain) {
+    // AppKit restores the frame before it posts the completion notification.
+    wait_for(@"the fullscreen exit to be recorded", ^BOOL{
+        Boolean valid = false;
+        BOOL fullscreen = saved_mode(domain, CFSTR("MainWindowFullscreen"), &valid);
+        return valid && !fullscreen;
+    });
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2 || !AXIsProcessTrusted()) {
@@ -184,12 +193,7 @@ int main(int argc, char **argv) {
             report_saved_frame(domain, @"Ordinary frame after restoring fullscreen");
             set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after restoring and leaving fullscreen");
-            // AppKit restores the frame before it posts the completion notification.
-            wait_for(@"the fullscreen exit to be recorded", ^BOOL{
-                Boolean valid = false;
-                BOOL fullscreen = saved_mode(domain, CFSTR("MainWindowFullscreen"), &valid);
-                return valid && !fullscreen;
-            });
+            expect_fullscreen_exit(domain);
             quit(process);
 
             Boolean valid = false;
@@ -200,6 +204,23 @@ int main(int argc, char **argv) {
             expect_frame(app, ordinary, @"Restored the ordinary frame after leaving fullscreen and relaunching");
             require(![attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen")) boolValue],
                 @"The relaunched window must stay in ordinary mode");
+
+            zoom(process, app);
+            expect_frame(app, zoomed, @"Zoomed before entering fullscreen");
+            set_attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen"), kCFBooleanTrue);
+            expect_fullscreen(app, domain, ordinary.size.width);
+            quit(process);
+
+            require(saved_mode(domain, CFSTR("MainWindowZoomed"), NULL),
+                @"Entering fullscreen from Zoom must preserve the zoom setting");
+            process = launch(bundle);
+            app = accessibility_app(process);
+            window = expect_fullscreen(app, domain, ordinary.size.width);
+            set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
+            expect_frame(app, zoomed, @"Recovered the zoomed frame after restoring and leaving fullscreen");
+            expect_fullscreen_exit(domain);
+            zoom(process, app);
+            expect_frame(app, ordinary, @"Recovered the ordinary frame after leaving fullscreen and unzooming");
             quit(process);
         } @catch (NSException *error) {
             fprintf(stderr, "%s\n", error.reason.UTF8String);
