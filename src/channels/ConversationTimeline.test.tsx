@@ -22,6 +22,7 @@ import {
   type OutgoingPlacement,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -333,7 +334,8 @@ test("opens the bounded tail and reads an earlier page only on request", async (
 test.each([true, false])(
   "preserves the sending row through receipt refresh (accepted=%s)",
   async (accepted) => {
-    const local = pending(2, { message: "Next message" });
+    const url = "https://example.com/next";
+    const local = pending(2, { message: `**Next message** ${url}` });
     const previous = server("previous", 1, {
       displayPriority: "standard",
       fromWebhook: false,
@@ -349,10 +351,23 @@ test.each([true, false])(
       page: page(previous),
       connection: store.connection,
     };
-    const rendered = render(<ConversationTimeline {...props} />);
+    const navigation = { serverUrl: "https://chat.example.com", open: vi.fn() };
+    function timeline(page = props.page) {
+      return (
+        <PublishedLinkNavigation value={navigation}>
+          <ConversationTimeline {...props} page={page} />
+        </PublishedLinkNavigation>
+      );
+    }
+    const rendered = render(timeline());
     const indicator = await screen.findByText("Sending…");
     const row = indicator.closest("article");
     expect(row?.hasAttribute("data-continuation")).toBe(true);
+    const link = screen.getByRole("link", { name: url });
+    expect(link.closest("article")).toBe(row);
+    expect(screen.getByText("Next message").tagName).toBe("STRONG");
+    fireEvent.click(link);
+    expect(navigation.open).toHaveBeenCalledWith(url, link);
     expect(indicator.closest(".timeline-sending")?.parentElement).toBe(row);
 
     // The request finished but the database read for that event is still in flight.
@@ -365,7 +380,7 @@ test.each([true, false])(
     );
     sending = false;
     act(() => store.changed());
-    rendered.rerender(<ConversationTimeline {...props} />);
+    rendered.rerender(timeline());
     expect(screen.getByText("Sending…")).toBe(indicator);
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
 
@@ -377,20 +392,24 @@ test.each([true, false])(
         screen.getByRole("button", { name: "Send again" }).closest("article"),
       ).toBe(row);
       expect(row?.hasAttribute("data-continuation")).toBe(false);
+      expect(screen.getByText(local.message)).toBeTruthy();
       return;
     }
     expect(row?.hasAttribute("data-continuation")).toBe(true);
     expect(screen.queryByText("Sending…")).toBeNull();
+    expect(screen.getByRole("link", { name: url })).toBe(link);
+    link.focus();
     rendered.rerender(
-      <ConversationTimeline
-        {...props}
-        page={page(
+      timeline(
+        page(
           { ...previous, id: "accepted", message: local.message, createAt: 2 },
           previous,
-        )}
-      />,
+        ),
+      ),
     );
-    expect(screen.getByText(local.message).closest("article")).toBe(row);
+    expect(screen.getByRole("link", { name: url })).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(link.closest("article")).toBe(row);
     expect(row?.hasAttribute("data-continuation")).toBe(true);
   },
 );
@@ -453,10 +472,9 @@ test("restores native status, retires only a matched canonical post and ignores 
   const active = render(
     <ConversationTimeline {...view} connection={store.connection} />,
   );
-  const outgoing = (await screen.findByText("**local copy**")).closest(
-    "article",
-  );
-  expect(outgoing?.querySelector(".published-post")).toBeNull();
+  const deliveredCopy = await screen.findByText("local copy");
+  const outgoing = deliveredCopy.closest("article");
+  expect(deliveredCopy.tagName).toBe("STRONG");
   active.rerender(
     <ConversationTimeline
       {...view}
@@ -480,7 +498,7 @@ test("restores native status, retires only a matched canonical post and ignores 
   );
   await act(async () => store.changed());
   expect(screen.getByText("server copy").closest("article")).toBe(outgoing);
-  expect(screen.queryByText("**local copy**")).toBeNull();
+  expect(screen.queryByText("local copy")).toBeNull();
   expect(store.connection.retireDeliveredPosts).toHaveBeenCalledWith([
     "canonical",
   ]);
