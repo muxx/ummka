@@ -354,23 +354,12 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
   ]);
   const revoke = vi.fn();
   let images = 0;
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = () => `blob:profile-${++images}`;
-      static revokeObjectURL = revoke;
-    },
-  );
-  vi.stubGlobal("Image", function syntheticImage() {
-    const image = document.createElement("img");
-    image.decode = async () => {};
-    return image;
-  });
   try {
     for (const account of [first, second])
-      vi.spyOn(account, "readProfileImage").mockResolvedValue(
-        new Blob(["synthetic portrait"]),
-      );
+      vi.spyOn(account, "prepareProfileImage").mockImplementation(async () => {
+        const url = `ummka-image://localhost/profile-${++images}`;
+        return { url, weight: 4, release: () => revoke(url) };
+      });
     const [left, right] = [avatarsFor(first), avatarsFor(second)];
     left.setOnline(true);
     right.setOnline(true);
@@ -380,8 +369,8 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     ];
     await vi.waitFor(() =>
       expect([left.snapshot(known), right.snapshot(known)]).toEqual([
-        "blob:profile-1",
-        "blob:profile-2",
+        "ummka-image://localhost/profile-1",
+        "ummka-image://localhost/profile-2",
       ]),
     );
     const names = vi
@@ -403,7 +392,7 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     await reconcileVisibleAvatars(first, source, vi.fn());
     expect(batch).toHaveBeenCalledTimes(2);
     expect(firstView.getSnapshot().value).toEqual(signed(known));
-    expect(left.snapshot(known)).toBe("blob:profile-1");
+    expect(left.snapshot(known)).toBe("ummka-image://localhost/profile-1");
     exact.mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 403 })),
     );
@@ -418,15 +407,19 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
       bot.botDescription,
     );
     expect(left.snapshot(known)).toBeUndefined();
-    expect(right.snapshot(known)).toBe("blob:profile-2");
-    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:profile-1");
+    expect(right.snapshot(known)).toBe("ummka-image://localhost/profile-2");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(
+      "ummka-image://localhost/profile-1",
+    );
     batch.mockResolvedValueOnce(wire([bot]));
     await first.refreshSavedProfiles({ ids: [bot.id], usernames: [] });
-    await vi.waitFor(() => expect(left.snapshot(known)).toBe("blob:profile-3"));
+    await vi.waitFor(() =>
+      expect(left.snapshot(known)).toBe("ummka-image://localhost/profile-3"),
+    );
     expect(firstView.getSnapshot().value?.botDescription).toBe(
       bot.botDescription,
     );
-    expect(right.snapshot(known)).toBe("blob:profile-2");
+    expect(right.snapshot(known)).toBe("ummka-image://localhost/profile-2");
     for (const stop of unsubscribe) stop();
   } finally {
     firstView.close();
@@ -1644,25 +1637,13 @@ test.each([
     const avatar = avatarsFor(account);
     const card = await ready(account);
     const release = vi.fn();
-    const images = vi
-      .spyOn(account, "readProfileImage")
-      .mockImplementation(
-        async ({ lastPictureUpdate }) =>
-          new Blob([`Fixture portrait ${lastPictureUpdate}`]),
-      );
     let created = 0;
-    vi.stubGlobal(
-      "URL",
-      class extends URL {
-        static createObjectURL = () => `blob:authority-${++created}`;
-        static revokeObjectURL = release;
-      },
-    );
-    vi.stubGlobal("Image", function syntheticImage() {
-      const image = document.createElement("img");
-      image.decode = async () => {};
-      return image;
-    });
+    const images = vi
+      .spyOn(account, "prepareProfileImage")
+      .mockImplementation(async () => {
+        const url = `ummka-image://localhost/authority-${++created}`;
+        return { url, weight: 4, release: () => release(url) };
+      });
     const unwatch = avatar.watch(known, vi.fn());
     avatar.setOnline(true);
     const refused = deferred();
@@ -1670,7 +1651,9 @@ test.each([
     let denial: Promise<ChannelProfile | null> | undefined;
     try {
       await vi.waitFor(() =>
-        expect(avatar.snapshot(known)).toBe("blob:authority-1"),
+        expect(avatar.snapshot(known)).toBe(
+          "ummka-image://localhost/authority-1",
+        ),
       );
       if (held)
         holdPublication(async () => {
@@ -1695,8 +1678,12 @@ test.each([
       expect(card.getSnapshot().value).toBe(restored);
       deliverRefusal.resolve();
       await denial;
-      expect(release).toHaveBeenCalledWith("blob:authority-1");
-      expect(avatar.snapshot(restored)).not.toBe("blob:authority-1");
+      expect(release).toHaveBeenCalledWith(
+        "ummka-image://localhost/authority-1",
+      );
+      expect(avatar.snapshot(restored)).not.toBe(
+        "ummka-image://localhost/authority-1",
+      );
       avatar.project(known);
       const stopStaleView = avatar.watch(known, vi.fn());
       stopStaleView();
@@ -1810,27 +1797,18 @@ test.each([100, 300])(
     const held = deferred();
     const deliver = deferred();
     const revoked = vi.fn();
+    const url = "ummka-image://localhost/previous-portrait";
     const images = vi
-      .spyOn(account, "readProfileImage")
-      .mockResolvedValue(new Blob(["Previous portrait"]));
-    vi.stubGlobal(
-      "URL",
-      class extends URL {
-        static createObjectURL = () => "blob:previous-portrait";
-        static revokeObjectURL = revoked;
-      },
-    );
-    vi.stubGlobal("Image", function syntheticImage() {
-      const image = document.createElement("img");
-      image.decode = async () => {};
-      return image;
-    });
+      .spyOn(account, "prepareProfileImage")
+      .mockResolvedValue({ url, weight: 4, release: () => revoked(url) });
     const stop = avatar.watch(known, vi.fn());
     avatar.setOnline(true);
     let earlier: Promise<ChannelProfile | null> | undefined;
     try {
       await vi.waitFor(() =>
-        expect(avatar.snapshot(known)).toBe("blob:previous-portrait"),
+        expect(avatar.snapshot(known)).toBe(
+          "ummka-image://localhost/previous-portrait",
+        ),
       );
       holdPublication(async () => {
         held.resolve();
@@ -1869,7 +1847,9 @@ test.each([100, 300])(
         profiles: { [bot.id]: latest },
         usernames: { "current-alias": bot.id },
       });
-      expect(revoked).toHaveBeenCalledWith("blob:previous-portrait");
+      expect(revoked).toHaveBeenCalledWith(
+        "ummka-image://localhost/previous-portrait",
+      );
       avatar.project(known);
       if (!latest) throw Error("Missing confirmed profile");
       expect(avatar.snapshot(latest)).toBeUndefined();

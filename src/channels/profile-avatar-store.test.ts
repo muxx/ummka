@@ -40,10 +40,14 @@ function fixture(weight = 1) {
       release,
     }),
   );
-  const store = createProfileAvatarStore(
-    { lifetime: owner.signal, readProfileImage },
-    prepare,
-  );
+  const store = createProfileAvatarStore({
+    lifetime: owner.signal,
+    async prepareProfileImage(identity, signal) {
+      const blob = await readProfileImage(identity, signal);
+      signal.throwIfAborted();
+      return prepare(blob);
+    },
+  });
   return { owner, readProfileImage, release, prepare, store };
 }
 
@@ -120,13 +124,15 @@ test("a reset and later upload invalidate every copy without letting old profile
 test("a confirmed refusal clears the account image and waits for a new eligibility observation", async () => {
   const { store, readProfileImage, release } = fixture();
   store.setOnline(true);
-  store.watch(person(12), () => {});
+  const changed = vi.fn();
+  store.watch(person(12), changed);
   await shown(store, 12);
   readProfileImage.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
   store.observe(person(13));
-  await vi.waitFor(() => expect(readProfileImage).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(3));
+  expect(readProfileImage).toHaveBeenCalledTimes(2);
   expect(store.snapshot(person(12))).toBeUndefined();
   expect(release).toHaveBeenCalledOnce();
   const next = store.watch(person(13), () => {});

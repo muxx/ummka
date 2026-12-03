@@ -19,7 +19,7 @@ export type ImageResult = {
   status: number;
   picture: { sourceWidth: number; sourceHeight: number; format: number } | null;
 };
-type ImageAddress = {
+export type ImageAddress = {
   url: string;
   result: (signal: AbortSignal) => Promise<ImageResult | null>;
 };
