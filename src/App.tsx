@@ -175,7 +175,7 @@ function EntryRoute({
         <EntryWindow>
           <p role="status">{text.opening}</p>
         </EntryWindow>
-        {inbox.notice(false, false)}
+        {inbox.notice(false)}
       </>
     );
   const request =
@@ -195,10 +195,7 @@ function EntryRoute({
   const notice =
     signInLink || (resultInEntry && inbox.entryResult)
       ? null
-      : inbox.notice(
-          needsSignIn,
-          Boolean(inbox.request && address && !request),
-        );
+      : inbox.notice(needsSignIn, address);
   function screen() {
     if (launch === "reading")
       return (

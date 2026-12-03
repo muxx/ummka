@@ -81,7 +81,7 @@ function Window({
           </button>
         </>
       )}
-      {links.notice(false, false)}
+      {links.notice(false)}
       {links.request && (
         <>
           <button

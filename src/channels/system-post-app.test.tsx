@@ -2869,6 +2869,41 @@ test.each(["composer", "body", "scrolled row"] as const)(
   },
 );
 
+test("another server link can be declined while reading the current installation", async () => {
+  saved.push(nested);
+  sessions.set(nested, user);
+  boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const held = deferred();
+  const started = deferred();
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("Missing installation fixture");
+  let reads = 0;
+  native.mockImplementation(async (command, args, options) => {
+    if (command === "read_installation_selection" && ++reads === 1) {
+      started.resolve();
+      await held.promise;
+    }
+    return original(command, args, options);
+  });
+  act(() => enqueue("another", href(reply.id, nested)));
+  await act(async () => started.promise);
+  act(() => enqueue("current", href(root.id)));
+  const notice = await screen.findByRole("complementary", {
+    name: "Message link",
+  });
+  expect(within(notice).getByText(nested)).toBeTruthy();
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["another", "current"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
+  await act(async () => held.resolve());
+  expect(selected).toBe(base);
+});
+
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
   const manual = "https://neighbor.example.test";
   saved.push(manual);

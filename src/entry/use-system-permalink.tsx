@@ -96,8 +96,9 @@ export type SignedLinkOpening = {
   dismiss: () => void;
 };
 type State =
+  | { kind: "switching"; serverUrl: string; checkingSelection?: true }
   | {
-      kind: "switching" | "external" | Exclude<Stop, "unsupported">;
+      kind: "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
       memberships?: readonly MembershipReceipt[];
       offline?: boolean;
@@ -474,7 +475,11 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
-        setState({ kind: "switching" });
+        setState({
+          kind: "switching",
+          serverUrl: target.serverUrl,
+          checkingSelection: true,
+        });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
         if (sourceCancelled()) return;
@@ -799,14 +804,21 @@ export function useSystemPermalink(
           dismiss,
         }
       : undefined;
-  function notice(needsSignIn: boolean, otherServer: boolean) {
+  function notice(needsSignIn: boolean, visibleServer?: string | null) {
+    if (!state) return null;
+    const otherServer = Boolean(
+      state.kind === "target" &&
+        visibleServer &&
+        state.request.target.serverUrl !== visibleServer,
+    );
     if (
-      !state ||
       (state.kind === "target" &&
         !state.showActions &&
         !needsSignIn &&
         !otherServer) ||
-      (state.kind === "switching" && !state.serverUrl)
+      (state.kind === "switching" &&
+        state.checkingSelection &&
+        (!visibleServer || state.serverUrl === visibleServer))
     )
       return null;
     const target = route?.target;
