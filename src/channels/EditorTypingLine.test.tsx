@@ -79,6 +79,30 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
       expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
         "Печатают: 2 · Работают: 2",
       );
+      for (const authorId of ["human", "human2"]) {
+        act(() =>
+          state.apply(
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "created",
+                  channelId,
+                  rootId: null,
+                  postId: "reply",
+                  authorId,
+                  audience: { mentioned: false, following: false },
+                  notification: {},
+                },
+              ],
+            },
+            "5000",
+          ),
+        );
+      }
+      expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
+        "Работают: 2",
+      );
       narrow.unmount();
     } finally {
       intrinsic.mockRestore();

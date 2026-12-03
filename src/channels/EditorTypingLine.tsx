@@ -98,7 +98,7 @@ export function EditorTypingLine({
   const row = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(1);
   const names = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
+  const [totals, setTotals] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reobserve the rendered names and translated labels when their inputs change.
   useLayoutEffect(() => {
     const node = row.current;
@@ -108,7 +108,7 @@ export function EditorTypingLine({
       const rem =
         parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       setLimit(node.clientWidth > 29 * rem ? 3 : 1);
-      setOverflow(namedLine.scrollWidth > namedLine.clientWidth);
+      setTotals(namedLine.scrollWidth > namedLine.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -128,7 +128,6 @@ export function EditorTypingLine({
   const humans = people.filter((person) => !person.bot);
   const bots = people.filter((person) => person.bot);
   const mixed = humans.length > 0 && bots.length > 0;
-  const totals = mixed && overflow;
   return (
     <div ref={row} role="status" aria-atomic="true" className="composer-typing">
       <div
@@ -143,7 +142,7 @@ export function EditorTypingLine({
       {totals && (
         <div className="typing-line">
           <TypingGroup people={humans} language={language} limit={0} />
-          <span>{" · "}</span>
+          {mixed && <span>{" · "}</span>}
           <TypingGroup people={bots} language={language} limit={0} />
         </div>
       )}
