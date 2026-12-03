@@ -61,7 +61,16 @@ export function composerFilePickerFixture(
     assert(Object.hasOwn(composerFileIds, name));
     const id = composerFileIds[name as keyof typeof composerFileIds];
     if (name === "composer-reply") assert.equal(await file.text(), name);
-    else {
+    else if (name === "composer-slow") {
+      assert.equal(file.name, "composer-slow.bmp");
+      assert.deepEqual(
+        Buffer.from(await file.arrayBuffer()),
+        Buffer.from(
+          "Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAA=",
+          "base64",
+        ),
+      );
+    } else {
       assert.equal(file.name, name + ".png");
       assert.deepEqual(Buffer.from(await file.arrayBuffer()), pixels);
     }

@@ -175,11 +175,16 @@ function AttachmentTile({
       : retained?.size == null
         ? ""
         : draftFileSize(String(retained.size), language);
-  const bytes =
-    upload?.kind === "ready" ? upload.size : selected?.document.size;
+  // A provider can omit its size until the server confirms the upload.
+  // Reserve using a fixed size label throughout that selection.
   const longestStatus =
     selected && !failed
-      ? (bytes == null ? "" : draftFileSize(bytes, language) + " · ") +
+      ? (selected.document.size === null
+          ? language === "ru"
+            ? "1023,9 МБ"
+            : "1023.9 MB"
+          : draftFileSize(selected.document.size, language)) +
+        " · " +
         label.uploading +
         " · 100 %"
       : undefined;
@@ -247,7 +252,11 @@ function AttachmentTile({
         <DraftFileIcon name="close" />
       </button>
       {description && (
-        <span className="draft-attachment__status" id={status}>
+        <span
+          className="draft-attachment__status"
+          data-measured={longestStatus ? true : undefined}
+          id={status}
+        >
           <span>
             {failed && <DraftFileIcon name="failure" />}
             {description}

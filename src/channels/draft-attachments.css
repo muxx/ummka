@@ -96,7 +96,8 @@
   height: 14px;
 }
 .draft-attachment__status {
-  display: grid;
+  position: relative;
+  display: block;
   grid-column: 1 / -1;
   padding-inline-end: 8px;
   color: var(--muted);
@@ -105,10 +106,14 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.draft-attachment__status > span {
-  grid-area: 1 / 1;
+.draft-attachment__status[data-measured] > :first-child {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 8px;
 }
 .draft-attachment__measure {
+  display: block;
   visibility: hidden;
   pointer-events: none;
   user-select: none;

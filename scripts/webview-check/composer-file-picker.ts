@@ -95,7 +95,7 @@ export async function checkChannelFilePicker(
     const list = within(await ui.findByRole("list", { name: "Message files" }));
     await list.findByRole("button", { name: "Remove composer-ready.png" });
     const progress = list.getByRole("progressbar", {
-      name: "Uploading composer-slow.png",
+      name: "Uploading composer-slow.bmp",
     });
     await waitFor(() =>
       check(
@@ -112,7 +112,7 @@ export async function checkChannelFilePicker(
     );
     check(field.value === sentText, "A pending upload changed the draft text");
     const cancel = list.getByRole("button", {
-      name: "Cancel uploading composer-slow.png",
+      name: "Cancel uploading composer-slow.bmp",
     });
     for (const action of [
       cancel,

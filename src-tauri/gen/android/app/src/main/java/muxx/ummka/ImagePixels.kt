@@ -18,7 +18,7 @@ private const val OUTPUT_PIXELS = 1048576
 private const val SOURCE_PIXELS = 33177600
 private const val CARD_BYTES = 16L * 1024 * 1024
 // Tags match the card raster header. WebP emits its tag in the native decoder.
-private val cardFormats = mapOf("image/png" to 1, "image/jpeg" to 2, "image/gif" to 3, "image/avif" to 5, "image/heif" to 6, "image/heic" to 6)
+private val cardFormats = mapOf("image/png" to 1, "image/jpeg" to 2, "image/gif" to 3, "image/avif" to 5, "image/heif" to 6, "image/heic" to 6, "image/bmp" to 7, "image/x-ms-bmp" to 7, "image/tiff" to 8)
 private val pngEnd = byteArrayOf(0, 0, 0, 0, 73, 69, 78, 68, -82, 66, 96, -126)
 private val jpegEnd = byteArrayOf(-1, -39)
 

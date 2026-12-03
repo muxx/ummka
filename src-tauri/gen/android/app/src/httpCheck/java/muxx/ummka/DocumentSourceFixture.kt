@@ -28,7 +28,7 @@ class DocumentSourceFixture : ContentProvider() {
         ImeLayoutCheckReceiver.install(requireNotNull(context).applicationContext as Application)
         return true
     }
-    override fun getType(uri: Uri) = if (isImage(uri.lastPathSegment.orEmpty())) "image/png" else "application/octet-stream"
+    override fun getType(uri: Uri) = if (uri.lastPathSegment == "draft-composer-slow") "image/bmp" else if (isImage(uri.lastPathSegment.orEmpty())) "image/png" else "application/octet-stream"
     private val openState = AtomicInteger()
     private val absentRestored = AtomicBoolean()
     private val absentOpens = AtomicInteger()
@@ -57,7 +57,8 @@ class DocumentSourceFixture : ContentProvider() {
                     } else 0L
                 }
             }
-            "draft-draft-photo", "draft-composer-slow", "draft-composer-ready", "draft-composer-held" -> 72L
+            "draft-draft-photo", "draft-composer-ready", "draft-composer-held" -> 72L
+            "draft-composer-slow" -> null
             "draft-reading", "draft-stream" -> null
             "draft-absent-opens" -> absentOpens.get().toLong()
             "draft-restore" -> {
@@ -67,7 +68,7 @@ class DocumentSourceFixture : ContentProvider() {
             else -> if (key.startsWith("draft-")) key.removePrefix("draft-").length.toLong() else null
         }
         return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE, Document.COLUMN_MIME_TYPE)).apply {
-            val name = if (isImage(key)) key.removePrefix("draft-") + ".png" else if (key.startsWith("draft-")) "${key.removePrefix("draft-")}.txt" else "облако.bin"
+            val name = if (key == "draft-composer-slow") "composer-slow.bmp" else if (isImage(key)) key.removePrefix("draft-") + ".png" else if (key.startsWith("draft-")) "${key.removePrefix("draft-")}.txt" else "облако.bin"
             addRow(arrayOf<Any?>(name, size, getType(uri)))
         }
     }
@@ -88,7 +89,8 @@ class DocumentSourceFixture : ContentProvider() {
                 writer = pipe[1]
             } else {
                 ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use {
-                    if (isImage(key)) it.write(android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC", android.util.Base64.DEFAULT))
+                    if (key == "draft-composer-slow") it.write(android.util.Base64.decode("Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAA=", android.util.Base64.DEFAULT))
+                    else if (isImage(key)) it.write(android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC", android.util.Base64.DEFAULT))
                     else it.write((if (name == "stream") "cloud" else name).toByteArray())
                 }
             }

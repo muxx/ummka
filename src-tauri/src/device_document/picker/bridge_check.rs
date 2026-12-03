@@ -148,12 +148,20 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     let path = certificate
         .parent()
         .ok_or(PresentationError::Unavailable)?
-        .join(if image {
+        .join(if name == "composer-slow" {
+            format!("{name}.bmp")
+        } else if image {
             format!("{name}.png")
         } else {
             format!("{name}.txt")
         });
-    let content: &[u8] = if image {
+    let content: &[u8] = if name == "composer-slow" {
+        &[
+            66, 77, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1,
+            0, 24, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            255, 0, 255, 0, 0, 0,
+        ]
+    } else if image {
         &[
             137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
             8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207,
