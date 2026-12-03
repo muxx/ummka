@@ -255,6 +255,7 @@ pub(crate) fn serve<R: Runtime>(
         .state::<crate::sessions::AccountSessions>()
         .inner()
         .clone();
+    let cache_dir = ctx.app_handle().path().app_cache_dir().ok();
     tauri::async_runtime::spawn(async move {
         let request = grant.lifetime.child_token();
         let work = async {
@@ -262,7 +263,11 @@ pub(crate) fn serve<R: Runtime>(
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
                     .map(|response| (response, None)),
-                Content::Raster(raster) => raster.read(&owner.http, &sessions, &request).await,
+                Content::Raster(raster) => {
+                    raster
+                        .read(&owner.http, &sessions, &request, cache_dir.as_deref())
+                        .await
+                }
             }
         };
         #[cfg(target_os = "android")]

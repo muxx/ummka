@@ -1166,6 +1166,24 @@ export async function respondToWorkspace(
         )
       : json(townRoom, "system-named-channel");
   }
+  if (queryRooms && url.searchParams.get("name") === "fixture-room") {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      name: "fixture-room",
+    });
+    return json(
+      [
+        {
+          ...publicRoom,
+          id: "y".repeat(26),
+          name: "fixture-room",
+          display_name: "Fixture Room",
+        },
+      ],
+      "live-composer-channel-search",
+    );
+  }
   if (listRooms || queryRooms) {
     assert.deepEqual(
       Object.fromEntries(url.searchParams),

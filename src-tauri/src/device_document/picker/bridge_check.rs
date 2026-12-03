@@ -15,16 +15,44 @@ pub(crate) enum Choice {
     ObserveLatePicker,
     ReleaseLatePicker,
     CompleteLatePicker,
+    DraftPhoto,
     ComposerPair,
     ComposerReply,
+    #[cfg(target_os = "macos")]
+    ComposerReplyDrop {
+        x: f64,
+        y: f64,
+    },
 }
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
 static LATE_PICKER: Mutex<Option<Uuid>> = Mutex::new(None);
 
 #[tauri::command]
-pub(crate) fn prepare_draft_picker_fixture(choice: Choice) -> Result<(), PresentationError> {
+pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
+    #[allow(unused_variables)] window: WebviewWindow<R>,
+    choice: Choice,
+) -> Result<(), PresentationError> {
     match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { x, y } => {
+            unsafe extern "C" {
+                fn ummka_fixture_drop(
+                    view: *mut std::ffi::c_void,
+                    url: *const objc2_foundation::NSURL,
+                    x: f64,
+                    y: f64,
+                );
+            }
+            let url = document("composer-reply")?.0;
+            window
+                .with_webview(move |webview| {
+                    // with_webview supplies the live WKWebView on the main thread.
+                    unsafe { ummka_fixture_drop(webview.inner().cast(), &*url, x, y) };
+                })
+                .map_err(|_| PresentationError::Unavailable)?;
+            return Ok(());
+        }
         Choice::ObserveLatePicker => {
             return LATE_PICKER
                 .lock()
@@ -77,12 +105,15 @@ pub(super) fn show<R: Runtime>(
         .take()
         .ok_or(PresentationError::Unavailable)?;
     let files: &[&str] = match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { .. } => unreachable!(),
         Choice::Pair => &["bridge-slow", "bridge-fast"],
         Choice::Fast => &["bridge-fast"],
         Choice::Retry => &["bridge-retry"],
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
-        Choice::ComposerPair => &["composer-slow", "composer-ready"],
+        Choice::DraftPhoto => &["draft-photo"],
+        Choice::ComposerPair => &["composer-slow", "composer-ready", "composer-held"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
             ACTIVE.deliver(id, Err(PresentationError::Cancelled));
@@ -110,11 +141,37 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     let certificate = PathBuf::from(
         std::env::var_os("UMMKA_HTTP_TEST_CA").ok_or(PresentationError::Unavailable)?,
     );
+    let image = matches!(
+        name,
+        "draft-photo" | "composer-slow" | "composer-ready" | "composer-held"
+    );
     let path = certificate
         .parent()
         .ok_or(PresentationError::Unavailable)?
-        .join(format!("{name}.txt"));
-    std::fs::write(&path, name).map_err(|_| PresentationError::Unavailable)?;
+        .join(if name == "composer-slow" {
+            format!("{name}.bmp")
+        } else if image {
+            format!("{name}.png")
+        } else {
+            format!("{name}.txt")
+        });
+    let content: &[u8] = if name == "composer-slow" {
+        &[
+            66, 77, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1,
+            0, 24, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            255, 0, 255, 0, 0, 0,
+        ]
+    } else if image {
+        &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 192, 240, 159, 1, 0, 7, 255, 1, 255, 1, 127, 137, 167, 0, 0, 0, 0, 73, 69, 78, 68,
+            174, 66, 96, 130,
+        ]
+    } else {
+        name.as_bytes()
+    };
+    std::fs::write(&path, content).map_err(|_| PresentationError::Unavailable)?;
     let url = NSURL::from_file_path(&path).ok_or(PresentationError::Unavailable)?;
     Ok(PickedDocument(url))
 }

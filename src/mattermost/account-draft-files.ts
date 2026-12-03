@@ -31,7 +31,12 @@ type Transfer =
   | { kind: "processing"; bytesRead: string }
   | { kind: "failed"; failure: Failure }
   | { kind: "ready"; id: string; name: string; size: string };
-type DraftFile = { id: string; document: Document; upload: Transfer };
+type DraftFile = {
+  workspace?: number;
+  id: string;
+  document: Document;
+  upload: Transfer;
+};
 type Selection =
   | { kind: "added"; file: DraftFile }
   | { kind: "unavailable" }
@@ -182,6 +187,12 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
+  function bindFiles<T extends { files: DraftFile[] }>(snapshot: T) {
+    return {
+      ...snapshot,
+      files: snapshot.files.map((file) => ({ ...file, workspace })),
+    };
+  }
   async function changeWorkingDraft<
     Result extends DraftWrite | RetainedDraftFileRemoval,
   >(
@@ -209,14 +220,18 @@ export async function openDraftFileWorkspace(
     return result;
   }
   const files = {
-    choose(draft: FileAddress, policy: UploadPolicy) {
+    choose(draft: FileAddress, policy: UploadPolicy, dropToken?: string) {
       return request<Selection[]>("choose_draft_files", {
         draft,
+        ...(dropToken && { dropToken }),
         policy: uploadPolicy(policy),
       });
     },
-    read<Result extends Snapshot = Snapshot>(draft: FileAddress) {
-      return request<Result>("read_draft_files", { draft });
+    async read<Result extends Snapshot = Snapshot>(
+      draft: FileAddress,
+    ): Promise<Result> {
+      const snapshot = await request<Result>("read_draft_files", { draft });
+      return bindFiles(snapshot);
     },
     startUpload(draft: FileAddress, file: string, policy: UploadPolicy) {
       return request<DraftFile>("start_draft_file_upload", {
@@ -288,23 +303,24 @@ export async function openDraftFileWorkspace(
         },
       );
     },
-    removeRetainedWorkingDraftFile(
+    async removeRetainedWorkingDraftFile(
       teamId: string,
       draft: DraftLocation,
       expectedLocalRevision: string | null,
       selected: readonly string[],
       fileId: string,
     ) {
-      return changeWorkingDraft<RetainedDraftFileRemoval>(
+      const result = await changeWorkingDraft<RetainedDraftFileRemoval>(
         teamId,
         draft,
         expectedLocalRevision,
         selected,
         { kind: "removeRetainedFile", fileId },
       );
+      return result.kind === "updated" ? bindFiles(result) : result;
     },
-    choose: (draft: DraftLocation, policy: UploadPolicy) =>
-      files.choose(address(draft), policy),
+    choose: (draft: DraftLocation, policy: UploadPolicy, token?: string) =>
+      files.choose(address(draft), policy, token),
     read: (draft: DraftLocation) => files.read(address(draft)),
     startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
       files.startUpload(address(draft), file, policy),
@@ -326,7 +342,8 @@ export async function openDraftFileWorkspace(
       });
       const draft = { channelId, edit: { postId, owner } };
       return {
-        choose: (policy: UploadPolicy) => files.choose(draft, policy),
+        choose: (policy: UploadPolicy, token?: string) =>
+          files.choose(draft, policy, token),
         read: () => files.read<EditSnapshot>(draft),
         startUpload: (file: string, policy: UploadPolicy) =>
           files.startUpload(draft, file, policy),

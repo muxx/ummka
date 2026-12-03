@@ -146,6 +146,7 @@ export function webviewServers(
     "bridge-hold-1",
     "bridge-hold-2",
     "composer-slow-1",
+    "composer-held-thumbnail",
     "composer-reply-follow-source",
     "recipient-hold",
     "mention-cancel-body",
@@ -4702,6 +4703,9 @@ export function webviewServers(
         "bridge-hold-3",
         "composer-slow-1",
         "composer-ready-1",
+        "composer-ready-thumbnail",
+        "composer-held-1",
+        "composer-held-thumbnail",
         "composer-reply-1",
         "composer-reply-2",
         "composer-send-post",
@@ -4939,6 +4943,7 @@ export function webviewServers(
         );
       expected.push(
         "live-composer-mention-people",
+        "live-composer-channel-search",
         "directory-page",
         "directory-query",
         "directory-join",

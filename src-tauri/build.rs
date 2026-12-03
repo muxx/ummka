@@ -31,6 +31,14 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        if std::env::var_os("CARGO_FEATURE_WEBVIEW_CHECK").is_some() {
+            cc::Build::new()
+                .file("native/check/FinderDrop.m")
+                .flag("-fobjc-arc")
+                .warnings_into_errors(true)
+                .compile("ummka_check_finder_drop");
+            println!("cargo:rerun-if-changed=native/check/FinderDrop.m");
+        }
         println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");
         println!("cargo:rerun-if-changed=native/pdf/macos/Reader.h");
         println!("cargo:rustc-link-lib=framework=Foundation");

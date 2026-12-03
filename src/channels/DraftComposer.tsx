@@ -49,6 +49,7 @@ import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
+import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -409,6 +410,32 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  const attachEnabled = Boolean(
+    attachments &&
+      upload?.kind === "allowed" &&
+      online &&
+      !deletedRoot &&
+      !toolsDisabled &&
+      !files?.denied &&
+      !files?.busy &&
+      !holdId,
+  );
+  function chooseFiles(dropToken?: string) {
+    if (
+      !attachEnabled ||
+      !attachments ||
+      upload?.kind !== "allowed" ||
+      editor.getSnapshot().changingFiles
+    )
+      return;
+    setFileAnnouncement(null);
+    void attachments.choose(upload, dropToken);
+  }
+  const drop = useComposerFileDrop(attachEnabled, (token) => {
+    if (tools.preview) tools.togglePreview();
+    else fieldRef.current?.focus({ preventScroll: true });
+    chooseFiles(token);
+  });
   const suggestions = useComposerSuggestions({
     commands,
     mentions,
@@ -748,6 +775,8 @@ function DraftField({
       {isMobile && typingLine}
       <div
         className="draft-box"
+        ref={drop.box}
+        data-file-hover={drop.hovering || undefined}
         key="draft-box"
         onKeyDownCapture={tools.keyDown}
       >
@@ -872,6 +901,11 @@ function DraftField({
         )}
         {!tools.preview && (visibleFiles.length > 0 || files?.notice) && (
           <DraftAttachmentList
+            imageAccount={{
+              imageSources: emojiAccount.imageSources,
+              lifetime: emojiAccount.lifetime,
+              online,
+            }}
             language={language}
             thread={Boolean(editor.location.rootId)}
             online={online && upload?.kind === "allowed" && !files?.denied}
@@ -936,28 +970,8 @@ function DraftField({
                   aria-label={fileCopy.attach}
                   aria-describedby={holdId}
                   data-tooltip={fileCopy.attach}
-                  aria-disabled={
-                    !online ||
-                    files?.busy ||
-                    state.changingFiles ||
-                    Boolean(holdId) ||
-                    sending.busy ||
-                    Boolean(pending) ||
-                    undefined
-                  }
-                  onClick={() => {
-                    if (
-                      !online ||
-                      files?.busy ||
-                      editor.getSnapshot().changingFiles ||
-                      files?.syncFailed ||
-                      sending.busy ||
-                      pending
-                    )
-                      return;
-                    setFileAnnouncement(null);
-                    void attachments.choose(upload);
-                  }}
+                  aria-disabled={!attachEnabled || undefined}
+                  onClick={() => chooseFiles()}
                 >
                   <DraftFileIcon name="attachment" />
                 </button>

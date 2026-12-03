@@ -33,6 +33,7 @@ export type ComposerMentionSource = {
   groups: { ldapGroups: boolean; customGroups: boolean } | undefined;
   channelPermission: ChannelPermission;
   groupPermission: ChannelPermission;
+  channels?: import("./use-composer-channel-choices.ts").ComposerChannelSource;
   presence?: Pick<WorkspaceConnection["presence"], "get">;
 };
 

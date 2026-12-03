@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  composerChannelTerm,
   composerMentionChoices,
   composerMentionTerm,
   mentionAvatarName,
@@ -201,3 +202,17 @@ test.each(["engineering", "-engineering", "tools", "ws", "delivery"])(
     ).toEqual([group.name]);
   },
 );
+
+test.each([
+  "~~dev",
+  "word~dev",
+  "https://example.test/~dev",
+  String.raw`\~dev`,
+  "～～dev",
+  "`~dev`",
+  "[label](~dev)",
+  "~~~\n~dev\n~~~",
+])("channel completion ignores Markdown and literals in %s", (text) => {
+  const at = text.indexOf("dev") + 3;
+  expect(composerChannelTerm(text, at)).toBeNull();
+});

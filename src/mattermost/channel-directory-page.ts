@@ -43,7 +43,11 @@ export async function searchChannelDirectory(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  if (!isMattermostId(teamId) || typeof name !== "string" || !name.trim())
+  if (
+    !isMattermostId(teamId) ||
+    typeof name !== "string" ||
+    (name !== "" && !name.trim())
+  )
     throw new TypeError("Invalid Mattermost channel directory search.");
   const rows = await channels.autocompleteChannelsForTeam(
     { teamId, name: name.trim() },

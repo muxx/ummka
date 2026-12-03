@@ -16,16 +16,23 @@ import type {
 import type { EntryLanguage } from "../entry/language.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import {
+  composerChannelTerm,
   composerMentionTerm,
   type MentionChoice,
   type MentionSection,
   mentionAvatarName,
   mentionChoiceCopy,
 } from "./composer-mention-choices.ts";
+import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
+import {
+  type ChannelChoice,
+  channelChoiceCopy,
+  useComposerChannelChoices,
+} from "./use-composer-channel-choices.ts";
 import {
   type ComposerMentionSource,
   useComposerMentionChoices,
@@ -53,6 +60,7 @@ type Option = Hint & {
   /** The completion replaces the text from here to the caret. */
   from: number;
   mention?: MentionChoice;
+  channel?: ChannelChoice;
 };
 
 const copy = {
@@ -189,19 +197,32 @@ export function useComposerSuggestions({
       ? beforeCaret
       : null;
   const mentionable = Boolean(mentions) && !commandText;
-  const mentionTerm = useMemo(() => {
+  const hasChannels = Boolean(mentions?.channels);
+  const delayedChannels = mentions?.channels?.delayed === true;
+  const terms = useMemo(() => {
     if (!mentionable || !eligible) return null;
-    const term = composerMentionTerm(eligible.message, eligible.start);
+    // A valid @ term cannot contain a tilde. If both would match, @ is later.
+    const person = composerMentionTerm(eligible.message, eligible.start);
+    const channel =
+      !person &&
+      hasChannels &&
+      composerChannelTerm(eligible.message, eligible.start);
+    const term = channel || person;
+    if (!term || (channel && delayedChannels && term.term.length < 2))
+      return null;
     if (
-      term &&
       pickedMention?.from === term.from &&
       eligible.message.startsWith(pickedMention.text, term.from) &&
       (pickedMention.text.endsWith(" ") ||
-        eligible.start === term.from + pickedMention.text.length)
+        (channel
+          ? eligible.start >= term.from + pickedMention.text.length
+          : eligible.start === term.from + pickedMention.text.length))
     )
       return null;
-    return term;
-  }, [mentionable, eligible, pickedMention]);
+    return { kind: channel ? "channel" : "mention", term } as const;
+  }, [mentionable, eligible, pickedMention, hasChannels, delayedChannels]);
+  const mentionTerm = terms?.kind === "mention" ? terms.term : null;
+  const channelTerm = terms?.kind === "channel" ? terms.term : null;
   const mentioned = useComposerMentionChoices({
     source: mentions,
     term: mentionTerm?.term ?? null,
@@ -210,6 +231,14 @@ export function useComposerSuggestions({
     language,
     sessionIssue,
   });
+  const channels = useComposerChannelChoices(
+    mentions,
+    channelTerm?.term ?? null,
+    online,
+    language,
+    sessionIssue,
+  );
+  const suggestions = channelTerm ? channels : mentioned;
 
   const issue = useEffectEvent((error: unknown) => {
     const problem = workspaceFailure(error, "network");
@@ -290,6 +319,14 @@ export function useComposerSuggestions({
           free.description || command?.autoCompleteDesc || "",
         );
     }
+  } else if (channelTerm) {
+    options = channels.choices.map((channel) => ({
+      title: channel.displayName,
+      description: "~" + channel.name,
+      completion: "~" + channel.name,
+      from: channelTerm.from,
+      channel,
+    }));
   } else if (mentionTerm) {
     options = mentioned.choices.map((choice) => ({
       title: `@${choice.handle}`,
@@ -301,19 +338,25 @@ export function useComposerSuggestions({
   }
 
   const refreshing = useCollectionRefreshVisibility(
-    mentioned.pending && options.length > 0,
+    suggestions.pending && options.length > 0,
   );
   function mentionNotice() {
-    if (!mentionTerm) return;
-    if (mentioned.failed) return "error";
+    if (!terms) return;
+    if (suggestions.failed) return "error";
     if (options.length) return refreshing ? "refresh" : undefined;
     if (!online) return "disconnected";
-    return mentioned.pending ? "pending" : "empty";
+    return suggestions.pending ? "pending" : "empty";
   }
   const notice = mentionNotice();
+  const noticeCopy =
+    channelTerm &&
+    notice &&
+    (notice === "pending" || notice === "disconnected" || notice === "empty")
+      ? channelChoiceCopy[language][notice]
+      : notice && copy[language][notice];
   const popupKind =
     options.length || notice
-      ? mentionTerm
+      ? terms
         ? "mentions"
         : "choices"
       : hint
@@ -392,6 +435,7 @@ export function useComposerSuggestions({
   }, [field, popupKind]);
 
   function optionCursor(option: Option, index: number) {
+    if (option.channel) return option.channel.id;
     return option.mention
       ? `${option.mention.section}:${option.completion}`
       : index;
@@ -407,13 +451,20 @@ export function useComposerSuggestions({
             ),
           )
         : -1;
+  const activeChannel = options[selected]?.channel?.id;
+  useLayoutEffect(() => {
+    if (activeChannel && cursor !== activeChannel) setCursor(activeChannel);
+  }, [activeChannel, cursor]);
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
   const activeId = selected >= 0 ? optionId(selected) : undefined;
   // A signed response can insert sections above the current keyboard choice.
   const layout = options
-    .map((option) => option.mention?.section ?? "command")
+    .map(
+      (option) =>
+        option.channel?.section ?? option.mention?.section ?? "command",
+    )
     .join("|");
   useLayoutEffect(() => {
     if (!eligible || !layout) return;
@@ -468,7 +519,7 @@ export function useComposerSuggestions({
     // Keep mention results available while the IME owns keyboard events.
     if (
       enabled &&
-      (commandInput ? !composing.current : mentions && /[@＠]/u.test(value))
+      (commandInput ? !composing.current : mentions && /[@＠~]/u.test(value))
     )
       retain(fieldInput(node));
     else dismiss();
@@ -494,24 +545,30 @@ export function useComposerSuggestions({
       node.selectionEnd !== eligible.end
     )
       return;
-    const beforeClosingMarkup = option.mention && mentionTerm?.closesMarkup;
+    const beforeClosingMarkup = terms?.term.closesMarkup;
+    const beforePunctuation =
+      option.channel && /^\p{P}/u.test(node.value.slice(eligible.start));
     const completion =
-      beforeClosingMarkup || option.completion.endsWith(" ")
+      beforeClosingMarkup ||
+      beforePunctuation ||
+      option.completion.endsWith(" ")
         ? option.completion
         : `${option.completion} `;
-    if (option.mention)
+    if (option.mention || option.channel)
       setPickedMention({ from: option.from, text: completion });
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
     let suffix = node.value.slice(eligible.start);
-    if (mentionTerm?.underscores && option.completion.endsWith("_")) {
+    if (terms?.term.underscores && option.completion.endsWith("_")) {
       // Any enclosing underscore can consume the raw username's last character.
-      for (const { open, close, width } of mentionTerm.underscores) {
+      for (const { open, close, width } of terms.term.underscores) {
         const stars = "*".repeat(width);
         prefix = prefix.slice(0, open) + stars + prefix.slice(open + width);
         suffix = suffix.slice(0, close) + stars + suffix.slice(close + width);
       }
     }
+    if (option.channel && completion.endsWith(" ") && suffix.startsWith(" "))
+      suffix = suffix.slice(1);
     const next = {
       message: prefix + completion + suffix,
       start: caret,
@@ -557,7 +614,7 @@ export function useComposerSuggestions({
         missing ||
         (query && rows === null) ||
         notice ||
-        (mentionTerm && mentioned.pending))
+        (terms && suggestions.pending))
     ) {
       event.preventDefault();
       event.stopPropagation();
@@ -597,9 +654,11 @@ export function useComposerSuggestions({
       <button
         type="button"
         className={
-          mention
-            ? "draft-command-option composer-mention__option"
-            : "draft-command-option"
+          option.channel
+            ? "draft-command-option composer-mention__option composer-channel__option"
+            : mention
+              ? "draft-command-option composer-mention__option"
+              : "draft-command-option"
         }
         id={optionId(index)}
         key={optionCursor(option, index)}
@@ -609,6 +668,7 @@ export function useComposerSuggestions({
         aria-label={[
           [option.title, option.hint].filter(Boolean).join(" "),
           option.description,
+          option.channel && channelChoiceCopy[language][option.channel.kind],
           shown && presenceCopy[shown],
         ]
           .filter(Boolean)
@@ -616,6 +676,7 @@ export function useComposerSuggestions({
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => choose(option)}
       >
+        {option.channel && <DirectoryChannelIcon kind={option.channel.kind} />}
         {mention && (
           <span
             className="composer-mention__avatar"
@@ -651,12 +712,17 @@ export function useComposerSuggestions({
       </button>
     );
   }
-  function renderSection(section: MentionSection) {
+  function renderSection(section: MentionSection | ChannelChoice["section"]) {
     const rows = options.flatMap((option, index) =>
-      option.mention?.section === section ? [index] : [],
+      (option.channel?.section ?? option.mention?.section) === section
+        ? [index]
+        : [],
     );
     if (!rows.length) return null;
-    const title = mentionChoiceCopy[language].sections[section];
+    const title =
+      section === "mine" || section === "other"
+        ? channelChoiceCopy[language][section]
+        : mentionChoiceCopy[language].sections[section];
     return (
       // biome-ignore lint/a11y/useSemanticElements: A listbox section groups options, independent of form controls.
       <div
@@ -692,7 +758,7 @@ export function useComposerSuggestions({
     },
     panel: (
       <>
-        {!mentionTerm && options.length > 0 && (
+        {!terms && options.length > 0 && (
           <div
             className="draft-command-popup draft-command-list"
             ref={popup}
@@ -703,14 +769,17 @@ export function useComposerSuggestions({
             {options.map(renderOption)}
           </div>
         )}
-        {mentionTerm && (options.length > 0 || notice) && (
+        {terms && (options.length > 0 || notice) && (
           <div
             className="draft-command-popup draft-command-list composer-mention"
             ref={popup}
           >
             {options.length > 0 && (
               <div id={listId} role="listbox" aria-label={copy[language].list}>
-                {sectionOrder.map(renderSection)}
+                {(channelTerm
+                  ? (["mine", "other"] as const)
+                  : sectionOrder
+                ).map(renderSection)}
               </div>
             )}
             {notice && (
@@ -718,7 +787,7 @@ export function useComposerSuggestions({
                 <PanelState
                   quiet
                   variant={notice === "disconnected" ? "offline" : notice}
-                  message={copy[language][notice]}
+                  message={noticeCopy ?? ""}
                   action={
                     notice === "error" && (
                       <PanelRetry
@@ -737,7 +806,7 @@ export function useComposerSuggestions({
                         }}
                         onClick={() => {
                           field.current?.focus({ preventScroll: true });
-                          mentioned.retry();
+                          suggestions.retry();
                         }}
                       >
                         {copy[language].retry}
@@ -773,7 +842,7 @@ export function useComposerSuggestions({
         )}
         {(source || mentions) && (
           <span className="draft-announcement" role="status">
-            {notice ? copy[language][notice] : missingText}
+            {noticeCopy ?? missingText}
           </span>
         )}
       </>

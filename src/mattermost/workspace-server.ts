@@ -77,6 +77,7 @@ export function loadWorkspaceConfiguration(
           "EnableCrossTeamSearch",
           "EnableFileSearch",
           "ExperimentalViewArchivedChannels",
+          "DelayChannelAutocomplete",
           "FeatureFlagEnableSharedChannelsDMs",
           "ExperimentalGroupUnreadChannels",
           "TeammateNameDisplay",

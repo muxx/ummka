@@ -134,8 +134,15 @@ impl From<ExchangeError> for DraftFilesError {
 
 struct Entry {
     id: Uuid,
+    lifetime: CancellationToken,
     document: DocumentInfo,
     state: EntryState,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.lifetime.cancel();
+    }
 }
 
 impl Entry {
@@ -568,6 +575,7 @@ fn publish_files(
             }
             let selection = state.drafts.entry(draft.clone()).or_default();
             let entry = Entry {
+                lifetime: lifetime.child_token(),
                 id: Uuid::new_v4(),
                 document: source.info().clone(),
                 state: EntryState::Selected(source),
@@ -626,6 +634,27 @@ fn snapshot_workspace(
             .map(|(draft, selection)| selection.summary(draft))
             .collect()
     })
+}
+
+pub(super) fn image_selection(
+    account: &Session,
+    workspace: ResourceId,
+    file: Uuid,
+) -> Result<(Arc<SelectedDocument>, CancellationToken), DraftFilesError> {
+    with_workspace(account, workspace, |owner| {
+        let state = owner.state.lock().unwrap();
+        let entry = state
+            .drafts
+            .values()
+            .flat_map(|draft| &draft.entries)
+            .find(|entry| entry.id == file)
+            .ok_or(DraftFilesError::UnknownFile)?;
+        let source = entry
+            .state
+            .source()
+            .ok_or(DraftFilesError::SourceUnavailable)?;
+        Ok((source.clone(), entry.lifetime.child_token()))
+    })?
 }
 
 pub fn source<R: Runtime>(

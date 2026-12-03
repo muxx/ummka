@@ -48,6 +48,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::PendingUpdate::default())
+        .manage(device_document::picker::file_drop::FileDrop::default())
         .on_menu_event(app_updates::menu_event);
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
@@ -330,11 +331,17 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::DragDrop(drop) = event {
+                device_document::picker::file_drop::handle(window, drop);
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 use tauri::Manager;
                 authentication::system_browser::owner_closed(window.app_handle());
                 #[cfg(any(target_os = "macos", target_os = "android"))]
                 device_document::picker::owner_closed(window.app_handle());
+                #[cfg(target_os = "macos")]
+                window.state::<device_document::picker::file_drop::FileDrop>().clear();
             }
         })
         .on_page_load(|webview, load| {
@@ -345,6 +352,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                     authentication::system_browser::owner_closed(webview.app_handle());
                     #[cfg(any(target_os = "macos", target_os = "android"))]
                     device_document::picker::owner_closed(webview.app_handle());
+                    #[cfg(target_os = "macos")]
+                    webview.state::<device_document::picker::file_drop::FileDrop>().clear();
                 }
             }
             #[cfg(feature = "webview-check")]

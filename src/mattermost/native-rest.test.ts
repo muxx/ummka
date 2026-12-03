@@ -106,6 +106,35 @@ test("a replaced account discards a managed category map returned by its old con
   }
 });
 
+test("removing a retained file preserves the thumbnail source of a failed device upload", async () => {
+  const file = { id: "local", name: "local.png", state: "failed" };
+  ipc
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(42)
+    .mockResolvedValueOnce({ files: [file] })
+    .mockResolvedValueOnce({ kind: "updated", draft: {}, files: [file] });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  try {
+    const workspace = await account.openDraftFileWorkspace();
+    const draft = { channelId: "c".repeat(26) };
+    const snapshot = await workspace.read(draft);
+    const removed = await workspace.removeRetainedWorkingDraftFile(
+      "t".repeat(26),
+      draft,
+      null,
+      [],
+      "r".repeat(26),
+    );
+    expect(snapshot.files).toEqual([{ ...file, workspace: 42 }]);
+    expect(removed.kind === "updated" && removed.files).toEqual(snapshot.files);
+  } finally {
+    await account.close();
+  }
+});
+
 test("connections to the same account share commits and release their own listeners", async () => {
   ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(28);
   const account = await openAccountRestConnection(

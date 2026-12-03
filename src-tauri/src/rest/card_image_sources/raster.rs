@@ -133,7 +133,16 @@ impl CardImageObservation {
             })
             .await;
             self.confirmed_current().await?;
-            Ok(Some(CardImageRaster::from_frame(frame?, original_digest)))
+            let frame = frame?;
+            // Local draft thumbnails also accept platform photo formats. A remote
+            // message card retains the formats published by the server contract.
+            if matches!(
+                frame.format,
+                CardImageFormat::Bmp | CardImageFormat::Tiff | CardImageFormat::Heif
+            ) {
+                return Err(CardImageRasterError::Invalid);
+            }
+            Ok(Some(CardImageRaster::from_frame(frame, original_digest)))
         })
         .await
     }
