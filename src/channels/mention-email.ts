@@ -21,10 +21,36 @@ export function followsEmailLocalPart(prefix: string, handle: string) {
   return emailLocalPart.test(suffix);
 }
 
-export function* quotedEmailSpans(text: string) {
-  for (const match of text.matchAll(quotedEmail)) {
+const encodedPunctuation =
+  /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@[-`{-~]/giu;
+
+function decodeEmailPart(part: string) {
+  if (part.startsWith("&")) return decodeHTMLStrict(part);
+  // A quoted pair stays intact until the quoted local part has been scanned.
+  return ['"', "\\"].includes(part[1]) ? part : part[1];
+}
+
+/** Return source offsets even when Markdown escapes and entities change length. */
+export function* quotedEmailSpans(source: string) {
+  const rawOffsets: number[] = [];
+  let visible = "";
+  let end = 0;
+  for (const match of source.matchAll(encodedPunctuation)) {
+    visible += source.slice(end, match.index);
+    for (let i = end; i < match.index; i++) rawOffsets.push(i);
+    const decoded = decodeEmailPart(match[0]);
+    visible += decoded;
+    for (let i = 0; i < decoded.length; i++) rawOffsets.push(match.index);
+    end = match.index + match[0].length;
+  }
+  visible += source.slice(end);
+  for (let i = end; i <= source.length; i++) rawOffsets.push(i);
+  for (const match of visible.matchAll(quotedEmail)) {
     if (match[1].startsWith("[") || emailDomain.test(match[1]))
-      yield { start: match.index, end: match.index + match[0].length };
+      yield {
+        start: rawOffsets[match.index],
+        end: rawOffsets[match.index + match[0].length],
+      };
   }
 }
 
@@ -46,7 +72,10 @@ export function insideQuotedSourceEmail(message: string, at: number) {
 
 /** The plain local part excludes Markdown delimiters around a mention. */
 export function emailAfterLocalPart(prefix: string, sourceAfterAt: string) {
-  const host = hostAtStart.exec(sourceAfterAt)?.[0];
+  const word = /^\S*/u.exec(sourceAfterAt)?.[0] ?? "";
+  const host = hostAtStart.exec(
+    word.replace(encodedPunctuation, decodeEmailPart),
+  )?.[0];
   if (!host) return false;
   const decoded = decodeHTMLStrict(prefix);
   return host.startsWith("[")
