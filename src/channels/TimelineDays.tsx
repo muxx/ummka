@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useMemo } from "react";
+import { Component, type ReactNode, useContext, useMemo } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
@@ -86,6 +86,87 @@ function continues(
         before.userId === current.userId;
 }
 
+type Day = {
+  key: string;
+  calendar: string;
+  full: string;
+  label: string;
+  iso?: string;
+  rows: ReactNode[];
+};
+
+function messageLinks(row: HTMLElement, href: string) {
+  return Array.from(
+    row.querySelectorAll<HTMLAnchorElement>(
+      ".published-post a[data-published-link]",
+    ),
+  ).filter((anchor) => anchor.href === href);
+}
+
+class TimelineDayGroups extends Component<{ days: readonly Day[] }> {
+  private firstDay: HTMLDivElement | null = null;
+  private rememberFirstDay = (element: HTMLDivElement | null) => {
+    this.firstDay = element;
+  };
+
+  // The canonical timestamp can move the row under another date header.
+  getSnapshotBeforeUpdate() {
+    const anchor = this.firstDay?.ownerDocument.activeElement;
+    if (
+      !(anchor instanceof HTMLAnchorElement) ||
+      !anchor.hasAttribute("data-published-link")
+    )
+      return null;
+    const row = anchor.closest<HTMLElement>("[data-post-id][data-outgoing]");
+    const pane = this.firstDay?.parentElement;
+    if (!row?.dataset.postId || !pane?.contains(row)) return null;
+    const links = messageLinks(row, anchor.href);
+    const index = links.indexOf(anchor);
+    return index < 0
+      ? null
+      : { anchor, pendingId: row.dataset.postId, index, count: links.length };
+  }
+
+  componentDidUpdate(
+    _previous: Readonly<{ days: readonly Day[] }>,
+    _state: unknown,
+    snapshot: ReturnType<TimelineDayGroups["getSnapshotBeforeUpdate"]>,
+  ) {
+    if (!snapshot || snapshot.anchor.isConnected) return;
+    const pane = this.firstDay?.parentElement;
+    if (!pane || pane.ownerDocument.activeElement !== pane.ownerDocument.body)
+      return;
+    const row = pane.querySelector<HTMLElement>(
+      `[data-local-id="${CSS.escape(snapshot.pendingId)}"]:not([data-outgoing])`,
+    );
+    if (!row) return;
+    const links = messageLinks(row, snapshot.anchor.href);
+    if (links.length === snapshot.count)
+      links[snapshot.index]?.focus({ preventScroll: true });
+  }
+
+  render() {
+    return this.props.days.map(({ key, full, label, iso, rows }, index) => (
+      <div
+        key={key}
+        className="timeline-day-group"
+        ref={index === 0 ? this.rememberFirstDay : undefined}
+      >
+        <div className="timeline-day">
+          {iso ? (
+            <time dateTime={iso} aria-description={full} data-tooltip={full}>
+              {label}
+            </time>
+          ) : (
+            <span>{label}</span>
+          )}
+        </div>
+        {rows}
+      </div>
+    ));
+  }
+}
+
 export function TimelineDays({
   messages,
   surface = "channel",
@@ -115,14 +196,6 @@ export function TimelineDays({
     }),
     [locale, timeZone],
   );
-  type Day = {
-    key: string;
-    calendar: string;
-    full: string;
-    label: string;
-    iso?: string;
-    rows: ReactNode[];
-  };
   const days: Day[] = [];
   const occurrences = new Map<string, number>();
   let day: Day | undefined;
@@ -159,20 +232,7 @@ export function TimelineDays({
   return (
     <>
       {boundary?.index === 0 && boundary.node}
-      {days.map(({ key, full, label, iso, rows }) => (
-        <div key={key} className="timeline-day-group">
-          <div className="timeline-day">
-            {iso ? (
-              <time dateTime={iso} aria-description={full} data-tooltip={full}>
-                {label}
-              </time>
-            ) : (
-              <span>{label}</span>
-            )}
-          </div>
-          {rows}
-        </div>
-      ))}
+      <TimelineDayGroups days={days} />
       {boundary &&
         boundary.index > 0 &&
         boundary.index === messages.length &&
