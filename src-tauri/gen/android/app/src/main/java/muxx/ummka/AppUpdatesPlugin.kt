@@ -1,6 +1,7 @@
 package muxx.ummka
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -21,6 +22,29 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
+
+@Suppress("DEPRECATION")
+internal fun updateInstallerIntent(context: Context, apk: Uri): Intent {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(apk, "application/vnd.android.package-archive")
+    val matches = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY)
+    val installer = matches.first { match ->
+        pm.checkPermission(android.Manifest.permission.INSTALL_PACKAGES, match.activityInfo.packageName) ==
+            PackageManager.PERMISSION_GRANTED
+    }.activityInfo
+    return intent.setClassName(installer.packageName, installer.name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+@Suppress("DEPRECATION")
+internal fun retireInstalledUpdates(context: Context, folder: File, installedCode: Long) {
+    folder.listFiles { file -> file.extension == "apk" }?.forEach { file ->
+        val archive = context.packageManager.getPackageArchiveInfo(file.path, 0)
+        if (archive == null || archive.packageName != context.packageName ||
+            PackageInfoCompat.getLongVersionCode(archive) <= installedCode) {
+            check(file.delete())
+        }
+    }
+}
 
 @TauriPlugin
 class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
@@ -51,6 +75,9 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
     @Suppress("DEPRECATION")
     @Command
     fun check(invoke: Invoke) = perform(invoke) {
+        val installed = host.packageManager.getPackageInfo(host.packageName, 0)
+        val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+        retireInstalledUpdates(host, File(host.cacheDir, "app-updates"), installedCode)
         val manifest = read("$releases/latest/download/latest.json") {
             JSONObject(it.bufferedReader().readText())
         }
@@ -60,8 +87,7 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
         val hash = apk.getString("sha256")
         require(Regex("[0-9a-f]{64}").matches(hash))
         val code = apk.getLong("versionCode")
-        val installed = host.packageManager.getPackageInfo(host.packageName, 0)
-        offer = if (code > PackageInfoCompat.getLongVersionCode(installed))
+        offer = if (code > installedCode)
             Offer(version, code, hash) else null
         val result = JSObject()
         offer?.let { result.put("version", it.version); result.put("downloaded", packageFile(it).isFile) }
@@ -130,9 +156,7 @@ class AppUpdatesPlugin(private val host: Activity) : Plugin(host) {
             invoke.resolve(JSObject().put("status", "permission"))
         } else {
             val uri = FileProvider.getUriForFile(host, "${host.packageName}.fileprovider", apk)
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            show(invoke, intent, "installer")
+            show(invoke, updateInstallerIntent(host, uri), "installer")
         }
     }
 

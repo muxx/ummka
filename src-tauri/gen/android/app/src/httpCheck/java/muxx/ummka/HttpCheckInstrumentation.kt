@@ -89,6 +89,12 @@ class HttpCheckInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            checkAppUpdateInstaller(app)
+            if (arguments.getString("checkpoint") == "app-update") {
+                result.putString("checkpoint", "app-update")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             reportStage("install-ca")
             val policies = app.getSystemService(DevicePolicyManager::class.java)
             val admin = ComponentName(app, HttpCheckAdmin::class.java)
