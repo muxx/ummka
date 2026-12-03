@@ -15287,7 +15287,10 @@ test("a category confirmation keeps newly unread channels outside the original s
   };
   const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   async function returnToWindow(sidebar: typeof saved) {
-    account.readTeamSidebar.mockResolvedValue(sidebar);
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      account.readTeamSidebar.mockResolvedValue(sidebar);
+      return true;
+    });
     focused.mockReturnValue(false);
     fireEvent(window, new Event("blur"));
     focused.mockReturnValue(true);
