@@ -81,9 +81,7 @@ export async function readRevisitedTimeline(
       ? { kind: "before" as const, postId: page.newer.postId }
       : page.older.kind === "more"
         ? { kind: "after" as const, postId: page.older.postId }
-        : page.newer.kind === "end"
-          ? { kind: "latest" as const }
-          : { kind: "focused" as const, postId: events[0] };
+        : { kind: "latest" as const };
   await refreshRevisitedHistory(
     account,
     { ...scope, ...cursor, perPage: page.posts.length },

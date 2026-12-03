@@ -463,6 +463,63 @@ test.each(["archived", "deleted", "lost channel"] as const)(
     ).toEqual(mode === "archived" ? ["before"] : ["before", "latest"]);
   },
 );
+test("restoring an event without a paging cursor keeps its readable neighbor after a point 404", async () => {
+  const native = account();
+  const event = { ...old, type: "system_add_to_channel" };
+  native.readChannelWindow.mockResolvedValue({
+    ...page(root, event),
+    newer: { kind: "unknown" },
+    older: { kind: "unknown" },
+  });
+  native.refreshChannelHistory.mockImplementation(async (q) => {
+    if (q.kind !== "latest")
+      throw new ResponseError(new Response(null, { status: 404 }));
+    return { kind: "applied" };
+  });
+  native.readPostAnchor.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 404 })),
+  );
+  const view = open(native, {
+    request: { kind: "restore", requestId: 1, position: [root.id] },
+  });
+  await waitFor(() => expect(view.result.current.page?.posts).toEqual([root]));
+  expect(native.readPostAnchor).toHaveBeenCalledOnce();
+  expect(view.result.current.status).toBe("ready");
+});
+
+test("jumping to unread cancels a held count check after cached paging", async () => {
+  const native = account();
+  const initial = page(root);
+  const expanded = page(root, { ...old, type: "system_add_to_channel" });
+  const destination = page(newer);
+  native.readChannelWindow
+    .mockResolvedValueOnce(initial)
+    .mockImplementation(async (q) =>
+      q.kind === "aroundFirst" ? destination : expanded,
+    );
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  view.rerender({ request: focus(), online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const count = deferred<{ kind: "applied" }>();
+  native.refreshChannelHistory.mockReturnValueOnce(count.promise);
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("older", old.id);
+  });
+  await waitFor(() => expect(view.result.current.page).toBe(expanded));
+  const signal = native.refreshChannelHistory.mock.lastCall?.[1];
+  expect(signal?.aborted).toBe(false);
+  await act(async () => {
+    expect(await view.result.current.loadUnread([newer.id])).toBe(true);
+  });
+  expect(signal?.aborted).toBe(true);
+  await act(async () => {
+    count.resolve({ kind: "applied" });
+    await edge;
+  });
+  expect(view.result.current.page).toBe(destination);
+});
 test("a superseded count read opens the surviving cache and rechecks the boundary", async () => {
   const native = account();
   const event = { ...old, type: "system_add_to_channel" };

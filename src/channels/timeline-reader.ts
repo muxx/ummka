@@ -264,7 +264,7 @@ export function createTimelineReader(
       !changed ||
       needsProof ||
       projection ||
-      (pending && pending !== checkingSavedCounts) ||
+      pending ||
       online === undefined ||
       !channelId ||
       collapsedThreads === null ||
@@ -518,6 +518,7 @@ export function createTimelineReader(
       online === undefined
     )
       return;
+    checkingSavedCounts?.abort();
     pending?.abort();
     retryChange = false;
     projection?.abort();
@@ -533,6 +534,8 @@ export function createTimelineReader(
         if (signal.aborted || needsProof) return;
         const edges = { ...state.edges };
         if (edge) delete edges[edge.direction];
+        // Once the saved page is visible, the count request no longer owns navigation.
+        pending = undefined;
         checkingSavedCounts = operation;
         savedWasShown = true;
         activeEdge = undefined;
@@ -827,6 +830,7 @@ export function createTimelineReader(
       const first = online === undefined;
       if (online === next) return;
       online = next;
+      if (!next) checkingSavedCounts?.abort();
       if (activeEdge) {
         if (!next) {
           const interrupted = activeEdge;
@@ -870,6 +874,7 @@ export function createTimelineReader(
       resize?.disconnect();
       resize = undefined;
       projection?.abort();
+      checkingSavedCounts?.abort();
       pending?.abort();
       pending = undefined;
       activeEdge = undefined;
@@ -878,6 +883,7 @@ export function createTimelineReader(
       changed = false;
       retryChange = false;
       projection?.abort();
+      checkingSavedCounts?.abort();
       pending?.abort();
       pending = undefined;
       clearPage("forbidden");
@@ -907,6 +913,7 @@ export function createTimelineReader(
         !candidates.length
       )
         return false;
+      checkingSavedCounts?.abort();
       const operation = new AbortController();
       pending = operation;
       projection?.abort();
