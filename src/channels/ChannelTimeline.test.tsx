@@ -51,6 +51,30 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
+test("opens a known discussion without inventing a count for cached replies", () => {
+  const event = { ...post("rename", 1), type: "system_displayname_change" };
+  const open = vi.fn();
+  const { rerender } = render(
+    <ChannelTimeline
+      {...base}
+      collapsedThreads={false}
+      page={page({ ...event, hasSavedEventReply: true })}
+      onOpenThread={open}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
+  expect(open).toHaveBeenCalledOnce();
+  rerender(
+    <ChannelTimeline
+      {...base}
+      collapsedThreads={false}
+      page={page(event)}
+      onOpenThread={open}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /Open thread/ })).toBeNull();
+});
+
 test.each([true, false])(
   "groups adjacent additions, reveals the actual targets and keeps discussions reachable (collapsed %s)",
   (collapsedThreads) => {

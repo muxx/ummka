@@ -343,8 +343,14 @@ export function TimelinePost({
       ? post.threadSummary
       : undefined;
   const showCount = Boolean(summary && summary.replyCount > 0);
+  const knownDiscussion =
+    system && !post.outgoing && !summary && post.hasSavedEventReply;
+  const showDiscussion = showCount || knownDiscussion;
   const open =
-    !post.outgoing && (!system || showCount) && !eventMembers && onOpenThread
+    !post.outgoing &&
+    (!system || showDiscussion) &&
+    !eventMembers &&
+    onOpenThread
       ? () => onOpenThread(post)
       : undefined;
   const bodyOpensThread = Boolean(
@@ -360,7 +366,7 @@ export function TimelinePost({
   );
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
-    Number(Boolean((post.outgoing ? onOpenThread : open) && !showCount)) +
+    Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
     (hasMenu ? (isMobile ? 1 : 2) : 0);
   const attachments = !post.outgoing && post.attachments;
   const hasAttachments =
@@ -368,16 +374,30 @@ export function TimelinePost({
     (attachments.fileIds?.length ||
       attachments.files?.length ||
       attachments.redactedFileCount);
-  const replyCount = open && summary && showCount && (
-    <ReplyCount
-      summary={summary}
-      locale={locale}
-      time={time}
-      author={author}
-      open={open}
-      expanded={expanded}
-    />
-  );
+  const replyCount =
+    open && knownDiscussion ? (
+      <button
+        type="button"
+        className="timeline-thread-count"
+        aria-expanded={expanded}
+        onClick={open}
+      >
+        {text.open}
+      </button>
+    ) : (
+      open &&
+      summary &&
+      showCount && (
+        <ReplyCount
+          summary={summary}
+          locale={locale}
+          time={time}
+          author={author}
+          open={open}
+          expanded={expanded}
+        />
+      )
+    );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
@@ -511,7 +531,7 @@ export function TimelinePost({
           )}
           {post.outgoing && toolbarButtons > 0 && (
             <span className="timeline-pending-tools" aria-hidden="true">
-              {onOpenThread && !showCount && <span />}
+              {onOpenThread && !showDiscussion && <span />}
               {hasMenu && !isMobile && (
                 <span className="timeline-pending-save" />
               )}
@@ -520,7 +540,7 @@ export function TimelinePost({
           )}
           {!post.outgoing && (
             <div className="timeline-post-tools">
-              {open && !showCount && (
+              {open && !showDiscussion && (
                 <button
                   type="button"
                   className="timeline-open-thread"

@@ -78,23 +78,14 @@ fn signed_event_counts_survive_paging_and_do_not_replace_a_newer_observation()
     Ok(())
 }
 
-#[test]
-fn signed_reply_removal_invalidates_an_event_count_until_a_fresh_read() -> Result<(), HistoryError>
-{
-    check_removed_event_reply(false)
-}
-
-#[test]
-fn own_reply_removal_invalidates_an_event_count_without_a_socket_notice() -> Result<(), HistoryError>
-{
-    check_removed_event_reply(true)
-}
-
-fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
-    let dir = tempfile::tempdir().unwrap();
+fn check_removed_event_reply(
+    dir: &Path,
+    own_delete: bool,
+    remaining: bool,
+) -> Result<(), HistoryError> {
     let owner = account(URL, ALICE);
-    let mut store = AccountHistory::open(dir.path(), &owner)?;
-    let mut initial = root_page(3, 1);
+    let mut store = AccountHistory::open(dir, &owner)?;
+    let mut initial = root_page(3, if remaining { 2 } else { 1 });
     let PostChange::Save(root) = &mut initial.changes[0] else {
         unreachable!()
     };
@@ -106,6 +97,14 @@ fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
         unreachable!()
     };
     post.root_id = Some(ROOT.into());
+    if remaining {
+        let mut peer = page(WindowSource::Latest, &[("eeeeeeeeeeeeeeeeeeeeeeeeee", 4)]).changes;
+        let PostChange::Save(post) = &mut peer[0] else {
+            unreachable!()
+        };
+        post.root_id = Some(ROOT.into());
+        reply.extend(peer);
+    }
     let load = store.begin_channel_load(CHANNEL)?;
     store.apply_channel_page(load, &reply)?;
     let stale = store.begin_channel_load(CHANNEL)?;
@@ -122,7 +121,9 @@ fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
         })?;
         assert_eq!(
             store.store_own_post_change(&ticket, &removal)?,
-            crate::history::OwnPostWrite::Removed
+            crate::history::OwnPostWrite::Removed {
+                event_root: Some(ROOT.into())
+            }
         );
     } else {
         let ticket = store.begin_channel_load(CHANNEL)?;
@@ -137,10 +138,29 @@ fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
         PageWrite::Superseded
     ));
     drop(store);
-    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let mut store = AccountHistory::open(dir, &owner)?;
     assert!(store.read_post(OTHER)?.is_none());
-    assert!(store.read_post(ROOT)?.unwrap().thread_summary.is_none());
-    apply(&mut store, &initial)?;
+    let saved = store.read_post(ROOT)?.unwrap();
+    assert!(saved.thread_summary.is_none());
+    assert_eq!(saved.has_saved_event_reply, remaining.then_some(true));
+    if remaining {
+        let held = store.begin_cached_post_observation("eeeeeeeeeeeeeeeeeeeeeeeeee".into())?;
+        store.archive_cached_post(held)?;
+        assert!(
+            store
+                .read_post(ROOT)?
+                .unwrap()
+                .has_saved_event_reply
+                .is_none()
+        );
+    }
+    let count = i64::from(remaining);
+    let mut fresh = root_page(3, count);
+    let PostChange::Save(event) = &mut fresh.changes[0] else {
+        unreachable!()
+    };
+    event.post_type = "system_displayname_change".into();
+    apply(&mut store, &fresh)?;
     assert_eq!(
         store
             .read_post(ROOT)?
@@ -148,7 +168,7 @@ fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
             .thread_summary
             .unwrap()
             .reply_count,
-        1
+        count
     );
     Ok(())
 }
@@ -188,6 +208,15 @@ fn interrupted_upgrade(root: &Path) -> Result<(), HistoryError> {
 }
 
 pub(super) fn run(root: &Path) -> Result<(), HistoryError> {
+    for own_delete in [false, true] {
+        for remaining in [false, true] {
+            check_removed_event_reply(
+                &root.join(format!("deletion-{own_delete}-{remaining}")),
+                own_delete,
+                remaining,
+            )?;
+        }
+    }
     let owner = account(URL, ALICE);
     let mut old = HistoryDatabase::open_with(root, URL, &MIGRATIONS[..23])?;
     let handle = old.restore(&owner)?;

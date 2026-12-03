@@ -46,6 +46,8 @@ pub struct StoredPost {
     /// None is a legacy row or a read that did not confirm either origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_event: Option<Box<ChannelEventDetails>>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub has_saved_event_reply: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_webhook: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,8 +210,13 @@ pub(crate) struct OwnPostLoad {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum OwnPostWrite {
-    Current { post: Box<StoredPost> },
-    Removed,
+    Current {
+        post: Box<StoredPost>,
+    },
+    Removed {
+        #[serde(rename = "eventRoot", skip_serializing_if = "Option::is_none")]
+        event_root: Option<String>,
+    },
     Unavailable,
 }
 
@@ -328,7 +335,11 @@ pub(super) const READ: &str =
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
               CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT),
               p.acknowledgement_observation, p.acknowledgements,
-              p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id, p.channel_event
+              p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id, p.channel_event,
+              CASE WHEN s.post_id IS NULL AND p.root_id IS NULL AND p.type GLOB 'system_*'
+                        AND p.type<>'system_auto_responder' THEN EXISTS (
+                  SELECT 1 FROM history_visible_post reply WHERE reply.root_id=p.id
+                     AND reply.channel_id=p.channel_id) END
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -410,6 +421,7 @@ impl StoredPost {
         };
         Ok(Self {
             pending_post_id: row.get(28)?,
+            has_saved_event_reply: row.get::<_, Option<bool>>(30)?.filter(|known| *known),
             channel_event: row
                 .get::<_, Option<String>>(29)?
                 .map(|raw| {
@@ -702,8 +714,9 @@ impl AccountHistory {
                         })
                     }
                     PostChange::Remove { .. } => {
-                        if let Some(root) = &target.root_id {
-                            ThreadSummary::invalidate_event(tx, channel, root)?;
+                        let event_root = if let Some(root) = &target.root_id {
+                            ThreadSummary::invalidate_event(tx, channel, root)?
+                                .then(|| root.clone())
                         } else {
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
@@ -715,8 +728,9 @@ impl AccountHistory {
                                     ..super::drafts::DraftWrite::default()
                                 },
                             )?;
-                        }
-                        Ok(OwnPostWrite::Removed)
+                            None
+                        };
+                        Ok(OwnPostWrite::Removed { event_root })
                     }
                 }
             })
@@ -1110,9 +1124,7 @@ impl AccountHistory {
                     if !is_mattermost_id(root) {
                         return Err(HistoryError::InvalidPost);
                     }
-                    if ThreadSummary::invalidate_event(tx, &load.channel_id, root)?
-                        && super::read_access::visible(tx, root)?
-                    {
+                    if ThreadSummary::invalidate_event(tx, &load.channel_id, root)? {
                         let current = read.query_row([root], StoredPost::from_row)?;
                         committed.push(PostChange::Save(Box::new(current)));
                     }

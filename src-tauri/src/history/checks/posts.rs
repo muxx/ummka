@@ -37,6 +37,7 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         hashtags: String::new(),
         is_pinned: false,
         channel_event: None,
+        has_saved_event_reply: None,
         from_webhook: None,
         display_priority: None,
         ai_attribution: None,
@@ -170,7 +171,7 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
     let remove_reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
         writer.store_own_post_change(&remove_reply, &remove(REPLY))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert!(reader.read_post(REPLY)?.is_none());
     assert!(reader.read_post(ROOT)?.is_some());
@@ -178,7 +179,7 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
     let remove_thread = writer.begin_own_post_change(own_target(ROOT, None))?;
     assert_eq!(
         writer.store_own_post_change(&remove_thread, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     drop(writer);
     let mut reopened = AccountHistory::open(root.path(), &alice)?;
@@ -236,7 +237,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     let reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
         writer.store_own_post_change(&reply, &remove(REPLY))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert_eq!(observer.read_draft(CHANNEL, Some(ROOT))?, unsent);
     let own = writer.begin_own_post_change(own_target(ROOT, None))?;
@@ -250,7 +251,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
 
     assert_eq!(
         writer.store_own_post_change(&own, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) =
         observer.save_draft(CHANNEL, Some(ROOT), unsent.revision.as_deref(), "late edit")?
@@ -297,7 +298,7 @@ fn own_root_deletion_invalidates_an_editor_opened_before_its_first_save() -> Res
     let owned = writer.begin_own_post_change(own_target(ROOT, None))?;
     assert_eq!(
         writer.store_own_post_change(&owned, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) = editor.save_draft(
         CHANNEL,
@@ -354,7 +355,7 @@ fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<()
     let mut reopened = AccountHistory::open(directory.path(), &alice)?;
     assert_eq!(
         reopened.store_own_post_change(&removal, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert!(reopened.read_post(ROOT)?.is_none());
     assert!(reopened.read_post(REPLY)?.is_none());

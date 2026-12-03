@@ -35,6 +35,7 @@ fn save(id: &str, stamp: i64) -> PostChange {
         hashtags: String::new(),
         is_pinned: false,
         channel_event: None,
+        has_saved_event_reply: None,
         from_webhook: None,
         display_priority: None,
         ai_attribution: None,

@@ -53,14 +53,17 @@ impl ThreadSummary {
         channel: &str,
         root: &str,
     ) -> rusqlite::Result<bool> {
-        let affected = tx
-            .prepare_cached(
-                "DELETE FROM history_thread_summary WHERE post_id=?1 AND EXISTS (
+        tx.prepare_cached(
+            "DELETE FROM history_thread_summary WHERE post_id=?1 AND EXISTS (
                SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2
                AND type GLOB 'system_*' AND type<>'system_auto_responder')",
-            )?
-            .execute(params![root, channel])?;
-        Ok(affected != 0)
+        )?
+        .execute(params![root, channel])?;
+        tx.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND channel_id=?2
+             AND type GLOB 'system_*' AND type<>'system_auto_responder')",
+        )?
+        .query_row(params![root, channel], |row| row.get(0))
     }
 
     pub(super) fn store(
