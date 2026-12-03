@@ -225,7 +225,9 @@ export async function applyOpenChannelEvents(
         // batch when only its replacement count could not be fetched.
         if (
           purpose === "event-count" &&
-          historyPageFailure(error, undefined) !== "unknown"
+          (historyPageFailure(error, undefined) !== "unknown" ||
+            (error instanceof ResponseError &&
+              [408, 429].includes(error.response.status)))
         ) {
           if (error instanceof ResponseError)
             void error.response.body?.cancel().catch(() => {});

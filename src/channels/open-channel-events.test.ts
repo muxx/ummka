@@ -197,6 +197,10 @@ test.each([true, false])(
 test.each([
   new FetchError(new TypeError("fetch", { cause: "network" })),
   new ResponseError(new Response(null, { status: 503 })),
+  new ResponseError(
+    new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+  ),
+  new ResponseError(new Response(null, { status: 408 })),
 ])(
   "delivers other signed changes when refreshing an event count fails (%s)",
   async (failure) => {
