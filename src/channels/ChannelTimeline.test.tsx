@@ -1242,3 +1242,80 @@ test("a held scrollbar can page again after the first page restores its position
   fireEvent.scroll(pane);
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+test("scrolling an inline editor or horizontally scrolling code keeps the channel at its edge", () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={
+        <>
+          <textarea aria-label="Edit" style={{ overflowY: "auto" }} />
+          <pre>Wide code</pre>
+        </>
+      }
+    />,
+  );
+  const editor = screen.getByRole("textbox", { name: "Edit" });
+  Object.defineProperties(editor, {
+    clientHeight: { value: 90 },
+    scrollHeight: { value: 500 },
+  });
+  editor.scrollTop = 230;
+  fireEvent.wheel(editor, { deltaY: -80 });
+  fireEvent.touchStart(editor, { touches: [{ clientX: 10, clientY: 20 }] });
+  fireEvent.touchMove(editor, { touches: [{ clientX: 10, clientY: 80 }] });
+  fireEvent.wheel(screen.getByText("Wide code"), {
+    deltaY: -80,
+    shiftKey: true,
+  });
+  expect(load).not.toHaveBeenCalled();
+  editor.scrollTop = 0;
+  fireEvent.wheel(editor, { deltaY: -80 });
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+});
+
+test("a held scrollbar can reverse after a failed page and leaves the failed edge for retry", () => {
+  const history = page(post("last", 50), post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  history.newer = { kind: "more", postId: "last" };
+  const load = vi.fn();
+  const view = (
+    edgeReads: NonNullable<Parameters<typeof ChannelTimeline>[0]["edgeReads"]>,
+  ) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      edgeReads={edgeReads}
+      onReadEdge={load}
+    />
+  );
+  const { rerender } = render(view({}));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1100 },
+  });
+  pane.scrollTop = 400;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  rerender(view({ older: { status: "loading", postId: "first" } }));
+  rerender(
+    view({ older: { status: "error", reason: "server", postId: "first" } }),
+  );
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  pane.scrollTop = 900;
+  fireEvent.scroll(pane);
+  fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 });
+  expect(load.mock.calls).toEqual([
+    ["older", "first"],
+    ["newer", "last"],
+  ]);
+});

@@ -146,6 +146,34 @@ type ScrollSnapshot = ReadingSnapshot & {
   edge?: TimelineDirection;
 };
 
+// A stationary channel edge receives no native scroll event. Honor scroll
+// chaining from the input target before interpreting the gesture there.
+function chainsToChannel(
+  pane: HTMLElement,
+  target: Node,
+  direction: TimelineDirection,
+) {
+  let item = target instanceof Element ? target : target.parentElement;
+  while (item && item !== pane) {
+    if (item instanceof HTMLElement && item.clientHeight > 0) {
+      const style = getComputedStyle(item);
+      if (["auto", "scroll", "overlay"].includes(style.overflowY)) {
+        const remaining =
+          direction === "older"
+            ? item.scrollTop
+            : item.scrollHeight - item.clientHeight - item.scrollTop;
+        if (
+          remaining > 0 ||
+          ["contain", "none"].includes(style.overscrollBehaviorY)
+        )
+          return false;
+      }
+    }
+    item = item.parentElement;
+  }
+  return true;
+}
+
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private userScrollTop?: number;
@@ -178,7 +206,8 @@ class TimelineScroller extends Component<ScrollProps> {
     // The compositor can move the pane before the input event reaches React.
     this.userScrollTop = this.readingPlace?.top ?? pane.scrollTop;
     // At a physical edge, input toward the next page cannot generate a scroll event.
-    if (delta) this.requestNearEdge(pane, delta < 0 ? "older" : "newer", 1);
+    if (delta)
+      this.requestNearEdge(pane, delta < 0 ? "older" : "newer", 1, target);
   }
 
   private readOnScroll(pane: HTMLElement) {
@@ -196,6 +225,7 @@ class TimelineScroller extends Component<ScrollProps> {
     pane: HTMLElement,
     direction: TimelineDirection,
     threshold: number,
+    inputTarget?: Node,
   ) {
     const distance =
       direction === "older"
@@ -206,7 +236,8 @@ class TimelineScroller extends Component<ScrollProps> {
       distance > threshold ||
       edge?.kind !== "more" ||
       this.props.edgeReads[direction] ||
-      edgeLoading(this.props.edgeReads)
+      edgeLoading(this.props.edgeReads) ||
+      (inputTarget && !chainsToChannel(pane, inputTarget, direction))
     )
       return;
     const focusedEdge = document.activeElement?.closest<HTMLElement>(
@@ -551,7 +582,11 @@ class TimelineScroller extends Component<ScrollProps> {
       if (this.viewportChanged())
         this.readingPlace = { ...reading, top: pane.scrollTop };
     }
-    if (this.scrollbarDrag && previous.page !== this.props.page)
+    if (
+      this.scrollbarDrag &&
+      !edgeLoading(this.props.edgeReads) &&
+      (previous.page !== this.props.page || this.userScrollTop === undefined)
+    )
       this.userScrollTop = pane.scrollTop;
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
@@ -689,10 +724,16 @@ class TimelineScroller extends Component<ScrollProps> {
           ref={this.pane}
           onWheel={(event) => {
             if (
+              !event.defaultPrevented &&
               !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
               Math.abs(event.deltaY) > Math.abs(event.deltaX)
             )
-              this.startUserScroll(event.target, event.deltaY);
+              this.startUserScroll(
+                event.target,
+                event.shiftKey ? 0 : event.deltaY,
+              );
           }}
           onTouchStartCapture={({ touches }) => {
             const finger = touches[0];
