@@ -37,6 +37,8 @@ const words = {
     restart: "Перезапустить",
     install: "Установить",
     applying: "Устанавливаем обновление…",
+    moveApp:
+      "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
     editing: "Завершите редактирование сообщения",
     failedDraft: "Не удалось сохранить черновик",
@@ -62,6 +64,7 @@ const words = {
     restart: "Restart",
     install: "Install",
     applying: "Installing update…",
+    moveApp: "Quit Ummka, move it to Applications in Finder, then reopen it",
     files: "Send or remove the attachments in your drafts",
     editing: "Finish editing the message",
     failedDraft: "Couldn’t save the draft",
@@ -79,6 +82,7 @@ type Phase =
   | "checking"
   | "current"
   | "offer"
+  | "moveApp"
   | "downloading"
   | "ready"
   | "applying"
@@ -257,7 +261,9 @@ function UpdateProvider({
       const result = await checkUpdate();
       downloaded.current = result?.downloaded ?? false;
       setVersionOffered(result?.version ?? "");
-      setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
+      if (result?.readOnlyVolume) setPhase("moveApp");
+      else
+        setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
       setVisible(
         !dismissed.current && (result !== null || manualCheck.current),
       );

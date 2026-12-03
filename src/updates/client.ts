@@ -2,7 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAndroid } from "../build-platform";
 
-export type Offer = { version: string; downloaded: boolean };
+export type Offer = {
+  version: string;
+  downloaded: boolean;
+  readOnlyVolume?: boolean;
+};
 export async function checkUpdate(): Promise<Offer | null> {
   if (!isAndroid) return invoke("check_app_update");
   const result = await invoke<Offer | Record<string, never>>(

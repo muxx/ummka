@@ -10,6 +10,14 @@ const ARCHIVE: &[u8] = include_bytes!("fixture/update.tar.gz");
 const SIGNATURE: &str = include_str!("fixture/update.tar.gz.sig");
 const PUBLIC_KEY: &str = include_str!("fixture/public.key");
 
+#[test]
+fn detects_a_read_only_installation_volume() {
+    // The sealed macOS system volume has the same read-only mount flag as App Translocation.
+    assert!(super::read_only_volume(std::path::Path::new("/System/Library")).unwrap());
+    let writable = tempfile::tempdir().unwrap();
+    assert!(!super::read_only_volume(writable.path()).unwrap());
+}
+
 #[tokio::test]
 async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
     let dir = tempfile::tempdir().unwrap();

@@ -17,9 +17,11 @@ struct Candidate {
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Offer {
     version: String,
     downloaded: bool,
+    read_only_volume: bool,
 }
 
 pub fn menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
@@ -80,10 +82,22 @@ pub async fn check_app_update<R: Runtime>(
             .and_then(|old| old.archive);
         Candidate { update, archive }
     });
-    Ok(slot.as_ref().map(|candidate| Offer {
+    let Some(candidate) = slot.as_ref() else {
+        return Ok(None);
+    };
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(Some(Offer {
         version: candidate.update.version.clone(),
         downloaded: candidate.archive.is_some(),
+        read_only_volume: read_only_volume(&executable).map_err(|e| e.to_string())?,
     }))
+}
+
+fn read_only_volume(executable: &std::path::Path) -> rustix::io::Result<bool> {
+    use rustix::fs::{StatVfsMountFlags, statvfs};
+    Ok(statvfs(executable)?
+        .f_flag
+        .contains(StatVfsMountFlags::RDONLY))
 }
 
 #[tauri::command]

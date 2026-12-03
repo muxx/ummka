@@ -130,6 +130,19 @@ test("a failed daily check clears the previous manual up-to-date result", async 
   }
 });
 
+test("a read-only installation shows the Finder move instruction before downloading", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue({
+    ...available,
+    readOnlyVolume: true,
+  });
+  mount();
+  await screen.findByText(/перенесите её в «Программы»/);
+  expect(screen.queryByRole("button", { name: "Скачать" })).toBeNull();
+  expect(downloadUpdate).not.toHaveBeenCalled();
+  click("Скрыть до следующей проверки");
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
 test("downloading alone does not install, Android can resume after source settings and retry after cancel", async () => {
   vi.mocked(checkUpdate).mockResolvedValue(available);
   vi.mocked(installUpdate)

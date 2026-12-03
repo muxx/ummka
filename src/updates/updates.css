@@ -7,6 +7,8 @@
   pointer-events: none;
 }
 .app-update-strip {
+  --keyboard-focus: var(--link);
+  --focus-offset: -2px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -56,14 +58,6 @@
 .app-update-strip button:not([aria-disabled="true"]):hover {
   background: var(--row-hover);
 }
-.app-update-entry:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: -2px;
-}
-.app-update-strip button:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: -2px;
-}
 .app-update-strip .update-dismiss {
   width: 28px;
   padding: 0;
@@ -72,6 +66,8 @@
   font-weight: 400;
 }
 .app-update-entry {
+  --keyboard-focus: currentColor;
+  --focus-offset: -2px;
   margin-left: auto;
   max-width: 55%;
   min-height: 44px;
