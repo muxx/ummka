@@ -508,7 +508,7 @@
 }
 @container (width <= 740px) {
   .channels-fullscreen-brand {
-    display: none;
+    visibility: hidden;
   }
   .channels-bar {
     --bar-inset: max(11px, env(safe-area-inset-left));
