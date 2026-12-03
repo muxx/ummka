@@ -2044,6 +2044,7 @@ fn restored_body_uses_only_previously_readable_page_membership() -> Result<(), H
                         e.take().unwrap(),
                         std::mem::take(&mut edit),
                         vec![],
+                        &[],
                     )?;
                 }
                 _ => unreachable!(),

@@ -261,7 +261,8 @@ test.each([true, false])(
   "refreshes the saved event count after own deletion without a socket (online %s)",
   async (online) => {
     const { account } = await fixture();
-    const ordinary = ipc.getMockImplementation()!;
+    const ordinary = ipc.getMockImplementation();
+    if (!ordinary) throw new Error("Missing history fixture");
     const rootId = "r".repeat(26);
     ipc.mockImplementation(async (command, args, options) => {
       if (command === "store_own_post_history_change")

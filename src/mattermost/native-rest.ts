@@ -175,10 +175,10 @@ import { readMentionPeople } from "./mention-people.ts";
 import {
   type PostAnchor,
   PostObservationSuperseded,
-  retryPostObservation,
   readChannelFile,
   readFileAnchor,
   readPostAnchor,
+  retryPostObservation,
 } from "./message-anchors.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
