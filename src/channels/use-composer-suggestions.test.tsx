@@ -340,6 +340,50 @@ test("groups follow the permission and a refused read leaves no people", async (
   expect(field.value).toBe("@");
 });
 
+test("a refined search keeps the selected person when groups settle first", async () => {
+  const mentions = source([alice, mallory]);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@design. Дизайн" });
+  await screen.findByRole("option", { name: "@mallory. Мэллори" });
+  mentions.account.readMentionPeople.mockReturnValueOnce(new Promise(() => {}));
+  mentions.account.searchMentionGroups.mockResolvedValueOnce([
+    { ...design, name: "art", displayName: "Art" },
+  ]);
+  typeAt(field, "@a");
+  await screen.findByRole("option", { name: "@art. Art" });
+  expect(
+    screen.queryByRole("option", { name: "@mallory. Мэллори" }),
+  ).toBeNull();
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@alice",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+});
+
+test("matching groups remain available when a refined people search settles first", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@design. Дизайн" });
+  mentions.account.searchMentionGroups.mockReturnValueOnce(
+    new Promise(() => {}),
+  );
+  mentions.account.readMentionPeople.mockResolvedValueOnce({
+    users: [person(11, "dana")],
+    outOfChannel: [],
+  });
+  typeAt(field, "@d");
+  await screen.findByRole("option", { name: "@dana" });
+  fireEvent.click(screen.getByRole("option", { name: "@design. Дизайн" }));
+  expect(field.value).toBe("@design ");
+});
+
 test("incoming people do not change a special mention selected with the keyboard", async () => {
   const mentions = source();
   let resolve!: (value: {

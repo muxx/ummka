@@ -39,13 +39,11 @@ type Scope = {
     customGroups: boolean;
   };
 };
-type Reading = {
+type Reading<T> = {
   account: ComposerMentionSource["account"];
   scope: Scope;
-  pending: boolean;
   term: string;
-  people: People | null;
-  groups: SuggestedMentionGroup[] | null;
+  rows: T;
 };
 
 const delay = 150;
@@ -103,7 +101,10 @@ export function useComposerMentionChoices({
 }): { choices: MentionChoice[]; pending: boolean } {
   const account = source?.account;
   const scope = useMentionScope(source);
-  const [reading, setReading] = useState<Reading | null>(null);
+  const [people, setPeople] = useState<Reading<People> | null>(null);
+  const [groups, setGroups] = useState<Reading<SuggestedMentionGroup[]> | null>(
+    null,
+  );
   const issue = useEffectEvent((error: unknown) => {
     const problem = workspaceFailure(error, "network");
     if (problem === "session" || problem === "unauthorized")
@@ -112,68 +113,50 @@ export function useComposerMentionChoices({
 
   useEffect(() => {
     if (!account || scope === null || term === null || !online) {
-      setReading(null);
+      setPeople(null);
+      setGroups(null);
       return;
     }
     const prefix = term;
     const { teamId, channel, team, policy } = scope;
     const controller = new AbortController();
     const { signal } = controller;
-    let people: People | null | undefined;
-    let groups: SuggestedMentionGroup[] | null | undefined;
-    const settle = () => {
-      if (signal.aborted) return;
-      setReading({
-        account,
-        scope,
-        term: prefix,
-        people: people ?? null,
-        groups: groups ?? null,
-        pending: people === undefined || groups === undefined,
-      });
-    };
-    const failed = (error: unknown) => {
-      if (signal.aborted) return false;
-      issue(error);
-      return true;
-    };
+    const owner = { account, scope, term: prefix };
+    async function read<T>(
+      request: () => Promise<T>,
+      publish: (result: Reading<T>) => void,
+      empty: T,
+    ) {
+      let rows: T;
+      try {
+        rows = await request();
+      } catch (error) {
+        if (signal.aborted) return;
+        issue(error);
+        rows = empty;
+      }
+      if (!signal.aborted) publish({ ...owner, rows });
+    }
     const timer = window.setTimeout(() => {
-      // A closed account can refuse before it returns a promise.
-      const readPeople = Promise.resolve().then(() =>
-        account.readMentionPeople(teamId, channel.id, prefix, signal),
+      void read(
+        () => account.readMentionPeople(teamId, channel.id, prefix, signal),
+        setPeople,
+        { users: [], outOfChannel: [] },
       );
-      const readGroups = policy.canMentionGroups
-        ? readSuggestedMentionGroups(
-            account,
-            channel,
-            team,
-            prefix,
-            policy,
-            signal,
-          )
-        : Promise.resolve<SuggestedMentionGroup[]>([]);
-      void readPeople.then(
-        (rows) => {
-          people = rows;
-          settle();
-        },
-        (error: unknown) => {
-          // A refused or failed read must not keep people from another answer.
-          if (!failed(error)) return;
-          people = null;
-          settle();
-        },
-      );
-      void readGroups.then(
-        (rows) => {
-          groups = rows;
-          settle();
-        },
-        (error: unknown) => {
-          if (!failed(error)) return;
-          groups = null;
-          settle();
-        },
+      void read(
+        () =>
+          policy.canMentionGroups
+            ? readSuggestedMentionGroups(
+                account,
+                channel,
+                team,
+                prefix,
+                policy,
+                signal,
+              )
+            : Promise.resolve([]),
+        setGroups,
+        [],
       );
     }, delay);
     return () => {
@@ -183,20 +166,24 @@ export function useComposerMentionChoices({
   }, [account, scope, term, online]);
 
   if (!source || term === null) return { choices: [], pending: false };
-  const current =
-    online && reading && reading.account === account && reading.scope === scope
+  function scoped<T>(reading: Reading<T> | null) {
+    return online && reading?.account === account && reading?.scope === scope
       ? reading
       : null;
+  }
+  const currentPeople = scoped(people);
+  const currentGroups = scoped(groups);
   const choices = composerMentionChoices({
     term,
-    people: current?.people && { term: current.term, rows: current.people },
-    groups: current?.groups && { term: current.term, rows: current.groups },
+    people: currentPeople,
+    groups: currentGroups,
     channelMentions: source.channelPermission === "allowed",
     edited,
     language,
   });
   return {
     choices,
-    pending: online && (current?.term !== term || current.pending),
+    pending:
+      online && (currentPeople?.term !== term || currentGroups?.term !== term),
   };
 }
