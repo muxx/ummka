@@ -2944,6 +2944,14 @@ test.each(["installation read", "destination lookup"] as const)(
       ...(stage === "destination lookup" ? [reply.id] : []),
     ]);
     expect(acks).toEqual([]);
+    if (stage === "destination lookup") {
+      const notice = screen.getByRole("complementary", {
+        name: "Message link",
+      });
+      expect(
+        within(notice).getByText("The linked message is waiting."),
+      ).toBeTruthy();
+    }
     closeLink();
     await waitFor(() =>
       expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),

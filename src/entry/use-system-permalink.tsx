@@ -854,7 +854,7 @@ export function useSystemPermalink(
     const source = state.kind === "inbox" ? undefined : current.current?.source;
     const message =
       state.kind === "target"
-        ? needsSignIn || (state.pendingDecline && !state.showActions)
+        ? needsSignIn
           ? text.wait
           : text.paused
         : state.kind === "unsupported" && source
