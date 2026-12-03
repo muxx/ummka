@@ -167,6 +167,20 @@ export function UpdateNotice({
     const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
     let content: HTMLElement | null = null;
+    const setReadingInset = (inset: string) => {
+      if (
+        !content ||
+        content.style.getPropertyValue("--update-reading-inset") === inset
+      )
+        return;
+      const feed = content.querySelector<HTMLElement>(".timeline-scroll");
+      const distanceFromEnd =
+        feed && feed.scrollTop > 0 ? feed.scrollHeight - feed.scrollTop : null;
+      content.style.setProperty("--update-reading-inset", inset);
+      if (feed && distanceFromEnd !== null) {
+        feed.scrollTop = feed.scrollHeight - distanceFromEnd;
+      }
+    };
     // Native focus scrolling does not account for a floating card covering a row.
     const revealFocusedRow = () => {
       const row = document.activeElement;
@@ -211,6 +225,7 @@ export function UpdateNotice({
         "--update-clearance",
         `${card.offsetHeight + 18}px`,
       );
+      setReadingInset(`${card.offsetHeight + 18}px`);
       revealFocusedRow();
     };
     let pendingFrame = 0;
@@ -223,7 +238,9 @@ export function UpdateNotice({
       size.disconnect();
       layout.disconnect();
       size.observe(card);
-      content = anchor ? panes.querySelector<HTMLElement>(anchor) : null;
+      const next = anchor ? panes.querySelector<HTMLElement>(anchor) : null;
+      if (content !== next) setReadingInset("");
+      content = next;
       if (anchor) {
         card.style.removeProperty("--update-anchor");
         card.style.removeProperty("--update-visibility");
@@ -245,6 +262,7 @@ export function UpdateNotice({
     bind();
     panes.addEventListener("focusin", revealFocusedRow);
     return () => {
+      setReadingInset("");
       panes.removeEventListener("focusin", revealFocusedRow);
       cancelAnimationFrame(pendingFrame);
       layout.disconnect();
