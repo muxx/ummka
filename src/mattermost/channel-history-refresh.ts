@@ -10,6 +10,7 @@ import {
   assembleFocusedHistory,
   readFocusedNeighbors,
 } from "./focused-history.ts";
+import { type LiveHistoryAccess, withheldBodies } from "./local-history.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export type ChannelRefreshRequest = {
@@ -19,21 +20,30 @@ export type ChannelRefreshRequest = {
   skipFetchThreads?: boolean;
 } & (
   | { kind: "latest"; perPage?: number }
-  | { kind: "before" | "after" | "focused"; postId: string; perPage?: number }
+  | { kind: "unread"; newer: number; older: number }
+  | { kind: "focused"; postId: string; parentId?: string; perPage?: number }
+  | { kind: "before" | "after"; postId: string; perPage?: number }
   | { kind: "since"; since: number }
 );
 
 export type ChannelRefreshResult =
   | { kind: "applied"; firstInaccessiblePostTime?: number }
-  | { kind: "superseded" }
-  | { kind: "inaccessible"; firstInaccessiblePostTime: number };
+  | { kind: "superseded"; retainedOrder?: string[] }
+  | {
+      kind: "inaccessible";
+      firstInaccessiblePostTime: number;
+      channelCutoff?: number;
+    };
 
 interface ChannelHistoryWriter {
+  publishAfterCommit<T>(operation: () => Promise<T>): Promise<T>;
   begin(channelId: string): Promise<number>;
   store(
     load: number,
     page: ReturnType<typeof channelHistoryPage>,
-  ): Promise<ChannelRefreshResult>;
+  ): Promise<
+    ChannelRefreshResult & { confirmed: string[]; withheld?: string[] }
+  >;
   cancel(load: number): Promise<void>;
 }
 
@@ -46,6 +56,15 @@ function checkRequest(request: ChannelRefreshRequest) {
     )
   )
     throw new TypeError("Invalid Mattermost channel or thread mode.");
+  if (request.kind === "unread") {
+    const { older, newer } = request;
+    if (
+      ![older, newer].every((n) => Number.isInteger(n) && n >= 0) ||
+      1 + older + newer > 200
+    )
+      throw new RangeError("Expected an unread window of at most 200 posts.");
+    return;
+  }
   if (request.kind === "since") {
     if (!isMattermostTime(request.since, 1))
       throw new RangeError("Invalid history update time.");
@@ -55,6 +74,12 @@ function checkRequest(request: ChannelRefreshRequest) {
     throw new TypeError("Invalid history operation.");
   if (request.kind !== "latest" && !isMattermostId(request.postId))
     throw new TypeError("Invalid history anchor.");
+  if (
+    request.kind === "focused" &&
+    request.parentId !== undefined &&
+    (!isMattermostId(request.parentId) || request.parentId === request.postId)
+  )
+    throw new TypeError("Invalid parent of focused reply.");
   const size = request.perPage ?? 60;
   if (!Number.isInteger(size) || size < 1 || size > 200)
     throw new RangeError("Expected a channel page size between 1 and 200.");
@@ -72,6 +97,17 @@ async function fetchPage(
     skipFetchThreads = false,
   } = request;
   const mode = { collapsedThreads, collapsedThreadsExtended, skipFetchThreads };
+  if (request.kind === "unread") {
+    const query = {
+      userId: "me",
+      channelId,
+      ...mode,
+      limitBefore: request.older,
+      limitAfter: request.newer + 1,
+    };
+    const response = await api.getPostsAroundLastUnread(query, { signal });
+    return { page: channelHistoryPage(query, response), source: [response] };
+  }
   if (request.kind === "focused") {
     const anchorId = request.postId;
     const [neighbors, thread] = await Promise.all([
@@ -89,6 +125,7 @@ async function fetchPage(
       channelId,
       collapsedThreads,
       anchorId,
+      parentId: request.parentId,
       thread,
       ...neighbors,
     });
@@ -116,6 +153,7 @@ export async function refreshChannelHistory(
   committed?: (
     posts: readonly ChannelPostChange[],
     forwardOrder?: readonly string[],
+    access?: readonly LiveHistoryAccess[],
   ) => void,
   observePosts?: (posts: Iterable<Post>) => void,
 ): Promise<ChannelRefreshResult> {
@@ -140,22 +178,49 @@ export async function refreshChannelHistory(
     signal?.removeEventListener("abort", abort);
   }
   // The host consumes a ticket before parsing the page and owns this transaction to completion.
-  const { page, source } = snapshot;
-  const result = await writer.store(load, page);
-  if (result.kind === "applied" && !signal?.aborted && observePosts)
-    observePosts(currentPosts(page.changes, source));
-  if (result.kind !== "superseded") {
+  return writer.publishAfterCommit(async () => {
+    if (signal?.aborted) {
+      await writer.cancel(load);
+      throw signal.reason;
+    }
+    const { page, source } = snapshot;
+    const { confirmed, withheld, ...result } = await writer.store(load, page);
+    const accepted = new Set(confirmed);
+    const changes = page.changes.filter((change) => accepted.has(change.id));
+    if (!signal?.aborted && changes.length && observePosts)
+      observePosts(currentPosts(changes, source));
     const forward =
       result.kind === "applied" &&
       (page.source.kind === "latest" ||
         page.source.kind === "after" ||
-        (page.source.kind === "focused" && page.nextPostId === ""));
-    committed?.(page.changes, forward ? page.order : undefined);
-  }
-  // An entirely inaccessible recent page can leave a populated window in SQLite.
-  return result.kind === "applied" && page.firstInaccessiblePostTime
-    ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
-    : result;
+        ((page.source.kind === "focused" || page.source.kind === "unread") &&
+          page.nextPostId === ""));
+    const order = forward
+      ? page.order.filter((id) => accepted.has(id))
+      : undefined;
+    if (withheld?.length) {
+      committed?.(changes, order, withheldBodies(withheld));
+    } else if (result.kind !== "superseded" || changes.length) {
+      committed?.(changes, order);
+    } else if (
+      result.retainedOrder?.length ||
+      page.firstInaccessiblePostTime ||
+      (page.source.kind === "focused" && page.source.threadCutoff)
+    ) {
+      committed?.([]);
+    }
+    if (
+      result.kind === "inaccessible" &&
+      page.source.kind === "focused" &&
+      page.source.threadCutoff
+    ) {
+      return { ...result, channelCutoff: page.firstInaccessiblePostTime ?? 0 };
+    }
+    // An entirely inaccessible recent page can leave a populated window in SQLite.
+    return result.kind === "applied" && page.firstInaccessiblePostTime
+      ? { ...result, firstInaccessiblePostTime: page.firstInaccessiblePostTime }
+      : result;
+  });
 }
 
 function* currentPosts(

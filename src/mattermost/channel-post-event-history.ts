@@ -12,13 +12,30 @@ import { isMattermostId } from "./model-fields.ts";
 
 type PostChange = ReturnType<typeof channelPostChange>;
 export type PostEventWrite =
-  | { kind: "applied"; changes: StoredChange[] }
+  | {
+      kind: "applied";
+      changes: StoredChange[];
+      confirmed: string[];
+      archived?: string[];
+    }
   | { kind: "superseded" };
 type Writer = {
   begin(channelId: string): Promise<number>;
-  store(load: number, changes: PostChange[]): Promise<PostEventWrite>;
+  store(
+    load: number,
+    changes: PostChange[],
+    archived: string[],
+  ): Promise<PostEventWrite>;
   cancel(load: number): Promise<void>;
 };
+
+export function isArchivedPostResponse(error: unknown) {
+  return (
+    error instanceof ResponseError &&
+    error.response.status === 403 &&
+    error.response.headers.get("first-inaccessible-post-time") === "1"
+  );
+}
 
 export async function applyPostEventHistory(
   api: Pick<PostsApi, "getPost">,
@@ -46,6 +63,7 @@ export async function applyPostEventHistory(
   const changes: PostChange[] = [];
   const observed: Post[] = [];
   const refused: string[] = [];
+  const archived: string[] = [];
   try {
     for (const row of addresses) {
       signal.throwIfAborted();
@@ -72,7 +90,8 @@ export async function applyPostEventHistory(
           ![403, 404].includes(error.response.status)
         )
           throw error;
-        if (error.response.status === 403) refused.push(row.postId);
+        if (isArchivedPostResponse(error)) archived.push(row.postId);
+        else if (error.response.status === 403) refused.push(row.postId);
         await error.response.body?.cancel().catch(() => {});
       }
     }
@@ -81,11 +100,25 @@ export async function applyPostEventHistory(
     await writer.cancel(load);
     throw error;
   }
-  const stored = await writer.store(load, changes);
-  if (stored.kind === "applied" && !signal.aborted) observePosts?.(observed);
+  const stored = await writer.store(load, changes, archived);
+
+  if (stored.kind === "applied" && !signal.aborted && observePosts) {
+    const versions = new Map(
+      stored.changes.flatMap((row) =>
+        row.kind === "save" ? [[row.id, row.updateAt] as const] : [],
+      ),
+    );
+    observePosts(
+      observed.filter(
+        (post) => post.id && versions.get(post.id) === post.updateAt,
+      ),
+    );
+  }
   return {
     result: { kind: stored.kind },
     changes: stored.kind === "applied" ? stored.changes : [],
     ...(refused.length && { refused }),
+    ...(stored.kind === "applied" &&
+      stored.archived?.length && { archived: stored.archived }),
   };
 }

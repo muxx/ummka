@@ -17,11 +17,25 @@ pub(super) use write::{forget_posts, record};
 )]
 pub enum WindowSource {
     Latest,
-    Before { post_id: String },
-    After { post_id: String },
-    Focused { post_id: String },
-    Since { since: i64 },
-    Thread { root_id: String },
+    Unread,
+    Before {
+        post_id: String,
+    },
+    After {
+        post_id: String,
+    },
+    Focused {
+        post_id: String,
+        thread_root_id: Option<String>,
+        #[serde(default)]
+        thread_cutoff: i64,
+    },
+    Since {
+        since: i64,
+    },
+    Thread {
+        root_id: String,
+    },
 }
 
 /// A normalized page from the channel reader. Extra posts can be absent from the visible order.
@@ -39,6 +53,27 @@ pub struct ChannelHistoryPage {
 }
 
 impl ChannelHistoryPage {
+    /// The channel limit includes every thread, including a focused response with both limits.
+    pub(super) fn restricted_scope(&self) -> Option<(&str, Option<&str>)> {
+        if self.first_inaccessible_post_time.unwrap_or(0) > 0 {
+            return Some((
+                &self.channel_id,
+                match &self.source {
+                    WindowSource::Thread { root_id } => Some(root_id),
+                    _ => None,
+                },
+            ));
+        }
+        match &self.source {
+            WindowSource::Focused {
+                thread_root_id: Some(id),
+                thread_cutoff,
+                ..
+            } if *thread_cutoff > 0 => Some((&self.channel_id, Some(id))),
+            _ => None,
+        }
+    }
+
     pub(super) fn validate(&self, channel: &str) -> Result<(), HistoryError> {
         if self.channel_id != channel
             || self
@@ -105,11 +140,19 @@ impl ChannelHistoryPage {
             {
                 Err(HistoryError::InvalidPost)
             }
-            WindowSource::Focused { post_id }
-                if !is_mattermost_id(post_id)
-                    || !(seen.contains(post_id)
-                        || (self.order.is_empty()
-                            && self.first_inaccessible_post_time.unwrap_or(0) > 0)) =>
+            WindowSource::Focused {
+                post_id,
+                thread_cutoff,
+                thread_root_id,
+            } if (*thread_cutoff > 0
+                && (!thread_root_id.as_deref().is_some_and(is_mattermost_id)
+                || self.changes.iter().any(|change| matches!(change, PostChange::Save(post) if &post.id == post_id && thread_root_id.as_ref() != Some(post.root_id.as_ref().unwrap_or(&post.id))))))
+                || *thread_cutoff < 0
+                || !is_mattermost_id(post_id)
+                || !(seen.contains(post_id)
+                    || (self.order.is_empty()
+                        && (*thread_cutoff > 0
+                            || self.first_inaccessible_post_time.unwrap_or(0) > 0))) =>
             {
                 Err(HistoryError::InvalidPost)
             }
@@ -119,11 +162,24 @@ impl ChannelHistoryPage {
     }
 
     fn validate_thread(&self, root_id: &str) -> Result<(), HistoryError> {
+        if let Some(cutoff) = self.first_inaccessible_post_time {
+            return if cutoff > 0
+                && is_mattermost_id(root_id)
+                && self.changes.is_empty()
+                && self.order.is_empty()
+                && !self.collapsed_threads
+                && self.next_post_id.is_none()
+                && self.prev_post_id.is_none()
+            {
+                Ok(())
+            } else {
+                Err(HistoryError::InvalidPost)
+            };
+        }
         if self.collapsed_threads
             || !self.order.is_empty()
             || self.prev_post_id.is_some()
             || self.next_post_id.is_some()
-            || self.first_inaccessible_post_time.is_some()
             || !matches!(self.changes.first(), Some(PostChange::Save(post)) if post.id == root_id && post.root_id.is_none())
             || self.changes[1..].iter().any(|change| {
                 !matches!(change, PostChange::Save(post) if post.root_id.as_deref() == Some(root_id))

@@ -6,7 +6,7 @@ use crate::history::{
     AccountHistory, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite, PostChange,
     StoredPost, WindowEdge, WindowSlice, WindowSource,
     schema::MIGRATIONS,
-    windows::read::{LATEST, NEWER, OLDER},
+    windows::read::{FIRST_UNREAD, LATEST, NEWER, OLDER},
 };
 use rusqlite::params;
 use std::path::Path;
@@ -62,7 +62,11 @@ pub(super) fn page(source: WindowSource, posts: &[(&str, i64)]) -> ChannelHistor
     }
 }
 fn focus(id: &str) -> WindowSource {
-    WindowSource::Focused { post_id: id.into() }
+    WindowSource::Focused {
+        post_id: id.into(),
+        thread_root_id: None,
+        thread_cutoff: 0,
+    }
 }
 pub(super) fn apply(
     view: &mut AccountHistory,
@@ -409,11 +413,32 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
             SELECT printf('%026d',n),?1,?2,n,n,0,'','indexed','',0 FROM s", params![CHANNEL,ALICE])?;
         tx.execute("INSERT INTO history_window_post SELECT id,0,?1,create_at,1 FROM history_post WHERE id<>?2",params![window,A])?;
         tx.execute_batch("ANALYZE")?;
+        let details=tx.prepare(&format!("EXPLAIN QUERY PLAN {}",crate::history::posts::THREAD_PREVIEW_LIMIT))?
+            .query_map(params![A,CHANNEL,1], |row| row.get::<_,String>(3))?.collect::<Result<Vec<_>,_>>()?;
+        for entry in ["history_body_access","history_signed_cutoff"] {
+            assert!(details.iter().any(|step| step.contains(&format!("SEARCH {entry} USING PRIMARY KEY"))),"{details:?}");
+        }
         for (sql,args) in [(LATEST,vec![window,61]),(OLDER,vec![window,2048,1,31]),(NEWER,vec![window,2048,1,31])] {
             let mut query=tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
             let plan=query.query_map(rusqlite::params_from_iter(args),|r|r.get::<_,String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
             assert!(plan.contains("history_window_order") && !plan.contains("TEMP B-TREE") && !plan.contains("SCAN history_window_post"),"{plan}");
         }
+        Ok(())
+    })?;
+    v3.read(|tx| {
+        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_UNREAD}"))?;
+        let steps = plan
+            .query_map(params![CHANNEL, false, 2048, ALICE], |r| {
+                r.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(
+            steps.contains("history_window_order")
+                && !steps.contains("SCAN item")
+                && !steps.contains("SCAN p "),
+            "{steps}"
+        );
         Ok(())
     })?;
     let slice = v3
@@ -509,8 +534,959 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
     Ok(())
 }
 
+fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
+    use super::BOB;
+
+    let identity = account(URL, ALICE);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let mut saved = page(
+        WindowSource::Unread,
+        &[(A, 180), (B, 160), (C, 160), (D, 150), (E, 130)],
+    );
+    for index in [0, 1, 2, 4] {
+        let PostChange::Save(post) = &mut saved.changes[index] else {
+            unreachable!()
+        };
+        post.user_id = BOB.into();
+    }
+    saved.first_inaccessible_post_time = Some(120);
+    saved.prev_post_id = Some(F.into());
+    saved.next_post_id = Some(String::new());
+    apply(&mut view, &saved)?;
+    let mut other_block = page(focus(ROOT), &[(ROOT, 210)]);
+    let PostChange::Save(post) = &mut other_block.changes[0] else {
+        unreachable!()
+    };
+    post.user_id = BOB.into();
+    apply(&mut view, &other_block)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let slice = view.read_unread_window(CHANNEL, false, 130, 1, 1)?.unwrap();
+    // Own D is readable context; C wins the stored B/C tie.
+    assert_eq!(ids(&slice), [B, C, D]);
+    assert_eq!(slice.first_inaccessible_post_time, 120);
+    assert_eq!(slice.older, WindowEdge::More(E.into()));
+    assert_eq!(slice.newer, WindowEdge::More(A.into()));
+    assert!(view.read_unread_window(CHANNEL, true, 0, 4, 4)?.is_none());
+    assert!(view.read_unread_window(F, false, 0, 4, 4)?.is_none());
+    assert!(
+        view.read_unread_window(CHANNEL, false, 210, 4, 4)?
+            .is_none()
+    );
+    assert_eq!(
+        ids(&view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap()),
+        [ROOT]
+    );
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 2)?.unwrap()),
+        [A, B]
+    );
+    Ok(())
+}
+
+#[test]
+fn finds_the_first_visible_foreign_post_after_the_saved_visit() {
+    unread_by_view_time(tempfile::tempdir().unwrap().path()).unwrap();
+}
+
+#[test]
+fn empty_restrictions_survive_reopen_and_only_fresh_signed_history_restores_access()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
+    if let PostChange::Save(post) = &mut cached.changes[0] {
+        post.root_id = Some(B.into());
+    }
+    cached.prev_post_id = Some(D.into());
+    apply(&mut view, &cached)?;
+    let stale = view.begin_channel_load(CHANNEL)?;
+    let mut restricted = page(WindowSource::Latest, &[]);
+    restricted.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &restricted)?;
+    assert_eq!(
+        view.apply_channel_window(stale, &cached)?,
+        PageWrite::Superseded
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let result = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+    assert_eq!(ids(&result), [A]);
+    assert_eq!(result.older, WindowEdge::End);
+    assert_eq!(result.first_inaccessible_post_time, 150);
+    assert!(view.read_post(B)?.is_none());
+    assert!(view.read_window_around(CHANNEL, false, B, 1, 1)?.is_none());
+    view.read(|tx| {
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM history_post WHERE channel_id=?1",
+                [CHANNEL],
+                |r| r.get::<_, i64>(0)
+            )?,
+            3
+        );
+        Ok(())
+    })?;
+    apply(&mut view, &page(WindowSource::Unread, &[]))?;
+    assert!(view.read_post(B)?.is_none());
+    apply(&mut view, &page(focus(B), &[(B, 100)]))?;
+    assert!(view.read_post(B)?.is_some());
+    assert!(view.read_post(C)?.is_none());
+    let mut denied_thread = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    denied_thread.first_inaccessible_post_time = Some(120);
+    assert_eq!(
+        apply(&mut view, &denied_thread)?,
+        PageWrite::Inaccessible {
+            first_inaccessible_post_time: 120
+        }
+    );
+    assert!(view.read_post(A)?.is_none() && view.read_post(B)?.is_none());
+    let mut thread = page(
+        WindowSource::Thread { root_id: B.into() },
+        &[(B, 100), (A, 180)],
+    );
+    thread.order.clear();
+    if let PostChange::Save(reply) = &mut thread.changes[1] {
+        reply.root_id = Some(B.into());
+    }
+    apply(&mut view, &thread)?;
+    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_some());
+    Ok(())
+}
+
+fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
+    use crate::history::{CachedPostRead, PostObservation};
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(root, &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(A, 180), (B, 100), (C, 90)]);
+    if let PostChange::Save(reply) = &mut cached.changes[0] {
+        reply.root_id = Some(B.into());
+    }
+    apply(&mut view, &cached)?;
+    let mut channel_limit = page(WindowSource::Unread, &[]);
+    channel_limit.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &channel_limit)?;
+    let point = view.begin_cached_post_observation(B.into())?;
+    let slow = view.begin_channel_load(CHANNEL)?;
+    let mut denied = page(
+        WindowSource::Focused {
+            post_id: A.into(),
+            thread_root_id: Some(B.into()),
+            thread_cutoff: 120,
+        },
+        &[],
+    );
+    let mut neighbor = save(C, 90);
+    if let PostChange::Save(p) = &mut neighbor {
+        p.update_at = 190;
+        p.message = "Edited neighbor".into();
+    }
+    denied.changes.push(neighbor);
+    assert_eq!(
+        apply(&mut view, &denied)?,
+        PageWrite::Inaccessible {
+            first_inaccessible_post_time: 120
+        }
+    );
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 8)?.unwrap()),
+        [C]
+    );
+    assert_eq!(view.read_post(C)?.unwrap().message, "Edited neighbor");
+    let response: PostObservation = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+    )
+    .unwrap();
+    assert_eq!(
+        view.observe_cached_post(point, response)?,
+        CachedPostRead::Superseded
+    );
+    assert_eq!(
+        view.apply_channel_window(slow, &cached)?,
+        PageWrite::Superseded
+    );
+    assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_none());
+    // A point GET owns metadata and the live anchor, but cannot publish an older cached body.
+    let point = view.begin_cached_post_observation(B.into())?;
+    let edited = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":210}),
+    )
+    .unwrap();
+    assert!(matches!(
+        view.observe_cached_post(point, edited)?,
+        CachedPostRead::Cached { .. }
+    ));
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut refreshed = page(WindowSource::Unread, &[(B, 100)]);
+    if let PostChange::Save(post) = &mut refreshed.changes[0] {
+        post.update_at = 210;
+        post.message = "Restored version".into();
+    }
+    apply(&mut view, &refreshed)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Restored version");
+    assert!(view.read_post(B)?.is_some() && view.read_post(A)?.is_none());
+    Ok(())
+}
+
+fn restoring_one_body_does_not_restore_its_neighbors(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let ticket = view.begin_cached_post_observation(B.into())?;
+    let edited = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":210}),
+    )
+    .unwrap();
+    view.observe_cached_post(ticket, edited)?;
+    let mut deny = page(WindowSource::Unread, &[]);
+    deny.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &deny)?;
+    let late = view.begin_channel_load(CHANNEL)?;
+    let retained = page(WindowSource::Unread, &[(C, 115)]);
+    view.apply_channel_page(late, &retained.changes)?;
+    apply(&mut view, &page(WindowSource::Unread, &[(A, 100)]))?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+    assert!(view.read_post(C)?.is_none());
+    apply(&mut view, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert!(view.read_post(B)?.is_none());
+    let mut full = page(WindowSource::Unread, &[(B, 110)]);
+    if let PostChange::Save(post) = &mut full.changes[0] {
+        post.update_at = 210;
+        post.message = "Edited B".into();
+    }
+    apply(&mut view, &full)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Edited B");
+    Ok(())
+}
+
+fn delayed_cutoff_keeps_only_reconfirmed_bodies(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut denied = page(WindowSource::Unread, &[]);
+    denied.first_inaccessible_post_time = Some(150);
+    let partial = page(WindowSource::Unread, &[(A, 100)]);
+    for first in [false, true] {
+        let path = dir.join(if first { "denial-first" } else { "body-first" });
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+        )?;
+        let denial = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        if first {
+            let receipt = view.commit_channel_window(denial, &denied)?;
+            assert_eq!(receipt.withheld, [A, B]);
+            view.apply_channel_window(newer, &partial)?;
+        } else {
+            view.apply_channel_window(newer, &partial)?;
+            let receipt = view.commit_channel_window(denial, &denied)?;
+            assert_eq!(receipt.window, PageWrite::Superseded);
+            assert_eq!(receipt.withheld, [B]);
+            view.read(|tx| {
+                let plan = tx
+                    .prepare(&format!(
+                        "EXPLAIN QUERY PLAN {}",
+                        crate::history::posts::WITHHELD_BODIES
+                    ))?
+                    .query_map(params![CHANNEL, 2], |r| r.get::<_, String>(3))?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(" ");
+                assert!(
+                    plan.contains("history_post_by_channel")
+                        && plan.contains("SEARCH b USING PRIMARY KEY"),
+                    "{plan}"
+                );
+                Ok(())
+            })?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+        let latest = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+        assert_eq!(ids(&latest), [A]);
+        assert_eq!(latest.first_inaccessible_post_time, 99);
+    }
+    Ok(())
+}
+
+fn restore_distinct_bodies_in_any_completion_order(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for finish_order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let path = dir.join(format!("{finish_order:?}"));
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(C, 120), (B, 110), (A, 100)]),
+        )?;
+        let mut denial = page(WindowSource::Unread, &[]);
+        denial.first_inaccessible_post_time = Some(150);
+        let mut requests = Vec::new();
+        for response in [
+            denial,
+            page(WindowSource::Unread, &[(A, 100)]),
+            page(WindowSource::Unread, &[(B, 110)]),
+        ] {
+            requests.push(Some((view.begin_channel_load(CHANNEL)?, response)));
+        }
+        for index in finish_order {
+            let (ticket, response) = requests[index].take().unwrap();
+            view.apply_channel_window(ticket, &response)?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        assert!(
+            view.read_post(A)?.is_some() && view.read_post(B)?.is_some(),
+            "{finish_order:?}"
+        );
+        assert!(view.read_post(C)?.is_none(), "{finish_order:?}");
+        assert_eq!(
+            view.read_latest_window(CHANNEL, false, 10)?
+                .unwrap()
+                .first_inaccessible_post_time,
+            99,
+            "{finish_order:?}"
+        );
+    }
+    Ok(())
+}
+
+fn superseded_cutoff_page_restores_its_independent_body(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for cached_a in [false, true] {
+        for (a_first, b_cutoff) in [
+            (true, None),
+            (false, None),
+            (true, Some(20)),
+            (false, Some(20)),
+        ] {
+            let path = dir.join(format!(
+                "cached-{cached_a}-a-first-{a_first}-b-cutoff-{b_cutoff:?}"
+            ));
+            let mut history = AccountHistory::open(&path, &owner)?;
+            let cached = if cached_a {
+                vec![(C, 160), (A, 100), (B, 40)]
+            } else {
+                vec![(C, 160), (B, 40)]
+            };
+            apply(&mut history, &page(WindowSource::Latest, &cached))?;
+            let mut restricted = page(WindowSource::Unread, &[]);
+            restricted.first_inaccessible_post_time = Some(150);
+            apply(&mut history, &restricted)?;
+            let a_ticket = history.begin_channel_load(CHANNEL)?;
+            let b_ticket = history.begin_channel_load(CHANNEL)?;
+            let mut a_page = page(WindowSource::Unread, &[(A, 100)]);
+            a_page.first_inaccessible_post_time = Some(50);
+            let mut b_page = page(WindowSource::Unread, &[(B, 40)]);
+            b_page.first_inaccessible_post_time = b_cutoff;
+            if a_first {
+                history.apply_channel_window(a_ticket, &a_page)?;
+                history.apply_channel_window(b_ticket, &b_page)?;
+            } else {
+                history.apply_channel_window(b_ticket, &b_page)?;
+                let commit = history.commit_channel_window(a_ticket, &a_page)?;
+                assert_eq!(commit.window, PageWrite::Superseded);
+                assert_eq!(commit.confirmed, [A]);
+            }
+            drop(history);
+            let mut history = AccountHistory::open(&path, &owner)?;
+            assert!(
+                history.read_post(A)?.is_some(),
+                "A missing, a_first={a_first}"
+            );
+            assert!(
+                history.read_post(B)?.is_some(),
+                "B missing, a_first={a_first}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn first_seen_body_and_deletion_follow_their_signed_observations(
+    dir: &Path,
+) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for delete in [false, true] {
+        for delayed in [false, true] {
+            let path = dir.join(format!("delete-{delete}-delayed-{delayed}"));
+            let mut view = AccountHistory::open(&path, &owner)?;
+            let initial = if delete {
+                vec![(C, 200), (A, 100)]
+            } else {
+                vec![(C, 200)]
+            };
+            apply(&mut view, &page(WindowSource::Latest, &initial))?;
+            let old = view.begin_channel_load(CHANNEL)?;
+            let newer = view.begin_channel_load(CHANNEL)?;
+            let mut changed = page(WindowSource::Since { since: 1 }, &[(A, 100)]);
+            if delete {
+                changed.changes[0] = PostChange::Remove {
+                    id: A.into(),
+                    channel_id: CHANNEL.into(),
+                };
+            }
+            let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+            limited.first_inaccessible_post_time = Some(50);
+            let receipt = if delayed {
+                view.apply_channel_window(newer, &limited)?;
+                view.commit_channel_window(old, &changed)?
+            } else {
+                let receipt = view.commit_channel_window(old, &changed)?;
+                view.apply_channel_window(newer, &limited)?;
+                receipt
+            };
+            assert_eq!(receipt.confirmed, [A], "delete={delete}, delayed={delayed}");
+            drop(view);
+            let mut view = AccountHistory::open(&path, &owner)?;
+            assert_eq!(view.read_post(A)?.is_some(), !delete);
+            assert!(view.read_post(C)?.is_some());
+        }
+    }
+    Ok(())
+}
+
+fn channel_cutoff_on_root_preserves_a_newer_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for delayed in [false, true] {
+        let path = dir.join(format!("delayed-{delayed}"));
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(&mut view, &page(WindowSource::Latest, &[(C, 200), (A, 40)]))?;
+        let old = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        let mut replies = page(WindowSource::Since { since: 1 }, &[(B, 100)]);
+        if let PostChange::Save(reply) = &mut replies.changes[0] {
+            reply.root_id = Some(A.into());
+        }
+        let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+        limited.first_inaccessible_post_time = Some(50);
+        let receipt = if delayed {
+            view.apply_channel_window(newer, &limited)?;
+            view.commit_channel_window(old, &replies)?
+        } else {
+            let receipt = view.commit_channel_window(old, &replies)?;
+            view.apply_channel_window(newer, &limited)?;
+            receipt
+        };
+        assert_eq!(receipt.confirmed, [B], "delayed={delayed}");
+        drop(view);
+        let mut reopened = AccountHistory::open(&path, &owner)?;
+        assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_some());
+    }
+    Ok(())
+}
+
+fn superseded_deletion_also_removes_its_new_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(C, 200), (A, 100)]),
+    )?;
+    let old = view.begin_channel_load(CHANNEL)?;
+    let mut limited = page(WindowSource::Latest, &[(C, 200)]);
+    limited.first_inaccessible_post_time = Some(50);
+    apply(&mut view, &limited)?;
+    let mut changed = page(WindowSource::Since { since: 1 }, &[(A, 100), (B, 110)]);
+    changed.changes[0] = PostChange::Remove {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+    };
+    if let PostChange::Save(reply) = &mut changed.changes[1] {
+        reply.root_id = Some(A.into());
+    }
+    let receipt = view.commit_channel_window(old, &changed)?;
+    assert_eq!(receipt.confirmed, [A]);
+    drop(view);
+    let mut reopened = AccountHistory::open(dir, &owner)?;
+    assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_none());
+    Ok(())
+}
+
+fn first_seen_body_cannot_cross_an_intervening_denial(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(&mut view, &page(WindowSource::Latest, &[(C, 200)]))?;
+    let old = view.begin_channel_load(CHANNEL)?;
+    let mut high = page(WindowSource::Latest, &[]);
+    high.first_inaccessible_post_time = Some(150);
+    apply(&mut view, &high)?;
+    let mut low = page(WindowSource::Latest, &[(B, 80)]);
+    low.first_inaccessible_post_time = Some(50);
+    apply(&mut view, &low)?;
+    let late = page(WindowSource::Since { since: 1 }, &[(A, 100)]);
+    assert!(view.commit_channel_window(old, &late)?.confirmed.is_empty());
+    drop(view);
+    let mut reopened = AccountHistory::open(dir, &owner)?;
+    assert!(reopened.read_post(A)?.is_none() && reopened.read_post(B)?.is_some());
+    // A request sent after both denials can independently restore A.
+    apply(&mut reopened, &late)?;
+    assert!(reopened.read_post(A)?.is_some());
+    Ok(())
+}
+
+fn own_edit_checks_archive_before_publishing_the_body(dir: &Path) -> Result<(), HistoryError> {
+    use crate::history::{OwnPostTarget, OwnPostWrite};
+    let owner = account(URL, ALICE);
+    let mut history = AccountHistory::open(dir, &owner)?;
+    apply(&mut history, &page(WindowSource::Latest, &[(A, 100)]))?;
+    let target = || OwnPostTarget {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+        user_id: ALICE.into(),
+        root_id: None,
+    };
+    let old = history.begin_own_post_change(target())?;
+    let denial = history.begin_cached_post_observation(A.into())?;
+    history.archive_cached_post(denial)?;
+    let mut edit = save(A, 100);
+    if let PostChange::Save(p) = &mut edit {
+        p.update_at = 120;
+        p.message = "Edited text".into();
+    }
+    assert!(matches!(
+        history.store_own_post_change(&old, &edit)?,
+        OwnPostWrite::Unavailable
+    ));
+    let fresh = history.begin_own_post_change(target())?;
+    assert!(
+        matches!(history.store_own_post_change(&fresh,&edit)?, OwnPostWrite::Current {post} if post.message=="Edited text")
+    );
+    drop(history);
+    assert_eq!(
+        AccountHistory::open(dir, &owner)?
+            .read_post(A)?
+            .unwrap()
+            .message,
+        "Edited text"
+    );
+    Ok(())
+}
+
+fn lower_positive_cutoff_keeps_the_body_that_came_with_it(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for earlier_finishes_first in [true, false] {
+        let path = dir.join(if earlier_finishes_first {
+            "denial-first"
+        } else {
+            "body-first"
+        });
+        let mut view = AccountHistory::open(&path, &owner)?;
+        apply(
+            &mut view,
+            &page(WindowSource::Latest, &[(C, 160), (B, 100), (A, 80)]),
+        )?;
+        let denial = view.begin_channel_load(CHANNEL)?;
+        let newer = view.begin_channel_load(CHANNEL)?;
+        let mut high = page(WindowSource::Unread, &[]);
+        high.first_inaccessible_post_time = Some(150);
+        let mut low = page(WindowSource::Unread, &[(B, 100)]);
+        low.first_inaccessible_post_time = Some(50);
+        if earlier_finishes_first {
+            view.apply_channel_window(denial, &high)?;
+            view.apply_channel_window(newer, &low)?;
+        } else {
+            view.apply_channel_window(newer, &low)?;
+            view.apply_channel_window(denial, &high)?;
+        }
+        drop(view);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        let latest = view.read_latest_window(CHANNEL, false, 10)?.unwrap();
+        assert_eq!(latest.first_inaccessible_post_time, 50);
+        assert_eq!(ids(&latest), [C, B]);
+        assert!(view.read_post(C)?.is_some() && view.read_post(B)?.is_some());
+        assert!(view.read_post(A)?.is_none());
+    }
+    Ok(())
+}
+
+fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(B, 110), (A, 100)]);
+    if let PostChange::Save(reply) = &mut initial.changes[0] {
+        reply.root_id = Some(A.into());
+    }
+    apply(&mut view, &initial)?;
+    let held = view.begin_channel_load(CHANNEL)?;
+    let denial = view.begin_cached_post_observation(B.into())?;
+    view.archive_cached_post(denial)?;
+    if let PostChange::Save(reply) = &mut initial.changes[0] {
+        reply.update_at = 210;
+        reply.message = "Held edit".into();
+    }
+    let result = view.apply_channel_events(held, initial.changes, vec![])?;
+    assert!(
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
+        if archived==[B] && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==A))
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut reply = save(B, 110);
+    if let PostChange::Save(p) = &mut reply {
+        p.root_id = Some(A.into());
+        p.update_at = 210;
+        p.message = "Current signed edit".into();
+    }
+    let fresh = view.begin_channel_load(CHANNEL)?;
+    let result = view.apply_channel_events(fresh, vec![reply], vec![])?;
+    assert!(
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
+        if archived.is_empty() && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==B))
+    );
+    drop(view);
+    assert_eq!(
+        AccountHistory::open(dir, &owner)?
+            .read_post(B)?
+            .unwrap()
+            .message,
+        "Current signed edit"
+    );
+    Ok(())
+}
+
+fn signed_edit_denial_preserves_known_version(dir: &Path) -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let ticket = view.begin_cached_post_observation(B.into())?;
+    let newer = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":210}),
+    )
+    .unwrap();
+    view.observe_cached_post(ticket, newer)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    let edit = view.begin_channel_load(CHANNEL)?;
+    let result = view.apply_channel_events(edit, vec![], vec![B.into()])?;
+    assert!(
+        matches!(result, crate::history::PostEventWrite::Applied { archived, .. } if archived==[B])
+    );
+    apply(&mut view, &page(WindowSource::Latest, &[(A, 100)]))?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(B)?.is_none());
+    let mut page = page(WindowSource::Unread, &[(B, 110)]);
+    apply(&mut view, &page)?;
+    assert!(view.read_post(B)?.is_none());
+    if let PostChange::Save(post) = &mut page.changes[0] {
+        post.update_at = 210;
+        post.message = "Confirmed edit".into();
+    }
+    apply(&mut view, &page)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert_eq!(view.read_post(B)?.unwrap().message, "Confirmed edit");
+    assert!(view.read_post(A)?.is_some());
+    Ok(())
+}
+
+fn archived_point_is_ordered_and_survives_reopen(dir: &Path) -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    apply(
+        &mut view,
+        &page(WindowSource::Latest, &[(B, 110), (A, 100)]),
+    )?;
+    let old_page = view.begin_channel_load(CHANNEL)?;
+    let older_get = view.begin_cached_post_observation(B.into())?;
+    let denied = view.begin_cached_post_observation(B.into())?;
+    view.archive_cached_post(denied)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir, &owner)?;
+    assert!(view.read_post(A)?.is_some() && view.read_post(B)?.is_none());
+    let preview = |id: &str, time| crate::history::ThreadPreview {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        create_at: time,
+        update_at: time,
+    };
+    let previews = [preview(A, 100), preview(B, 110), preview(C, 120)];
+    let checked = view.check_thread_previews(&previews)?;
+    assert_eq!(checked.len(), 1);
+    assert!(checked[B].is_none());
+    let result = view.apply_channel_window(old_page, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert_eq!(result, PageWrite::Superseded);
+    let late = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":110,"updateAt":110}),
+    )
+    .unwrap();
+    assert_eq!(
+        view.observe_cached_post(older_get, late)?,
+        CachedPostRead::Superseded
+    );
+    let delayed_denial = view.begin_cached_post_observation(B.into())?;
+    apply(&mut view, &page(WindowSource::Unread, &[(B, 110)]))?;
+    assert_eq!(
+        view.archive_cached_post(delayed_denial)?,
+        CachedPostRead::Superseded
+    );
+    assert!(view.read_post(B)?.is_some());
+    assert_eq!(
+        view.check_thread_previews(&previews)?[B]
+            .as_ref()
+            .unwrap()
+            .message,
+        B
+    );
+    let mut stale = preview(B, 110);
+    stale.update_at = 111;
+    assert!(view.check_thread_previews(&[stale])?[B].is_none());
+    Ok(())
+}
+
+#[test]
+fn followed_thread_previews_respect_a_saved_cutoff_for_previously_unseen_roots()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let previews = [(A, 100), (B, 90), (C, 160)].map(|(id, time)| crate::history::ThreadPreview {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        create_at: time,
+        update_at: time,
+    });
+    assert!(store.check_thread_previews(&previews)?.is_empty());
+    let mut limit = page(WindowSource::Unread, &[]);
+    limit.first_inaccessible_post_time = Some(150);
+    apply(&mut store, &limit)?;
+    apply(&mut store, &page(WindowSource::Unread, &[(A, 100)]))?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let checked = store.check_thread_previews(&previews)?;
+    assert_eq!(checked[A].as_ref().unwrap().message, A);
+    assert!(checked[B].is_none());
+    assert!(!checked.contains_key(C));
+    Ok(())
+}
+
+#[test]
+fn older_denials_do_not_hide_a_newer_signed_post() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let channel_denial = view.begin_channel_load(CHANNEL)?;
+    let thread_denial = view.begin_channel_load(CHANNEL)?;
+    let mut denial = page(WindowSource::Unread, &[]);
+    denial.first_inaccessible_post_time = Some(120);
+    let mut signed = page(WindowSource::Unread, &[(C, 180), (B, 100)]);
+    if let PostChange::Save(reply) = &mut signed.changes[0] {
+        reply.root_id = Some(B.into());
+    }
+    signed.order.pop(); // The root is present in the signed map, outside the flat timeline order.
+    apply(&mut view, &signed)?;
+    assert_eq!(
+        view.apply_channel_window(channel_denial, &denial)?,
+        PageWrite::Superseded
+    );
+    denial.source = WindowSource::Thread { root_id: B.into() };
+    assert_eq!(
+        view.apply_channel_window(thread_denial, &denial)?,
+        PageWrite::Superseded
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(view.read_post(B)?.is_some());
+    // A newer page consisting of recent posts says nothing about older access.
+    let older = view.begin_channel_load(CHANNEL)?;
+    apply(&mut view, &page(focus(A), &[(A, 180)]))?;
+    denial.source = WindowSource::Unread;
+    assert!(matches!(
+        view.apply_channel_window(older, &denial)?,
+        PageWrite::Inaccessible { .. }
+    ));
+    assert!(view.read_post(B)?.is_none() && view.read_post(A)?.is_some());
+    view.read(|tx| {
+        let details = tx
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::history::read_access::NEWER_CHANNEL_PROOF
+            ))?
+            .query_map(params![CHANNEL, 2, 120], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("signed_post_access_order")),
+            "{details:?}"
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn empty_neighbors_finish_at_the_readable_edge_of_a_partly_hidden_block() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(A, 100), (B, 100)]);
+    initial.prev_post_id = Some(C.into());
+    apply(&mut view, &initial)?;
+    let mut denied = page(WindowSource::Thread { root_id: B.into() }, &[]);
+    denied.first_inaccessible_post_time = Some(120);
+    apply(&mut view, &denied)?;
+    let slice = view.read_latest_window(CHANNEL, false, 5)?.unwrap();
+    assert_eq!(ids(&slice), [A]);
+    assert_eq!(slice.older, WindowEdge::More(C.into()));
+    let mut older = page(WindowSource::Before { post_id: A.into() }, &[]);
+    older.prev_post_id = Some(String::new());
+    apply(&mut view, &older)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert_eq!(
+        view.read_latest_window(CHANNEL, false, 5)?.unwrap().older,
+        WindowEdge::End
+    );
+    Ok(())
+}
+
+#[test]
+fn migrates_a_hidden_body_with_its_last_observed_version() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..71])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_hidden_body(post_id,channel_id,observation,min_version) VALUES(?1,?2,0,210)",params![B,CHANNEL])?;
+        Ok(())
+    })?;
+    drop(previous);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let mut body = page(WindowSource::Unread, &[(B, 110)]);
+    apply(&mut view, &body)?;
+    assert!(view.read_post(B)?.is_none());
+    if let PostChange::Save(post) = &mut body.changes[0] {
+        post.update_at = 210;
+    }
+    apply(&mut view, &body)?;
+    drop(view);
+    assert_eq!(
+        AccountHistory::open(dir.path(), &identity)?
+            .read_post(B)?
+            .unwrap()
+            .update_at,
+        210
+    );
+    Ok(())
+}
+
+#[test]
+fn migrates_confirmed_window_cutoffs_from_existing_databases() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let identity = account(URL, ALICE);
+    let mut old = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..65])?;
+    let owner = old.restore(&identity)?;
+    old.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_window(channel_id,collapsed,inaccessible) VALUES(?1,0,85),(?1,1,100),(?2,0,40)", params![CHANNEL, D])?;
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','old','',0)",params![A,CHANNEL,ALICE])?;
+        Ok(())
+    })?;
+    // Fail after creating the objects and running the backfill. The upgrade must leave
+    // both the v65 schema and the existing post available to the original client.
+    use crate::history::schema::Migration;
+    let mut broken = MIGRATIONS[..67]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken[66].statements = &[
+        include_str!("../migrations/0067_backfill_history_access.sql"),
+        "SELECT * FROM missing_backfill_table",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    old.read(&owner, |tx| {
+        assert_eq!(crate::history::schema::version(tx)?, 65);
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='history_access'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        assert_eq!(
+            tx.query_row("SELECT message FROM history_post WHERE id=?1", [A], |r| {
+                r.get::<_, String>(0)
+            })?,
+            "old"
+        );
+        Ok(())
+    })?;
+    drop(old);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert!(view.read_post(A)?.is_none());
+    view.read(|tx| {
+        let cutoff = |id| {
+            tx.query_row(crate::history::read_access::CHANNEL_CUTOFF, [id], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(cutoff(CHANNEL)?, 100);
+        assert_eq!(cutoff(D)?, 40);
+        Ok(())
+    })?;
+    drop(view);
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..65]),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert!(view.read_post(A)?.is_none());
+    Ok(())
+}
+
 pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     let root = root.join("stored-channel-windows");
+    unread_by_view_time(&root.join("unread"))?;
+    scoped_focus_and_point_read(&root.join("access"))?;
+    restoring_one_body_does_not_restore_its_neighbors(&root.join("one-body"))?;
+    delayed_cutoff_keeps_only_reconfirmed_bodies(&root.join("delayed-cutoff"))?;
+    restore_distinct_bodies_in_any_completion_order(&root.join("independent-confirmations"))?;
+    superseded_cutoff_page_restores_its_independent_body(&root.join("superseded-mixed"))?;
+    first_seen_body_and_deletion_follow_their_signed_observations(
+        &root.join("first-seen-and-deleted"),
+    )?;
+    superseded_deletion_also_removes_its_new_reply(&root.join("removed-root-and-reply"))?;
+    first_seen_body_cannot_cross_an_intervening_denial(&root.join("intervening-denial"))?;
+    channel_cutoff_on_root_preserves_a_newer_reply(&root.join("reply-above-limit"))?;
+    own_edit_checks_archive_before_publishing_the_body(&root.join("owned-archive"))?;
+    lower_positive_cutoff_keeps_the_body_that_came_with_it(&root.join("lower-signed-cutoff"))?;
+    signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;
+    signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
+    archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
     replaced_neighbors(&root.join("replacement"))?;
@@ -524,4 +1500,611 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
 #[test]
 fn retains_only_observed_channel_connections_across_restarts() {
     round_trip(tempfile::tempdir().unwrap().path()).unwrap();
+}
+
+#[test]
+fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut reader = AccountHistory::open(dir.path(), &owner)?;
+    let mut editor = AccountHistory::open(dir.path(), &owner)?;
+    let thread_page = |version: i64, text: &str| {
+        let mut batch = page(
+            WindowSource::Thread { root_id: A.into() },
+            &[(A, 100), (B, 101), (C, 102)],
+        );
+        batch.order.clear();
+        for change in &mut batch.changes {
+            let PostChange::Save(post) = change else {
+                unreachable!()
+            };
+            post.root_id = (post.id != A).then(|| A.into());
+            post.message = text.into();
+            post.update_at = version;
+        }
+        batch
+    };
+    apply(&mut editor, &thread_page(190, "previous revision"))?;
+    let deny = editor.begin_cached_post_observation(C.into())?;
+    editor.archive_cached_post(deny)?;
+    let held = reader.begin_channel_load(CHANNEL)?;
+    let edit = editor.begin_channel_load(CHANNEL)?;
+    let mut changes = thread_page(210, "current edit").changes;
+    changes.truncate(2);
+    editor.apply_channel_events(edit, changes, vec![])?;
+    let result = reader.commit_channel_window(held, &thread_page(110, "stale body"))?;
+    let PageWrite::Thread { newer_bodies, .. } = result.window else {
+        panic!("expected the original page cursor to remain usable")
+    };
+    assert!(result.confirmed.is_empty());
+    assert_eq!(newer_bodies.len(), 2);
+    for id in [A, B] {
+        assert_eq!(newer_bodies[id].message, "current edit");
+        assert_eq!(newer_bodies[id].update_at, 210);
+    }
+    for (version, confirms) in [(200, false), (210, true)] {
+        let ticket = editor.begin_channel_load(CHANNEL)?;
+        let result = editor.apply_channel_events(
+            ticket,
+            thread_page(version, "current edit")
+                .changes
+                .into_iter()
+                .take(2)
+                .collect(),
+            vec![],
+        )?;
+        let crate::history::PostEventWrite::Applied {
+            changes, confirmed, ..
+        } = result
+        else {
+            panic!("expected committed event");
+        };
+        assert_eq!(changes.len(), 2);
+        assert!(
+            changes
+                .iter()
+                .all(|c| matches!(c, PostChange::Save(p) if p.update_at == 210))
+        );
+        assert_eq!(confirmed, if confirms { vec![A, B] } else { vec![] });
+    }
+    assert!(reader.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn an_exact_archive_routes_to_the_channel_known_only_from_a_thread_preview()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let ticket = store.begin_cached_post_observation(A.into())?;
+    let previews = [super::super::ThreadPreview {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+        create_at: 100,
+        update_at: 100,
+    }];
+    assert!(store.check_thread_previews(&previews)?.is_empty());
+    assert!(store.read_post(A)?.is_none());
+    assert_eq!(
+        store.archive_cached_post(ticket)?,
+        crate::history::CachedPostRead::Archived {
+            channel_id: Some(CHANNEL.into())
+        }
+    );
+    assert!(store.check_thread_previews(&previews)?[A].is_none());
+    Ok(())
+}
+
+#[test]
+fn a_cutoff_receipt_covers_a_root_known_only_from_a_thread_preview() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let previews = [super::super::ThreadPreview {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+        create_at: 40,
+        update_at: 40,
+    }];
+    assert!(store.check_thread_previews(&previews)?.is_empty());
+    let ticket = store.begin_channel_load(CHANNEL)?;
+    let mut restricted = page(WindowSource::Latest, &[]);
+    restricted.first_inaccessible_post_time = Some(50);
+    let receipt = store.commit_with_previews(ticket, &restricted, &previews)?;
+    assert!(store.check_thread_previews(&previews)?[A].is_none());
+    let access = receipt.preview_access.unwrap();
+    assert_eq!(access.channel_id, CHANNEL);
+    assert_eq!(access.thread_id, None);
+    assert!(access.bodies[A].is_none());
+    Ok(())
+}
+
+#[test]
+fn a_thread_limit_checks_only_its_mounted_root() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let previews = [A, B].map(|id| super::super::ThreadPreview {
+        id: id.into(),
+        channel_id: CHANNEL.into(),
+        create_at: 40,
+        update_at: 40,
+    });
+    let mut limited = page(WindowSource::Thread { root_id: A.into() }, &[]);
+    limited.first_inaccessible_post_time = Some(50);
+    let ticket = store.begin_channel_load(CHANNEL)?;
+    let result = store.commit_with_previews(ticket, &limited, &previews)?;
+    let access = result.preview_access.unwrap();
+    assert_eq!(access.thread_id.as_deref(), Some(A));
+    assert_eq!(access.bodies.len(), 1);
+    assert!(access.bodies[A].is_none());
+    assert!(!store.check_thread_previews(&previews)?.contains_key(B));
+    Ok(())
+}
+
+#[test]
+fn an_exact_denial_inside_a_signed_page_preserves_the_readable_sequence() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for hidden in [C, B, A] {
+        let visible: Vec<_> = [C, B, A].into_iter().filter(|id| *id != hidden).collect();
+        for restrict_first in [true, false] {
+            let path = dir.path().join(format!("{hidden}-{restrict_first}"));
+            let mut store = AccountHistory::open(&path, &owner)?;
+            let mut unread = page(WindowSource::Unread, &[(C, 100), (B, 90), (A, 40)]);
+            unread.next_post_id = Some(String::new());
+            for change in &mut unread.changes {
+                if let PostChange::Save(post) = change {
+                    post.user_id = B.into();
+                }
+            }
+            let held = store.begin_channel_load(CHANNEL)?;
+            let denial = store.begin_cached_post_observation(hidden.into())?;
+            if restrict_first {
+                store.archive_cached_post(denial)?;
+                let result = store.commit_channel_window(held, &unread)?;
+                assert_eq!(result.retained_order, visible);
+            } else {
+                store.commit_channel_window(held, &unread)?;
+                store.archive_cached_post(denial)?;
+            }
+            drop(store);
+            let mut view = AccountHistory::open(&path, &owner)?;
+            for window in [
+                view.read_latest_window(CHANNEL, false, 8)?,
+                view.read_unread_window(CHANNEL, false, 1, 4, 4)?,
+            ] {
+                let window = window.unwrap();
+                assert_eq!(ids(&window), visible);
+                assert_eq!(window.newer, WindowEdge::End);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn delayed_signed_point_checks_the_actual_cutoff() -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
+    for (cutoff, expected) in [
+        (50, CachedPostRead::Uncached),
+        (100, CachedPostRead::Superseded),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let ticket = store.begin_cached_post_observation(A.into())?;
+        let mut limited = page(WindowSource::Unread, &[]);
+        limited.first_inaccessible_post_time = Some(cutoff);
+        apply(&mut store, &limited)?;
+        let point = serde_json::from_value(
+            serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+        )
+        .unwrap();
+        assert_eq!(store.observe_cached_post(ticket, point)?, expected);
+        assert!(store.read_post(A)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn superseded_channel_limit_reports_a_point_only_root() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let ticket = store.begin_cached_post_observation(A.into())?;
+    let point = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+    )
+    .unwrap();
+    assert!(matches!(
+        store.observe_cached_post(ticket, point)?,
+        crate::history::CachedPostRead::Uncached
+    ));
+    let ticket = store.begin_channel_load(CHANNEL)?;
+    apply(&mut store, &page(WindowSource::Latest, &[(B, 140)]))?;
+    let mut cutoff = page(WindowSource::Unread, &[]);
+    cutoff.first_inaccessible_post_time = Some(150);
+    let receipt = store.commit_channel_window(ticket, &cutoff)?;
+    assert_eq!(receipt.window, PageWrite::Superseded);
+    assert_eq!(receipt.withheld, [A]);
+    assert!(store.read_post(B)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn disjoint_unread_tail_and_latest_keep_the_newer_requested_window() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for reverse in [false, true] {
+        let path = dir
+            .path()
+            .join(if reverse { "new-first" } else { "old-first" });
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let mut old = page(WindowSource::Unread, &[(B, 100), (A, 90)]);
+        let mut new = page(WindowSource::Latest, &[(D, 220), (C, 210)]);
+        for row in &mut old.changes {
+            if let PostChange::Save(post) = row {
+                post.user_id = B.into();
+            }
+        }
+        old.next_post_id = Some(String::new());
+        new.next_post_id = Some(String::new());
+        let first = store.begin_channel_load(CHANNEL)?;
+        let second = store.begin_channel_load(CHANNEL)?;
+        if reverse {
+            store.apply_channel_window(second, &new)?;
+            store.apply_channel_window(first, &old)?;
+        } else {
+            store.apply_channel_window(first, &old)?;
+            store.apply_channel_window(second, &new)?;
+        }
+        drop(store);
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let latest = store.read_latest_window(CHANNEL, false, 4)?.unwrap();
+        assert_eq!(ids(&latest), [D, C]);
+        assert_eq!(latest.newer, WindowEdge::End);
+        let unread = store.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
+        assert_eq!(ids(&unread), [B, A]);
+        assert_eq!(unread.newer, WindowEdge::Unknown);
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_recent_window_survives_the_tail_observation_upgrade_and_failed_attempt()
+-> Result<(), HistoryError> {
+    use crate::history::schema::Migration;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..73])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_window(channel_id,collapsed,recent,newer) VALUES(?1,0,1,'')",
+            [CHANNEL],
+        )?;
+        Ok(())
+    })?;
+    let mut broken = MIGRATIONS
+        .iter()
+        .take(74)
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken[73].statements = &[
+        include_str!("../migrations/0074_recent_observation.sql"),
+        "SELECT * FROM missing_recent",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    previous.read(&owner, |tx| {
+        assert_eq!(super::super::schema::version(tx)?, 73);
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='history_recent_observation'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        Ok(())
+    })?;
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(
+        view.read_latest_window(CHANNEL, false, 4)?.unwrap().newer,
+        WindowEdge::End
+    );
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    let mut tail = page(WindowSource::Unread, &[(A, 100)]);
+    tail.next_post_id = Some(String::new());
+    apply(&mut view, &tail)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 4)?.unwrap()),
+        [A]
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_latest_preserves_the_accessible_unread_tail() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for (reverse, limit, oldest) in [
+        (false, None, 90),
+        (true, None, 90),
+        (false, Some(50), 90),
+        (true, Some(50), 90),
+        (false, Some(50), 40),
+        (true, Some(50), 40),
+    ] {
+        let path = dir.path().join(format!("{reverse}-{limit:?}-{oldest}"));
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let mut unread = page(WindowSource::Unread, &[(B, 100), (A, oldest)]);
+        for change in &mut unread.changes {
+            if let PostChange::Save(post) = change {
+                post.user_id = B.into();
+            }
+        }
+        unread.next_post_id = Some(String::new());
+        let mut empty = page(WindowSource::Latest, &[]);
+        empty.first_inaccessible_post_time = limit;
+        let first = store.begin_channel_load(CHANNEL)?;
+        let second = store.begin_channel_load(CHANNEL)?;
+        if reverse {
+            store.apply_channel_window(second, &empty)?;
+            store.apply_channel_window(first, &unread)?;
+        } else {
+            store.apply_channel_window(first, &unread)?;
+            store.apply_channel_window(second, &empty)?;
+        }
+        drop(store);
+        let mut view = AccountHistory::open(&path, &owner)?;
+        let latest = view.read_latest_window(CHANNEL, false, 4)?.unwrap();
+        let unread = view.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
+        for window in [latest, unread] {
+            let expected = if limit.is_some_and(|t| t >= oldest) {
+                vec![B]
+            } else {
+                vec![B, A]
+            };
+            assert_eq!(ids(&window), expected);
+            assert_eq!(
+                window.older,
+                if limit.is_some_and(|cutoff| oldest <= cutoff) {
+                    WindowEdge::End
+                } else {
+                    WindowEdge::Unknown
+                },
+                "reverse={reverse} limit={limit:?} oldest={oldest}",
+            );
+            assert_eq!(window.newer, WindowEdge::End);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_exact_denial_filters_only_its_reply_from_a_held_thread_page() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let held = store.begin_channel_load(CHANNEL)?;
+    let later = store.begin_cached_post_observation(C.into())?;
+    store.archive_cached_post(later)?;
+    let mut batch = page(
+        WindowSource::Thread { root_id: A.into() },
+        &[(A, 100), (B, 101), (C, 102)],
+    );
+    batch.order.clear();
+    for change in &mut batch.changes {
+        if let PostChange::Save(post) = change {
+            post.root_id = (post.id != A).then(|| A.into());
+        }
+    }
+    let receipt = store.commit_channel_window(held, &batch)?;
+    let PageWrite::Thread {
+        cards, reactions, ..
+    } = receipt.window
+    else {
+        panic!("one missing reply invalidated the thread cursor")
+    };
+    assert_eq!(receipt.confirmed, [A, B]);
+    assert_eq!(cards.len(), 3);
+    assert_eq!(reactions.len(), 3);
+    assert!(cards[2].is_none() && reactions[2].is_none());
+    drop(store);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(view.read_post(A)?.is_some());
+    assert!(view.read_post(B)?.is_some());
+    assert!(view.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn held_thread_pagination_checks_the_signed_root_against_intervening_limits()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for cutoff in [50, 100] {
+        let path = dir.path().join(cutoff.to_string());
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let held = store.begin_channel_load(CHANNEL)?;
+        let mut limit = page(WindowSource::Unread, &[]);
+        limit.first_inaccessible_post_time = Some(cutoff);
+        apply(&mut store, &limit)?;
+        let mut batch = page(
+            WindowSource::Thread { root_id: A.into() },
+            &[(A, 100), (B, 110)],
+        );
+        batch.order.clear();
+        if let PostChange::Save(reply) = &mut batch.changes[1] {
+            reply.root_id = Some(A.into());
+        }
+        let receipt = store.commit_channel_window(held, &batch)?;
+        assert_eq!(
+            matches!(receipt.window, PageWrite::Thread { .. }),
+            cutoff < 100
+        );
+        assert_eq!(receipt.confirmed.contains(&A.to_owned()), cutoff < 100);
+        drop(store);
+        let mut store = AccountHistory::open(&path, &owner)?;
+        assert_eq!(store.read_post(A)?.is_some(), cutoff < 100);
+        assert!(store.read_post(B)?.is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn flat_focus_on_a_first_seen_reply_denies_its_known_root_and_siblings_after_restart()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(D, 200), (C, 115), (A, 100)]);
+    if let PostChange::Save(reply) = &mut cached.changes[1] {
+        reply.root_id = Some(A.into());
+    }
+    apply(&mut store, &cached)?;
+    let ticket = store.begin_cached_post_observation(B.into())?;
+    let observed = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"rootId":A,"createAt":110,"updateAt":110}),
+    )
+    .unwrap();
+    assert!(matches!(
+        store.observe_cached_post(ticket, observed)?,
+        crate::history::CachedPostRead::Uncached
+    ));
+    let blocked = page(
+        WindowSource::Focused {
+            post_id: B.into(),
+            thread_root_id: Some(A.into()),
+            thread_cutoff: 105,
+        },
+        &[],
+    );
+    apply(&mut store, &blocked)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert!(store.read_post(A)?.is_none() && store.read_post(C)?.is_none());
+    assert!(store.read_post(D)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn restored_body_uses_only_previously_readable_page_membership() -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for order in ["UDE", "UED", "DUE", "DEU", "EUD", "EDU"] {
+        let path = tempfile::tempdir().unwrap();
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        let mut unread = page(WindowSource::Unread, &[(B, 100), (A, 40)]);
+        unread.next_post_id = Some(String::new());
+        let mut cutoff = page(WindowSource::Latest, &[]);
+        cutoff.first_inaccessible_post_time = Some(50);
+        let mut fresh = page(WindowSource::Latest, &[(B, 100), (A, 40)]);
+        let PostChange::Save(post) = &mut fresh.changes[1] else {
+            unreachable!()
+        };
+        post.update_at = 110;
+        post.message = "Current".into();
+        let mut edit = page(WindowSource::Since { since: 1 }, &[(A, 40)]).changes;
+        let PostChange::Save(post) = &mut edit[0] else {
+            unreachable!()
+        };
+        post.update_at = 110;
+        post.message = "Current".into();
+        let mut u = Some(store.begin_channel_load(CHANNEL)?);
+        let mut d = Some(store.begin_channel_load(CHANNEL)?);
+        let mut e = Some(store.begin_channel_load(CHANNEL)?);
+        for step in order.chars() {
+            match step {
+                'U' => {
+                    store.commit_channel_window(u.take().unwrap(), &unread)?;
+                }
+                'D' => {
+                    store.commit_channel_window(d.take().unwrap(), &cutoff)?;
+                }
+                'E' => {
+                    store.apply_channel_events(
+                        e.take().unwrap(),
+                        std::mem::take(&mut edit),
+                        vec![],
+                    )?;
+                }
+                _ => unreachable!(),
+            }
+        }
+        drop(store);
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        assert_eq!(store.read_post(A)?.unwrap().message, "Current", "{order}");
+        let latest = store.read_latest_window(CHANNEL, false, 8)?.unwrap();
+        // Only DUE delivered the page while A was still inaccessible and had no saved position.
+        assert_eq!(
+            ids(&latest),
+            if order == "DUE" {
+                &[B][..]
+            } else {
+                &[B, A][..]
+            },
+            "{order}"
+        );
+        apply(&mut store, &fresh)?;
+        drop(store);
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        assert_eq!(
+            ids(&store.read_latest_window(CHANNEL, false, 8)?.unwrap()),
+            [B, A],
+            "{order}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_window_coverage_starts_at_its_oldest_saved_post() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..74])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_window(channel_id,collapsed,recent,inaccessible) VALUES(?1,0,1,80)", [CHANNEL])?;
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','cached','',0)", params![B,CHANNEL,ALICE])?;
+        tx.execute("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) SELECT ?1,collapsed,id,100,1 FROM history_window WHERE channel_id=?2", params![B,CHANNEL])?;
+        Ok(())
+    })?;
+    let mut store = AccountHistory::open(dir.path(), &identity)?;
+    let mut restricted = page(WindowSource::Latest, &[]);
+    restricted.first_inaccessible_post_time = Some(80);
+    apply(&mut store, &restricted)?;
+    let latest = store.read_latest_window(CHANNEL, false, 4)?.unwrap();
+    assert_eq!(ids(&latest), [B]);
+    assert_eq!(latest.older, WindowEdge::Unknown);
+    store.read(|tx| {
+        assert_eq!(
+            tx.query_row(
+                "SELECT covered_from FROM history_window WHERE channel_id=?1",
+                [CHANNEL],
+                |r| r.get::<_, i64>(0)
+            )?,
+            100
+        );
+        Ok(())
+    })?;
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    Ok(())
 }

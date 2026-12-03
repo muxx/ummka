@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { type PostList, PostsApi } from "../../vendor/mattermost/index.js";
+import {
+  type PostList,
+  PostsApi,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 
@@ -279,6 +283,7 @@ test("the signed thread stores complete and unknown reactions through the histor
     .mockResolvedValueOnce(22)
     .mockResolvedValueOnce({
       kind: "thread",
+      confirmed: [rootId, idA, idB],
       cards: [null, null, null],
       reactions: [
         { reactions: [], observation: "26" },
@@ -336,6 +341,77 @@ test("the signed thread stores complete and unknown reactions through the histor
     page: { changes: { reactions?: unknown }[] };
   };
   expect(write.page.changes[1]).not.toHaveProperty("reactions");
+});
+
+test("a delayed thread page keeps its cursor and uses only visible committed versions", async () => {
+  const author = "u".repeat(26);
+  const fields = {
+    userId: author,
+    updateAt: 1100,
+    editAt: 0,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  };
+  let release!: (response: PostList) => void;
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const current = (row: typeof root, message: string) => ({
+    ...row,
+    ...fields,
+    rootId: row.rootId || null,
+    updateAt: 2100,
+    message,
+    messageSource: null,
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(21)
+    .mockResolvedValueOnce(22)
+    .mockResolvedValueOnce({
+      kind: "thread",
+      confirmed: [],
+      newerBodies: {
+        [rootId]: current(root, "Edited root"),
+        [idA]: current(first, "Edited reply"),
+      },
+      cards: [null, null, null],
+      reactions: [null, null, null],
+      acknowledgements: [null, null, null],
+    });
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    author,
+  );
+  const notify = vi.fn();
+  account.subscribeToChannelHistory(channelId, notify);
+  const loading = account.readThreadPage(request);
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  release({
+    order: [rootId, idA, idB],
+    hasNext: true,
+    posts: {
+      [rootId]: { ...root, ...fields, isFollowing: true },
+      [idA]: { ...first, ...fields },
+      [idB]: { ...last, ...fields },
+    },
+  });
+  expect(await loading).toMatchObject({
+    kind: "page",
+    root: {
+      id: rootId,
+      message: "Edited root",
+      updateAt: 2100,
+      isFollowing: true,
+    },
+    replies: [{ id: idA, message: "Edited reply", updateAt: 2100 }],
+    next: { id: idB, createAt: 1000 },
+  });
+  // Rendering a newer cached body never confirms an older server revision.
+  expect(notify.mock.calls.flatMap((call) => call[1] ?? [])).toEqual([]);
 });
 
 test.each(["abort", "close"] as const)(
@@ -426,4 +502,109 @@ test("rejects ambiguous, unsupported or zero time-only boundaries before issuing
     }),
   ).rejects.toThrow();
   expect(api.getPostThread).not.toHaveBeenCalled();
+});
+
+test("a held SQLite receipt reaches the thread before a later permalink denial on the same account", async () => {
+  const author = "m".repeat(26);
+  const fields = {
+    userId: author,
+    updateAt: 1100,
+    editAt: 0,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  };
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue({
+    order: [rootId, idA],
+    hasNext: true,
+    posts: { [rootId]: { ...root, ...fields }, [idA]: { ...first, ...fields } },
+  });
+  const denied = new ResponseError(
+    new Response(null, {
+      status: 403,
+      headers: { "first-inaccessible-post-time": "1" },
+    }),
+  );
+  const pointRequest = vi
+    .spyOn(PostsApi.prototype, "getPost")
+    .mockRejectedValue(denied);
+  const trace: string[] = [];
+  let release!: () => void;
+  const receipt = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let nextRid = 0;
+  let stored = false;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    switch (command) {
+      case "open_rest_connection":
+        return ++nextRid;
+      case "close_rest_connection":
+        return;
+      case "begin_channel_history_load":
+      case "begin_cached_post_observation":
+        return 7;
+      case "store_channel_history_page":
+        stored = true;
+        trace.push("page committed");
+        await receipt;
+        return {
+          kind: "thread",
+          confirmed: [rootId, idA],
+          cards: [null, null],
+          reactions: [null, null],
+          acknowledgements: [null, null],
+        };
+      case "finish_cached_post_observation":
+        expect(args).toMatchObject({ observation: "archived" });
+        if ((args as { rid: number }).rid === 2) {
+          stored = false;
+          trace.push("denial committed");
+        }
+        return { kind: "archived", channelId };
+      default:
+        throw new Error(command);
+    }
+  });
+  const server = "https://order.fixture.test";
+  const pageReader = await openAccountRestConnection(server, author);
+  const linkReader = await openAccountRestConnection(server, author);
+  const other = await openAccountRestConnection(server, "z".repeat(26));
+  let shown = false;
+  linkReader.subscribeToChannelHistory(
+    channelId,
+    (_source, changes, _order, _start, _reaction, access) => {
+      if (changes?.some((p) => p.id === rootId)) {
+        shown = true;
+        trace.push("page shown");
+      }
+      if (access?.some((a) => a.kind === "body" && a.postId === rootId)) {
+        shown = false;
+        trace.push("denial shown");
+      }
+    },
+  );
+  const loading = pageReader.readThreadPage(request);
+  try {
+    await vi.waitFor(() => expect(stored).toBe(true));
+    const hiding = expect(linkReader.readPostAnchor(rootId)).rejects.toBe(
+      denied,
+    );
+    await vi.waitFor(() => expect(pointRequest).toHaveBeenCalledTimes(1));
+    await expect(other.readPostAnchor(rootId)).rejects.toBe(denied);
+    const beforeReceipt = [...trace];
+    release();
+    await Promise.all([loading, hiding]);
+    expect(beforeReceipt).toEqual(["page committed"]);
+    expect(trace).toEqual([
+      "page committed",
+      "page shown",
+      "denial committed",
+      "denial shown",
+    ]);
+    expect(shown).toBe(stored);
+  } finally {
+    release();
+    await Promise.all([pageReader.close(), linkReader.close(), other.close()]);
+  }
 });

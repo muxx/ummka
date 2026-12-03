@@ -2,10 +2,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   Configuration,
+  PostFromJSON,
+  PostsApi,
   ResponseError,
   ThreadsApi,
   type UserThreads,
+  UserThreadsFromJSON,
 } from "../../vendor/mattermost/index.js";
+import { applyOpenChannelEvents } from "../channels/open-channel-events.ts";
+import { openThreadInbox } from "../channels/thread-inbox.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
@@ -288,4 +293,223 @@ test("keeps thread-list display fields separate from a complete integration-card
   expect(items[0].post?.cards).toBeUndefined();
   expect(items[0].post?.attachments).toEqual({ fileIds: [second] });
   expect(fetchApi).toHaveBeenCalledTimes(1);
+});
+
+test("an account reopens thread previews through a single local history check", async () => {
+  const raw = UserThreadsFromJSON({
+    ...zero,
+    threads: [thread(first), thread(second)],
+  });
+  vi.spyOn(ThreadsApi.prototype, "getUserThreads").mockResolvedValue(raw);
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(470)
+    .mockResolvedValueOnce({
+      [first]: {
+        ...raw.threads?.[0].post,
+        rootId: null,
+        messageSource: null,
+        message: "Body confirmed in history",
+      },
+      [second]: null,
+    });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/sub",
+    user,
+  );
+  const page = await account.readFollowedThreads({ ...query, perPage: 2 });
+  expect(invoke).toHaveBeenLastCalledWith("check_thread_previews", {
+    rid: 470,
+    previews: [first, second].map((id) => ({
+      id,
+      channelId: channel,
+      createAt: 70,
+      updateAt: 70,
+    })),
+  });
+  expect(page.items[0].post).toMatchObject({
+    id: first,
+    message: "Body confirmed in history",
+  });
+  expect(page.items[1]).toMatchObject({
+    id: second,
+    post: null,
+    limitedChannel: channel,
+  });
+  expect(page.nextBefore).toBe(second);
+  await account.close();
+});
+
+test.each([false, true])(
+  "a cutoff checks a mounted or just checked list root without another list read (held: %s)",
+  async (held) => {
+    const raw = UserThreadsFromJSON({ ...zero, threads: [thread(first)] });
+    const read = vi
+      .spyOn(ThreadsApi.prototype, "getUserThreads")
+      .mockResolvedValue(raw);
+    const recent = vi
+      .spyOn(PostsApi.prototype, "getPostsForChannel")
+      .mockResolvedValue({
+        order: [],
+        posts: {},
+        firstInaccessiblePostTime: 80,
+      });
+    let finish!: () => void;
+    const checked = new Promise<Record<string, null>>((resolve) => {
+      finish = () => resolve({});
+    });
+    const store = vi
+      .mocked(invoke)
+      .mockImplementation(async (command, args) => {
+        if (
+          command === "open_rest_connection" ||
+          command === "begin_channel_history_load"
+        )
+          return 470;
+        if (command === "check_thread_previews") return held ? checked : {};
+        if (command === "store_channel_history_page") {
+          const expected = {
+            id: first,
+            channelId: channel,
+            createAt: 70,
+            updateAt: 70,
+          };
+          expect(args).toMatchObject({ page: { mountedPreviews: [expected] } });
+          return {
+            kind: "applied",
+            confirmed: [],
+            previewAccess: {
+              channelId: channel,
+              threadId: null,
+              bodies: { [first]: null },
+            },
+          };
+        }
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/sub",
+      user,
+    );
+    const inbox = openThreadInbox(
+      account,
+      team,
+      account.subscribeToChannelHistory,
+    );
+    try {
+      const opening = inbox.show("followed");
+      await vi.waitFor(() =>
+        expect(store).toHaveBeenCalledWith(
+          "check_thread_previews",
+          expect.anything(),
+        ),
+      );
+      if (!held) {
+        await opening;
+        expect(inbox.getSnapshot().page.rows?.[0].post?.id).toBe(first);
+      }
+      const limit = account.refreshChannelHistory({
+        kind: "latest",
+        channelId: channel,
+        collapsedThreads: false,
+      });
+      await vi.waitFor(() => expect(recent).toHaveBeenCalledTimes(1));
+      finish();
+      await Promise.all([opening, limit]);
+      expect(inbox.getSnapshot().page.rows?.[0].post).toBeNull();
+      expect(inbox.isRootLimited(first)).toBe(true);
+      expect(read.mock.calls.filter(([q]) => !q.totalsOnly)).toHaveLength(1);
+    } finally {
+      finish();
+      inbox.close();
+      await account.close();
+    }
+  },
+);
+
+test("an edited-post archive finishing after a newer page leaves the recovered root visible", async () => {
+  const post = PostFromJSON({ ...thread(first).post, message: "Recovered" });
+  vi.spyOn(PostsApi.prototype, "getPost").mockRejectedValueOnce(
+    new ResponseError(
+      new Response(null, {
+        status: 403,
+        headers: { "First-Inaccessible-Post-Time": "1" },
+      }),
+    ),
+  );
+  const readPage = vi
+    .spyOn(PostsApi.prototype, "getPostsForChannel")
+    .mockResolvedValue({
+      order: [first],
+      posts: { [first]: post },
+    });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const store = vi.mocked(invoke).mockImplementation(async (command) => {
+    if (
+      command === "open_rest_connection" ||
+      command === "begin_channel_history_load"
+    )
+      return 471;
+    if (command === "store_channel_history_changes") {
+      await held;
+      return { kind: "applied", changes: [], confirmed: [], archived: [first] };
+    }
+    if (command === "store_channel_history_page")
+      return { kind: "applied", confirmed: [first] };
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/sub",
+    user,
+  );
+  const updates: string[] = [];
+  const unsubscribe = account.subscribeToChannelHistory(
+    channel,
+    (_source, changes, _order, _dispatch, _reaction, access) => {
+      for (const restriction of access ?? [])
+        if (restriction.kind === "body" && restriction.postId === first)
+          updates.push("hidden");
+      for (const row of changes ?? [])
+        if (row.id === first && row.kind === "save") updates.push(row.message);
+    },
+  );
+  try {
+    const event = applyOpenChannelEvents(
+      account,
+      {
+        channelId: channel,
+        collapsedThreads: true,
+        page: null,
+        visibleIds: [first],
+        thread: null,
+        onHistoryAccess: () => updates.push("hidden"),
+      },
+      {
+        kind: "posts",
+        changes: [
+          { kind: "edited", channelId: channel, postId: first, rootId: null },
+        ],
+      },
+      new AbortController().signal,
+    );
+    await vi.waitFor(() =>
+      expect(store).toHaveBeenCalledWith(
+        "store_channel_history_changes",
+        expect.anything(),
+      ),
+    );
+    const restored = account.refreshChannelHistory({
+      kind: "latest",
+      channelId: channel,
+      collapsedThreads: true,
+    });
+    await vi.waitFor(() => expect(readPage).toHaveBeenCalledOnce());
+    release();
+    await Promise.all([event, restored]);
+    expect(updates).toEqual(["hidden", "Recovered"]);
+  } finally {
+    release();
+    unsubscribe();
+    await account.close();
+  }
 });

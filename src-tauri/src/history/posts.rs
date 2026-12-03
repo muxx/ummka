@@ -15,6 +15,15 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ThreadPreview {
+    pub id: String,
+    pub channel_id: String,
+    pub create_at: i64,
+    pub update_at: i64,
+}
+
 /// The text and identifying fields stored for a channel post, independent of its timeline position.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,7 +149,12 @@ pub enum PostChange {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum PostEventWrite {
-    Applied { changes: Vec<PostChange> },
+    Applied {
+        changes: Vec<PostChange>,
+        confirmed: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        archived: Vec<String>,
+    },
     Superseded,
 }
 
@@ -180,13 +194,15 @@ pub(crate) enum OwnPostWrite {
 pub(crate) struct CachedPostObservation {
     owner: HistoryOwner,
     post_id: String,
-    channel_revision: Option<(String, i64)>,
+    channel_revision: Option<(KnownPostChannel, i64)>,
     observation_order: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostObservation {
+    pub create_at: i64,
+    pub root_id: Option<String>,
     pub channel_id: String,
     pub update_at: i64,
     pub display_priority: Option<DisplayPriority>,
@@ -199,6 +215,10 @@ pub(crate) struct PostObservation {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum CachedPostRead {
+    Archived {
+        #[serde(rename = "channelId")]
+        channel_id: Option<String>,
+    },
     Uncached,
     Unavailable,
     Superseded,
@@ -221,6 +241,8 @@ pub enum PageWrite {
     Applied,
     Thread {
         #[serde(skip_serializing_if = "HashMap::is_empty")]
+        newer_bodies: HashMap<String, StoredPost>,
+        #[serde(skip_serializing_if = "HashMap::is_empty")]
         pending_post_ids: HashMap<String, String>,
         cards: Vec<Option<CardSnapshot>>,
         reactions: Vec<Option<ReactionSnapshot>>,
@@ -234,6 +256,45 @@ pub enum PageWrite {
         first_inaccessible_post_time: i64,
     },
 }
+
+/// The cursor and individual body confirmations are independent outcomes of one transaction.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCommit {
+    #[serde(flatten)]
+    pub window: PageWrite,
+    pub confirmed: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_access: Option<PreviewAccess>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retained_order: Vec<String>,
+}
+
+/// Checked against the final visibility of the same transaction as the cutoff.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewAccess {
+    pub channel_id: String,
+    /// None covers the channel. A root restricts the check to that thread.
+    pub thread_id: Option<String>,
+    pub bodies: HashMap<String, Option<StoredPost>>,
+}
+
+pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cached
+     JOIN history_body_access b ON b.post_id=cached.id
+     WHERE cached.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
+       (SELECT 1 FROM history_visible_post p WHERE p.id=b.post_id)
+     UNION ALL SELECT s.post_id FROM signed_post_access s
+     JOIN history_body_access b ON b.post_id=s.post_id
+     WHERE s.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
+       (SELECT 1 FROM history_post p WHERE p.id=s.post_id)
+     ORDER BY 1";
+
+pub(super) const THREAD_PREVIEW_LIMIT: &str =
+    "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
+     OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
 pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
@@ -281,8 +342,7 @@ const ADVANCE_POST_OBSERVATION: &str =
     "INSERT INTO history_post_observation(owner,priority) VALUES(1,1)
      ON CONFLICT(owner) DO UPDATE SET priority=history_post_observation.priority+1
      RETURNING priority";
-pub(super) const KNOWN_CUTOFF: &str =
-    "SELECT COALESCE(MAX(inaccessible),0) FROM history_window WHERE channel_id=?1";
+pub(super) use super::read_access::CHANNEL_CUTOFF as KNOWN_CUTOFF;
 
 struct PreviousPost {
     channel_id: String,
@@ -352,6 +412,18 @@ impl StoredPost {
 }
 
 impl PostChange {
+    fn checked_id<'a>(
+        &'a self,
+        channel: &str,
+        ids: &mut HashSet<&'a str>,
+    ) -> Result<&'a str, HistoryError> {
+        let (id, incoming_channel) = self.identity()?;
+        if incoming_channel != channel || !is_mattermost_id(id) || !ids.insert(id) {
+            return Err(HistoryError::InvalidPost);
+        }
+        Ok(id)
+    }
+
     fn identity(&self) -> Result<(&str, &str), HistoryError> {
         match self {
             Self::Save(post) => {
@@ -402,9 +474,28 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
         .map(Option::flatten)
 }
 
-fn cached_channel(tx: &Transaction<'_>, post_id: &str) -> rusqlite::Result<Option<String>> {
-    tx.prepare_cached("SELECT channel_id FROM history_post WHERE id=?1")?
-        .query_row([post_id], |row| row.get(0))
+struct KnownPostChannel {
+    id: String,
+    stored: bool,
+}
+
+// A point read can establish the channel without inserting a timeline row.
+pub(super) const KNOWN_POST_CHANNEL: &str =
+    "SELECT channel_id,1 FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0 FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+     LIMIT 1";
+
+fn known_post_channel(
+    tx: &Transaction<'_>,
+    post_id: &str,
+) -> rusqlite::Result<Option<KnownPostChannel>> {
+    tx.prepare_cached(KNOWN_POST_CHANNEL)?
+        .query_row([post_id], |row| {
+            Ok(KnownPostChannel {
+                id: row.get(0)?,
+                stored: row.get(1)?,
+            })
+        })
         .optional()
 }
 
@@ -460,7 +551,9 @@ fn confirmed_edit_is_visible(
 ) -> rusqlite::Result<bool> {
     let cutoff: i64 = tx
         .prepare_cached(KNOWN_CUTOFF)?
-        .query_row([&post.channel_id], |row| row.get(0))?;
+        .query_row([&post.channel_id], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
     if post.create_at <= cutoff || prior.is_some_and(|row| row.create_at <= cutoff) {
         return Ok(false);
     }
@@ -544,6 +637,11 @@ impl AccountHistory {
                     // A later deletion might have removed this post or its root.
                     // A different post's deletion does not invalidate an existing row.
                     if (prior.is_none() && deletion_revision(tx, channel)? != load.history.revision)
+                        || !super::read_access::observe_edit(
+                            tx,
+                            post,
+                            load.history.observation_order,
+                        )?
                         || !confirmed_edit_is_visible(tx, post, prior.as_ref())?
                     {
                         return Ok(OwnPostWrite::Unavailable);
@@ -551,9 +649,19 @@ impl AccountHistory {
                 }
                 write_changes(tx, &load.history, std::slice::from_ref(change), false)?;
                 match change {
-                    PostChange::Save(_) => Ok(OwnPostWrite::Current {
-                        post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
-                    }),
+                    PostChange::Save(_) => {
+                        super::read_access::confirm_bodies(
+                            tx,
+                            std::slice::from_ref(change),
+                            load.history.observation_order,
+                        )?;
+                        if !super::read_access::visible(tx, &target.id)? {
+                            return Ok(OwnPostWrite::Unavailable);
+                        }
+                        Ok(OwnPostWrite::Current {
+                            post: Box::new(read.query_row([&target.id], StoredPost::from_row)?),
+                        })
+                    }
                     PostChange::Remove { .. } => {
                         if target.root_id.is_none() {
                             // Even an unsaved editor needs a new revision after this deletion.
@@ -593,14 +701,51 @@ impl AccountHistory {
         }
         let owner = self.owner.clone();
         self.write(|tx| {
-            let channel_revision = cached_channel(tx, &post_id)?
-                .map(|channel| deletion_revision(tx, &channel).map(|revision| (channel, revision)))
+            let channel_revision = known_post_channel(tx, &post_id)?
+                .map(|channel| {
+                    deletion_revision(tx, &channel.id).map(|revision| (channel, revision))
+                })
                 .transpose()?;
             Ok(CachedPostObservation {
                 owner,
                 post_id,
                 channel_revision,
                 observation_order: reserve_observation(tx)?,
+            })
+        })
+    }
+
+    pub(crate) fn archive_cached_post(
+        &mut self,
+        ticket: CachedPostObservation,
+    ) -> Result<CachedPostRead, HistoryError> {
+        if ticket.owner != self.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        self.write(|tx| {
+            let channel = known_post_channel(tx, &ticket.post_id)?.map(|channel| channel.id);
+            if let Some((known, revision)) = &ticket.channel_revision {
+                if channel.as_ref() != Some(&known.id)
+                    || deletion_revision(tx, &known.id)? != *revision
+                {
+                    return Ok(CachedPostRead::Superseded);
+                }
+            } else if let Some(id) = &channel
+                && last_channel_invalidation(tx, id)?
+                    .is_some_and(|order| order > ticket.observation_order)
+            {
+                return Ok(CachedPostRead::Superseded);
+            }
+            if !super::read_access::archive_body(
+                tx,
+                channel.as_deref(),
+                &ticket.post_id,
+                ticket.observation_order,
+            )? {
+                return Ok(CachedPostRead::Superseded);
+            }
+            Ok(CachedPostRead::Archived {
+                channel_id: channel,
             })
         })
     }
@@ -624,7 +769,12 @@ impl AccountHistory {
             || ticket
                 .channel_revision
                 .as_ref()
-                .is_some_and(|(channel, _)| channel != channel_id)
+                .is_some_and(|(channel, _)| channel.id != channel_id)
+            || observation.create_at <= 0
+            || observation
+                .root_id
+                .as_ref()
+                .is_some_and(|id| !is_mattermost_id(id) || id == &ticket.post_id)
             || observation.update_at <= 0
             || matches!(ai, Some(AiAttribution::Source {user_id, ..}) if !is_mattermost_id(user_id))
         {
@@ -633,18 +783,19 @@ impl AccountHistory {
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
                 // The post may have reached SQLite while this first GET was in flight.
-                let current = cached_channel(tx, &ticket.post_id)?;
+                let current = known_post_channel(tx, &ticket.post_id)?;
                 if current
-                    .as_deref()
-                    .is_some_and(|channel| channel != channel_id)
+                    .as_ref()
+                    .is_some_and(|channel| channel.id != channel_id)
                 {
                     return Err(HistoryError::InvalidPost);
                 }
                 if super::departure::is_departed(tx, channel_id)? {
                     return Ok(CachedPostRead::Unavailable);
                 }
-                let invalidated = if let Some((_, revision)) = ticket.channel_revision {
-                    if current.is_none() {
+                let stored = current.is_some_and(|channel| channel.stored);
+                let invalidated = if let Some((known, revision)) = ticket.channel_revision {
+                    if known.stored && !stored {
                         return Ok(CachedPostRead::Unavailable);
                     }
                     deletion_revision(tx, channel_id)? != revision
@@ -655,7 +806,15 @@ impl AccountHistory {
                 if invalidated {
                     return Ok(CachedPostRead::Superseded);
                 }
-                if current.is_none() {
+                if !super::read_access::observe_point(
+                    tx,
+                    &ticket.post_id,
+                    &observation,
+                    ticket.observation_order,
+                )? {
+                    return Ok(CachedPostRead::Superseded);
+                }
+                if !stored {
                     return Ok(CachedPostRead::Uncached);
                 }
                 // Point navigation may confirm current metadata. A page owns post versions and position.
@@ -739,12 +898,35 @@ impl AccountHistory {
             })
     }
 
+    /// The thread index does not enforce history limits. For a previously restricted root,
+    /// only the accepted SQLite body can supply its preview.
+    pub(crate) fn check_thread_previews(
+        &mut self,
+        previews: &[ThreadPreview],
+    ) -> Result<HashMap<String, Option<StoredPost>>, HistoryError> {
+        self.database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                let checked = checked_previews(tx, previews.iter())?;
+    // The index identifies the channel for future exact archive receipts.
+    // It supplies neither a body version nor proof of access.
+    let mut associate = tx.prepare_cached("INSERT INTO history_body_access(post_id,channel_id) VALUES(?1,?2)
+                ON CONFLICT(post_id) DO UPDATE SET channel_id=excluded.channel_id WHERE channel_id IS NULL")?;
+                for preview in previews {
+                    associate.execute(params![preview.id, preview.channel_id])?;
+                }
+                Ok(checked)
+            })
+    }
+
     pub fn read_post(&mut self, id: &str) -> Result<Option<StoredPost>, HistoryError> {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            tx.prepare(READ)?
+            if !super::read_access::visible(tx, id)? {
+                return Ok(None);
+            }
+            tx.prepare_cached(READ)?
                 .query_row([id], StoredPost::from_row)
                 .optional()
         })
@@ -777,7 +959,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
     ) -> Result<PageWrite, HistoryError> {
-        self.store_page(load, changes, None)
+        Ok(self.store_page(load, changes, None, &[])?.window)
     }
 
     /// Return the rows that survived the transaction, including a newer saved version.
@@ -785,6 +967,7 @@ impl AccountHistory {
         &mut self,
         load: ChannelPostLoad,
         changes: Vec<PostChange>,
+        archived: Vec<String>,
     ) -> Result<PostEventWrite, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -794,13 +977,56 @@ impl AccountHistory {
                 if !load.is_current(tx)? {
                     return Ok(PostEventWrite::Superseded);
                 }
-                write_changes(tx, &load, &changes, false)?;
-                let mut read = tx.prepare_cached(READ)?;
-                let mut committed = Vec::with_capacity(changes.len());
+                let mut denied = Vec::new();
+                for id in archived {
+                    if !is_mattermost_id(&id)
+                        || known_post_channel(tx, &id)?
+                            .is_some_and(|channel| channel.id != load.channel_id)
+                    {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                    if super::read_access::archive_body(
+                        tx,
+                        Some(&load.channel_id),
+                        &id,
+                        load.observation_order,
+                    )? {
+                        denied.push(id);
+                    }
+                }
+                let mut accepted = Vec::with_capacity(changes.len());
+                let mut seen = HashSet::new();
+                for change in &changes {
+                    change.checked_id(&load.channel_id, &mut seen)?;
+                }
                 for change in changes {
+                    if let PostChange::Save(post) = &change {
+                        if known_post_channel(tx, &post.id)?
+                            .is_some_and(|channel| channel.id != load.channel_id)
+                        {
+                            return Err(HistoryError::InvalidPost);
+                        }
+                        if !super::read_access::observe_edit(tx, post, load.observation_order)? {
+                            if super::read_access::known_hidden(tx, &post.id)? {
+                                denied.push(post.id.clone());
+                            }
+                            continue;
+                        }
+                    }
+                    accepted.push(change);
+                }
+                write_changes(tx, &load, &accepted, false)?;
+                super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
+                let mut read = tx.prepare_cached(READ)?;
+                let mut confirmed = Vec::new();
+                confirm_visible_changes(tx, &accepted, &mut confirmed)?;
+                let mut committed = Vec::with_capacity(accepted.len());
+                for change in accepted {
                     match change {
                         PostChange::Save(post) => {
-                            if let Some(current) =
+                            if !super::read_access::visible(tx, &post.id)? {
+                                denied.push(post.id);
+                            } else if let Some(current) =
                                 read.query_row([post.id], StoredPost::from_row).optional()?
                             {
                                 committed.push(PostChange::Save(Box::new(current)));
@@ -809,7 +1035,11 @@ impl AccountHistory {
                         change @ PostChange::Remove { .. } => committed.push(change),
                     }
                 }
-                Ok(PostEventWrite::Applied { changes: committed })
+                Ok(PostEventWrite::Applied {
+                    changes: committed,
+                    confirmed,
+                    archived: denied,
+                })
             })
     }
 
@@ -818,7 +1048,24 @@ impl AccountHistory {
         load: ChannelPostLoad,
         page: &ChannelHistoryPage,
     ) -> Result<PageWrite, HistoryError> {
-        self.store_page(load, &page.changes, Some(page))
+        Ok(self.commit_channel_window(load, page)?.window)
+    }
+
+    pub fn commit_channel_window(
+        &mut self,
+        load: ChannelPostLoad,
+        page: &ChannelHistoryPage,
+    ) -> Result<PageCommit, HistoryError> {
+        self.commit_with_previews(load, page, &[])
+    }
+
+    pub(crate) fn commit_with_previews(
+        &mut self,
+        load: ChannelPostLoad,
+        page: &ChannelHistoryPage,
+        previews: &[ThreadPreview],
+    ) -> Result<PageCommit, HistoryError> {
+        self.store_page(load, &page.changes, Some(page), previews)
     }
 
     fn store_page(
@@ -826,78 +1073,261 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
         page: Option<&ChannelHistoryPage>,
-    ) -> Result<PageWrite, HistoryError> {
+        previews: &[ThreadPreview],
+    ) -> Result<PageCommit, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
         }
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                let mut receipt = PageCommit {
+                    window: PageWrite::Superseded,
+                    confirmed: vec![],
+                    withheld: vec![],
+                    preview_access: None,
+                    retained_order: vec![],
+                };
                 if !load.is_current(tx)? {
-                    return Ok(PageWrite::Superseded);
+                    return Ok(receipt);
                 }
-                let removed = write_changes(
-                    tx,
-                    &load,
-                    changes,
-                    page.is_some_and(|page| page.collapsed_threads),
-                )?;
-                if let Some(page) = page {
-                    page.validate(&load.channel_id)?;
-                    if matches!(page.source, WindowSource::Thread { .. }) {
-                        let projection = reactions::projection(tx)?;
-                        let mut read = tx.prepare_cached(
+
+                receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                if let Some((channel_id, thread_id)) =
+                    page.and_then(ChannelHistoryPage::restricted_scope)
+                {
+                    let bodies = checked_previews(
+                        tx,
+                        previews.iter().filter(|p| {
+                            p.channel_id == channel_id && thread_id.is_none_or(|id| id == p.id)
+                        }),
+                    )?;
+                    receipt.preview_access = Some(PreviewAccess {
+                        channel_id: channel_id.to_owned(),
+                        thread_id: thread_id.map(str::to_owned),
+                        bodies,
+                    });
+                    // A cutoff may survive even when its cursor does not. Publish the exact
+                    // bodies it still hides after all confirmations in this transaction.
+                    let mut hidden = tx.prepare_cached(WITHHELD_BODIES)?;
+                    receipt.withheld = hidden
+                        .query_map(params![load.channel_id, load.observation_order], |r| {
+                            r.get(0)
+                        })?
+                        .collect::<Result<_, _>>()?;
+                }
+                Ok(receipt)
+            })
+    }
+}
+
+fn checked_previews<'a>(
+    tx: &Transaction<'_>,
+    previews: impl Iterator<Item = &'a ThreadPreview>,
+) -> Result<HashMap<String, Option<StoredPost>>, HistoryError> {
+    let mut query = tx.prepare_cached(THREAD_PREVIEW_LIMIT)?;
+    let mut checked = HashMap::new();
+    for preview in previews {
+        if !is_mattermost_id(&preview.id)
+            || !is_mattermost_id(&preview.channel_id)
+            || preview.create_at <= 0
+            || preview.update_at <= 0
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        if !query.query_row(
+            params![preview.id, preview.channel_id, preview.create_at],
+            |row| row.get::<_, bool>(0),
+        )? {
+            continue;
+        }
+        let post = if super::read_access::visible(tx, &preview.id)? {
+            tx.prepare_cached(READ)?
+                .query_row([&preview.id], StoredPost::from_row)
+                .optional()?
+                .filter(|post| {
+                    post.channel_id == preview.channel_id
+                        && post.root_id.is_none()
+                        && post.create_at == preview.create_at
+                        && post.update_at >= preview.update_at
+                })
+        } else {
+            None
+        };
+        checked.insert(preview.id.clone(), post);
+    }
+    Ok(checked)
+}
+
+fn write_page(
+    tx: &Transaction<'_>,
+    load: &ChannelPostLoad,
+    changes: &[PostChange],
+    page: Option<&ChannelHistoryPage>,
+    receipt: &mut PageCommit,
+) -> Result<PageWrite, HistoryError> {
+    let mut current = true;
+    if let Some(page) = page {
+        page.validate(&load.channel_id)?;
+        current = super::read_access::observe(tx, page, load.observation_order)?;
+        if current
+            && matches!(page.source, WindowSource::Thread { .. })
+            && let Some(cutoff) = page.first_inaccessible_post_time
+        {
+            return Ok(PageWrite::Inaccessible {
+                first_inaccessible_post_time: cutoff,
+            });
+        }
+    }
+    let independent_bodies =
+        !current || page.is_some_and(|p| matches!(p.source, WindowSource::Thread { .. }));
+    let mut accepted = Vec::with_capacity(changes.len());
+    let mut seen = HashSet::new();
+    for change in changes {
+        if independent_bodies {
+            change.checked_id(&load.channel_id, &mut seen)?;
+            if let PostChange::Save(post) = change
+                && !super::read_access::observe_edit(tx, post, load.observation_order)?
+            {
+                continue;
+            }
+        }
+        accepted.push(change);
+    }
+    let removed = write_changes(
+        tx,
+        load,
+        accepted.iter().copied(),
+        page.is_some_and(|p| p.collapsed_threads),
+    )?;
+    if let Some(page) = page {
+        super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
+        confirm_visible_changes(tx, accepted, &mut receipt.confirmed)?;
+        if !current {
+            return windows::record(
+                tx,
+                page,
+                &removed,
+                load.observation_order,
+                current,
+                &mut receipt.retained_order,
+            );
+        }
+        if page.order.is_empty()
+            && let WindowSource::Focused { thread_cutoff, .. } = page.source
+            && thread_cutoff > 0
+        {
+            return Ok(PageWrite::Inaccessible {
+                first_inaccessible_post_time: thread_cutoff,
+            });
+        }
+        if matches!(page.source, WindowSource::Thread { .. }) {
+            let accepted: HashSet<_> = receipt.confirmed.iter().map(String::as_str).collect();
+            let mut newer_bodies = HashMap::new();
+            let mut body = tx.prepare_cached(READ)?;
+            let projection = reactions::projection(tx)?;
+            let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
                                     acknowledgement_observation,acknowledgements,
                                     reminder_observation,reminder_target,reminder_update_at,c.pending_id
                                FROM history_post p LEFT JOIN post_confirmation c ON c.post_id=p.id
                                WHERE p.id=?1 AND p.channel_id=?2",
                         )?;
-                        let mut pending_post_ids = HashMap::new();
-                        let mut cards = Vec::with_capacity(changes.len());
-                        let mut reactions = Vec::with_capacity(changes.len());
-                        let mut acknowledgements = Vec::with_capacity(changes.len());
-                        let mut reminders = Vec::with_capacity(changes.len());
-                        for change in changes {
-                            let (id, channel) = change.identity()?;
-                            let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
-                                read.query_row(params![id, channel], |row| {
-                                    Ok((
-                                        cards::snapshot(row)?,
-                                        reactions::from_row(row, 3, id, channel)?
-                                            .map(|rows| ReactionSnapshot::at(rows, projection)),
-                                        post_acknowledgements::from_row(row, 4, 5)?,
-                                        post_reminders::from_row(row, 6, 7, id)?,
-                                        row.get::<_, Option<String>>(9)?,
-                                    ))
-                                })?;
-                            if let Some(pending_id) = pending_id {
-                                pending_post_ids.insert(id.to_owned(), pending_id);
-                            }
-                            cards.push(card_snapshot);
-                            reactions.push(reaction_rows);
-                            acknowledgements.push(acknowledgement_state);
-                            reminders.push(reminder);
-                        }
-                        let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
-                        return Ok(PageWrite::Thread {
-                            pending_post_ids,
-                            cards,
-                            reactions,
-                            acknowledgements,
-                            reminders,
-                        });
+            let mut pending_post_ids = HashMap::new();
+            let mut cards = Vec::with_capacity(changes.len());
+            let mut reactions = Vec::with_capacity(changes.len());
+            let mut acknowledgements = Vec::with_capacity(changes.len());
+            let mut reminders = Vec::with_capacity(changes.len());
+            for change in changes {
+                let (id, channel) = change.identity()?;
+                // A page can still own its cursor after losing a body edit to a newer read.
+                if let PostChange::Save(received) = change
+                    && !accepted.contains(id)
+                    && super::read_access::visible(tx, id)?
+                {
+                    let stored = body.query_row([id], StoredPost::from_row)?;
+                    if stored.update_at > received.update_at
+                        && stored.channel_id == received.channel_id
+                        && stored.root_id == received.root_id
+                    {
+                        newer_bodies.insert(id.to_owned(), stored);
                     }
-                    return windows::record(tx, page, &removed);
                 }
-                Ok(PageWrite::Applied)
-            })
+                if !accepted.contains(id) && !newer_bodies.contains_key(id) {
+                    cards.push(None);
+                    reactions.push(None);
+                    acknowledgements.push(None);
+                    reminders.push(None);
+                    continue;
+                }
+                let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
+                    read.query_row(params![id, channel], |row| {
+                        Ok((
+                            cards::snapshot(row)?,
+                            reactions::from_row(row, 3, id, channel)?
+                                .map(|rows| ReactionSnapshot::at(rows, projection)),
+                            post_acknowledgements::from_row(row, 4, 5)?,
+                            post_reminders::from_row(row, 6, 7, id)?,
+                            row.get::<_, Option<String>>(9)?,
+                        ))
+                    })?;
+                if let Some(pending_id) = pending_id {
+                    pending_post_ids.insert(id.to_owned(), pending_id);
+                }
+                cards.push(card_snapshot);
+                reactions.push(reaction_rows);
+                acknowledgements.push(acknowledgement_state);
+                reminders.push(reminder);
+            }
+            let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
+            return Ok(PageWrite::Thread {
+                newer_bodies,
+                pending_post_ids,
+                cards,
+                reactions,
+                acknowledgements,
+                reminders,
+            });
+        }
+        return windows::record(
+            tx,
+            page,
+            &removed,
+            load.observation_order,
+            current,
+            &mut receipt.retained_order,
+        );
     }
+    Ok(PageWrite::Applied)
 }
 
-fn write_changes(
+fn confirm_visible_changes<'a>(
+    tx: &Transaction<'_>,
+    changes: impl IntoIterator<Item = &'a PostChange>,
+    confirmed: &mut Vec<String>,
+) -> rusqlite::Result<()> {
+    let mut visible = tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at=?2)",
+    )?;
+    for change in changes {
+        match change {
+            PostChange::Save(post)
+                if visible.query_row(params![post.id, post.update_at], |row| {
+                    row.get::<_, bool>(0)
+                })? =>
+            {
+                confirmed.push(post.id.clone())
+            }
+            PostChange::Remove { id, .. } => confirmed.push(id.clone()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn write_changes<'a>(
     tx: &Transaction<'_>,
     load: &ChannelPostLoad,
-    changes: &[PostChange],
+    changes: impl IntoIterator<Item = &'a PostChange>,
     collapsed: bool,
 ) -> Result<HashSet<String>, HistoryError> {
     let channel = load.channel_id.as_str();
@@ -905,14 +1335,11 @@ fn write_changes(
         "SELECT channel_id, update_at, create_at FROM history_post WHERE id = ?1",
     )?;
     let mut save = tx.prepare_cached(SAVE)?;
-    let mut ids = HashSet::with_capacity(changes.len());
+    let mut ids = HashSet::new();
     let mut removals = Vec::new();
     let mut reactions_changed = false;
     for change in changes {
-        let (id, incoming_channel) = change.identity()?;
-        if incoming_channel != channel || !is_mattermost_id(id) || !ids.insert(id) {
-            return Err(HistoryError::InvalidPost);
-        }
+        let id = change.checked_id(channel, &mut ids)?;
         let stored = previous
             .query_row([id], |r| {
                 Ok(PreviousPost {

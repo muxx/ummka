@@ -9,7 +9,7 @@ struct Bounds {
     oldest: Option<String>,
     newer: Option<String>,
     older: Option<String>,
-    inaccessible: i64,
+    covered_from: i64,
     recent: bool,
     mode: bool,
 }
@@ -17,7 +17,7 @@ struct Bounds {
 const BOUNDS: &str = "SELECT
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created DESC,tie DESC LIMIT 1),
     (SELECT post_id FROM history_window_post WHERE window_id=w.id ORDER BY created,tie LIMIT 1),
-    newer,older,inaccessible,recent,collapsed FROM history_window w WHERE id=?1";
+    newer,older,covered_from,recent,collapsed FROM history_window w WHERE id=?1";
 
 fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
     tx.prepare_cached(BOUNDS)?.query_row([window], |r| {
@@ -26,7 +26,7 @@ fn bounds(tx: &Transaction<'_>, window: i64) -> rusqlite::Result<Bounds> {
             oldest: r.get(1)?,
             newer: r.get(2)?,
             older: r.get(3)?,
-            inaccessible: r.get(4)?,
+            covered_from: r.get(4)?,
             recent: r.get(5)?,
             mode: r.get(6)?,
         })
@@ -82,37 +82,68 @@ fn track_hint(
     Ok(())
 }
 
-fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWrite, HistoryError> {
+// Signed tail observations share the ordering assigned before HTTP dispatch.
+fn accept_recent(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    Ok(tx.prepare_cached(
+        "INSERT INTO history_recent_observation(channel_id,collapsed,observation) VALUES(?1,?2,?3)
+         ON CONFLICT(channel_id,collapsed) DO UPDATE SET observation=excluded.observation
+         WHERE excluded.observation>=history_recent_observation.observation",
+    )?.execute(params![page.channel_id,page.collapsed_threads,observation])? != 0)
+}
+
+fn demote_other_windows(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    window: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached("UPDATE history_window SET recent=0,newer=nullif(newer,'') WHERE channel_id=?1 AND collapsed=?2 AND recent=1 AND id<>?3")?
+        .execute(params![page.channel_id,page.collapsed_threads,window])?;
+    Ok(())
+}
+
+fn empty_page(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    observation: i64,
+) -> Result<PageWrite, HistoryError> {
     let cutoff = page.first_inaccessible_post_time;
     match &page.source {
-        WindowSource::Focused { .. } if cutoff.unwrap_or(0) > 0 => {
+        WindowSource::Focused { .. } | WindowSource::Unread if cutoff.unwrap_or(0) > 0 => {
             return Ok(PageWrite::Inaccessible {
                 first_inaccessible_post_time: cutoff.unwrap_or(0),
             });
         }
         WindowSource::Latest => {
-            // WebApp leaves a populated recent block alone on an empty refresh.
+            // Empty latest pages supply a visibility bound, but no post that can
+            // establish ownership of the tail. A populated signed interval still can.
             let window = match recent_id(tx, page)? {
                 Some(id) if bounds(tx, id)?.newest.is_some() => return Ok(PageWrite::Applied),
                 Some(id) => id,
                 None => create(tx, page)?,
             };
-            tx.prepare_cached(
-                "UPDATE history_window SET recent=1,newer=?2,older=?3,inaccessible=?4 WHERE id=?1",
-            )?
-            .execute(params![
-                window,
-                page.next_post_id,
-                page.prev_post_id,
-                cutoff.unwrap_or(0)
-            ])?;
+            tx.prepare_cached("UPDATE history_window SET recent=1,newer=?2,older=?3 WHERE id=?1")?
+                .execute(params![window, page.next_post_id, page.prev_post_id])?;
         }
         WindowSource::Before { post_id } | WindowSource::After { post_id } => {
             if let Some(window) = visible_member(tx, page, post_id)? {
-                let old = bounds(tx, window)?;
-                if matches!(page.source, WindowSource::Before { .. })
-                    && old.oldest.as_ref() == Some(post_id)
-                {
+                let before = matches!(page.source, WindowSource::Before { .. });
+                let readable_edge = if before {
+                    "SELECT m.post_id FROM history_window_post m CROSS JOIN history_visible_post p ON p.id=m.post_id WHERE m.window_id=?1 ORDER BY m.created,m.tie LIMIT ?2"
+                } else {
+                    super::read::LATEST
+                };
+                let edge: Option<String> = tx
+                    .prepare_cached(readable_edge)?
+                    .query_row(params![window, 1], |r| r.get(0))
+                    .optional()?;
+                if edge.as_ref() != Some(post_id) {
+                    return Ok(PageWrite::Applied);
+                }
+                if before {
                     track_hint(
                         tx,
                         window,
@@ -121,12 +152,19 @@ fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWri
                         true,
                         page.prev_post_id.as_deref(),
                     )?;
-                    tx.prepare_cached("UPDATE history_window SET older=coalesce(?2,older),inaccessible=coalesce(?3,inaccessible) WHERE id=?1")?
-                        .execute(params![window,page.prev_post_id,cutoff])?;
-                }
-                if matches!(page.source, WindowSource::After { .. })
-                    && old.newest.as_ref() == Some(post_id)
-                {
+                    tx.prepare_cached(
+                        "UPDATE history_window SET older=coalesce(?2,older) WHERE id=?1",
+                    )?
+                    .execute(params![window, page.prev_post_id])?;
+                } else {
+                    if page.next_post_id.as_deref() == Some("") {
+                        if !accept_recent(tx, page, observation)? {
+                            return Ok(PageWrite::Applied);
+                        }
+                        demote_other_windows(tx, page, window)?;
+                        tx.prepare_cached("UPDATE history_window SET recent=1 WHERE id=?1")?
+                            .execute([window])?;
+                    }
                     track_hint(
                         tx,
                         window,
@@ -301,36 +339,77 @@ pub(in crate::history) fn record(
     tx: &Transaction<'_>,
     page: &ChannelHistoryPage,
     removed: &HashSet<String>,
+    observation: i64,
+    cursors_current: bool,
+    retained_order: &mut Vec<String>,
 ) -> Result<PageWrite, HistoryError> {
-    if matches!(page.source, WindowSource::Since { .. }) {
-        return Ok(PageWrite::Applied);
+    let status = if cursors_current {
+        PageWrite::Applied
+    } else {
+        PageWrite::Superseded
+    };
+    if matches!(
+        page.source,
+        WindowSource::Since { .. } | WindowSource::Thread { .. }
+    ) {
+        return Ok(status);
     }
-    let mut stamp = tx.prepare_cached("SELECT create_at FROM history_post WHERE id=?1")?;
+    // A superseded page still proves continuity between its readable members.
+    // The visibility query runs after the accepted bodies have been committed.
+    let sql = if cursors_current {
+        "SELECT create_at FROM history_post WHERE id=?1"
+    } else {
+        "SELECT create_at FROM history_visible_post WHERE id=?1"
+    };
+    let mut stamp = tx.prepare_cached(sql)?;
     let mut visible = Vec::with_capacity(page.order.len());
+    let mut clipped = HashSet::new();
     for id in &page.order {
-        if !removed.contains(id) {
-            let created: i64 = stamp.query_row([id], |r| r.get(0))?;
+        if removed.contains(id) {
+            continue;
+        }
+        if let Some(created) = stamp.query_row([id], |r| r.get::<_, i64>(0)).optional()? {
             visible.push((id.as_str(), created));
+            if !cursors_current {
+                retained_order.push(id.clone());
+            }
+        } else if cursors_current {
+            return Err(HistoryError::InvalidPost);
+        } else {
+            clipped.insert(id.as_str());
         }
     }
     if visible.is_empty() {
-        return if page.order.is_empty() {
-            empty_page(tx, page)
+        return if page.order.is_empty() && cursors_current {
+            empty_page(tx, page, observation)
         } else {
-            Ok(PageWrite::Applied)
+            Ok(status)
         };
     }
     if visible.windows(2).any(|pair| pair[0].1 < pair[1].1) {
         return Err(HistoryError::InvalidPost);
     }
-    let newer = match &page.source {
-        WindowSource::Before { post_id } => Some(post_id.as_str()),
-        _ => page.next_post_id.as_deref(),
+    let tail = matches!(page.source, WindowSource::Latest)
+        || (matches!(
+            page.source,
+            WindowSource::After { .. } | WindowSource::Focused { .. } | WindowSource::Unread
+        ) && page.next_post_id.as_deref() == Some(""));
+    let newer = if !cursors_current {
+        tail.then_some("")
+    } else {
+        match &page.source {
+            WindowSource::Before { post_id } => Some(post_id.as_str()),
+            _ => page.next_post_id.as_deref(),
+        }
     }
     .filter(|id| !removed.contains(*id));
-    let older = match &page.source {
-        WindowSource::After { post_id } => Some(post_id.as_str()),
-        _ => page.prev_post_id.as_deref(),
+    let older = if !cursors_current {
+        None
+    } else {
+        match &page.source {
+            WindowSource::After { post_id } => Some(post_id.as_str()),
+            _ => page.prev_post_id.as_deref(),
+        }
     }
     .filter(|id| !removed.contains(*id));
     let adjacent: Vec<_> = [newer, older]
@@ -346,11 +425,7 @@ pub(in crate::history) fn record(
         return Err(HistoryError::InvalidPost);
     }
     let mut overlaps = candidates(tx, page, &visible, newer, older)?;
-    let latest = matches!(page.source, WindowSource::Latest)
-        || (matches!(
-            page.source,
-            WindowSource::After { .. } | WindowSource::Focused { .. }
-        ) && page.next_post_id.as_deref() == Some(""));
+    let latest = tail && accept_recent(tx, page, observation)?;
     if latest
         && let Some(id) = recent_id(tx, page)?
         && bounds(tx, id)?.newest.is_none()
@@ -363,6 +438,30 @@ pub(in crate::history) fn record(
         .map(|&id| bounds(tx, id))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let window = unite(tx, page, &overlaps.windows)?;
+    // A clipped page proves how far this interval reached, even when its
+    // oldest body and position were never cached. Keep only the time bound.
+    let clipped_from = page
+        .changes
+        .iter()
+        .filter_map(|change| match change {
+            crate::history::PostChange::Save(post)
+                if clipped.contains(post.id.as_str())
+                    && !post
+                        .root_id
+                        .as_ref()
+                        .is_some_and(|root| removed.contains(root)) =>
+            {
+                Some(post.create_at)
+            }
+            _ => None,
+        })
+        .min();
+    let covered_from = previous
+        .iter()
+        .map(|bounds| bounds.covered_from)
+        .filter(|&time| time > 0)
+        .chain(clipped_from)
+        .fold(visible[visible.len() - 1].1, i64::min);
     let mut resolve =
         tx.prepare_cached("DELETE FROM history_window_neighbor WHERE window_id=?1 AND post_id=?2")?;
     for &(id, stamp) in &visible {
@@ -382,34 +481,28 @@ pub(in crate::history) fn record(
     let old_bottom = previous.iter().find(|b| b.oldest == full.oldest);
     let at_top = full.newest.as_deref() == visible.first().map(|item| item.0);
     let at_bottom = full.oldest.as_deref() == visible.last().map(|item| item.0);
+    let newer = newer.filter(|hint| !hint.is_empty() || !tail || latest);
     let next = if at_top { newer } else { None }
         .map(str::to_owned)
         .or_else(|| old_top.and_then(|b| b.newer.clone()));
     let prev = if at_bottom { older } else { None }
         .map(str::to_owned)
         .or_else(|| old_bottom.and_then(|b| b.older.clone()));
-    let cutoff = if at_bottom {
-        page.first_inaccessible_post_time
-    } else {
-        None
-    }
-    .unwrap_or_else(|| old_bottom.map_or(0, |b| b.inaccessible));
     if latest {
-        tx.prepare_cached("UPDATE history_window SET recent=0 WHERE channel_id=?1 AND collapsed=?2 AND recent=1 AND id<>?3")?
-            .execute(params![page.channel_id,page.collapsed_threads,window])?;
+        demote_other_windows(tx, page, window)?;
     }
     let recent = latest || previous.iter().any(|b| b.recent);
     tx.prepare_cached(
-        "UPDATE history_window SET recent=?2,newer=?3,older=?4,inaccessible=?5 WHERE id=?1",
+        "UPDATE history_window SET recent=?2,newer=?3,older=?4,covered_from=?5 WHERE id=?1",
     )?
     .execute(params![
         window,
         recent,
         outside(tx, window, page.collapsed_threads, next)?,
         outside(tx, window, page.collapsed_threads, prev)?,
-        cutoff
+        covered_from
     ])?;
-    Ok(PageWrite::Applied)
+    Ok(status)
 }
 
 pub(in crate::history) fn forget_posts(
@@ -458,9 +551,14 @@ pub(in crate::history) fn forget_posts(
                 true,
                 remaining.older.as_deref(),
             )?;
-        } else if !remaining.recent {
-            tx.prepare_cached("DELETE FROM history_window WHERE id=?1")?
-                .execute([window])?;
+        } else {
+            if remaining.recent {
+                tx.prepare_cached("UPDATE history_window SET covered_from=0 WHERE id=?1")?
+                    .execute([window])?;
+            } else {
+                tx.prepare_cached("DELETE FROM history_window WHERE id=?1")?
+                    .execute([window])?;
+            }
         }
     }
     Ok(())

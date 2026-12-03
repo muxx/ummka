@@ -88,12 +88,33 @@ function threadRow(row: UserThread) {
   };
 }
 
+type FollowedPage = {
+  items: ReturnType<typeof threadRow>[];
+  nextBefore: string | null;
+};
+export type FollowedPageRead = (
+  query: PageQuery,
+  signal?: AbortSignal,
+) => Promise<FollowedPage>;
+
+export async function publishFollowedThreads(
+  this: { readFollowedThreads: FollowedPageRead },
+  query: PageQuery,
+  signal: AbortSignal | undefined,
+  publish: (rows: FollowedPage["items"]) => void,
+) {
+  const page = await this.readFollowedThreads(query, signal);
+  publish(page.items);
+  return page;
+}
+
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
 ) {
   const api = new ThreadsApi(config);
   return {
+    publishFollowedThreads,
     setThreadFollowing(
       teamId: string,
       post: ThreadPost,

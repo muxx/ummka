@@ -1,4 +1,5 @@
 import type {
+  GetPostsAroundLastUnreadRequest,
   GetPostsForChannelRequest,
   PostList,
 } from "../../vendor/mattermost/index.js";
@@ -12,13 +13,38 @@ interface FocusedRead {
   channelId: string;
   collapsedThreads: boolean;
   focusedPostId: string;
+  threadCutoff?: number;
+  threadRootId?: string;
 }
 
-function channelReadSource(request: GetPostsForChannelRequest | FocusedRead) {
+type ChannelPageRequest =
+  | GetPostsForChannelRequest
+  | FocusedRead
+  | GetPostsAroundLastUnreadRequest;
+
+function channelReadSource(request: ChannelPageRequest) {
+  if ("userId" in request) {
+    if (request.userId !== "me")
+      throw new TypeError("Unread history belongs to the current account.");
+    return { kind: "unread" as const };
+  }
   if ("focusedPostId" in request) {
     if (!isMattermostId(request.focusedPostId))
       throw new TypeError("Invalid focused post ID.");
-    return { kind: "focused" as const, postId: request.focusedPostId };
+    if (
+      request.threadCutoff !== undefined &&
+      (!isMattermostTime(request.threadCutoff, 0) ||
+        (request.threadCutoff > 0 && !isMattermostId(request.threadRootId)))
+    )
+      throw new TypeError("Invalid thread history access boundary.");
+    return {
+      kind: "focused" as const,
+      postId: request.focusedPostId,
+      ...(request.threadCutoff && {
+        threadCutoff: request.threadCutoff,
+        threadRootId: request.threadRootId,
+      }),
+    };
   }
   if (request.includeDeleted)
     throw new TypeError(
@@ -44,7 +70,7 @@ function channelReadSource(request: GetPostsForChannelRequest | FocusedRead) {
 
 /** Capture the order and boundaries with the request that produced them, before merging pages. */
 export function channelHistoryPage(
-  request: GetPostsForChannelRequest | FocusedRead,
+  request: ChannelPageRequest,
   page: PostList,
 ) {
   return describeChannelHistoryPage(
@@ -55,7 +81,7 @@ export function channelHistoryPage(
 }
 
 export function describeChannelHistoryPage(
-  request: GetPostsForChannelRequest | FocusedRead,
+  request: ChannelPageRequest,
   page: Omit<PostList, "posts">,
   changes: ChannelPostChange[],
 ) {
@@ -83,7 +109,7 @@ export function describeChannelHistoryPage(
   if (
     source.kind === "focused" &&
     !order.includes(source.postId) &&
-    (order.length > 0 || !firstInaccessiblePostTime)
+    (order.length > 0 || !(source.threadCutoff || firstInaccessiblePostTime))
   ) {
     throw new TypeError(
       "The focused message is missing from its visible page.",

@@ -67,6 +67,7 @@ interface ReplyWindow {
   savedAuthorsPrepared?: boolean;
   unavailable?:
     | "deleted"
+    | "archived"
     | "forbidden"
     | "unauthorized"
     | "session"
@@ -98,6 +99,7 @@ const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
   id: string;
+  storedBody?: LocalPost;
   reactions?: readonly Reaction[];
   reactionObservation?: string;
   cards?: readonly IntegrationCard[];
@@ -113,6 +115,12 @@ function visibleRow(
   post: ThreadPost,
   collapsedThreads = false,
 ) {
+  if (post.storedBody)
+    return {
+      ...post.storedBody,
+      cardRevision: post.cardRevision,
+      reactionObservation: post.reactionObservation,
+    };
   const change = channelPostChange(channelId, post.id, post, {
     cardObservation: post,
     collapsedThreads,
@@ -143,15 +151,23 @@ function compareReplies(
   return a.createAt - b.createAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+type RestoredThread = {
+  root: LocalPost;
+  replies: LocalPost[];
+  awaitingBody: string[];
+};
+
 export function openThreadReplyWindow(
   account: Account,
   scope: Scope,
   start?: LocalPost | { lastViewedAt: number; userId: string },
   initialRoot?: LocalPost,
-  retained?: RetainedThreadReplies,
+  saved?: RetainedThreadReplies | RestoredThread,
   removedRoot?: RemovedThreadRoot,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
+  const retained = saved && "up" in saved ? saved : undefined;
+  const restored = saved && "awaitingBody" in saved ? saved : undefined;
   const unread = start && "lastViewedAt" in start ? { ...start } : undefined;
   const focused = start && "id" in start ? start : undefined;
   if (
@@ -201,8 +217,8 @@ export function openThreadReplyWindow(
   let opened: Promise<void> | undefined;
   let readReplies = false;
   let state: ReplyWindow = {
-    root: retained?.root ?? initialRoot ?? null,
-    replies: retained?.replies ?? (focus ? [focus] : []),
+    root: saved?.root ?? initialRoot ?? null,
+    replies: saved?.replies ?? (focus ? [focus] : []),
     up: {
       status:
         retained?.up.status ??
@@ -219,6 +235,8 @@ export function openThreadReplyWindow(
     ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
+  const awaitingBody = new Set(restored?.awaitingBody);
+  const archived = new Map<string, LocalPost | null>();
   let observation = 0;
   let observeForwardPage: ReplyPageObserver | undefined;
   let followingStamp = 0;
@@ -236,11 +254,21 @@ export function openThreadReplyWindow(
       storedReactions.set(row.id, BigInt(row.reactionObservation));
   const cardsByPost = new Map(retained?.cardRevisions);
   const deleted = new Set<string>();
+  const withheld = new Set<string>();
+  const confirmedBelowCutoff = new Set<string>();
   let cutoff = 0;
   let inaccessibleRootAt = removedRoot?.createAt;
-  let observedUnavailable: "missing" | "deleted" | undefined;
+  let observedUnavailable:
+    | "missing"
+    | "deleted"
+    | "archived"
+    | "limited"
+    | undefined;
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
-    post.createAt > cutoff && !deleted.has(post.id);
+    (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
+    !deleted.has(post.id) &&
+    !withheld.has(post.id) &&
+    !awaitingBody.has(post.id);
 
   function preparePageAuthors(
     root: LocalPost,
@@ -291,6 +319,7 @@ export function openThreadReplyWindow(
   function stop(
     unavailable?: ReplyWindow["unavailable"] | "missing",
     firstInaccessiblePostTime?: number,
+    deletedWhileHidden = false,
   ) {
     if (
       lifetime.signal.aborted &&
@@ -299,12 +328,22 @@ export function openThreadReplyWindow(
         unavailable === observedUnavailable)
     )
       return;
+    const recoverable =
+      (unavailable === "archived" || unavailable === "limited") &&
+      observedUnavailable !== "deleted" &&
+      !deletedWhileHidden;
     observedUnavailable =
-      unavailable === "missing" || unavailable === "deleted"
+      recoverable || unavailable === "missing" || unavailable === "deleted"
         ? unavailable
         : undefined;
     if (observedUnavailable) inaccessibleRootAt ??= state.root?.createAt;
+    if (recoverable) {
+      // A cutoff and an exact denial may cover the same root in one refresh.
+      for (const id of awaitingBody) archived.set(id, null);
+      for (const id of seen) archived.set(id, null);
+    } else archived.clear();
     lifetime.abort();
+    awaitingBody.clear();
     seen.clear();
     priorityByPost.clear();
     reactionsByPost.clear();
@@ -367,7 +406,7 @@ export function openThreadReplyWindow(
       cutoff > 0 &&
       (inaccessibleRootAt ?? 0) <= cutoff
     )
-      stop("limited", cutoff);
+      stop("limited", cutoff, true);
     else stop("deleted");
     return observedUnavailable === "deleted";
   }
@@ -791,6 +830,9 @@ export function openThreadReplyWindow(
       if (access.kind === "cutoff") {
         if (access.time <= cutoff) return;
         cutoff = access.time;
+        for (const [id, row] of archived)
+          if (row && row.createAt <= cutoff) archived.set(id, null);
+        confirmedBelowCutoff.clear();
         for (const [id, edit] of reminderEdits)
           if (edit.createAt <= cutoff) reminderEdits.delete(id);
         inaccessibleRootAt =
@@ -805,16 +847,83 @@ export function openThreadReplyWindow(
         }
       } else {
         if (access.postId === rootId) {
-          stop("forbidden");
+          if (access.kind === "body" && observedUnavailable === "deleted")
+            return;
+          stop(access.kind === "body" ? "archived" : "forbidden");
           return;
         }
-        deleted.add(access.postId);
+        if (archived.has(access.postId)) archived.set(access.postId, null);
+        withheld.add(access.postId);
         reminderEdits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
       const replies = state.replies.filter(canShow);
       if (access.kind === "cutoff" || replies.length !== state.replies.length)
         publish({ ...state, replies, firstInaccessiblePostTime: cutoff });
+    },
+    restoredWindow(
+      changes: readonly HistoryChange[],
+    ): RestoredThread | undefined {
+      if (
+        observedUnavailable !== "archived" &&
+        observedUnavailable !== "limited"
+      )
+        return;
+      let root: LocalPost | undefined;
+      for (const change of changes) {
+        if (
+          change.channelId !== channelId ||
+          (change.kind === "save" && change.cachedProjection)
+        )
+          continue;
+        if (change.kind === "remove") {
+          if (change.id === rootId) {
+            stop("deleted");
+            return;
+          }
+          archived.delete(change.id);
+        } else if (change.id === rootId && change.rootId === null) {
+          root = change;
+        } else if (change.rootId === rootId && archived.has(change.id)) {
+          archived.set(change.id, change);
+        }
+      }
+      if (!root) return;
+      const replies: LocalPost[] = [];
+      const awaitingBody: string[] = [];
+      for (const [id, row] of archived) {
+        if (row) replies.push(row);
+        else awaitingBody.push(id);
+      }
+      return { root, replies: replies.sort(compareReplies), awaitingBody };
+    },
+    confirmBodies(changes: readonly HistoryChange[]) {
+      if (lifetime.signal.aborted) return;
+      const restored = [];
+      for (const change of changes) {
+        if (
+          change.kind !== "save" ||
+          change.cachedProjection ||
+          change.channelId !== channelId ||
+          change.rootId !== rootId ||
+          deleted.has(change.id)
+        )
+          continue;
+        const wasHidden = !canShow(change);
+        withheld.delete(change.id);
+        if (change.createAt <= cutoff) confirmedBelowCutoff.add(change.id);
+        const needsBody =
+          awaitingBody.delete(change.id) && !seen.has(change.id);
+        if (needsBody || (wasHidden && seen.has(change.id))) {
+          seen.add(change.id);
+          restored.push(change);
+        }
+      }
+      if (restored.length)
+        publish({
+          ...state,
+          replies: [...state.replies, ...restored].sort(compareReplies),
+        });
     },
     getSnapshot: () => state,
     hasReadPage: () => readReplies,
@@ -946,6 +1055,7 @@ export function openThreadReplyWindow(
       observeForwardPage = undefined;
       listeners.clear();
       observedUnavailable = undefined;
+      archived.clear();
       stop();
     },
   };

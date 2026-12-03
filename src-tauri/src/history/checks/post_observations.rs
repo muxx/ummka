@@ -5,7 +5,7 @@ use super::{
 use crate::history::{
     AccountHistory, CachedPostRead, HistoryDatabase, HistoryError, PageWrite, PostChange,
     PostObservation,
-    posts::{AiAttribution, DisplayPriority, READ},
+    posts::{AiAttribution, DisplayPriority, KNOWN_POST_CHANNEL, READ},
     schema::{MIGRATIONS, Migration},
     windows::read::LATEST,
 };
@@ -39,6 +39,48 @@ fn apply(view: &mut AccountHistory, channel: &str, row: PostChange) -> Result<()
         view.apply_channel_page(request, &[row])?,
         PageWrite::Applied
     );
+    Ok(())
+}
+
+#[test]
+fn archive_routes_a_point_only_root_and_rejects_an_invalidated_ticket() -> Result<(), HistoryError>
+{
+    let directory = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut reader = AccountHistory::open(directory.path(), &owner)?;
+    let mut link = AccountHistory::open(directory.path(), &owner)?;
+    let point = || {
+        serde_json::from_value(json!({
+            "channelId": CHANNEL, "createAt": VERSION, "updateAt": VERSION,
+        }))
+        .unwrap()
+    };
+    // The second signed point GET must remain usable without creating a history row.
+    for _ in 0..2 {
+        let ticket = reader.begin_cached_post_observation(ROOT.into())?;
+        assert_eq!(
+            reader.observe_cached_post(ticket, point())?,
+            CachedPostRead::Uncached
+        );
+    }
+    let archive = link.begin_cached_post_observation(ROOT.into())?;
+    assert_eq!(
+        link.archive_cached_post(archive)?,
+        CachedPostRead::Archived {
+            channel_id: Some(CHANNEL.into()),
+        }
+    );
+    assert!(reader.read_post(ROOT)?.is_none());
+    let slow = link.begin_cached_post_observation(ROOT.into())?;
+    apply(
+        &mut reader,
+        CHANNEL,
+        PostChange::Remove {
+            id: ROOT.into(),
+            channel_id: CHANNEL.into(),
+        },
+    )?;
+    assert_eq!(link.archive_cached_post(slow)?, CachedPostRead::Superseded);
     Ok(())
 }
 
@@ -109,6 +151,8 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
     let mut second = AccountHistory::open(root, &account)?;
     let sample_root = |priority| sample(ROOT, CHANNEL, VERSION, priority, None);
     let observation = |priority| PostObservation {
+        create_at: VERSION,
+        root_id: None,
         channel_id: CHANNEL.into(),
         update_at: VERSION,
         display_priority: Some(priority),
@@ -268,6 +312,11 @@ fn migrates_populated_posts_and_orders_full_priority_observations() -> Result<()
     view.read(|tx| {
         for (sql, values, index) in [
             (READ, vec![ROOT], "USING PRIMARY KEY"),
+            (
+                KNOWN_POST_CHANNEL,
+                vec![ROOT],
+                "SEARCH history_body_access USING PRIMARY KEY",
+            ),
             (LATEST, vec!["1", "60"], "history_window_order"),
         ] {
             let mut explain = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;

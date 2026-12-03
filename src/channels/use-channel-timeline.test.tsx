@@ -135,6 +135,7 @@ test.each([
         channelId,
         collapsedThreads: collapsed,
         postId: anchor.id,
+        ...(anchor.rootId && { parentId: anchor.rootId }),
         perPage: 30,
       },
     ]);
@@ -1319,4 +1320,31 @@ test("opening an unread destination reads one local window and leaves the curren
     older: 30,
   });
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("the mounted timeline shows a restored signed body without reopening the channel", async () => {
+  const native = account();
+  const original = end(root, old);
+  native.readChannelWindow.mockResolvedValue(original);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  view.result.current.viewport.current = viewport([old.id], true);
+  native.readChannelWindow.mockResolvedValue(end(old));
+  await act(async () =>
+    view.result.current.restrictHistory({
+      kind: "unavailable",
+      postId: root.id,
+    }),
+  );
+  expect(view.result.current.page?.posts).toEqual([old]);
+  const restored = {
+    ...root,
+    message: "Server restored this version",
+    updateAt: 200,
+  };
+  native.readChannelWindow.mockResolvedValue(end(restored, old));
+  await act(async () =>
+    native.notify(channelId, undefined, [{ kind: "save", ...restored }]),
+  );
+  expect(view.result.current.page?.posts).toEqual([restored, old]);
 });

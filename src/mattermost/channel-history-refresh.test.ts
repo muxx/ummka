@@ -38,10 +38,17 @@ function setup(fetchApi: typeof fetch) {
     new Configuration({ basePath: "https://team.example.test", fetchApi }),
   );
   const writer = {
+    publishAfterCommit: <T>(operation: () => Promise<T>) => operation(),
     begin: vi.fn(async (_channel: string) => 17),
     store: vi.fn(
-      async (_load: number, _page: unknown): Promise<ChannelRefreshResult> => ({
+      async (
+        _load: number,
+        page: { changes: { id: string }[] },
+      ): Promise<
+        ChannelRefreshResult & { confirmed: string[]; withheld?: string[] }
+      > => ({
         kind: "applied",
+        confirmed: page.changes.map((post) => post.id),
       }),
     ),
     cancel: vi.fn(async (_load: number) => {}),
@@ -61,7 +68,7 @@ test("waits for the native revision before HTTP and snapshots the requested chan
     sent = vi.fn<typeof fetch>(async () => response());
   const { api, writer } = setup(sent);
   writer.begin.mockImplementation(() => token.pending);
-  writer.store.mockResolvedValueOnce({ kind: "superseded" });
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [] });
   const query = { ...request, channelId };
   const observe = vi.fn();
   const operation = refreshChannelHistory(
@@ -87,6 +94,55 @@ test("waits for the native revision before HTTP and snapshots the requested chan
   );
   expect(writer.cancel).not.toHaveBeenCalled();
 });
+
+test.each([
+  { channelCutoff: 0, parentId: "r".repeat(26) },
+  { channelCutoff: 30, parentId: undefined },
+])(
+  "publishes the resolved thread scope and channel cutoff $channelCutoff for a limited focus",
+  async ({ channelCutoff, parentId }) => {
+    const { api, writer } = setup(async (url) =>
+      Response.json({
+        order: [],
+        posts: {},
+        prev_post_id: "",
+        next_post_id: "",
+        first_inaccessible_post_time: String(url).includes("/thread")
+          ? 120
+          : channelCutoff,
+      }),
+    );
+    writer.store.mockResolvedValueOnce({
+      kind: "inaccessible",
+      confirmed: [],
+      firstInaccessiblePostTime: 120,
+    });
+    await expect(
+      refreshChannelHistory(api, writer, {
+        ...request,
+        kind: "focused",
+        postId: id,
+        parentId,
+      }),
+    ).resolves.toEqual({
+      kind: "inaccessible",
+      firstInaccessiblePostTime: 120,
+      channelCutoff,
+    });
+    expect(writer.store).toHaveBeenCalledWith(
+      17,
+      expect.objectContaining({
+        firstInaccessiblePostTime: channelCutoff,
+        source: {
+          kind: "focused",
+          postId: id,
+          threadRootId: parentId ?? id,
+          threadCutoff: 120,
+        },
+      }),
+    );
+  },
+);
 
 test("a cancelled outstanding ticket is released even when native begin completes late", async () => {
   const token = gate<number>(),
@@ -338,7 +394,7 @@ test("invalid input stops before reserving and malformed responses release the t
 
 test("the submitted transaction returns its own result after HTTP cancellation", async () => {
   const entered = gate<void>(),
-    committed = gate<ChannelRefreshResult>();
+    committed = gate<ChannelRefreshResult & { confirmed: string[] }>();
   const removed = "r".repeat(26);
   const { api, writer } = setup(async () =>
     Response.json({
@@ -362,7 +418,7 @@ test("the submitted transaction returns its own result after HTTP cancellation",
   await entered.pending;
   expect(observe).not.toHaveBeenCalled();
   controller.abort("after submission");
-  committed.resolve({ kind: "applied" });
+  committed.resolve({ kind: "applied", confirmed: [id, removed] });
   await expect(operation).resolves.toEqual({ kind: "applied" });
   expect(writer.cancel).not.toHaveBeenCalled();
   expect(observe).toHaveBeenCalledExactlyOnceWith(
@@ -373,6 +429,53 @@ test("the submitted transaction returns its own result after HTTP cancellation",
     [id],
   );
 });
+
+test("a superseded cutoff asks subscribers to reread SQLite without publishing the stale page", async () => {
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id],
+      posts: { [id]: wire(id) },
+      first_inaccessible_post_time: 20,
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [] });
+  const committed = vi.fn();
+  await expect(
+    refreshChannelHistory(api, writer, request, undefined, committed),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(committed).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+test.each(["applied", "superseded"] as const)(
+  "publishes exact withheld IDs from the %s unread transaction",
+  async (kind) => {
+    const { api, writer } = setup(async () =>
+      Response.json({
+        order: [],
+        posts: {},
+        first_inaccessible_post_time: 150,
+      }),
+    );
+    writer.store.mockResolvedValueOnce({ kind, confirmed: [], withheld: [id] });
+    const committed = vi.fn();
+    await refreshChannelHistory(
+      api,
+      writer,
+      {
+        kind: "unread",
+        channelId,
+        collapsedThreads: false,
+        older: 1,
+        newer: 1,
+      },
+      undefined,
+      committed,
+    );
+    expect(committed.mock.calls.map((call) => [call[0], call[2]])).toEqual([
+      [[], [{ kind: "body", postId: id }]],
+    ]);
+  },
+);
 
 test("keeps a confirmed history cutoff even when an empty recent page leaves SQLite unchanged", async () => {
   const { api, writer } = setup(async () =>
@@ -385,5 +488,107 @@ test("keeps a confirmed history cutoff even when an empty recent page leaves SQL
   expect(writer.store).toHaveBeenCalledWith(
     17,
     expect.objectContaining({ order: [], firstInaccessiblePostTime: 20 }),
+  );
+});
+
+test("signed unread context keeps both edges and sends only observed tail order", async () => {
+  const before = "b".repeat(26);
+  const after = "a".repeat(26);
+  const { api, writer } = setup(async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    expect(url.pathname).toBe(
+      `/api/v4/users/me/channels/${channelId}/posts/unread`,
+    );
+    expect(url.searchParams.get("limit_before")).toBe("3");
+    expect(url.searchParams.get("limit_after")).toBe("2");
+    expect(url.searchParams.get("collapsedThreads")).toBe("true");
+    return Response.json({
+      order: [id],
+      posts: { [id]: wire(id) },
+      prev_post_id: before,
+      next_post_id: after,
+    });
+  });
+  const committed = vi.fn();
+  const unread = {
+    ...request,
+    kind: "unread",
+    collapsedThreads: true,
+    newer: 1,
+    older: 3,
+  } as const;
+  await refreshChannelHistory(api, writer, unread, undefined, committed);
+  expect(writer.store).toHaveBeenCalledWith(
+    17,
+    expect.objectContaining({
+      source: { kind: "unread" },
+      order: [id],
+      prevPostId: before,
+      nextPostId: after,
+    }),
+  );
+  expect(committed).toHaveBeenCalledWith(expect.any(Array), undefined);
+  for (const [older, newer] of [
+    [-1, 0],
+    [100, 100],
+    [0, 0.5],
+  ]) {
+    await expect(
+      refreshChannelHistory(api, writer, { ...unread, older, newer }),
+    ).rejects.toThrow(RangeError);
+  }
+  expect(writer.begin).toHaveBeenCalledTimes(1);
+});
+
+test("a superseded page publishes the independently confirmed body without moving the cursor", async () => {
+  const withheld = "x".repeat(26);
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id, withheld],
+      posts: { [id]: wire(id), [withheld]: wire(withheld) },
+      first_inaccessible_post_time: 5,
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [id] });
+  const received = vi.fn();
+  const emoji = vi.fn((posts: Iterable<{ id?: string }>) =>
+    Array.from(posts, (p) => p.id),
+  );
+  await expect(
+    refreshChannelHistory(api, writer, request, undefined, received, emoji),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(received).toHaveBeenCalledExactlyOnceWith(
+    [expect.objectContaining({ id })],
+    undefined,
+  );
+  expect(emoji.mock.results[0].value).toEqual([id]);
+});
+
+test("a superseded since page publishes its committed deletion without moving the cursor", async () => {
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: [id],
+      posts: { [id]: { ...wire(id), update_at: 20, delete_at: 20 } },
+    }),
+  );
+  writer.store.mockResolvedValueOnce({ kind: "superseded", confirmed: [id] });
+  const committed = vi.fn();
+  await expect(
+    refreshChannelHistory(
+      api,
+      writer,
+      {
+        channelId,
+        collapsedThreads: false,
+        kind: "since",
+        since: 1,
+      },
+      undefined,
+      committed,
+    ),
+  ).resolves.toEqual({ kind: "superseded" });
+  expect(committed).toHaveBeenCalledExactlyOnceWith(
+    [{ kind: "remove", id, channelId }],
+    undefined,
   );
 });

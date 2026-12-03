@@ -57,9 +57,9 @@ pub use lifecycle::AccountHistory;
 pub use post_acknowledgements::PostAcknowledgements;
 pub(crate) use posts::{
     CachedPostObservation, CachedPostRead, CardImageVisibility, OwnPostLoad, OwnPostTarget,
-    OwnPostWrite, PostEventWrite, PostObservation,
+    OwnPostWrite, PostEventWrite, PostObservation, ThreadPreview,
 };
-pub use posts::{ChannelPostLoad, PageWrite, PostChange, StoredPost};
+pub use posts::{ChannelPostLoad, PageCommit, PageWrite, PostChange, StoredPost};
 mod schedule;
 pub(crate) mod schedule_attempt;
 mod schema;
@@ -77,6 +77,7 @@ pub use sidebar::{
 };
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};
+mod read_access;
 mod windows;
 pub use windows::{ChannelHistoryPage, WindowEdge, WindowSlice, WindowSource};
 pub(crate) mod working_drafts;

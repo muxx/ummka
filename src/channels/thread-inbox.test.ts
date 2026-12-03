@@ -1,11 +1,15 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type FollowedPageRead,
+  publishFollowedThreads,
+} from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChanges } from "../mattermost/channel-post-records.ts";
 import { openThreadInbox, type ParkedThreadWindow } from "./thread-inbox.ts";
 
 type Reader = Parameters<typeof openThreadInbox>[0];
-type Page = Awaited<ReturnType<Reader["readFollowedThreads"]>>;
+type Page = Awaited<ReturnType<FollowedPageRead>>;
 const teamId = "t".repeat(26);
 const row = (id: string, time = 50): Page["items"][number] => ({
   id: id.repeat(26),
@@ -31,7 +35,8 @@ const page = (items: Page["items"], more = false): Page => ({
 });
 function setup() {
   const account = {
-    readFollowedThreads: vi.fn<Reader["readFollowedThreads"]>(),
+    publishFollowedThreads,
+    readFollowedThreads: vi.fn<FollowedPageRead>(),
     readFollowedThreadTotals: vi
       .fn<Reader["readFollowedThreadTotals"]>()
       .mockResolvedValue(totals),
@@ -614,6 +619,52 @@ const observedRoot = {
   isPinned: false,
 };
 const visibleA = { ...a, post: observedRoot };
+
+test.each([true, false])(
+  "an archived first-page preview stays hidden while the second page is pending (already watching channel: %s)",
+  async (sameChannel) => {
+    const { account } = setup();
+    const history = createChannelHistoryChanges();
+    const view = openThreadInbox(account, teamId, history.subscribe);
+    const old = {
+      ...b,
+      post: {
+        ...observedRoot,
+        id: b.id,
+        channelId: sameChannel ? observedRoot.channelId : teamId,
+      },
+    };
+    const older = deferred<Page>();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([old], true))
+      .mockResolvedValueOnce(page([d]))
+      .mockResolvedValueOnce(page([visibleA], true))
+      .mockReturnValueOnce(older.promise);
+    await view.show("followed");
+    await view.loadMore();
+    view.hide();
+    const refresh = view.show("followed");
+    await vi.waitFor(() =>
+      expect(account.readFollowedThreads).toHaveBeenLastCalledWith(
+        { teamId, unread: false, before: a.id },
+        expect.any(AbortSignal),
+      ),
+    );
+    history.notifyAccess(observedRoot.channelId, undefined, {
+      kind: "body",
+      postId: a.id,
+    });
+    expect(view.getSnapshot().page.rows).toEqual([old, d]);
+    older.resolve(page([d]));
+    await refresh;
+    expect(view.getSnapshot().page.rows?.[0]).toMatchObject({
+      id: a.id,
+      post: null,
+    });
+    expect(view.isRootLimited(a.id)).toBe(true);
+    view.close();
+  },
+);
 
 test.each(["visible", "denied"] as const)(
   "settled replacements release all unreferenced %s roots",

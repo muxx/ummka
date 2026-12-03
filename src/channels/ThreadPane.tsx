@@ -146,7 +146,7 @@ type Props = {
   nameFormat: NameFormat;
   sessionIssue: (issue: "session" | "unauthorized") => void;
   eventReader: RefObject<Reader | null>;
-  historyAccess?: ChannelHistoryAccess;
+  historyByChannel?: ReadonlyMap<string, ChannelHistoryAccess>;
   liveUnread?: LiveUnread;
   onOpened?: () => void;
   onUnavailable?: (reason: "forbidden" | "limited" | "failed") => void;
@@ -176,8 +176,9 @@ export function ThreadPane(props: Props) {
     prepared,
     confirmFollowing,
     eventReader,
-    historyAccess,
+    historyByChannel,
   } = props;
+  const historyAccess = historyByChannel?.get(post.channelId);
   const retained = props.inboxWindow?.retained;
   const registerWindow = props.inboxWindow?.register;
   const park = props.inboxWindow?.park;
@@ -190,18 +191,16 @@ export function ThreadPane(props: Props) {
   const [session, setSession] = useState<{
     reader: Reader;
     following?: Following;
+    restoredRoot?: LocalPost;
   } | null>(null);
   useLayoutEffect(() => {
     const rootId = post.rootId ?? post.id;
-    const reader =
+    const scope = { channelId: post.channelId, rootId, collapsedThreads };
+    let reader =
       prepared ??
       openThreadReplyWindow(
         connection,
-        {
-          channelId: post.channelId,
-          rootId,
-          collapsedThreads,
-        },
+        scope,
         published?.rootId
           ? published
           : lastViewedAt !== undefined
@@ -211,20 +210,47 @@ export function ThreadPane(props: Props) {
         retained?.replies,
         removedRoot,
       );
-    const following = collapsedThreads
-      ? openThreadFollowControl(
-          connection,
-          teamId,
-          post.channelId,
-          rootId,
-          reader,
-          confirmFollowing,
-        )
-      : undefined;
+    const follow = (current: Reader) =>
+      collapsedThreads
+        ? openThreadFollowControl(
+            connection,
+            teamId,
+            post.channelId,
+            rootId,
+            current,
+            confirmFollowing,
+          )
+        : undefined;
+    let following = follow(reader);
     setSession({ reader, following });
     eventReader.current = reader;
+    const unsubscribe = connection.subscribeToChannelHistory(
+      post.channelId,
+      (_source, changes, _order, _dispatch, reaction) => {
+        if (connection.lifetime.aborted) return;
+        const restored = changes && reader.restoredWindow(changes);
+        if (restored && !historyByChannel?.get(post.channelId)?.revoked) {
+          following?.close();
+          if (reader !== prepared) reader.close();
+          const boundary =
+            lastViewedAt === undefined ? undefined : { lastViewedAt, userId };
+          reader = openThreadReplyWindow(
+            connection,
+            scope,
+            boundary,
+            undefined,
+            restored,
+          );
+          following = follow(reader);
+          eventReader.current = reader;
+          setSession({ reader, following, restoredRoot: restored.root });
+        }
+        if (changes) reader.confirmBodies(changes);
+        if (reaction) reader.applyReactionSnapshot(reaction);
+      },
+    );
     const unregister = registerWindow?.(rootId, () => {
-      if (!park || prepared) return;
+      if (!park || reader === prepared) return;
       const place = feed.current?.getReadingPlace();
       const replies = place && reader.retain(place);
       if (place && replies)
@@ -239,9 +265,10 @@ export function ThreadPane(props: Props) {
     });
     return () => {
       if (eventReader.current === reader) eventReader.current = null;
+      unsubscribe();
       unregister?.();
       following?.close();
-      if (!prepared) reader.close();
+      if (reader !== prepared) reader.close();
     };
   }, [
     connection,
@@ -259,6 +286,7 @@ export function ThreadPane(props: Props) {
     retained,
     registerWindow,
     park,
+    historyByChannel,
   ]);
   useLayoutEffect(() => {
     if (!session || !historyAccess) return;
@@ -271,13 +299,23 @@ export function ThreadPane(props: Props) {
       { kind: "cutoff", time: historyAccess.cutoff },
       post.rootId ? undefined : post.createAt,
     );
-    for (const postId of historyAccess.unavailablePosts ?? [])
-      reader.restrictHistory({ kind: "unavailable", postId });
+    for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
+      reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post]);
   return session ? (
     <ThreadContent
       {...props}
       {...session}
+      post={session.restoredRoot ?? post}
+      inboxWindow={
+        session.restoredRoot && props.inboxWindow
+          ? {
+              ...props.inboxWindow,
+              retained: undefined,
+              confirmedRoot: session.restoredRoot,
+            }
+          : props.inboxWindow
+      }
       feedRef={feed}
       focusRef={focus}
       composerRef={composer}
@@ -308,7 +346,7 @@ function ThreadContent({
   checkView,
   onUnavailable,
   inboxWindow,
-  historyAccess,
+  historyByChannel,
   liveUnread,
   feedRef,
   focusRef,
@@ -339,16 +377,7 @@ function ThreadContent({
     [reader, feedRef],
   );
   const state = useSyncExternalStore(subscribe, reader.getSnapshot);
-  useLayoutEffect(
-    () =>
-      connection.subscribeToChannelHistory(
-        reader.channelId,
-        (_source, _posts, _order, _dispatch, reaction) => {
-          if (reaction) reader.applyReactionSnapshot(reaction);
-        },
-      ),
-    [connection, reader],
-  );
+  const historyAccess = historyByChannel?.get(post.channelId);
   const review = useSyncExternalStore(
     readVisit?.subscribeAutoReview ?? noSubscription,
     readVisit?.getAutoReview ?? noReview,

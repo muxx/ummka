@@ -28,9 +28,11 @@ function setup() {
     cancel: vi.fn(async () => {}),
     store: vi
       .fn<Parameters<typeof applyPostEventHistory>[1]["store"]>()
-      .mockImplementation(async (_load, changes) => ({
+      .mockImplementation(async (_load, changes, archived) => ({
+        archived,
         kind: "applied",
         changes,
+        confirmed: changes.map((row) => row.id),
       })),
   };
   const owner = new AbortController();
@@ -58,7 +60,7 @@ test("takes the SQLite ticket before HTTP and applies addressed edits and a dele
     expect.objectContaining({ kind: "save", id: postId, message: "updated" }),
     { kind: "remove", channelId, id: rootId },
   ]);
-  expect(writer.store).toHaveBeenCalledWith(13, receipt.changes);
+  expect(writer.store).toHaveBeenCalledWith(13, receipt.changes, []);
   expect(writer.cancel).not.toHaveBeenCalled();
 });
 test("an invalid owner or changed root releases the receipt and commits no partial deletion", async () => {
@@ -92,6 +94,77 @@ test("losing visibility of a single edited post does not authorize deleting its 
   expect(result.changes).toEqual([{ kind: "remove", channelId, id: rootId }]);
   expect(writer.cancel).not.toHaveBeenCalled();
 });
+test("only an explicit archive denial enters the ordered event transaction", async () => {
+  const { api, writer, run } = setup();
+  for (const [status, flag, expected] of [
+    [403, "1", true],
+    [403, "0", false],
+    [404, "1", false],
+  ] as const) {
+    api.getPost.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, {
+          status,
+          headers: { "First-Inaccessible-Post-Time": flag },
+        }),
+      ),
+    );
+    const receipt = await run([edited]);
+    expect(writer.store).toHaveBeenLastCalledWith(
+      13,
+      [],
+      expected ? [postId] : [],
+    );
+    expect(receipt.refused).toEqual(
+      !expected && status === 403 ? [postId] : undefined,
+    );
+    expect(receipt.archived).toEqual(expected ? [postId] : undefined);
+  }
+  writer.store.mockResolvedValueOnce({ kind: "superseded" });
+  api.getPost.mockRejectedValueOnce(
+    new ResponseError(
+      new Response(null, {
+        status: 403,
+        headers: { "First-Inaccessible-Post-Time": "1" },
+      }),
+    ),
+  );
+  expect((await run([edited])).refused).toBeUndefined();
+});
+test("a held edit that SQLite reports archived reaches the reader as a refusal", async () => {
+  const { api, writer, owner } = setup();
+  let deliver!: (post: Post) => void;
+  api.getPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        deliver = resolve;
+      }),
+  );
+  const observe = vi.fn();
+  const read = applyPostEventHistory(
+    api,
+    writer,
+    channelId,
+    [edited],
+    owner.signal,
+    observe,
+  );
+  await vi.waitFor(() => expect(api.getPost).toHaveBeenCalledOnce());
+  writer.store.mockResolvedValueOnce({
+    kind: "applied",
+    changes: [],
+    confirmed: [],
+    archived: [postId],
+  });
+  deliver(wire);
+  expect(await read).toEqual({
+    result: { kind: "applied" },
+    changes: [],
+    archived: [postId],
+  });
+  expect(observe.mock.calls.flat(2)).toEqual([]);
+});
+
 test("an abort during GET releases the ticket even when the transport returns a response", async () => {
   const { api, owner, writer, run } = setup();
   api.getPost.mockImplementationOnce(async () => {

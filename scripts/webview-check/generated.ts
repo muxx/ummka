@@ -887,7 +887,7 @@ export async function checkGeneratedRequests(ports: string[]) {
       checkPostReactions(accountRoot, accountPrefix),
     );
     await androidFixtureStep("team-reads", () =>
-      checkTeamReads(accountRoot, accountPrefix),
+      checkTeamReads(accountRoot, accountPrefix, observed),
     );
     const prepared = await resolveComposerSubmission(
       { message: "-:fixture+wave:", hasAttachments: false, scheduled: false },

@@ -1,8 +1,14 @@
+import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
   LocalPost,
+} from "../mattermost/local-history.ts";
+import {
+  type HiddenPosts,
+  hidePost,
+  isPostHidden,
 } from "../mattermost/local-history.ts";
 import {
   type PreparedConversation,
@@ -55,8 +61,21 @@ export type RetainedChannelWindow = {
 export type ChannelHistoryAccess = {
   revoked: boolean;
   cutoff: number;
-  unavailablePosts?: ReadonlySet<string>;
+  unavailablePosts?: ReadonlyMap<string, "unavailable" | "body">;
 };
+
+export function confirmHistoryBodies(
+  changes: readonly ChannelPostChange[],
+  unavailable: HiddenPosts,
+  cutoff: number,
+) {
+  for (const change of changes) {
+    if (change.kind !== "save" || change.cachedProjection) continue;
+    unavailable.delete(change.id);
+    cutoff = Math.min(cutoff, change.createAt - 1);
+  }
+  return cutoff;
+}
 
 export type TimelineAccount = Pick<
   WorkspaceConnection,
@@ -114,7 +133,7 @@ function sameReading(before: ReadingPosition, after: ReadingPosition) {
         before.every((id, index) => after[index] === id);
 }
 
-function restrictedPage(
+export function restrictedPage(
   page: LocalChannelWindow,
   cutoff: number,
   excludes?: (post: LocalPost) => boolean,
@@ -171,16 +190,15 @@ export function createTimelineReader(
     retained?.page.firstInaccessiblePostTime ?? 0,
     !target ? (rememberedAccess?.cutoff ?? 0) : 0,
   );
-  const unavailable = new Set(rememberedAccess?.unavailablePosts);
+  const unavailable = new Map(rememberedAccess?.unavailablePosts);
   // Keep just the affected visible snapshot rows shielded from local reads
   // already in flight. The next committed projection replaces this snapshot.
   const removedWhileHidden = new Set<string>();
   function hides({ id, rootId }: LocalPost) {
     return (
-      unavailable.has(id) ||
+      isPostHidden(unavailable, id, rootId) ||
       removedWhileHidden.has(id) ||
-      (rootId !== null &&
-        (unavailable.has(rootId) || removedWhileHidden.has(rootId)))
+      (rootId !== null && removedWhileHidden.has(rootId))
     );
   }
   let state = empty(
@@ -706,13 +724,31 @@ export function createTimelineReader(
     }
   }
 
+  function restrictHistory(access: LiveHistoryAccess) {
+    if (access.kind === "cutoff") {
+      if (access.time <= confirmedCutoff) return;
+      confirmedCutoff = access.time;
+    } else {
+      if (!hidePost(unavailable, access)) return;
+    }
+    publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
+    changed = true;
+    void readChanges();
+  }
   return {
     viewport,
     watchChanges() {
       if (!channelId || !eligible || collapsedThreads === null) return;
       return account.subscribeToChannelHistory(
         channelId,
-        (source, posts, _order, _dispatch, reaction) => {
+        (source, posts, _order, _dispatch, reaction, access) => {
+          for (const restriction of access ?? []) restrictHistory(restriction);
+          if (posts)
+            confirmedCutoff = confirmHistoryBodies(
+              posts,
+              unavailable,
+              confirmedCutoff,
+            );
           if (source && pending?.signal === source) return;
           if (reaction) {
             applyReactions(reaction);
@@ -805,18 +841,7 @@ export function createTimelineReader(
       pending = undefined;
       clearPage("forbidden");
     },
-    restrictHistory(access: LiveHistoryAccess) {
-      if (access.kind === "cutoff") {
-        if (access.time <= confirmedCutoff) return;
-        confirmedCutoff = access.time;
-      } else {
-        if (unavailable.has(access.postId)) return;
-        unavailable.add(access.postId);
-      }
-      publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
-      changed = true;
-      void readChanges();
-    },
+    restrictHistory,
     retry() {
       if (activeEdge) return;
       if (!retryChange) return read();

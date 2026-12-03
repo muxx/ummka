@@ -192,7 +192,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     let own = writer.begin_own_post_change(own_target(ROOT, None))?;
     let event = observer.begin_channel_load(CHANNEL)?;
     assert!(matches!(
-        observer.apply_channel_events(event, vec![remove(ROOT)])?,
+        observer.apply_channel_events(event, vec![remove(ROOT)], vec![])?,
         PostEventWrite::Applied { .. }
     ));
     assert!(observer.read_post(ROOT)?.is_none());
@@ -486,8 +486,9 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
                 update_at,
                 "stale event body",
             )],
+            vec![],
         )?;
-        assert!(matches!(result, PostEventWrite::Applied { changes }
+        assert!(matches!(result, PostEventWrite::Applied { changes, .. }
             if matches!(changes.as_slice(), [PostChange::Save(post)]
                 if post.message == "valid after unrelated removal" && post.update_at == version)));
     }
@@ -568,8 +569,8 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
     observer.write(|tx| {
         tx.execute_batch(
             "WITH RECURSIVE channels(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM channels WHERE n<256)
-             INSERT INTO history_window(channel_id,collapsed,inaccessible)
-             SELECT printf('%026d',n),0,99 FROM channels;
+             INSERT INTO history_access(channel_id,thread_id,cutoff,observation)
+             SELECT printf('%026d',n),'',99,1 FROM channels;
              ANALYZE;",
         )?;
         let plan: String = tx.query_row(
@@ -577,7 +578,7 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
             [CHANNEL],
             |row| row.get(3),
         )?;
-        assert!(plan.contains("history_window_by_channel"), "{plan}");
+        assert!(plan.contains("history_access USING PRIMARY KEY"), "{plan}");
         println!("SQLite own-edit cutoff lookup: {plan}");
         Ok(())
     })?;
@@ -601,7 +602,16 @@ fn own_post_ticket_preserves_cutoff_membership_and_login_scope() -> Result<(), H
         writer.store_own_post_change(&edit, &save(ROOT, CHANNEL, None, 51, "outside cutoff"))?,
         OwnPostWrite::Unavailable
     );
-    assert_eq!(observer.read_post(ROOT)?.unwrap().message, "cached");
+    assert!(observer.read_post(ROOT)?.is_none());
+    observer.read(|tx| {
+        let raw: String = tx.query_row(
+            "SELECT message FROM history_post WHERE id=?1",
+            [ROOT],
+            |r| r.get(0),
+        )?;
+        assert_eq!(raw, "cached");
+        Ok(())
+    })?;
 
     observer.write(|tx| {
         tx.execute(

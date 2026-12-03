@@ -226,3 +226,27 @@ test.each(["first read", "refresh", "second read"] as const)(
     );
   },
 );
+
+test("flat navigation keeps the signed parent when the first-seen reply has no cached channel window", async () => {
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(null);
+  native.refreshChannelHistory.mockResolvedValue({
+    kind: "inaccessible",
+    firstInaccessiblePostTime: 100,
+  });
+  const signal = new AbortController().signal;
+  await expect(
+    prepareFocusedConversation(native, reply, false, signal),
+  ).resolves.toMatchObject({ status: "inaccessible" });
+  expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId,
+      collapsedThreads: false,
+      kind: "focused",
+      postId: reply.id,
+      parentId: root.id,
+      perPage: 30,
+    },
+    signal,
+  );
+});

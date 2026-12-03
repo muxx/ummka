@@ -250,6 +250,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::membership::begin_channel_membership_change,
             rest_ipc::membership::apply_channel_membership_change,
             rest_ipc::membership::release_channel_membership_change,
+            rest_ipc::history::check_thread_previews,
             rest_ipc::history::read_saved_post,
             rest_ipc::history::begin_live_reaction_load,
             rest_ipc::history::store_live_reactions,

@@ -5,7 +5,10 @@ import {
   type ChannelPostChange,
   mergePostObservation,
 } from "../mattermost/channel-post-records.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LiveHistoryAccess,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import type {
   RemovedThreadRoot,
   RetainedThreadReplies,
@@ -13,11 +16,17 @@ import type {
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Account = ReturnType<typeof accountFollowedThreads>;
-type Reader = Pick<Account, "readFollowedThreads" | "readFollowedThreadTotals">;
-type Row = Awaited<
-  ReturnType<Reader["readFollowedThreads"]>
->["items"][number] & {
+type PageRead = Account["readFollowedThreads"];
+type Reader = Pick<Account, "readFollowedThreadTotals"> & {
+  publishFollowedThreads(
+    query: Parameters<PageRead>[0],
+    signal: AbortSignal,
+    publish: (rows: Awaited<ReturnType<PageRead>>["items"]) => void,
+  ): ReturnType<PageRead>;
+};
+type Row = Awaited<ReturnType<PageRead>>["items"][number] & {
   removedRoot?: RemovedThreadRoot;
+  limitedChannel?: string;
 };
 type Read = Awaited<ReturnType<Account["markFollowedThreadRead"]>>;
 type Totals = Awaited<ReturnType<Reader["readFollowedThreadTotals"]>>;
@@ -142,7 +151,10 @@ export function openThreadInbox(
       positions: Partial<Record<ThreadInboxTab, number>>;
     } | null
   >();
-  const roots = new Map<string, { order: number; post: Row["post"] }>();
+  const roots = new Map<
+    string,
+    { order: number; post: Row["post"]; limitedChannel?: string }
+  >();
   const parked = new Map<string, ParkedThreadWindow>();
   // A reaction list survives partial post updates and carries its read order with it.
   const reactionReadTimes = new WeakMap<
@@ -228,7 +240,8 @@ export function openThreadInbox(
   }
   function observeRoot(id: string, post: Row["post"], order: number) {
     const prior = roots.get(id);
-    if (deniedRoots.has(id) || removedRoots.has(id)) return;
+    if (deniedRoots.has(id) || removedRoots.has(id) || prior?.limitedChannel)
+      return;
     if (prior && order < prior.order) {
       // Later visibility wins; two visible roots can also be ordered by their server revisions.
       if (!post || !prior.post || post.updateAt <= prior.post.updateAt) return;
@@ -248,6 +261,23 @@ export function openThreadInbox(
     }
     if (!post) discardRootWindow(id);
     roots.set(id, { order, post });
+  }
+  function acceptPreview(row: Row, order: number, refreshing: boolean) {
+    if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
+      deniedRoots.delete(row.id);
+    if (
+      row.limitedChannel &&
+      !deniedRoots.has(row.id) &&
+      !removedRoots.has(row.id) &&
+      (roots.get(row.id)?.order ?? 0) <= order
+    ) {
+      roots.set(row.id, {
+        order,
+        post: null,
+        limitedChannel: row.limitedChannel,
+      });
+      discardRootWindow(row.id);
+    } else observeRoot(row.id, row.post, order);
   }
   function discardRootWindow(id: string) {
     for (const [key, window] of parked) {
@@ -300,6 +330,10 @@ export function openThreadInbox(
     const channels = new Set(
       [...parked.values()].map(({ replies }) => replies.root.channelId),
     );
+    for (const root of roots.values()) {
+      const channel = root.post?.channelId ?? root.limitedChannel;
+      if (channel) channels.add(channel);
+    }
     for (const [channelId, unsubscribe] of historySubscriptions) {
       if (channels.has(channelId)) continue;
       unsubscribe();
@@ -311,9 +345,53 @@ export function openThreadInbox(
         channelId,
         subscribeToHistory(
           channelId,
-          (_source, changes, _order, signedReadStartedAt) => {
-            if (changes?.length)
-              observeParkedPosts(channelId, changes, signedReadStartedAt);
+          (
+            _source,
+            changes,
+            _order,
+            signedReadStartedAt,
+            _reaction,
+            access,
+          ) => {
+            if (changes?.length || access?.length)
+              observeParkedPosts(
+                channelId,
+                changes ?? [],
+                signedReadStartedAt,
+                access,
+              );
+          },
+          {
+            *current() {
+              for (const { post } of roots.values())
+                if (post?.channelId === channelId) yield post;
+            },
+            apply({ bodies, threadId }) {
+              let changed = false;
+              for (const [id, post] of Object.entries(bodies)) {
+                if (threadId && threadId !== id) continue;
+                const current = roots.get(id);
+                if (current?.post?.channelId !== channelId) continue;
+                if (post) {
+                  roots.set(id, {
+                    order: ++pageReadOrder,
+                    post: withKnownFileNames(post, current.post),
+                  });
+                } else {
+                  roots.set(id, {
+                    order: ++pageReadOrder,
+                    post: null,
+                    limitedChannel: channelId,
+                  });
+                  discardRootWindow(id);
+                }
+                changed = true;
+              }
+              if (changed) {
+                updatePageRoots();
+                publish();
+              }
+            },
           },
         ),
       );
@@ -323,6 +401,7 @@ export function openThreadInbox(
     channelId: string,
     changes: readonly ChannelPostChange[],
     signedReadStartedAt?: number,
+    access: readonly LiveHistoryAccess[] = [],
   ) {
     function update(prior: LocalPost, change: ChannelPostChange | undefined) {
       const priorRead =
@@ -346,18 +425,65 @@ export function openThreadInbox(
         .filter((change) => change.channelId === channelId)
         .map((change) => [change.id, change]),
     );
+    let previewsChanged = false;
+    for (const rule of access) {
+      if (rule.kind === "unavailable") {
+        const root = roots.get(rule.postId);
+        if ((root?.post?.channelId ?? root?.limitedChannel) === channelId)
+          previewsChanged = denyRoot(rule.postId) || previewsChanged;
+        continue;
+      }
+      for (const [id, root] of roots) {
+        const post = root.post;
+        if (
+          post?.channelId !== channelId ||
+          (rule.kind === "cutoff"
+            ? post.createAt > rule.time
+            : post.id !== rule.postId)
+        )
+          continue;
+        roots.set(id, {
+          order: ++pageReadOrder,
+          post: null,
+          limitedChannel: channelId,
+        });
+        discardRootWindow(id);
+        previewsChanged = true;
+      }
+    }
+    for (const change of byId.values()) {
+      if (roots.get(change.id)?.limitedChannel !== channelId) continue;
+      if (change.kind === "remove") {
+        previewsChanged = denyRoot(change.id) || previewsChanged;
+      } else if (!change.cachedProjection && change.rootId === null) {
+        roots.set(change.id, { order: ++pageReadOrder, post: change });
+        previewsChanged = true;
+      }
+    }
+    if (previewsChanged) {
+      updatePageRoots();
+      publish();
+    }
     for (const [key, window] of parked) {
       const { root, replies, cardRevisions } = window.replies;
       if (root.channelId !== channelId) continue;
+      const withheld = (post: LocalPost) =>
+        access.some((restriction) =>
+          restriction.kind === "cutoff"
+            ? post.createAt <= restriction.time
+            : post.id === restriction.postId,
+        );
+      const removed = (post: LocalPost) =>
+        withheld(post) || byId.get(post.id)?.kind === "remove";
       const rootChange = byId.get(root.id);
-      if (rootChange?.kind === "remove") {
+      if (removed(root)) {
         revokeRoot(root.id);
         continue;
       }
       const nextRoot = update(root, rootChange);
       const nextReplies = replies.flatMap((reply) => {
         const change = byId.get(reply.id);
-        return change?.kind === "remove" ? [] : [update(reply, change)];
+        return removed(reply) ? [] : [update(reply, change)];
       });
       if (
         nextRoot === root &&
@@ -367,24 +493,22 @@ export function openThreadInbox(
         continue;
       const nextCardRevisions = new Map(cardRevisions);
       for (const reply of replies) {
-        if (byId.get(reply.id)?.kind === "remove")
-          nextCardRevisions.delete(reply.id);
+        if (removed(reply)) nextCardRevisions.delete(reply.id);
       }
       const place = window.place;
       const id = place.id;
       const index = replies.findIndex((reply) => reply.id === id);
       const newId =
-        index >= 0 && id && byId.get(id)?.kind === "remove"
+        index >= 0 && removed(replies[index])
           ? (
-              replies
-                .slice(index + 1)
-                .find((reply) => byId.get(reply.id)?.kind !== "remove") ??
+              replies.slice(index + 1).find((reply) => !removed(reply)) ??
               nextReplies.at(-1)
             )?.id
           : id;
+      const focused = place.focus;
       const focus =
-        place.focus?.kind === "reply" &&
-        byId.get(place.focus.id)?.kind === "remove"
+        focused?.kind === "reply" &&
+        replies.some((reply) => reply.id === focused.id && removed(reply))
           ? { kind: "feed" as const }
           : place.focus;
       parked.set(key, {
@@ -424,6 +548,7 @@ export function openThreadInbox(
       roots.delete(id);
       deniedRoots.delete(id);
     }
+    syncHistorySubscriptions();
   }
   function cancelReads() {
     for (const task of pending.values()) task.cancel();
@@ -431,7 +556,7 @@ export function openThreadInbox(
   }
   function run(
     key: Key,
-    read: (signal: AbortSignal) => Promise<void>,
+    read: (signal: AbortSignal) => Promise<(() => void) | undefined>,
     refreshing = false,
   ) {
     if (closed) return Promise.resolve();
@@ -442,7 +567,8 @@ export function openThreadInbox(
     const request = Promise.resolve().then(async () => {
       if (signal.aborted) return;
       try {
-        await read(signal);
+        const commit = await read(signal);
+        if (!signal.aborted) commit?.();
       } catch (error) {
         if (signal.aborted) return;
         const status = workspaceFailure(error, "network");
@@ -503,19 +629,22 @@ export function openThreadInbox(
     return run("totals", async (signal) => {
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
-      const gainedUnread =
-        counts.value?.totalUnreadThreads === 0 && value.totalUnreadThreads > 0;
-      counts = { status: "ready", value };
-      const unread = pages.unread;
-      if (
-        gainedUnread &&
-        unread.status === "ready" &&
-        unread.rows?.every((row) => row.id === retainedReadId) &&
-        unread.nextBefore === null
-      ) {
-        pages.unread = { ...unread, status: "idle" };
-        cursors.unread.clear();
-      }
+      return () => {
+        const gainedUnread =
+          counts.value?.totalUnreadThreads === 0 &&
+          value.totalUnreadThreads > 0;
+        counts = { status: "ready", value };
+        const unread = pages.unread;
+        if (
+          gainedUnread &&
+          unread.status === "ready" &&
+          unread.rows?.every((row) => row.id === retainedReadId) &&
+          unread.nextBefore === null
+        ) {
+          pages.unread = { ...unread, status: "idle" };
+          cursors.unread.clear();
+        }
+      };
     });
   }
   function fetchPage(
@@ -544,49 +673,56 @@ export function openThreadInbox(
         const nextCursors = before
           ? new Set(cursors[filter])
           : new Set<string>();
-        const observed = new Map<string, { row: Row; order: number }>();
+        const observed = new Map<string, Row>();
         let nextBefore = before;
         for (let index = 0; index < depth; index++) {
           const order = ++pageReadOrder;
-          const page = await account.readFollowedThreads(
+          const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
             signal,
+            (rows) => {
+              if (signal.aborted) return;
+              // Subscribe before the account FIFO releases the checked preview page.
+              for (const row of rows) {
+                observed.set(row.id, row);
+                acceptPreview(row, order, refreshing);
+              }
+              syncHistorySubscriptions();
+            },
           );
           if (signal.aborted) return;
-          for (const row of page.items) observed.set(row.id, { row, order });
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))
             throw Error("Repeated Mattermost thread list cursor.");
           nextCursors.add(nextBefore);
         }
-        const previous = pages[filter].rows ?? [];
-        const ids = new Set(previous.map((row) => row.id));
-        const items = [...observed.values()].map(({ row }) => row);
-        let rows = before
-          ? previous.concat(items.filter((row) => !ids.has(row.id)))
-          : items;
-        const retained =
-          !before && filter === "unread"
-            ? previous.find((row) => row.id === retainedReadId)
-            : undefined;
-        if (retained) {
-          if (rows.some((row) => row.id === retained.id)) retainedReadId = null;
-          else rows = [retained, ...rows];
-        }
-        // Root content can change on overlapping pages or while a read row is retained.
-        for (const { row, order } of observed.values()) {
-          if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
-            deniedRoots.delete(row.id);
-          observeRoot(row.id, row.post, order);
-        }
-        cursors[filter] = nextCursors;
-        pages[filter] = {
-          status: "ready",
-          rows,
-          nextBefore: nextBefore ?? null,
+        // A ready page must be able to start its next read immediately, even
+        // when totals publish while this request is settling.
+        return () => {
+          const previous = pages[filter].rows ?? [];
+          const ids = new Set(previous.map((row) => row.id));
+          const items = [...observed.values()];
+          let rows = before
+            ? previous.concat(items.filter((row) => !ids.has(row.id)))
+            : items;
+          const retained =
+            !before && filter === "unread"
+              ? previous.find((row) => row.id === retainedReadId)
+              : undefined;
+          if (retained) {
+            if (rows.some((row) => row.id === retained.id))
+              retainedReadId = null;
+            else rows = [retained, ...rows];
+          }
+          cursors[filter] = nextCursors;
+          pages[filter] = {
+            status: "ready",
+            rows,
+            nextBefore: nextBefore ?? null,
+          };
+          updatePageRoots();
         };
-        updatePageRoots();
       },
       refreshing,
     );
@@ -668,6 +804,7 @@ export function openThreadInbox(
     ) {
       if (!closed && pages[filter].rows) positions[filter] = position;
     },
+    isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
       deniedRoots.has(id) ||
       removedRoots.has(id) ||

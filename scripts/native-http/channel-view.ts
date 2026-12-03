@@ -8,7 +8,80 @@ export async function respondToChannelView(
   channel: string,
   teamId: string,
   userId: string,
+  holdAnchor: () => Promise<void>,
 ) {
+  const storedChannel = "unreadstoredchannel".padEnd(26, "0");
+  const storedPost = (time: number) => ({
+    id: `unreadstored${time}`.padEnd(26, "0"),
+    channel_id: storedChannel,
+    user_id: time === 60 ? userId : "foreignunreaduser".padEnd(26, "0"),
+    root_id: "",
+    create_at: time,
+    update_at: time,
+    edit_at: 0,
+    delete_at: 0,
+    type: "",
+    message: `Post ${time}`,
+    props: {},
+    hashtags: "",
+    is_pinned: false,
+  });
+  if (url.pathname === `/team/chat/api/v4/posts/${storedPost(70).id}`) {
+    assert.equal(request.method, "GET");
+    assert.equal(
+      request.headers.authorization,
+      "Bearer fixture-prefixed-session",
+    );
+    await holdAnchor();
+    response
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(JSON.stringify(storedPost(70)));
+    return "stored-unread-held-anchor";
+  }
+  if (
+    url.pathname ===
+    `/team/chat/api/v4/users/me/channels/${storedChannel}/posts/unread`
+  ) {
+    assert.equal(request.method, "GET");
+    assert.equal(
+      request.headers.authorization,
+      "Bearer fixture-prefixed-session",
+    );
+    if (
+      url.searchParams.get("limit_after") === "1" &&
+      url.searchParams.get("limit_before") === "0"
+    ) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          order: [],
+          posts: {},
+          next_post_id: "",
+          prev_post_id: "",
+          first_inaccessible_post_time: 75,
+        }),
+      );
+      return "stored-unread-cutoff";
+    }
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      limit_before: "2",
+      limit_after: "3",
+      skipFetchThreads: "false",
+      collapsedThreads: "false",
+      collapsedThreadsExtended: "false",
+    });
+    const rows = [80, 70, 60, 50].map(storedPost);
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(
+      JSON.stringify({
+        order: rows.map((p) => p.id),
+        posts: Object.fromEntries(rows.map((p) => [p.id, p])),
+        next_post_id: "",
+        prev_post_id: "",
+        first_inaccessible_post_time: 30,
+      }),
+    );
+    return "stored-unread-window";
+  }
   if (
     url.pathname ===
     `/team/chat/api/v4/users/me/channels/${channel}/posts/unread`

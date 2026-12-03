@@ -302,6 +302,7 @@ type ReceivedPostChange = ReturnType<typeof channelPostChange>;
 export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
+      cachedProjection?: true;
       reminderObservation?: string;
       reminderUpdateAt?: number;
     });

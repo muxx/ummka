@@ -35,7 +35,10 @@ export function openPostEventFlow(
         ordered.delete(row.id);
       } else rows.set(row.id, row);
     }
-    return { kind: "applied" as const };
+    return {
+      kind: "applied" as const,
+      confirmed: changes.map((change) => change.id),
+    };
   }
   const permits = {
     async begin(id: string) {
@@ -54,6 +57,7 @@ export function openPostEventFlow(
       return refreshChannelHistory(
         viewer,
         {
+          publishAfterCommit: (operation) => operation(),
           ...permits,
           async store(permit, page) {
             for (const id of page.order) ordered.add(id);
@@ -79,7 +83,11 @@ export function openPostEventFlow(
           ...permits,
           async store(permit, changes) {
             store(permit, changes);
-            return { kind: "applied", changes };
+            return {
+              kind: "applied",
+              changes,
+              confirmed: changes.map((row) => row.id),
+            };
           },
         },
         id,

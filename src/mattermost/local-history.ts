@@ -12,6 +12,7 @@ type ChannelScope = { channelId: string; collapsedThreads: boolean };
 export type ChannelWindowQuery = ChannelScope &
   (
     | { kind: "latest"; limit: number }
+    | { kind: "unread"; lastViewedAt: number; newer: number; older: number }
     | { kind: "around"; postId: string; newer: number; older: number }
     | {
         kind: "aroundFirst";
@@ -36,6 +37,29 @@ export interface LocalChannelWindow {
   firstInaccessiblePostTime: number;
 }
 
-export type LiveHistoryAccess =
-  | { kind: "cutoff"; time: number }
-  | { kind: "unavailable"; postId: string };
+type HiddenPost = { kind: "unavailable" | "body"; postId: string };
+export type LiveHistoryAccess = { kind: "cutoff"; time: number } | HiddenPost;
+export type HiddenPosts = Map<string, HiddenPost["kind"]>;
+
+export function hidePost(hidden: HiddenPosts, access: HiddenPost) {
+  const prior = hidden.get(access.postId);
+  if (prior === "unavailable" || prior === access.kind) return false;
+  hidden.set(access.postId, access.kind);
+  return true;
+}
+
+export function isPostHidden(
+  hidden: HiddenPosts,
+  id: string,
+  root: string | null,
+) {
+  return (
+    hidden.has(id) || (root !== null && hidden.get(root) === "unavailable")
+  );
+}
+
+export function withheldBodies(
+  ids?: readonly string[],
+): LiveHistoryAccess[] | undefined {
+  return ids?.map((postId) => ({ kind: "body", postId }));
+}

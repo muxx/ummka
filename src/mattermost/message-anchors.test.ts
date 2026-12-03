@@ -41,7 +41,9 @@ function open() {
       "observation" in args &&
       args.observation !== null
     )
-      return { kind: "uncached" };
+      return args.observation === "archived"
+        ? { kind: "archived", channelId }
+        : { kind: "uncached" };
     return null;
   });
   return openAccountRestConnection(
@@ -199,6 +201,38 @@ test("one account read returns the published post with its address; files identi
       channelId,
       postId: linked || null,
     });
+  }
+});
+
+test("only the signed archived-post response commits a point denial", async () => {
+  const account = await open();
+  const get = vi.spyOn(PostsApi.prototype, "getPost");
+  const notices = vi.fn();
+  account.subscribeToChannelHistory(channelId, notices);
+  for (const [status, flag, expected] of [
+    [403, "1", "archived"],
+    [403, "0", null],
+    [404, "1", null],
+  ] as const) {
+    const err = new ResponseError(
+      new Response(null, {
+        status,
+        headers: { "first-inaccessible-post-time": flag },
+      }),
+    );
+    notices.mockClear();
+    get.mockRejectedValueOnce(err);
+    await expect(account.readPostAnchor(postId)).rejects.toBe(err);
+    expect(invoke).toHaveBeenLastCalledWith("finish_cached_post_observation", {
+      rid: 27,
+      load: 17,
+      observation: expected,
+    });
+    if (expected)
+      expect(notices.mock.calls.map((call) => call[5])).toEqual([
+        [{ kind: "body", postId }],
+      ]);
+    else expect(notices).not.toHaveBeenCalled();
   }
 });
 

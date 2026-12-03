@@ -2,7 +2,7 @@ use super::exchange::{ExchangeError, Session};
 use crate::{
     history::{
         AccountHistory, CachedPostObservation, CachedPostRead, ChannelHistoryPage, ChannelPostLoad,
-        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageWrite, PostChange,
+        HistoryError, OwnPostLoad, OwnPostTarget, OwnPostWrite, PageCommit, PostChange,
         PostEventWrite, PostObservation, PostReaction, ReactionLoad, ReactionRead,
         ReactionSnapshot, StoredPost, WindowSlice,
     },
@@ -39,6 +39,13 @@ pub(crate) enum ChannelWindowQuery {
         newer: u16,
         older: u16,
     },
+    Unread {
+        channel_id: String,
+        collapsed_threads: bool,
+        last_viewed_at: i64,
+        newer: u16,
+        older: u16,
+    },
     AroundFirst {
         channel_id: String,
         collapsed_threads: bool,
@@ -67,6 +74,14 @@ impl ChannelWindowQuery {
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => {
                 history.read_window_around(&channel_id, collapsed_threads, &post_id, newer, older)
             }
+            Self::Unread {
+                channel_id,
+                collapsed_threads,
+                last_viewed_at,
+                newer,
+                older,
+            } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => history
+                .read_unread_window(&channel_id, collapsed_threads, last_viewed_at, newer, older),
             Self::AroundFirst {
                 channel_id,
                 collapsed_threads,
@@ -190,13 +205,21 @@ impl Session {
         sessions: &AccountSessions,
         load: ResourceId,
         page: serde_json::Value,
-    ) -> Result<PageWrite, ExchangeError> {
+    ) -> Result<PageCommit, ExchangeError> {
         let ticket = self.take_history_load(load)?;
         self.with_history(sessions, move |view| {
             // Consume the ticket even when the renderer submits an invalid page.
-            let page: ChannelHistoryPage =
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct PageInput {
+                #[serde(flatten)]
+                page: ChannelHistoryPage,
+                #[serde(default)]
+                mounted_previews: Vec<crate::history::ThreadPreview>,
+            }
+            let input: PageInput =
                 serde_json::from_value(page).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_window(ticket, &page)
+            view.commit_with_previews(ticket, &input.page, &input.mounted_previews)
         })
         .await
     }
@@ -242,6 +265,13 @@ pub(crate) async fn finish_cached_post_observation<R: Runtime>(
     let Some(observation) = observation else {
         return Ok(None);
     };
+    if observation.as_str() == Some("archived") {
+        return session
+            .with_history(&webview.state::<AccountSessions>(), move |view| {
+                view.archive_cached_post(ticket.0).map(Some)
+            })
+            .await;
+    }
     // Invalid observations consume the ticket as well.
     let observation = serde_json::from_value::<PostObservation>(observation)
         .map_err(|_| ExchangeError::InvalidHistoryRequest)?;
@@ -408,7 +438,7 @@ pub(crate) async fn store_channel_history_page<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     page: serde_json::Value,
-) -> Result<PageWrite, ExchangeError> {
+) -> Result<PageCommit, ExchangeError> {
     super::session(&webview, rid)?
         .store_history_page(&webview.state::<AccountSessions>(), load, page)
         .await
@@ -420,18 +450,20 @@ pub(crate) async fn store_channel_history_changes<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     changes: serde_json::Value,
+    archived: Option<Vec<String>>,
 ) -> Result<PostEventWrite, ExchangeError> {
     let session = super::session(&webview, rid)?;
     let ticket = session.take_history_load(load)?;
     session
         .with_history(&webview.state::<AccountSessions>(), move |view| {
             let count = changes.as_array().ok_or(HistoryError::InvalidPost)?.len();
-            if count > MAX_POSTS as usize {
+            let archived = archived.unwrap_or_default();
+            if count.saturating_add(archived.len()) > MAX_POSTS as usize {
                 return Err(HistoryError::InvalidPost);
             }
             let changes: Vec<PostChange> =
                 serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
-            view.apply_channel_events(ticket, changes)
+            view.apply_channel_events(ticket, changes, archived)
         })
         .await
 }
@@ -493,6 +525,19 @@ pub(crate) async fn store_live_reactions<R: Runtime>(
             let rows: Vec<PostReaction> =
                 serde_json::from_value(rows).map_err(|_| HistoryError::InvalidPost)?;
             view.store_live_reactions(load, rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn check_thread_previews<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    previews: Vec<crate::history::ThreadPreview>,
+) -> Result<std::collections::HashMap<String, Option<StoredPost>>, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.check_thread_previews(&previews)
         })
         .await
 }

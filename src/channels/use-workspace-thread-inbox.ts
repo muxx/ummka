@@ -116,9 +116,9 @@ export function useWorkspaceThreadInbox(
     };
     const next = openThreadInbox(
       {
-        readFollowedThreads(query, signal) {
+        publishFollowedThreads(query, signal, publish) {
           checkOnline();
-          return connection.readFollowedThreads(query, signal);
+          return connection.publishFollowedThreads(query, signal, publish);
         },
         readFollowedThreadTotals(team, signal) {
           checkOnline();
@@ -148,6 +148,7 @@ export function useWorkspaceThreadInbox(
   const denied =
     selection &&
     !inbox?.removedRoot(selection.id) &&
+    !inbox?.isRootLimited(selection.id) &&
     inbox?.isRootUnavailable(selection.id);
   const reopeningId = reopeningRow.current?.id;
   const reopeningDenied = reopeningId && inbox?.isRootUnavailable(reopeningId);

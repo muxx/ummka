@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, expect, test, vi } from "vitest";
-import { PostsApi } from "../../vendor/mattermost/index.js";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -87,15 +87,16 @@ async function fixture(
           args as { changes: ReturnType<typeof channelPostChange>[] }
         ).changes;
         if (row.channelId !== channelId)
-          return { kind: "applied", changes: [row] };
+          return { kind: "applied", changes: [row], confirmed: [row.id] };
         if (row.kind === "remove") {
           deleted = true;
           saved = null;
-          return { kind: "applied", changes: [row] };
+          return { kind: "applied", changes: [row], confirmed: [row.id] };
         }
         if (!deleted && (!saved || row.updateAt > saved.updateAt)) saved = row;
         return {
           kind: "applied",
+          confirmed: saved?.updateAt === row.updateAt ? [row.id] : [],
           changes: saved ? [{ ...saved, kind: "save" }] : [],
         };
       }
@@ -122,14 +123,65 @@ async function fixture(
   const account = await openAccountRestConnection(serverUrl, accountId);
   const updates: Array<{ changes: unknown; saved: Promise<LocalPost | null> }> =
     [];
-  account.subscribeToChannelHistory(channelId, (_signal, changes) => {
-    updates.push({
-      changes,
-      saved: account.readSavedPost(channelId, target.id),
-    });
-  });
+  const unsubscribe = account.subscribeToChannelHistory(
+    channelId,
+    (_signal, changes) => {
+      updates.push({
+        changes,
+        saved: account.readSavedPost(channelId, target.id),
+      });
+    },
+  );
+  onTestFinished(unsubscribe);
   return { account, updates };
 }
+
+test("publishes a committed archive to the current reader after the event view closes", async () => {
+  const started = deferred<void>();
+  const receipt = deferred<void>();
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 17;
+    if (command === "begin_channel_history_load") return 21;
+    if (command !== "store_channel_history_changes") throw Error(command);
+    expect(args).toMatchObject({
+      load: 21,
+      changes: [],
+      archived: [target.id],
+    });
+    started.resolve();
+    await receipt.promise;
+    return {
+      kind: "applied",
+      changes: [],
+      confirmed: [],
+      archived: [target.id],
+    };
+  });
+  const account = await openAccountRestConnection(serverUrl, accountId);
+  vi.spyOn(PostsApi.prototype, "getPost").mockRejectedValueOnce(
+    new ResponseError(
+      new Response(null, {
+        status: 403,
+        headers: { "First-Inaccessible-Post-Time": "1" },
+      }),
+    ),
+  );
+  const view = new AbortController();
+  const read = account.applyChannelPostEvents(
+    channelId,
+    [{ kind: "edited", channelId, postId: target.id, rootId: null }],
+    view.signal,
+  );
+  await started.promise;
+  view.abort();
+  const current = vi.fn();
+  account.subscribeToChannelHistory(channelId, current);
+  receipt.resolve();
+  await expect(read).rejects.toBe(view.signal.reason);
+  expect(current.mock.calls.map((call) => call[5])).toEqual([
+    [{ kind: "body", postId: target.id }],
+  ]);
+});
 
 test.each(["edited", "deleted"] as const)(
   "a delayed HTTP commit callback cannot publish after a newer %s event",
@@ -158,25 +210,26 @@ test.each(["edited", "deleted"] as const)(
       [{ kind, channelId, postId: target.id, rootId: null }],
       new AbortController().signal,
     );
-    // This independent channel must commit while the first HTTP callback is held.
     const other = "h".repeat(26);
     const otherPost = "o".repeat(26);
-    expect(
-      await account.applyChannelPostEvents(
-        other,
-        [
-          {
-            kind: "deleted",
-            channelId: other,
-            postId: otherPost,
-            rootId: null,
-          },
-        ],
-        new AbortController().signal,
+    const anotherChannel = account.applyChannelPostEvents(
+      other,
+      [{ kind: "deleted", channelId: other, postId: otherPost, rootId: null }],
+      new AbortController().signal,
+    );
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "begin_channel_history_load",
+        expect.objectContaining({ channelId: other }),
       ),
-    ).toMatchObject({ result: { kind: "applied" } });
+    );
+    const beforeDelivery = ipc.mock.calls.filter(
+      ([method]) => method === "store_channel_history_changes",
+    );
     deliver.resolve();
     await Promise.all([pending, observed]);
+    expect(await anotherChannel).toMatchObject({ result: { kind: "applied" } });
+    expect(beforeDelivery).toEqual([]);
     expect(updates.flatMap(({ changes }) => changes)).toEqual([
       expect.objectContaining({ kind: "save", message: "first client" }),
       kind === "edited"
@@ -230,6 +283,11 @@ test.each([1, 2])(
         message: "first client",
         updateAt: 2,
       }),
+    ]);
+    expect(updates.at(-1)?.changes).toEqual([
+      expect.objectContaining(
+        updateAt === 1 ? { cachedProjection: true } : { kind: "save" },
+      ),
     ]);
     expect(updates.flatMap(({ changes }) => changes)).toEqual([
       expect.objectContaining({ message: "first client" }),
@@ -556,4 +614,25 @@ test("a committed own post publishes its caller signal and the same caller can c
     stop();
     await account.close();
   }
+});
+
+test("an edit committed before its caller leaves still updates the other readers", async () => {
+  const stored = deferred<void>();
+  const receipt = deferred<void>();
+  const { account, updates } = await fixture(false, () => {
+    stored.resolve();
+    return receipt.promise;
+  });
+  vi.spyOn(PostsApi.prototype, "patchPostRaw").mockResolvedValue(
+    confirm(post("edited", 3)),
+  );
+  const caller = new AbortController();
+  const editing = account.editOwnPostMessage(target, "edited", caller.signal);
+  await stored.promise;
+  caller.abort("left the pane");
+  receipt.resolve();
+  await expect(editing).rejects.toBe(caller.signal.reason);
+  expect(updates.map((update) => update.changes)).toEqual([
+    [expect.objectContaining({ message: "edited" })],
+  ]);
 });

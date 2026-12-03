@@ -44,7 +44,13 @@ export async function prepareFocusedConversation(
   if (!page) {
     if (!online) return { status: "offline" } as const;
     const result = await account.refreshChannelHistory(
-      { ...scope, kind: "focused", perPage: neighbors },
+      {
+        ...scope,
+        kind: "focused",
+        perPage: neighbors,
+        ...(anchor.id === anchorId &&
+          anchor.rootId && { parentId: anchor.rootId }),
+      },
       signal,
     );
     signal.throwIfAborted();

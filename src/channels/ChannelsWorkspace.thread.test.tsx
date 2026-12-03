@@ -28,6 +28,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
@@ -386,6 +387,7 @@ function mount(
         totalUnreadMentions: 0,
         totalUnreadUrgentMentions: 0,
       }),
+    publishFollowedThreads,
     readFollowedThreads: vi
       .fn<Connection["readFollowedThreads"]>()
       .mockResolvedValue({ items: [], nextBefore: null }),
@@ -1709,6 +1711,159 @@ test("retrying an earlier page keeps focus at the earlier edge while the other p
       .getAllByRole("article")
       .map((row) => row.getAttribute("data-post-id")),
   ).toEqual([root.id, older.id, reply.id, newer.id]);
+});
+
+test("archiving one root leaves its readable replies in the flat channel", async () => {
+  const account = mount(false);
+  await screen.findByText(root.message);
+  await screen.findByText(reply.message);
+  account.readChannelWindow.mockResolvedValue({
+    posts: [{ ...reply, messageSource: null }],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  expect(screen.queryByText(root.message)).toBeNull();
+  expect(screen.getByText(reply.message)).toBeTruthy();
+});
+
+test.each([false, true])(
+  "both cutoff completion orders withhold only the unconfirmed mounted reply (late=%s)",
+  async (late) => {
+    const other = {
+      ...reply,
+      id: "l".repeat(26),
+      message: "Still readable reply",
+      createAt: reply.createAt + 1,
+    };
+    const account = mount(true);
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [reply, other],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(other.message);
+    const confirmed = { ...other, messageSource: null, kind: "save" as const };
+    const restore = () =>
+      act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [confirmed]),
+      );
+    if (late) await restore();
+    const ids = late ? [reply.id] : [reply.id, other.id];
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        ids.map((postId) => ({ kind: "body", postId })),
+      ),
+    );
+    if (!late) await restore();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(pane.getByText(root.message)).toBeTruthy();
+    expect(pane.getByText(other.message)).toBeTruthy();
+  },
+);
+
+test.each([true, false])(
+  "the open thread recovers its archived root and only newly confirmed replies (reply first: %s)",
+  async (replyFirst) => {
+    const account = mount(true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const pane = within(thread);
+    await pane.findByText(reply.message);
+    const next = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(next.promise);
+    const publish = (post: typeof root, cachedProjection?: true) =>
+      act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [
+          {
+            ...post,
+            cachedProjection,
+            kind: "save",
+            rootId: post.rootId || null,
+            messageSource: null,
+          },
+        ]),
+      );
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      ),
+    );
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    await publish(secondRoot);
+    expect(pane.queryByRole("textbox")).toBeNull();
+    const fresh = { ...reply, updateAt: 410, message: "Current signed reply" };
+    await publish(root, true);
+    expect(pane.queryByText(root.message)).toBeNull();
+    await publish(fresh, true);
+    if (replyFirst) await publish(fresh);
+    expect(pane.queryByText(fresh.message)).toBeNull();
+    const revised = { ...root, updateAt: 400, message: "Current signed root" };
+    await publish(revised);
+    expect(await pane.findByText(revised.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    if (!replyFirst) {
+      await publish(fresh, true);
+      expect(pane.queryByText(fresh.message)).toBeNull();
+      await publish(fresh);
+    }
+    expect(await pane.findByText(fresh.message)).toBeTruthy();
+    await act(async () =>
+      next.resolve({ ...page, root: revised, replies: [fresh] }),
+    );
+    expect(await pane.findByText(fresh.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(pane.getByRole("textbox")).toBeTruthy();
+  },
+);
+
+test("a committed permalink denial hides its reply in the mounted thread", async () => {
+  const account = mount(true, true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText(reply.message);
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [{ kind: "body", postId: reply.id }],
+    ),
+  );
+  expect(within(pane).queryByText(reply.message)).toBeNull();
+  expect(within(pane).getByText(root.message)).toBeTruthy();
 });
 
 test("the workspace offers an explicit return after the last visible message is removed and preserves the channel draft", async () => {
@@ -4628,6 +4783,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   const second = {
     ...first,
     id: "y".repeat(26),
+    channelId: general,
     message: "Second inbox discussion",
   };
   const fixture = (
@@ -4652,6 +4808,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
     [second.id, second],
   ]);
   const destination = await account.readPostDestination(first.id);
+  if (!destination.team) throw Error("Expected a team channel");
   account.readPostDestination.mockClear();
   let selectFirst = 0;
   account.readPostDestination.mockImplementation(async (id) => {
@@ -4664,12 +4821,18 @@ test("shows the cold root and returns to retained replies while the inbox revali
         throw new ResponseError(new Response(null, { status: 403 }), "Revoked");
       }
     }
-    return { ...destination, postId: id };
+    const post = byId.get(id);
+    if (!post) throw Error("Unknown fixture destination");
+    return {
+      ...destination,
+      postId: id,
+      channel: { ...destination.channel, id: post.channelId },
+    };
   });
   account.readPostAnchor.mockImplementation(async (id) => {
     const post = byId.get(id);
     if (!post) throw Error("Unknown fixture post");
-    return { postId: id, channelId: design, rootId: null, post };
+    return { postId: id, channelId: post.channelId, rootId: null, post };
   });
   const originalA = {
     ...reply,
@@ -4693,6 +4856,11 @@ test("shows the cold root and returns to retained replies while the inbox revali
     createAt: deletedA.createAt - 1,
     updateAt: deletedA.updateAt - 1,
   };
+  const archivedA = {
+    ...deletedA,
+    id: "v".repeat(26),
+    message: "Archived while in General",
+  };
   const freshA = {
     ...originalA,
     id: "l".repeat(26),
@@ -4708,12 +4876,13 @@ test("shows the cold root and returns to retained replies while the inbox revali
       query.rootId === first.id
         ? query.cursor
           ? [freshA]
-          : [originalA, deletedA, unobservedA]
+          : [originalA, deletedA, unobservedA, archivedA]
         : [
             {
               ...originalA,
               id: "q".repeat(26),
               rootId: second.id,
+              channelId: general,
               message: "Answer from second discussion",
             },
           ];
@@ -4744,8 +4913,19 @@ test("shows the cold root and returns to retained replies while the inbox revali
   });
   fireEvent.change(editor, { target: { value: "Keep this thread draft" } });
   await waitFor(() => expect(account.saveDraft).toHaveBeenCalled());
+  expect(pane.getByText(archivedA.message)).toBeTruthy();
   pane = await select(/Second inbox discussion/);
   await pane.findByText("Answer from second discussion");
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      design,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: archivedA.id }],
+    ),
+  );
   const editedA = {
     ...originalA,
     updateAt: originalA.updateAt + 1,
@@ -4768,6 +4948,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   const originalLine = await pane.findByText("Confirmed edit while parked");
   expect(pane.queryByText("Original cached answer")).toBeNull();
   expect(pane.queryByText("Reply awaiting deletion")).toBeNull();
+  expect(pane.queryByText(archivedA.message)).toBeNull();
   expect(pane.getByText("Reply outside the partial update")).toBeTruthy();
   expect(pane.queryByText("Loading messages…")).toBeNull();
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
@@ -6662,6 +6843,8 @@ test("a tall latest channel retains its signed tail during and after minimizatio
         older: edge(stored.at(-query.limit - 1)),
         firstInaccessiblePostTime: 0,
       };
+    if (query.kind === "unread")
+      throw Error("Unexpected cold channel read in a live window");
     expect(1 + query.newer + query.older).toBeLessThanOrEqual(200);
     const postId =
       query.kind === "around"
@@ -8130,6 +8313,63 @@ test("a refused focused CRT refresh clears the channel after a signed channel re
   ).toBeNull();
 });
 
+test.each(["focused", "exact"] as const)(
+  "a %s thread cutoff with a readable channel lets the same pane recover its root",
+  async (source) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    const element = await openThread();
+    const pane = within(element);
+    await pane.findByText(reply.message);
+    const limited = {
+      kind: "inaccessible" as const,
+      firstInaccessiblePostTime: root.createAt,
+    };
+    const receipt = () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      );
+    if (source === "focused") {
+      account.refreshChannelHistory.mockImplementationOnce(async () => {
+        receipt();
+        return { ...limited, channelCutoff: 0 };
+      });
+    } else {
+      account.refreshChannelHistory
+        .mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 404 })),
+        )
+        .mockResolvedValueOnce({ kind: "applied" });
+      account.readThreadPage.mockImplementationOnce(async () => {
+        receipt();
+        return limited;
+      });
+    }
+    await deliver(liveReply);
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    account.readThreadPage.mockReturnValue(deferred<typeof page>().promise);
+    const confirmed = {
+      ...root,
+      kind: "save" as const,
+      rootId: null,
+      messageSource: null,
+      message: "Signed root after the limit",
+      updateAt: 500,
+    };
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [confirmed]),
+    );
+    expect(await pane.findByText(confirmed.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(element);
+  },
+);
+
 test("the sole focused CRT root can disappear while the channel stays accessible", async () => {
   const { account, openThread, deliver } = liveWorkspace();
   const pane = await openThread();
@@ -8169,9 +8409,16 @@ test.each(["inaccessible", "applied"] as const)(
     if (!pane) throw Error("Missing timeline viewport");
     Object.defineProperty(pane, "clientHeight", { value: 120 });
     account.refreshChannelHistory.mockClear();
-    account.refreshChannelHistory.mockResolvedValueOnce({
-      kind,
-      firstInaccessiblePostTime: root.createAt,
+    account.refreshChannelHistory.mockImplementationOnce(async (_, active) => {
+      account.notifyChannelHistoryChanged(
+        general,
+        active,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      );
+      return { kind, firstInaccessiblePostTime: root.createAt };
     });
     await deliver(liveReply);
     expect(screen.queryByText(root.message)).toBeNull();
@@ -8205,6 +8452,28 @@ test.each(["inaccessible", "applied"] as const)(
     expect(
       screen.getByRole("textbox", { name: "Message #General…" }),
     ).toBeTruthy();
+    const revised = {
+      ...root,
+      kind: "save" as const,
+      rootId: null,
+      messageSource: null,
+      updateAt: 400,
+      message: "Thread restored after channel cutoff",
+    };
+    const loading = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(loading.promise);
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [revised]),
+    );
+    expect(await within(threadPane).findByText(revised.message)).toBeTruthy();
+    expect(within(threadPane).queryByText(reply.message)).toBeNull();
+    await act(async () =>
+      loading.resolve({
+        ...page,
+        root: { ...root, message: revised.message, updateAt: 400 },
+        replies: [],
+      }),
+    );
   },
 );
 
@@ -12685,6 +12954,56 @@ function mountVersionedReplyDraft() {
 }
 
 test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "a reply draft hides its point-read root while the initial thread page is pending",
+  async () => {
+    const { account } = mountVersionedReplyDraft();
+    const signed = {
+      ...root,
+      rootId: null,
+      messageSource: null,
+      message: "Root from a signed point read",
+    };
+    account.readSavedPost.mockResolvedValue(null);
+    account.readPostAnchor.mockResolvedValue({
+      postId: root.id,
+      channelId: general,
+      post: signed,
+      rootId: null,
+    });
+    const held = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(held.promise);
+    const drafts = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(drafts.textContent).toBe("Drafts2"));
+    fireEvent.click(drafts);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Local reply draft/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue from this device" }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(signed.message);
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      ),
+    );
+    expect(pane.queryByText(signed.message)).toBeNull();
+    await act(async () => held.resolve(page));
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
   "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
   async () => {
     if (!isAndroid)
@@ -13014,3 +13333,114 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
     expect(entry.textContent).toBe("Drafts1");
   },
 );
+
+test("returning to a retained channel applies a body receipt before SQLite responds", async () => {
+  const account = mount(false);
+  await screen.findByText(reply.message);
+  const viewport = document.querySelector<HTMLElement>(".timeline-scroll");
+  if (!viewport) throw Error("Missing timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  const select = async (name: string) => {
+    const drawer = screen.queryByRole("button", { name: "Open channels" });
+    if (drawer) fireEvent.click(drawer);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("main", { name });
+  };
+  await select("Design");
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+  account.readChannelWindow.mockReturnValue(held.promise);
+  await select("General");
+  expect(await screen.findByText(reply.message)).toBeTruthy();
+  expect(screen.queryByText(root.message)).toBeNull();
+});
+
+test("a signed history limit in Threads keeps its reader for the confirmed root", async () => {
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const element = await screen.findByRole("complementary", { name: "Thread" });
+  const pane = within(element);
+  await pane.findByText("Unread proof");
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      post.channelId,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [
+        { kind: "body", postId: post.id },
+        { kind: "cutoff", time: post.createAt },
+      ],
+    ),
+  );
+  expect(pane.queryByText("Unread proof")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Review this build/ }),
+  ).toBeNull();
+  expect(pane.queryByText(/Review this build/)).toBeNull();
+  account.readThreadPage.mockReturnValue(deferred<typeof page>().promise);
+  fireEvent.click(screen.getByRole("tab", { name: /Unread/ }));
+  await waitFor(() =>
+    expect(account.readFollowedThreads.mock.lastCall?.[0].unread).toBe(true),
+  );
+  expect(
+    screen.queryByRole("button", { name: /Review this build/ }),
+  ).toBeNull();
+  const confirmed = {
+    ...post,
+    kind: "save" as const,
+    message: "Verified again from Threads",
+    updateAt: 502,
+  };
+  await act(async () =>
+    account.notifyChannelHistoryChanged(post.channelId, undefined, [confirmed]),
+  );
+  expect(await pane.findByText(confirmed.message)).toBeTruthy();
+  expect(pane.queryByText("Unread proof")).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(element);
+});
+
+test("a channel still mounted under another channel's inbox thread observes a restricted body", async () => {
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  await screen.findByText(root.message);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await within(pane).findByText("Unread proof");
+  expect(post.channelId).not.toBe(general);
+  account.readChannelWindow.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>().promise,
+  );
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  if (isMobile)
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+  fireEvent.click(await screen.findByRole("button", { name: "General" }));
+  await screen.findByRole("main", { name: "General" });
+  expect(screen.queryByText(root.message)).toBeNull();
+});

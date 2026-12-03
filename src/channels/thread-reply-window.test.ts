@@ -1561,3 +1561,90 @@ test("late author labels cannot restore a retired reminder link at the same post
     reader.close();
   }
 });
+
+test.each(["close", "forbidden", "deleted"] as const)(
+  "a signed body cannot restore an archived visit after %s or revive its old request",
+  async (reason) => {
+    const pending = pendingPage();
+    const reader = openThreadReplyWindow(
+      { readThreadPage: () => pending.promise },
+      scope,
+      focus,
+    );
+    const opening = reader.open();
+    await Promise.resolve();
+    reader.restrictHistory({ kind: "body", postId: rootId });
+    expect(reader.getSnapshot().unavailable).toBe("archived");
+    if (reason === "close") reader.close();
+    else if (reason === "forbidden") reader.unavailable("forbidden");
+    else reader.restoredWindow([{ kind: "remove", channelId, id: rootId }]);
+    expect(
+      reader.restoredWindow([
+        { ...local("r", 120), kind: "save", rootId: null },
+      ]),
+    ).toBeUndefined();
+    pending.resolve(page([local("a", 90)]));
+    await opening;
+    expect(reader.getSnapshot().root).toBeNull();
+    expect(reader.getSnapshot().replies).toEqual([]);
+  },
+);
+
+test("a restored pane keeps a cached page winner hidden until the reply itself is confirmed", async () => {
+  const prior = { ...local("a", 160), updateAt: 245, message: "Cached edit" };
+  const old = openThreadReplyWindow(
+    { readThreadPage: async () => page([prior]) },
+    scope,
+  );
+  await old.open();
+  old.restrictHistory({ kind: "body", postId: rootId });
+  const saved = old.restoredWindow([
+    { ...local("r", 120), rootId: null, kind: "save" },
+  ]);
+  expect(saved?.awaitingBody).toEqual([prior.id]);
+  const next = cursor(prior);
+  const readThreadPage = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ...page([], next),
+      replies: [{ ...wire(prior), storedBody: prior }],
+    })
+    .mockResolvedValueOnce(page([local("z", 140)]));
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    saved,
+  );
+  await reader.open();
+  expect(messages(reader)).toEqual([]);
+  await reader.more("up");
+  expect(readThreadPage.mock.calls[1][0].cursor).toEqual(next);
+  expect(messages(reader)).toEqual(["z"]);
+  reader.confirmBodies([
+    { ...prior, kind: "save", message: "Newly confirmed edit" },
+  ]);
+  expect(messages(reader)).toEqual(["z", "Newly confirmed edit"]);
+  reader.close();
+  old.close();
+});
+
+test("a current committed reply returns to its mounted thread after an archive refusal", async () => {
+  const hidden = local("a", 160);
+  const other = local("b", 170);
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => page([other, hidden]) },
+    scope,
+  );
+  await reader.open();
+  reader.restrictHistory({ kind: "unavailable", postId: hidden.id });
+  expect(messages(reader)).toEqual(["b"]);
+  reader.confirmBodies([{ ...other, kind: "save" }]);
+  expect(messages(reader)).toEqual(["b"]);
+  reader.confirmBodies([
+    { ...hidden, kind: "save", updateAt: 180, message: "current text" },
+  ]);
+  expect(messages(reader)).toEqual(["current text", "b"]);
+  reader.close();
+});

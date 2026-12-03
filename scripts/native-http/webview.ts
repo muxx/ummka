@@ -393,6 +393,8 @@ export function webviewServers(
     });
     return { promise, resolve };
   }
+  const anchorArrival = fixtureReceipt();
+  const anchorRelease = fixtureReceipt();
   let searchStep: {
     arrival: ReturnType<typeof fixtureReceipt>;
     close: ReturnType<typeof fixtureReceipt>;
@@ -3162,6 +3164,10 @@ export function webviewServers(
       channelId,
       teamId,
       userId,
+      () => {
+        anchorArrival.resolve();
+        return anchorRelease.promise;
+      },
     );
     if (view) {
       visits.push(view);
@@ -3739,6 +3745,10 @@ export function webviewServers(
         "prepared, cancelled and refused requests must not open a socket",
       );
       before = true;
+    } else if (step === "stored-unread-anchor-arrived") {
+      await anchorArrival.promise;
+    } else if (step === "stored-unread-anchor-release") {
+      anchorRelease.resolve();
     } else if (step === "managed-category-config") {
       assert(!awaitingManagedCategoryConfig && !visits.includes(step));
       awaitingManagedCategoryConfig = true;
@@ -4717,6 +4727,9 @@ export function webviewServers(
         "delete-post",
         "delete-own-root",
         "unread-channel-page",
+        "stored-unread-window",
+        "stored-unread-cutoff",
+        "stored-unread-held-anchor",
         "bulk-channel-view",
         "single-channel-view",
         "clear-channel-view",

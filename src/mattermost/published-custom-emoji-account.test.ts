@@ -64,7 +64,7 @@ beforeEach(() => {
   ipc.mockImplementation(async (command, args) => {
     const payload = args as {
       userId?: string;
-      page?: { source: { kind: string }; changes: object[] };
+      page?: { source: { kind: string }; changes: { id: string }[] };
     };
     if (command === "open_rest_connection")
       return payload.userId === userId ? 1 : 2;
@@ -90,11 +90,12 @@ beforeEach(() => {
       return page.source.kind === "thread"
         ? {
             kind: "thread",
+            confirmed: page.changes.map((post) => post.id),
             cards: page.changes.map(() => null),
             reactions: page.changes.map(() => null),
             acknowledgements: page.changes.map(() => null),
           }
-        : { kind: "applied" };
+        : { kind: "applied", confirmed: page.changes.map((post) => post.id) };
     }
     throw new Error(`Unexpected signed IPC command ${command}`);
   });

@@ -9,6 +9,10 @@ import {
 } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  type FollowedPageRead,
+  publishFollowedThreads,
+} from "../mattermost/account-followed-threads.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import { openThreadInbox } from "./thread-inbox.ts";
 import type {
@@ -16,7 +20,6 @@ import type {
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
 
-type Reader = Parameters<typeof openThreadInbox>[0];
 const room = "c".repeat(26),
   team = "t".repeat(26),
   user = "u".repeat(26);
@@ -78,10 +81,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 function setup() {
-  const read = vi.fn<Reader["readFollowedThreads"]>();
+  const read = vi.fn<FollowedPageRead>();
   const model = openThreadInbox(
     {
-      readFollowedThreads: read,
+      publishFollowedThreads: publishFollowedThreads.bind({
+        readFollowedThreads: read,
+      }),
       readFollowedThreadTotals: async () => ({
         total: 11,
         totalUnreadThreads: 2,
@@ -98,7 +103,7 @@ function setup() {
 test("the first list read shows one loading message while totals also wait", () => {
   const model = openThreadInbox(
     {
-      readFollowedThreads: () => new Promise(() => {}),
+      publishFollowedThreads: () => new Promise(() => {}),
       readFollowedThreadTotals: () => new Promise(() => {}),
     },
     team,
@@ -169,7 +174,7 @@ test("a page of inaccessible roots keeps the server boundary and a visible attac
 });
 test("keeps delayed pages with their own tabs and restores the loaded tab without issuing another request", async () => {
   const { model, read } = setup();
-  let first!: (p: Awaited<ReturnType<Reader["readFollowedThreads"]>>) => void;
+  let first!: (p: Awaited<ReturnType<FollowedPageRead>>) => void;
   read
     .mockImplementationOnce(
       () =>
@@ -209,9 +214,7 @@ test.each(["neighbor", "empty", "external focus"] as const)(
       item("b", "Removed discussion"),
       item("c", "Next discussion"),
     ];
-    let settle!: (
-      page: Awaited<ReturnType<Reader["readFollowedThreads"]>>,
-    ) => void;
+    let settle!: (page: Awaited<ReturnType<FollowedPageRead>>) => void;
     read
       .mockResolvedValueOnce({ items: rows, nextBefore: null })
       .mockImplementationOnce(

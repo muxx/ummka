@@ -77,11 +77,14 @@ export async function checkFocusedConversation(
             channelId,
             collapsedThreads,
             postId: anchor,
+            ...(target.id === anchor &&
+              target.rootId && { parentId: target.rootId }),
             perPage: 30,
           });
           return refreshChannelHistory(
             reader,
             {
+              publishAfterCommit: (operation) => operation(),
               async begin(id) {
                 assert.equal(id, channelId);
                 return 1;
@@ -113,7 +116,10 @@ export async function checkFocusedConversation(
                     : { kind: "end" },
                   firstInaccessiblePostTime: page.firstInaccessiblePostTime,
                 };
-                return { kind: "applied" };
+                return {
+                  kind: "applied",
+                  confirmed: page.changes.map((change) => change.id),
+                };
               },
               async cancel() {},
             },

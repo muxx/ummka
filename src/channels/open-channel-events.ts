@@ -106,10 +106,14 @@ export async function applyOpenChannelEvents(
     query: Parameters<Account["refreshChannelHistory"]>[0],
   ) {
     const result = await readEventChannelHistory(account, query, signal);
-    if (result.firstInaccessiblePostTime)
+    const cutoff =
+      result.kind === "inaccessible"
+        ? (result.channelCutoff ?? result.firstInaccessiblePostTime)
+        : result.firstInaccessiblePostTime;
+    if (cutoff)
       scope.onHistoryAccess?.({
         kind: "cutoff",
-        time: result.firstInaccessiblePostTime,
+        time: cutoff,
       });
     return result;
   }
@@ -129,8 +133,8 @@ export async function applyOpenChannelEvents(
     channelProof ??= readLatest();
     return channelProof;
   }
-  function hide(postId: string) {
-    scope.onHistoryAccess?.({ kind: "unavailable", postId });
+  function hide(postId: string, kind: "body" | "unavailable") {
+    scope.onHistoryAccess?.({ kind, postId });
   }
   signal.throwIfAborted();
   // A deleted root can no longer prove access to its channel on an inbox
@@ -172,6 +176,8 @@ export async function applyOpenChannelEvents(
         postId,
         perPage: 1,
       });
+      if (result.kind === "inaccessible" && result.channelCutoff !== undefined)
+        hide(postId, "body");
       if (result.kind === "inaccessible" && thread?.rootId === postId)
         thread.unavailable("limited", result.firstInaccessiblePostTime);
     } catch (error) {
@@ -192,15 +198,12 @@ export async function applyOpenChannelEvents(
         signal.throwIfAborted();
       } catch (cause) {
         if (!(await isUnavailable(cause, signal))) throw cause;
-        hide(postId);
+        hide(postId, "unavailable");
         if (thread?.rootId === postId) thread.unavailable("forbidden");
         continue;
       }
       if (exact.kind === "page") throw error;
-      scope.onHistoryAccess?.({
-        kind: "cutoff",
-        time: exact.firstInaccessiblePostTime,
-      });
+      hide(postId, "body");
       if (thread?.rootId === postId)
         thread.unavailable("limited", exact.firstInaccessiblePostTime);
     }
@@ -233,7 +236,7 @@ export async function applyOpenChannelEvents(
         throw new PostObservationSuperseded();
       return result;
     }, signal);
-    for (const id of applied.refused ?? []) hide(id);
+    for (const id of applied.refused ?? []) hide(id, "unavailable");
     if (applied.refused?.length && !(await confirmChannelRead()))
       return "forbidden";
   }

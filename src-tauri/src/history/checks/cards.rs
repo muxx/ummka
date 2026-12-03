@@ -38,7 +38,10 @@ fn root(version: i64, cards: Value) -> PostChange {
 }
 
 fn point(version: i64, cards: Value) -> PostObservation {
-    serde_json::from_value(json!({"channelId":CHANNEL,"updateAt":version,"cards":cards})).unwrap()
+    serde_json::from_value(
+        json!({"channelId":CHANNEL,"createAt":version,"updateAt":version,"cards":cards}),
+    )
+    .unwrap()
 }
 
 fn get(view: &mut AccountHistory, id: &str) -> Option<Value> {

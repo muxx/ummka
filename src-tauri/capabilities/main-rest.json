@@ -125,6 +125,7 @@
     "allow-read-cached-pdf-page-size",
     "allow-render-cached-pdf-region",
     "allow-close-cached-pdf",
+    "allow-check-thread-previews",
     "allow-read-channel-window",
     "allow-begin-cached-post-observation",
     "allow-finish-cached-post-observation",
