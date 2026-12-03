@@ -460,3 +460,30 @@ test("late cleanup for the old bound connection keeps a new DM visit and its con
     "PUT",
   ]);
 });
+
+test("a list command on another root preserves the open visit and uses its own target", async () => {
+  const proof = fixture();
+  const other = { ...target, rootId: "b".repeat(26) };
+  const result = await proof.account.withManualTarget(other, (row) =>
+    row.manual(read),
+  );
+  expect(result.kind).toBe("confirmed");
+  expect(proof.writes[0].path).toContain(other.rootId);
+  expect((await proof.visit.auto(observer().signal)).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toContain(target.rootId);
+});
+
+test("a list command on the open root shares the visit and suppresses repeat auto-read", async () => {
+  const proof = fixture();
+  const command = unreadCommand();
+  expect(
+    (await proof.account.withManualTarget(target, (row) => row.manual(command)))
+      .kind,
+  ).toBe("confirmed");
+  expect(await proof.visit.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  expect(proof.writes).toHaveLength(1);
+  expect((await proof.visit.observe()).id).toBe(target.rootId);
+});

@@ -828,6 +828,13 @@ export function openThreadInbox(
         if (!joined.has(replies.root.channelId)) parked.delete(key);
       syncHistorySubscriptions();
     },
+    knownLastReply(channelId: string, rootId: string, lastReplyAt: number) {
+      const window = parked.get(windowKey(channelId, rootId))?.replies;
+      const last = window?.replies.at(-1);
+      return window?.down.status === "end" && last?.createAt === lastReplyAt
+        ? last
+        : undefined;
+    },
     takeWindow(channelId: string, id: string) {
       const key = windowKey(channelId, id);
       const window = parked.get(key);

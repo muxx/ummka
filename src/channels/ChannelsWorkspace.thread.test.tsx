@@ -14131,3 +14131,130 @@ test("checking a lost reply mark reads membership without another thread or chan
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });
+
+test("marking B in the thread list leaves A open at its reading position with its draft", async () => {
+  const account = mount(true, true);
+  const a = inboxRow(account);
+  const b = { ...a, id: "y".repeat(26), message: "Second discussion" };
+  const last = {
+    ...reply,
+    rootId: b.id,
+    channelId: b.channelId,
+    message: "Latest reply to B",
+  };
+  let marked = false;
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [a, b].map((post) => ({
+      ...inboxItem(post),
+      unreadReplies: post.id === b.id && marked ? 1 : 0,
+    })),
+    nextBefore: null,
+  }));
+  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
+    ...page,
+    root: {
+      ...(rootId === a.id ? a : b),
+      rootId: "",
+      messageSource: undefined,
+    },
+    replies:
+      rootId === a.id
+        ? [{ ...reply, rootId: a.id, channelId: a.channelId }]
+        : [last],
+  }));
+  const held =
+    deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
+  account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const panel = await screen.findByRole("complementary", { name: "Thread" });
+  const editor = await within(panel).findByRole<HTMLTextAreaElement>(
+    "textbox",
+    { name: "Reply in thread…" },
+  );
+  fireEvent.change(editor, { target: { value: "Draft for A" } });
+  const feed = within(panel).getByRole("region", { name: "Replies" });
+  const visibleReply = await within(feed).findByText(reply.message);
+  const article = visibleReply.closest("article");
+  if (!article) throw Error("Missing open reply in A");
+  Object.defineProperties(feed, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 200),
+  );
+  vi.spyOn(article, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 120 - feed.scrollTop, 800, 80),
+  );
+  feed.scrollTop = 73;
+  fireEvent.scroll(feed);
+  await act(async () => undefined);
+  expect(feed.scrollTop).toBe(73);
+  const entry = await screen.findByRole("button", {
+    name: /Second discussion/,
+  });
+  const row = entry.closest("li");
+  if (!row) throw Error("Missing B");
+  const trigger = within(row).getByRole("button", {
+    name: "Discussion actions",
+  });
+  fireEvent.click(trigger);
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+  );
+  expect(account.markThreadUnreadFromPost.mock.calls[0].slice(0, 2)).toEqual([
+    team.id,
+    { id: last.id, rootId: b.id },
+  ]);
+  expect(within(row).queryByText("1 new reply")).toBeNull();
+  marked = true;
+  await act(async () =>
+    held.resolve({
+      id: b.id,
+      lastViewedAt: 100,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  expect(await within(row).findByText("1 new reply")).toBeTruthy();
+  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(panel);
+  expect(within(panel).queryByText(last.message)).toBeNull();
+  expect(editor.value).toBe("Draft for A");
+  expect(feed.scrollTop).toBe(73);
+  expect(
+    account.readPostDestination.mock.calls.some(([id]) => id === b.id),
+  ).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+  account.markFollowedThreadRead.mockImplementationOnce(async () => {
+    marked = false;
+    return {
+      id: b.id,
+      lastViewedAt: Date.now(),
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+  });
+  fireEvent.click(trigger);
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as read" }),
+  );
+  expect(await within(row).findByText("Marked as read.")).toBeTruthy();
+  expect(account.markFollowedThreadRead.mock.lastCall?.slice(0, 2)).toEqual([
+    team.id,
+    b.id,
+  ]);
+  expect(within(row).queryByText("1 new reply")).toBeNull();
+  expect(editor.value).toBe("Draft for A");
+  expect(feed.scrollTop).toBe(73);
+  expect(document.activeElement).toBe(trigger);
+});

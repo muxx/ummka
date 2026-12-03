@@ -5828,6 +5828,13 @@ export function ChannelsWorkspace({
         {inbox.opened && inbox.model && inbox.state && (
           <ConversationRoute hidden={!inbox.visible}>
             <ThreadInboxPane
+              compact={compact}
+              readCommands={{
+                account: connection,
+                reads: workspace.threadReads,
+                teamId: team.id,
+                sessionIssue,
+              }}
               online={online}
               visible={inbox.visible && (!compact || page === "conversation")}
               model={inbox.model}

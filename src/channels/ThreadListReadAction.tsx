@@ -1,0 +1,205 @@
+import { useId, useRef, useState } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import type {
+  AccountThreadReads,
+  ThreadReadVisit,
+} from "../mattermost/thread-read-coordination.ts";
+import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
+import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import type {
+  ThreadInboxModel,
+  ThreadInboxRow,
+} from "./use-workspace-thread-inbox.ts";
+import { workspaceFailure } from "./workspace-data.ts";
+
+export type ThreadListCommands = {
+  account: Pick<
+    Awaited<ReturnType<typeof openAccountRestConnection>>,
+    "lifetime" | "readThreadPage"
+  >;
+  reads: AccountThreadReads;
+  teamId: string;
+  sessionIssue: (issue: "session" | "unauthorized") => void;
+};
+
+export function ThreadListReadAction({
+  commands,
+  row,
+  channelId,
+  model,
+  online,
+  compact,
+  locale,
+  status,
+}: {
+  commands: ThreadListCommands;
+  row: ThreadInboxRow;
+  channelId: string;
+  model: ThreadInboxModel;
+  online: boolean;
+  compact: boolean;
+  locale: EntryLanguage;
+  status: (text: string, transient?: boolean) => void;
+}) {
+  const { account, reads, teamId, sessionIssue } = commands;
+  const target = { teamId, channelId, rootId: row.id };
+  const text = threadInboxCopy[locale];
+  const anchor = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const [menu, setMenu] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [needsCheck, setNeedsCheck] = useState(false);
+  const checked =
+    useRef<ReturnType<ThreadReadVisit["getUncertainty"]>>(undefined);
+  const unread = row.unreadReplies > 0;
+  const empty = !unread && row.replyCount === 0;
+  const available = () =>
+    !account.lifetime.aborted && !model.isRootUnavailable(row.id);
+  async function lastReply(signal: AbortSignal) {
+    const saved = model.knownLastReply(channelId, row.id, row.lastReplyAt);
+    if (saved) return saved;
+    status(text.findingLastReply);
+    let cursor: ThreadPageRequest["cursor"];
+    do {
+      const page = await account.readThreadPage(
+        {
+          channelId,
+          rootId: row.id,
+          collapsedThreads: true,
+          direction: "up",
+          cursor,
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (!available() || page.kind === "inaccessible") return null;
+      const reply = page.replies[0];
+      if (reply) {
+        status(text.marking);
+        return { id: reply.id, rootId: row.id };
+      }
+      cursor = page.next ?? undefined;
+    } while (cursor);
+    return null;
+  }
+  async function run(button: HTMLButtonElement) {
+    if (busy || (empty && !needsCheck)) return;
+    button.closest("dialog")?.close();
+    setMenu(false);
+    anchor.current?.focus({ preventScroll: true });
+    if (!online) {
+      status(text.markOffline);
+      return;
+    }
+    if (!available()) return;
+    setBusy(true);
+    try {
+      await reads.withManualTarget(target, async (command) => {
+        const unknown = command.getUncertainty();
+        if (unknown && needsCheck) {
+          status(text.checkingMark);
+          const mark = await command.observe(account.lifetime);
+          if (!available()) return;
+          checked.current = unknown;
+          setNeedsCheck(false);
+          model.observeRead(mark);
+          status(text.markChecked, true);
+          return;
+        }
+        if (unknown && checked.current !== unknown) {
+          setNeedsCheck(true);
+          status(text.markUnknown);
+          return;
+        }
+        checked.current = undefined;
+        status(text.marking);
+        const result = await command.manual(
+          unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
+          unknown,
+        );
+        if (!available()) return;
+        if (result.kind === "confirmed") {
+          status(unread ? text.markedRead : text.markedUnread, true);
+          await model.confirmRead(result.mark);
+        } else if (
+          result.kind === "unknown" ||
+          (result.kind === "not-sent" && result.reason === "previous-unknown")
+        ) {
+          setNeedsCheck(true);
+          status(text.markUnknown);
+        } else if (result.kind === "not-sent" && result.reason === "empty") {
+          status(text.noReplies);
+        } else if ("error" in result && result.error) {
+          throw result.error;
+        } else status(text.markFailed);
+      });
+    } catch (error) {
+      if (!available()) return;
+      const failure = workspaceFailure(error, "network");
+      if (failure === "unauthorized" || failure === "session")
+        sessionIssue(failure);
+      status(text.markFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button
+        className="inbox-actions-trigger channels-icon-action"
+        type="button"
+        ref={anchor}
+        aria-label={text.actions}
+        aria-haspopup="dialog"
+        aria-expanded={menu}
+        aria-controls={menu ? id : undefined}
+        onClick={() => setMenu(true)}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <circle cx="5" cy="12" r="1.6" />
+          <circle cx="12" cy="12" r="1.6" />
+          <circle cx="19" cy="12" r="1.6" />
+        </svg>
+      </button>
+      {menu && (
+        <SidebarActionMenu
+          id={id}
+          title={text.actions}
+          icon="chat"
+          compact={compact}
+          language={locale}
+          anchor={() => anchor.current}
+          dismiss={() => setMenu(false)}
+        >
+          <button
+            type="button"
+            className="collection-channel-action"
+            data-sidebar-menu-option="mark"
+            aria-busy={busy || undefined}
+            aria-disabled={busy || (empty && !needsCheck)}
+            aria-describedby={empty && !needsCheck ? id + "-empty" : undefined}
+            onClick={(event) => void run(event.currentTarget)}
+          >
+            <SidebarActionIcon name={unread ? "check" : "chat"} />
+            {needsCheck
+              ? text.checkMark
+              : unread
+                ? text.markRead
+                : text.markUnread}
+          </button>
+          {empty && !needsCheck && (
+            <small id={id + "-empty"}>{text.noReplies}</small>
+          )}
+        </SidebarActionMenu>
+      )}
+    </>
+  );
+}

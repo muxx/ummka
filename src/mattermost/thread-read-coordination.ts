@@ -40,6 +40,13 @@ type Outcome =
   | { kind: "refused"; error: ResponseError }
   | { kind: "unknown"; attempt: Unknown; error: unknown }
   | NotSent;
+type ManualTarget = {
+  manual: (command: Manual, afterUnknown?: Unknown) => Promise<Outcome>;
+  observe: (
+    signal?: AbortSignal,
+  ) => ReturnType<Transport["readFollowedThreadState"]>;
+  getUncertainty: () => Unknown | undefined;
+};
 type Running = { action: Action; sent: boolean; cancel: () => void };
 type Waiting = {
   cancel: (outcome: NotSent) => void;
@@ -77,27 +84,41 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
       const account = JSON.stringify([canonicalServerUrl(serverUrl), userId]);
       connections.get(account)?.();
       const lifetime = new AbortController();
-      const visits = new Set<() => void>();
+      const visits = new Map<
+        string,
+        {
+          channelId: string;
+          commands: ManualTarget;
+          detach: () => void;
+        }
+      >();
       function close() {
         if (connections.get(account) === close) connections.delete(account);
         lifetime.abort();
-        for (const detach of visits) detach();
+        for (const visit of visits.values()) visit.detach();
       }
       connections.set(account, close);
-      return {
+      function checkTarget(target: Target) {
+        const { teamId, channelId, rootId } = target;
+        if (![teamId, channelId, rootId].every(isMattermostId))
+          throw new TypeError("Invalid Mattermost thread read target.");
+        lifetime.signal.throwIfAborted();
+        const existing = visits.get(rootId);
+        if (existing && existing.channelId !== channelId)
+          throw new TypeError("Unexpected Mattermost thread channel.");
+        return existing;
+      }
+      const binding = {
         close,
         visit(target: Target) {
+          checkTarget(target);
           const { teamId, channelId, rootId } = target;
-          if (![teamId, channelId, rootId].every(isMattermostId))
-            throw new TypeError("Invalid Mattermost thread read target.");
-          lifetime.signal.throwIfAborted();
           const key = JSON.stringify([account, rootId]);
           const root: Root = roots.get(key) ?? { reviewListeners: new Set() };
           roots.set(key, root);
           const previous = root.visit;
           const visit = { attached: true, detach };
           root.visit = visit;
-          visits.add(detach);
           previous?.detach();
           root.waiting?.cancel(notSent("cancelled"));
           let manual = false;
@@ -118,7 +139,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           }
           function detach() {
             visit.attached = false;
-            visits.delete(detach);
+            if (visits.get(rootId)?.detach === detach) visits.delete(rootId);
             if (runningAuto && !runningAuto.sent) runningAuto.cancel();
             releaseRoot();
           }
@@ -242,7 +263,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             releaseRoot();
             return outcome;
           }
-          return {
+          const commands = {
             detach,
             getUncertainty: () => root.unknown,
             getAutoReview: () => root.autoReview,
@@ -356,6 +377,24 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (root.active && !root.active.sent) root.active.cancel();
             },
           };
+          visits.set(rootId, { channelId, commands, detach });
+          return commands;
+        },
+      };
+      return {
+        ...binding,
+        async withManualTarget<T>(
+          target: Target,
+          action: (commands: ManualTarget) => Promise<T>,
+        ): Promise<T> {
+          const existing = checkTarget(target);
+          if (existing) return action(existing.commands);
+          const commands = binding.visit(target);
+          try {
+            return await action(commands);
+          } finally {
+            commands.detach();
+          }
         },
       };
     },
