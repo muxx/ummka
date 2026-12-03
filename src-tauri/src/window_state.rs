@@ -1,7 +1,12 @@
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSUserDefaults, ns_string};
+use std::cell::Cell;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
+
+thread_local! {
+    static EXITING_FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+}
 
 fn enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
     // Fixture processes share a bundle identifier but expect controlled geometry.
@@ -44,7 +49,10 @@ pub(crate) fn restore<R: Runtime>(
 }
 
 fn save_windowed<R: Runtime>(window: &WebviewWindow<R>) {
-    if MainThreadMarker::new().is_none() || !matches!(window.is_fullscreen(), Ok(false)) {
+    if MainThreadMarker::new().is_none()
+        || EXITING_FULLSCREEN.get()
+        || !matches!(window.is_fullscreen(), Ok(false))
+    {
         return;
     }
     let Ok(pointer) = window.ns_window() else {
@@ -82,6 +90,20 @@ pub(crate) fn save_fullscreen<R: Runtime>(app: &AppHandle<R>, fullscreen: bool) 
         NSUserDefaults::standardUserDefaults()
             .setBool_forKey(fullscreen, ns_string!("MainWindowFullscreen"));
     }
+}
+
+pub(crate) fn begin_fullscreen_exit<R: Runtime>(app: &AppHandle<R>) {
+    EXITING_FULLSCREEN.set(enabled(app));
+}
+
+pub(crate) fn finish_fullscreen_exit(native: &NSWindow) {
+    if EXITING_FULLSCREEN.get()
+        && !NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("MainWindowZoomed"))
+    {
+        // AppKit can leave the window at its startup geometry after a restored fullscreen session.
+        native.setFrameUsingName(ns_string!("MainWindow"));
+    }
+    EXITING_FULLSCREEN.set(false);
 }
 
 pub(crate) fn save_before_exit<R: Runtime>(app: &AppHandle<R>) {

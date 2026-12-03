@@ -214,6 +214,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         return crate::window_state::save_before_fullscreen(&app, native);
                     }
                     Change::WillExit => {
+                        crate::window_state::begin_fullscreen_exit(&app);
                         let focus = native
                             .isKeyWindow()
                             .then(|| webkit_responder(native))
@@ -232,6 +233,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                             };
                             if let Ok(pointer) = window.ns_window() {
                                 let native = unsafe { &*pointer.cast::<NSWindow>() };
+                                crate::window_state::finish_fullscreen_exit(native);
                                 restore_webkit_responder(native, main);
                             }
                         });
