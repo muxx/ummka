@@ -1,5 +1,6 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 
 // A signed action owns its readback through publication. A passive check waits
 // for existing actions and yields its SQLite reservation when a new one starts.
@@ -47,8 +48,9 @@ function createSidebarReadQueue() {
         }
       }
     });
-    checks = release(result);
-    return result;
+    const current = waitForActiveRead(signal, result);
+    checks = release(current);
+    return current;
   }
   return { action, passive };
 }

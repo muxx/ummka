@@ -42,6 +42,7 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -3398,7 +3399,7 @@ export function ChannelsWorkspace({
       if (!check) return Promise.resolve();
       const visible =
         channels === null ? checkVisibleSidebar(signal) : undefined;
-      return Promise.all([
+      return reconcileReadScopes(signal, [
         visible,
         visits.afterPending(async () => {
           signal.throwIfAborted();
@@ -3619,15 +3620,14 @@ export function ChannelsWorkspace({
         }
         return;
       }
-      await Promise.all([
-        receiveHistory(notice, signal),
-        ...(notice.kind === "reconcile"
-          ? [
-              refreshReadSidebars(null, signal),
-              inbox.model?.refreshReadState(signal),
-            ]
-          : []),
-      ]);
+      const history = receiveHistory(notice, signal);
+      if (notice.kind === "reconcile") {
+        await reconcileReadScopes(signal, [
+          history,
+          refreshReadSidebars(null, signal),
+          inbox.model?.refreshReadState(signal),
+        ]);
+      } else await history;
     },
   );
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {

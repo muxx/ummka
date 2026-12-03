@@ -228,6 +228,7 @@ import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
+import { reconcileReadScopes } from "./read-reconciliation.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
 import { createRestTransport } from "./rest-transport.ts";
@@ -2644,7 +2645,9 @@ export async function openAccountRestConnection(
       publish: (marks: readonly ChannelVisitReceipt[]) => void,
       check: ReadStateCheck,
     ) {
-      return withAccountLifetime(async (active) => {
+      return withAccountLifetime(async (lifetime) => {
+        const owner = new AbortController();
+        const active = AbortSignal.any([lifetime, owner.signal]);
         const targets = await invoke<Record<string, string[]>>(
           "read_state_teams",
           { rid, preferred: teamId, channels },
@@ -2683,10 +2686,11 @@ export async function openAccountRestConnection(
                   ),
                 ),
               );
-        const results = await Promise.allSettled(checks);
-        active.throwIfAborted();
-        const failed = results.find((result) => result.status === "rejected");
-        if (failed) throw failed.reason;
+        try {
+          await reconcileReadScopes(active, checks);
+        } finally {
+          owner.abort();
+        }
       }, signal);
     },
     readTeamSidebar(teamId: string) {

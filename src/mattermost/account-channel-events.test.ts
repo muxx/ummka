@@ -10,6 +10,7 @@ import {
 } from "./account-channel-events.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
+import { sidebarReadsFor } from "./sidebar-read-queue.ts";
 import * as workspace from "./workspace-server.ts";
 
 const platform = vi.hoisted(() => ({ mobile: false }));
@@ -37,6 +38,63 @@ afterEach(() => {
   platform.mobile = false;
   vi.resetAllMocks();
   vi.restoreAllMocks();
+});
+
+test("a replacement socket delivers a post while a retired catalog check waits for a local action", async () => {
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const entered = deferred<void>(),
+    held = deferred<void>();
+  const owner = new AbortController();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "close_channel_observer") stopped.resolve();
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+  });
+  const queue = sidebarReadsFor(owner.signal, "team");
+  const action = queue.action(owner.signal, () => held.promise);
+  const read = vi.fn(async () => {});
+  const observed = accountChannelEvents(7).observeChannelEvents(
+    async (notice, delivery) => {
+      if (notice.kind === "reconcile") {
+        entered.resolve();
+        await queue.passive(delivery, read);
+      }
+    },
+    owner.signal,
+  );
+  try {
+    const send = await started.promise;
+    send({
+      kind: "notice",
+      receipt: "old",
+      generation: 0,
+      notice: { kind: "reconcile" },
+    });
+    await entered.promise;
+    // Let the passive task reach the pending action before losing the socket.
+    await Promise.resolve();
+    send({ kind: "cancel", receipt: "old" });
+    send({ kind: "socket", generation: 0, socket: "replacement" });
+    send({ kind: "notice", receipt: "new", generation: 0, notice: created });
+    await vi.waitFor(() => expect(receipts).toEqual(["new"]));
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    held.resolve();
+    await action;
+    owner.abort();
+    await observed;
+  }
+  expect(read).not.toHaveBeenCalled();
 });
 
 test.each([403, 404, 503])(

@@ -2645,9 +2645,18 @@ test("a remote read requests its one known membership without viewing the channe
     expect(list).not.toHaveBeenCalled();
     expect(view).not.toHaveBeenCalled();
     const denied = "d".repeat(26);
+    const broken = "b".repeat(26);
     const failure = new ResponseError(new Response(null, { status: 401 }));
     ipc.mockImplementation(async (op, args) => {
-      if (op === "read_state_teams") return { [team]: [channel, denied] };
+      if (op === "read_state_teams")
+        return { [team]: [broken, channel, denied] };
+      if (
+        op === "begin_channel_member_load" &&
+        args &&
+        "channelId" in args &&
+        args.channelId === broken
+      )
+        throw "history_storage_unavailable";
       if (op === "begin_channel_member_load")
         return args && "channelId" in args && args.channelId === channel
           ? 25
@@ -2669,7 +2678,7 @@ test("a remote read requests its one known membership without viewing the channe
     await expect(
       account.refreshReadSidebars(
         team,
-        [channel, denied],
+        [broken, channel, denied],
         signal,
         publish,
         checkScope,
@@ -2678,8 +2687,39 @@ test("a remote read requests its one known membership without viewing the channe
     expect(publish).toHaveBeenLastCalledWith([
       expect.objectContaining({ channelId: channel, order: "14" }),
     ]);
-    ipc.mockReset();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowRead = vi.fn();
+    read.mockImplementation(async ({ channelId }, init) => {
+      if (channelId === denied) throw failure;
+      slowRead(typeof init === "object" ? init.signal : undefined);
+      await held;
+      return { userId, channelId, msgCount: 6 };
+    });
+    try {
+      const session = vi.fn();
+      const request = account
+        .refreshReadSidebars(
+          team,
+          [broken, channel, denied],
+          signal,
+          publish,
+          checkScope,
+        )
+        .catch(session);
+      await vi.waitFor(() =>
+        expect(session).toHaveBeenCalledExactlyOnceWith(failure),
+      );
+      expect(slowRead).toHaveBeenCalledOnce();
+      expect(slowRead.mock.calls[0][0].aborted).toBe(true);
+      await request;
+    } finally {
+      release();
+    }
   } finally {
+    ipc.mockReset();
     read.mockRestore();
     list.mockRestore();
     view.mockRestore();
