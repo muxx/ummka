@@ -254,6 +254,16 @@ export function createTimelineReader(
     return readingPosition(visible, latest);
   }
 
+  function canShowEdge(page: LocalChannelWindow, before?: ReadingPosition) {
+    if (before === undefined) return true;
+    if (!pane?.clientHeight) return false;
+    const current = position(pane);
+    if (sameReading(before, current)) return true;
+    if (current === "latest") return page.newer.kind === "end";
+    const ids = new Set(page.posts.map((row) => row.id));
+    return current.every((id) => ids.has(id));
+  }
+
   async function readChanges() {
     if (
       !changed ||
@@ -524,6 +534,7 @@ export function createTimelineReader(
     try {
       if (edge && state.page) {
         const page = state.page;
+        const before = pane?.clientHeight ? position(pane) : undefined;
         const { direction, postId } = edge;
         publish({
           ...state,
@@ -543,6 +554,21 @@ export function createTimelineReader(
         if (result.status === "ready") {
           const edges = { ...state.edges };
           delete edges[direction];
+          if (!canShowEdge(result.page, before)) {
+            // SQLite already has the requested page. Reproject the current
+            // reading position instead of installing a window that evicts it.
+            if (
+              result.page.firstInaccessiblePostTime >
+              page.firstInaccessiblePostTime
+            )
+              restrictHistory({
+                kind: "cutoff",
+                time: result.page.firstInaccessiblePostTime,
+              });
+            changed = true;
+            publish({ ...state, edges });
+            return;
+          }
           paged = true;
           publish({
             ...state,
