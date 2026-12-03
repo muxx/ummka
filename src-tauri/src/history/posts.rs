@@ -897,10 +897,15 @@ impl AccountHistory {
         }) {
             return Err(HistoryError::InvalidPost);
         }
-        self.read(|tx| {
+        self.write(|tx| {
+            // The index identifies the channel for future exact archive receipts.
+            // It supplies neither a body version nor proof of access.
+            let mut associate = tx.prepare_cached("INSERT INTO history_body_access(post_id,channel_id) VALUES(?1,?2)
+                ON CONFLICT(post_id) DO UPDATE SET channel_id=excluded.channel_id WHERE channel_id IS NULL")?;
             let mut query = tx.prepare_cached(THREAD_PREVIEW_LIMIT)?;
             let mut checked = HashMap::new();
             for preview in previews {
+                associate.execute(params![preview.id, preview.channel_id])?;
                 if !query.query_row(
                     params![preview.id, preview.channel_id, preview.create_at],
                     |row| row.get::<_, bool>(0),

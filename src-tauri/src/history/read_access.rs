@@ -156,31 +156,32 @@ fn apply(
             .optional()?;
         let (old, stamp) = saved.unwrap_or_default();
         if stamp > observation {
-            if let Observation::Body { id, created } | Observation::Point { id, created } = source {
-                // A signed reply proves its own creation time. Its parent's time must
-                // come from the parent itself when the restriction belongs to the thread.
-                let root_created = if thread.is_empty() || thread == id {
-                    Some(created)
-                } else {
-                    tx.prepare_cached(
-                        "SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2",
-                    )?
-                    .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
-                    .optional()?
-                };
-                if let Some(root_created) = root_created {
-                    let denied_since: bool = tx
-                        .prepare_cached(
-                            "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
-                         AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
+            // The earliest signed creation time in this scope determines whether
+            // any member of the returned interval intersects a later cutoff.
+            let oldest = match source {
+                Observation::Page => evidence.oldest,
+                Observation::Body { id, created } | Observation::Point { id, created } => {
+                    if thread.is_empty() || thread == id {
+                        Some(created)
+                    } else {
+                        tx.prepare_cached(
+                            "SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2",
                         )?
-                        .query_row(
-                            params![channel, thread, observation, root_created.min(created)],
-                            |r| r.get(0),
-                        )?;
-                    if !denied_since {
-                        continue;
+                        .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
+                        .optional()?
+                        .map(|root| root.min(created))
                     }
+                }
+            };
+            if let Some(created) = oldest {
+                let covered: bool = tx
+                    .prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
+                     AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
+                    )?
+                    .query_row(params![channel, thread, observation, created], |r| r.get(0))?;
+                if !covered {
+                    continue;
                 }
             }
             return Ok(false);

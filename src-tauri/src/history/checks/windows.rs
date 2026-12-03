@@ -1573,6 +1573,31 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
 }
 
 #[test]
+fn an_exact_archive_routes_to_the_channel_known_only_from_a_thread_preview()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let ticket = store.begin_cached_post_observation(A.into())?;
+    let previews = [super::super::ThreadPreview {
+        id: A.into(),
+        channel_id: CHANNEL.into(),
+        create_at: 100,
+        update_at: 100,
+    }];
+    assert!(store.check_thread_previews(&previews)?.is_empty());
+    assert!(store.read_post(A)?.is_none());
+    assert_eq!(
+        store.archive_cached_post(ticket)?,
+        crate::history::CachedPostRead::Archived {
+            channel_id: Some(CHANNEL.into())
+        }
+    );
+    assert!(store.check_thread_previews(&previews)?[A].is_none());
+    Ok(())
+}
+
+#[test]
 fn delayed_signed_point_checks_the_actual_cutoff() -> Result<(), HistoryError> {
     use crate::history::CachedPostRead;
     for (cutoff, expected) in [
@@ -1725,11 +1750,16 @@ fn existing_recent_window_survives_the_tail_observation_upgrade_and_failed_attem
 }
 
 #[test]
-fn empty_latest_without_a_limit_preserves_the_unread_tail() -> Result<(), HistoryError> {
+fn empty_latest_preserves_the_accessible_unread_tail() -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
     let owner = account(URL, ALICE);
-    for reverse in [false, true] {
-        let path = dir.path().join(reverse.to_string());
+    for (reverse, limit) in [
+        (false, None),
+        (true, None),
+        (false, Some(50)),
+        (true, Some(50)),
+    ] {
+        let path = dir.path().join(format!("{reverse}-{limit:?}"));
         let mut store = AccountHistory::open(&path, &owner)?;
         let mut unread = page(WindowSource::Unread, &[(B, 100), (A, 90)]);
         for change in &mut unread.changes {
@@ -1738,7 +1768,8 @@ fn empty_latest_without_a_limit_preserves_the_unread_tail() -> Result<(), Histor
             }
         }
         unread.next_post_id = Some(String::new());
-        let empty = page(WindowSource::Latest, &[]);
+        let mut empty = page(WindowSource::Latest, &[]);
+        empty.first_inaccessible_post_time = limit;
         let first = store.begin_channel_load(CHANNEL)?;
         let second = store.begin_channel_load(CHANNEL)?;
         if reverse {

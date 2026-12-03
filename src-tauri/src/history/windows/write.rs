@@ -118,12 +118,8 @@ fn empty_page(
             });
         }
         WindowSource::Latest => {
-            // A cutoff-free empty response preserves existing posts and carries no evidence
-            // that could displace a populated tail, whichever response commits first.
-            if cutoff.unwrap_or(0) > 0 && !accept_recent(tx, page, observation)? {
-                return Ok(PageWrite::Applied);
-            }
-            // WebApp leaves a populated recent block alone on an empty refresh.
+            // Empty latest pages supply a visibility bound, but no post that can
+            // establish ownership of the tail. A populated signed interval still can.
             let window = match recent_id(tx, page)? {
                 Some(id) if bounds(tx, id)?.newest.is_some() => return Ok(PageWrite::Applied),
                 Some(id) => id,
