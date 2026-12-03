@@ -270,20 +270,32 @@
   background: transparent;
   cursor: pointer;
 }
-.media-grid li,
-.media-grid .media-photo,
+/* Reserve each row before its thumbnail is decoded, including in WKWebView 14. */
+.media-grid > li {
+  width: calc(50% - 1.5px);
+}
+.media-grid > li:nth-child(n + 3),
+.media-grid[data-three-photos] > li:nth-child(2) {
+  margin-top: 3px;
+}
+.media-grid[data-three-photos] > li:first-child,
+.media-grid .media-photo {
+  width: 100%;
+}
+.media-grid .media-photo::before {
+  display: block;
+  padding-bottom: 100%;
+  content: "";
+}
+.media-grid[data-three-photos] > :first-child .media-photo::before {
+  padding-bottom: 50%;
+}
 .media-grid .file-image-thumbnail {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 100%;
   height: 100%;
-}
-.media-grid .media-photo {
-  aspect-ratio: 1;
-}
-.media-grid:has(> :last-child:nth-child(3)) > :first-child {
-  grid-column: span 2;
-}
-.media-grid:has(> :last-child:nth-child(3)) > :first-child .media-photo {
-  aspect-ratio: 2;
 }
 .media-grid .media-photo img {
   width: 100%;
@@ -304,10 +316,12 @@
   border-radius: 6px;
 }
 .post-files.media-grid {
-  display: grid;
-  width: min(100%, 360px);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 360px;
+  gap: 0;
   border-radius: 8px;
   overflow: hidden;
 }

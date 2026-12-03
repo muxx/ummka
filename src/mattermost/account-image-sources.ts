@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type { AttachmentImageRequest } from "./attachment-image.ts";
 
 import { messageMediaOperation } from "./message-media-operation.ts";
@@ -127,11 +128,15 @@ export function accountImageSources(
               url: `${origin}/${path}`,
               ...(source.kind === "card" && {
                 saveOriginal: (signal: AbortSignal) =>
-                  messageMediaOperation<void>(
-                    rid,
-                    "save_message_media",
-                    { source: { kind: "image", path } },
-                    AbortSignal.any([signal, lifetime, created.owner.signal]),
+                  withAbortSignals(
+                    [signal, lifetime, created.owner.signal],
+                    (active) =>
+                      messageMediaOperation<void>(
+                        rid,
+                        "save_message_media",
+                        { source: { kind: "image", path } },
+                        active,
+                      ),
                   ),
               }),
               result: async (signal: AbortSignal) => {

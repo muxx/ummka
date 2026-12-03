@@ -12,6 +12,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import { accountBookmarkChanges } from "./account-bookmark-changes.ts";
 import {
   accountChannelEvents,
@@ -1473,11 +1474,13 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
     ) {
       accountLifetime.signal.throwIfAborted();
-      return messageMediaOperation<string>(
-        rid,
-        "read_message_document",
-        { postId, fileId, online },
-        AbortSignal.any([signal, accountLifetime.signal]),
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        messageMediaOperation<string>(
+          rid,
+          "read_message_document",
+          { postId, fileId, online },
+          active,
+        ),
       );
     },
     saveMessageFile(
@@ -1487,20 +1490,21 @@ export async function openAccountRestConnection(
       online: boolean,
       signal?: AbortSignal,
     ) {
-      const active = signal
-        ? AbortSignal.any([signal, accountLifetime.signal])
-        : accountLifetime.signal;
-      active.throwIfAborted();
-      if (isAndroid)
-        return messageMediaOperation<void>(
-          rid,
-          "save_message_media",
-          { source: { kind: "attachment", postId, fileId } },
-          active,
-        );
-      return online
-        ? saveDesktopAttachment("server", rid, fileId, name, active)
-        : saveDesktopAttachment("cache", rid, fileId, name, active);
+      const owners = signal
+        ? [signal, accountLifetime.signal]
+        : [accountLifetime.signal];
+      return withAbortSignals(owners, async (active) => {
+        if (isAndroid)
+          return messageMediaOperation<void>(
+            rid,
+            "save_message_media",
+            { source: { kind: "attachment", postId, fileId } },
+            active,
+          );
+        return online
+          ? saveDesktopAttachment("server", rid, fileId, name, active)
+          : saveDesktopAttachment("cache", rid, fileId, name, active);
+      });
     },
     ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
       saveAttachment(

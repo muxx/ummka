@@ -14,6 +14,7 @@ import {
 import { createPortal } from "react-dom";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -104,11 +105,14 @@ export function useAttachmentWindow(
       sessionIssue,
       selected,
       activeScope,
-      forScope(signal: AbortSignal) {
+      inScope<T>(
+        signal: AbortSignal,
+        read: (active: AbortSignal) => Promise<T>,
+      ) {
         const current = activeScope.current;
         if (!current || current.owner !== connection || current.scope !== scope)
           throw "cancelled";
-        return AbortSignal.any([signal, current.signal]);
+        return withAbortSignals([signal, current.signal], read);
       },
       close,
       open(row: string, fileId: string, button: HTMLButtonElement) {
@@ -195,6 +199,7 @@ function FileImage({
       {address && !failedPreview && (
         <img
           key={address.url}
+          draggable={false}
           alt=""
           src={address.url}
           onLoad={() => {
@@ -386,7 +391,9 @@ function FileDetails({
   const save =
     resolvedPost && displayed && !displayed.archived && saveFile
       ? (signal: AbortSignal) =>
-          saveFile(resolvedPost, file.id, name, online, window.forScope(signal))
+          window.inScope(signal, (active) =>
+            saveFile(resolvedPost, file.id, name, online, active),
+          )
       : undefined;
   const context = inThread
     ? `${text.inThread} ${window.roomTitle}`
@@ -719,27 +726,28 @@ export function PublishedAttachments({
   return (
     <>
       <ul
+        data-three-photos={(gallery && files.length === 3) || undefined}
         className={`post-files ${gallery ? "media-grid" : onlyPictures ? "single-picture" : "media-tiles"}`}
       >
         {visible.map((item, i) => {
           const name = attachmentName(item, i + 1, language);
           const save =
             saveFile && hasDetails(item) && !item.archived
-              ? (signal: AbortSignal) => {
-                  const active = window.forScope(signal);
-                  const download = () =>
-                    saveFile(post.id, item.id, name, window.online, active);
-                  return isReadablePdf(item) &&
-                    !window.connection.saveCachedAttachment
-                    ? saveObservedPdf(
-                        window.connection,
-                        item.id,
-                        window.online,
-                        active,
-                        download,
-                      )
-                    : download();
-                }
+              ? (signal: AbortSignal) =>
+                  window.inScope(signal, (active) => {
+                    const download = () =>
+                      saveFile(post.id, item.id, name, window.online, active);
+                    return isReadablePdf(item) &&
+                      !window.connection.saveCachedAttachment
+                      ? saveObservedPdf(
+                          window.connection,
+                          item.id,
+                          window.online,
+                          active,
+                          download,
+                        )
+                      : download();
+                  })
               : undefined;
           const width = item.width && item.height ? item.width : 310;
           const height = item.width && item.height ? item.height : 156;
