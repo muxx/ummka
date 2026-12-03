@@ -28,6 +28,7 @@ import {
   listAccountIds,
   openAccountRestConnection,
   openNativeRestConnection,
+  type ReadStateCheck,
 } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
 import * as ownMembership from "./own-channel-membership.ts";
@@ -41,6 +42,9 @@ import * as workspace from "./workspace-server.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
+const checkScope: ReadStateCheck = async (_scope, read, signal) => {
+  await read(signal);
+};
 beforeEach(() => {
   ipc.mockReset();
 });
@@ -2608,7 +2612,13 @@ test("a remote read requests its one known membership without viewing the channe
       .mockResolvedValueOnce({ [other]: [channel] })
       .mockResolvedValueOnce(23)
       .mockResolvedValueOnce("13");
-    await account.refreshReadSidebars(team, [channel], signal, publish);
+    await account.refreshReadSidebars(
+      team,
+      [channel],
+      signal,
+      publish,
+      checkScope,
+    );
     expect(publish).toHaveBeenLastCalledWith(
       expect.objectContaining({
         channelId: channel,
@@ -2622,7 +2632,13 @@ test("a remote read requests its one known membership without viewing the channe
       channelId: channel,
     });
     ipc.mockResolvedValueOnce({});
-    await account.refreshReadSidebars(team, [channel], signal, publish);
+    await account.refreshReadSidebars(
+      team,
+      [channel],
+      signal,
+      publish,
+      checkScope,
+    );
     expect(publish).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledOnce();
     expect(list).not.toHaveBeenCalled();
@@ -2650,7 +2666,13 @@ test("a remote read requests its one known membership without viewing the channe
       };
     });
     await expect(
-      account.refreshReadSidebars(team, [channel, denied], signal, publish),
+      account.refreshReadSidebars(
+        team,
+        [channel, denied],
+        signal,
+        publish,
+        checkScope,
+      ),
     ).rejects.toBe(failure);
     expect(publish).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: channel, order: "14" }),
@@ -2685,6 +2707,7 @@ test("after missed events the active observer keeps its own team check", async (
       null,
       new AbortController().signal,
       vi.fn(),
+      checkScope,
     );
     expect(read.mock.calls.map((call) => call[2])).toEqual([other]);
   } finally {

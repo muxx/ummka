@@ -695,6 +695,11 @@ test("returning to the window preserves an in-flight signed favorite verificatio
       ...before,
       data: {
         ...before.data,
+        channels: before.data.channels.map((room) =>
+          room.id === other
+            ? { ...room, mentionCount: 1, mentionCountRoot: 1 }
+            : room,
+        ),
         categories: before.data.categories.map((row) => ({
           ...row,
           channelIds:
@@ -706,11 +711,32 @@ test("returning to the window preserves an in-flight signed favorite verificatio
     };
     const held = deferred();
     account.refreshTeamSidebar.mockClear();
-    account.refreshTeamSidebar.mockImplementationOnce(async () => {
-      await held.promise;
-      account.readTeamSidebar.mockResolvedValue(favorite);
-      return true;
-    });
+    account.refreshTeamSidebar
+      .mockImplementationOnce(async () => {
+        await held.promise;
+        account.readTeamSidebar.mockResolvedValue(favorite);
+        return true;
+      })
+      .mockImplementationOnce(async () => {
+        account.readTeamSidebar.mockResolvedValue({
+          ...favorite,
+          data: {
+            ...favorite.data,
+            channels: favorite.data.channels.map((room) =>
+              room.id === other
+                ? {
+                    ...room,
+                    mentionCount: 0,
+                    mentionCountRoot: 0,
+                    msgCount: room.totalMsgCount,
+                    msgCountRoot: room.totalMsgCountRoot,
+                  }
+                : room,
+            ),
+          },
+        });
+        return true;
+      });
     fireEvent.click(
       (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
     );
@@ -735,6 +761,16 @@ test("returning to the window preserves an in-flight signed favorite verificatio
     expect(
       screen.queryByText("It is unclear whether this channel is in favorites"),
     ).toBeNull();
+    await waitFor(() =>
+      expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Third channel" })
+          .hasAttribute("data-unread"),
+      ).toBe(false),
+    );
     expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
   } finally {
     focus.mockRestore();

@@ -3629,7 +3629,7 @@ test("file search navigation stays on the same result until the installer handof
   );
   const position = group.getByRole("status");
   expect(position.textContent).toBe("1 of 2");
-  const button = screen.getByRole("button", {
+  const button = await screen.findByRole("button", {
     name: isAndroid ? "Install" : "Restart",
   });
   button.focus();

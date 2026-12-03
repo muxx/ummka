@@ -6598,6 +6598,7 @@ test("a denied live channel read removes the open messages and the thread compos
     [design],
     sidebar.signal,
     expect.any(Function),
+    expect.any(Function),
   );
 });
 
@@ -14837,6 +14838,7 @@ test("personal channel events refresh the signed sidebar even while only the Thr
     team.id,
     [general],
     owner.signal,
+    expect.any(Function),
     expect.any(Function),
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();

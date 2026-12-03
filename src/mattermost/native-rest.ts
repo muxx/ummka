@@ -9,7 +9,6 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
-  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -325,6 +324,12 @@ export type ComposerDraft = {
   adopted?: PublicationFields & { files: StoredPostFile[] };
 };
 export type DraftSave = { kind: "saved" | "conflict"; draft: ComposerDraft };
+
+export type ReadStateCheck = (
+  scope: string,
+  read: (signal: AbortSignal) => Promise<unknown>,
+  delivery: AbortSignal,
+) => Promise<void>;
 
 export type AccountSignOut =
   | { status: "signed_out" }
@@ -2635,6 +2640,7 @@ export async function openAccountRestConnection(
       channels: readonly string[] | null,
       signal: AbortSignal,
       publish: (mark: ChannelVisitReceipt) => void,
+      check: ReadStateCheck,
     ) {
       return withAccountLifetime(async (active) => {
         const targets = await invoke<Record<string, string[]>>(
@@ -2642,32 +2648,28 @@ export async function openAccountRestConnection(
           { rid, preferred: teamId, channels },
         );
         active.throwIfAborted();
-        async function readScope(read: () => Promise<unknown>) {
-          try {
-            await read();
-          } catch (error) {
-            active.throwIfAborted();
-            if (
-              !(error instanceof ResponseError) ||
-              ![403, 404].includes(error.response.status)
-            )
-              throw error;
-            await error.response.body?.cancel().catch(() => {});
-          }
-        }
-        // The mounted team's directory observer owns its reconnect check.
         const checks =
           channels === null
             ? Object.keys(targets)
                 .filter((id) => id !== teamId)
-                .map((id) => readScope(() => refreshTeamSidebar(id, active)))
+                .map((id) =>
+                  check(
+                    "team/" + id,
+                    (signal) => refreshTeamSidebar(id, signal),
+                    active,
+                  ),
+                )
             : Object.entries(targets).flatMap(([team, ids]) =>
                 ids.map((id) =>
-                  readScope(async () => {
-                    const mark = await loadChannelMember(team, id, active);
-                    active.throwIfAborted();
-                    if (mark) publish(mark);
-                  }),
+                  check(
+                    "channel/" + id,
+                    async (signal) => {
+                      const mark = await loadChannelMember(team, id, signal);
+                      signal.throwIfAborted();
+                      if (mark) publish(mark);
+                    },
+                    active,
+                  ),
                 ),
               );
         const results = await Promise.allSettled(checks);

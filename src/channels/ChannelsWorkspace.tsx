@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
@@ -164,6 +165,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import { createReadStateChecks } from "./read-state-checks.ts";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
@@ -3345,19 +3347,71 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
+  const reportReadFailure = useEffectEvent((error: unknown) => {
+    const issue = workspaceFailure(error, "network");
+    if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+    else reportFeedback(text.unreadUnknown);
+  });
+  const readChecks = useRef<ReturnType<typeof createReadStateChecks> | null>(
+    null,
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new team or network session retires its outstanding checks.
+  useLayoutEffect(() => {
+    const owner = new AbortController();
+    const lifetime = AbortSignal.any([owner.signal, connection.lifetime]);
+    readChecks.current = createReadStateChecks(
+      lifetime,
+      channelVisitsFor(connection).enqueue,
+      reportReadFailure,
+    );
+    return () => {
+      owner.abort();
+      readChecks.current = null;
+    };
+  }, [connection, team.id, online]);
+  const checkVisibleSidebar = useEffectEvent(async (signal: AbortSignal) => {
+    const check = readChecks.current;
+    if (!check) return;
+    await check(
+      "team/" + team.id,
+      async (active) => {
+        try {
+          await sidebarCatalog.refresh(active);
+        } catch (error) {
+          if (
+            !active.aborted &&
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          ) {
+            sidebarCatalog.failure(error, active, true);
+            return;
+          }
+          throw error;
+        }
+      },
+      signal,
+    );
+  });
   const refreshReadSidebars = useEffectEvent(
     (channels: readonly string[] | null, signal: AbortSignal) => {
       const visits = channelVisitsFor(connection);
-      if (channels === null && !signal.aborted) directory.retry();
-      return visits.enqueue(async () => {
-        signal.throwIfAborted();
-        await connection.refreshReadSidebars(
-          team.id,
-          channels,
-          signal,
-          visits.publish,
-        );
-      });
+      const check = readChecks.current;
+      if (!check) return Promise.resolve();
+      const visible =
+        channels === null ? checkVisibleSidebar(signal) : undefined;
+      return Promise.all([
+        visible,
+        visits.enqueue(async () => {
+          signal.throwIfAborted();
+          await connection.refreshReadSidebars(
+            team.id,
+            channels,
+            signal,
+            visits.publish,
+            check,
+          );
+        }),
+      ]);
     },
   );
   const receiveHistory = useEffectEvent(
@@ -3574,12 +3628,15 @@ export function ChannelsWorkspace({
       ]);
     },
   );
-  const recheckOnReturn = useEffectEvent(() => {
-    directory.retry();
+  const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
+    void checkVisibleSidebar(signal).catch((error) => {
+      if (!signal.aborted) reportReadFailure(error);
+    });
     void inbox.model?.refreshReadState();
   });
   useEffect(() => {
     if (!online) return;
+    const owner = new AbortController();
     let away = document.visibilityState === "hidden" || !document.hasFocus();
     const leave = () => {
       away = true;
@@ -3588,13 +3645,14 @@ export function ChannelsWorkspace({
       if (document.visibilityState === "hidden") leave();
       else if (away && document.hasFocus()) {
         away = false;
-        recheckOnReturn();
+        recheckOnReturn(owner.signal);
       }
     };
     window.addEventListener("blur", leave);
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     return () => {
+      owner.abort();
       window.removeEventListener("blur", leave);
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);

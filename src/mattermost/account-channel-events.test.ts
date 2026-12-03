@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
+import { createReadStateChecks } from "../channels/read-state-checks.ts";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
@@ -37,7 +38,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test.each([403, 404])(
+test.each([403, 404, 503])(
   "denied channel and background team reads (%s) keep the account observer delivering events",
   async (status) => {
     const team = "t".repeat(26),
@@ -79,9 +80,11 @@ test.each([403, 404])(
         }
       })
       .mockResolvedValueOnce(7);
-    vi.spyOn(ChannelsApi.prototype, "getChannelMember").mockImplementation(
-      async ({ channelId }) => {
-        if (channelId === denied) {
+    let memberAttempts = 0;
+    const member = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockImplementation(async ({ channelId }) => {
+        if (channelId === denied && ++memberAttempts === 1) {
           await release.promise;
           throw new ResponseError(new Response(null, { status }));
         }
@@ -92,16 +95,18 @@ test.each([403, 404])(
           mentionCount: 0,
           msgCount: 5,
         };
-      },
-    );
+      });
     const catalog = vi
       .spyOn(directory, "loadTeamDirectory")
-      .mockRejectedValue(new ResponseError(new Response(null, { status })));
+      .mockRejectedValueOnce(new ResponseError(new Response(null, { status })))
+      .mockResolvedValue({ teamId: denied, channels: [], categories: [] });
     const account = await openAccountRestConnection(
       "https://chat.example.test",
       userId,
     );
     const owner = new AbortController();
+    const report = vi.fn();
+    const check = createReadStateChecks(owner.signal, (task) => task(), report);
     const publish = vi.fn(),
       following = vi.fn();
     const done = account.observeChannelEvents(async (notice, signal) => {
@@ -111,9 +116,10 @@ test.each([403, 404])(
           Object.keys(notice.channelTimes),
           signal,
           publish,
+          check,
         );
       } else if (notice.kind === "reconcile") {
-        await account.refreshReadSidebars(team, null, signal, publish);
+        await account.refreshReadSidebars(team, null, signal, publish, check);
       } else following(notice);
     }, owner.signal);
     try {
@@ -162,6 +168,21 @@ test.each([403, 404])(
         expect(acknowledgements).toEqual(["read", "next", "after-denial"]),
       );
       expect(following).toHaveBeenCalledExactlyOnceWith(next);
+      if (status === 503) {
+        await vi.waitFor(
+          () => {
+            expect(publish).toHaveBeenLastCalledWith(
+              expect.objectContaining({ channelId: denied }),
+            );
+            expect(catalog).toHaveBeenCalledTimes(2);
+          },
+          { timeout: 3000 },
+        );
+        expect(member.mock.calls.map(([request]) => request.channelId)).toEqual(
+          [channel, denied, denied],
+        );
+      }
+      expect(report).not.toHaveBeenCalled();
       expect(invoke).not.toHaveBeenCalledWith(
         "close_channel_observer",
         expect.anything(),
