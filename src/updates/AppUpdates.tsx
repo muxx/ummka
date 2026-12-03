@@ -186,7 +186,7 @@ export function UpdateNotice({
       const row = document.activeElement;
       if (!(row instanceof HTMLElement)) return;
       const list = row.closest<HTMLElement>(
-        ".channels-sidebar > .channels-pane-body, [data-update-content]",
+        ".channels-sidebar > .channels-pane-body, [data-update-content], .timeline-scroll",
       );
       if (!list || list === row || (anchor && !content)) return;
       const item = row.getBoundingClientRect();

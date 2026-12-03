@@ -86,7 +86,7 @@
   --focus-offset: -2px;
 }
 [data-narrow] .update-card-body {
-  grid-template-columns: 16px minmax(0, 1fr) 26px;
+  grid-template-columns: 16px minmax(0, 1fr) var(--update-dismiss-column, 26px);
   gap: 1px 5px;
   padding-block: 5px;
 }
@@ -128,6 +128,7 @@
   padding-block-start: var(--update-clearance);
 }
 .app-update-card[data-reading-overlay] {
+  --update-dismiss-column: 46px;
   visibility: var(--update-visibility, hidden);
   top: var(--update-anchor);
   bottom: auto;
