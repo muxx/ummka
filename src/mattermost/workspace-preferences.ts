@@ -25,6 +25,7 @@ type Settings = {
   EnableMobileFileUpload?: unknown;
   MaxFileSize?: string;
   ExperimentalViewArchivedChannels?: string;
+  DelayChannelAutocomplete?: string;
   UniqueEmojiReactionLimitPerPost?: string;
   PostEditTimeLimit?: string;
   MaxNotificationsPerChannel?: string;
@@ -286,6 +287,7 @@ export type ServerPolicy = {
   nameFormat: ReturnType<typeof normalizedNameFormat>;
   lockNameFormat: boolean;
   sharedChannelDMs?: boolean;
+  delayChannelAutocomplete?: true;
   search?: { allTeams: boolean; files: boolean; archivedChannels: boolean };
   fileUpload?: FileUploadSettings;
 };
@@ -328,6 +330,9 @@ export function workspaceServerPolicy(
     ...(hideGuestTags !== undefined && { hideGuestTags }),
     ...(config.RestrictDirectMessage !== undefined && {
       dmRecipientScope: config.RestrictDirectMessage === "any" ? "any" : "team",
+    }),
+    ...(config.DelayChannelAutocomplete === "true" && {
+      delayChannelAutocomplete: true,
     }),
     ...(mentions && { mentions }),
     ...(fileUpload && { fileUpload }),

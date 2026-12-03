@@ -76,7 +76,30 @@ export function composerMentionTerm(
   const match = termPattern.exec(before);
   if (!match || match[1].startsWith(" ") || match[1].includes("  "))
     return null;
-  const from = caret - match[0].length;
+  return checkedTerm(message, caret, match[0], match[1], true);
+}
+
+/** A single tilde starts a channel link at a word boundary in authored Markdown. */
+export function composerChannelTerm(
+  message: string,
+  caret: number,
+): MentionTerm | null {
+  const match =
+    /(?:^|[\s([{"'«>*_])(~([\p{L}\p{M}\p{N}._-]+(?: [\p{L}\p{M}\p{N}._-]+)* ?|))$/u.exec(
+      message.slice(0, caret),
+    );
+  return match ? checkedTerm(message, caret, match[1], match[2], false) : null;
+}
+
+function checkedTerm(
+  message: string,
+  caret: number,
+  token: string,
+  query: string,
+  person: boolean,
+): MentionTerm | null {
+  const before = message.slice(0, caret);
+  const from = caret - token.length;
   // ASCII letters preserve Markdown email and URL autolinks when the caret
   // is inside their domain. The marker must be absent from the source.
   let caretMark = "ummkacaret";
@@ -84,16 +107,16 @@ export function composerMentionTerm(
   const marked = before + caretMark + message.slice(caret);
   const tokens = lexPostMarkdown(marked);
   const visible = mentionableText(tokens);
-  const position = visible.indexOf(match[0] + caretMark);
+  const position = visible.indexOf(token + caretMark);
   if (
     position === -1 ||
     visible[position - 1] === "_" ||
-    insideSourceEmail(tokens, match[0], caretMark)
+    (person && insideSourceEmail(tokens, token, caretMark))
   )
     return null;
   return {
     from,
-    term: match[1].trimEnd().toLowerCase(),
+    term: query.trimEnd().toLowerCase(),
     ...formattedTerm(tokens, caretMark, before, message.slice(caret)),
   };
 }

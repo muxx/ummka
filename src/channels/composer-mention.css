@@ -100,3 +100,24 @@
   padding: 6px 10px;
   min-block-size: 0;
 }
+
+.composer-channel__option .directory-kind {
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+}
+@media (max-width: 740px) {
+  .composer-mention .composer-channel__option {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 0 8px;
+    align-content: center;
+    min-height: 48px;
+  }
+  .composer-channel__option .directory-kind {
+    grid-row: span 2;
+  }
+  .composer-channel__option .draft-command-description {
+    grid-column: 2;
+  }
+}

@@ -83,6 +83,38 @@ function source(members = [alice], outside = [bob]) {
   } satisfies ComposerMentionSource;
 }
 
+const channelRoom = (
+  n: number,
+  name: string,
+  displayName: string,
+  kind: "O" | "P" = "O",
+  deleteAt = 0,
+) => ({
+  id: id(n),
+  name,
+  displayName,
+  kind,
+  deleteAt,
+  purpose: "",
+});
+const ownRoom = channelRoom(24, "design-review", "Дизайн ревью", "P");
+const otherRoom = channelRoom(25, "qa", "QA стенд");
+function channelSource() {
+  const search = vi
+    .fn<NonNullable<ComposerMentionSource["channels"]>["search"]>()
+    .mockResolvedValue([ownRoom, otherRoom]);
+  return {
+    ...source(),
+    channels: {
+      joined: [ownRoom],
+      search,
+      canSearch: true,
+      delayed: false,
+      archives: false,
+    },
+  };
+}
+
 function Editor({
   mentions,
   commands,
@@ -739,4 +771,136 @@ test("a full-width trigger accepts a multiword search and the completed handle c
   expect(field.value).toBe("@alice ");
   typeAt(field, "@alice привет");
   expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("~ lists joined and other channels and inserts the slug without changing the suffix", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "См. ~ сегодня", 5);
+  expect(screen.getByRole("group", { name: "Мои каналы" })).toBeTruthy();
+  const others = await screen.findByRole("group", { name: "Другие каналы" });
+  expect(mentions.channels.search.mock.lastCall?.slice(0, 2)).toEqual([
+    mentions.teamId,
+    "",
+  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  fireEvent.click(within(others).getByRole("option", { name: /~qa/ }));
+  expect(field.value).toBe("См. ~qa сегодня");
+  expect(field.selectionStart).toBe(8);
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+test("delayed completion respects the threshold and resolves local names across spaces offline", () => {
+  const mentions = channelSource();
+  mentions.channels.delayed = true;
+  render(<Editor mentions={mentions} online={false} edited />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~д");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  typeAt(field, "~диз рев");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("~design-review ");
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+});
+test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
+  const mentions = channelSource();
+  mentions.channels.archives = true;
+  const mine = channelRoom(31, "old-project", "Old", "P", 5);
+  mentions.channels.joined.push(mine);
+  mentions.channels.search.mockResolvedValueOnce([
+    mine,
+    channelRoom(32, "other-old", "Old other", "O", 6),
+    otherRoom,
+  ]);
+  const view = render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~");
+  await screen.findByRole("option", { name: /~qa/ });
+  expect(
+    screen.getByRole("option", { name: /Архивный канал/ }).textContent,
+  ).toContain("~old-project");
+  expect(screen.queryByRole("option", { name: /~other-old/ })).toBeNull();
+  view.rerender(
+    <Editor
+      mentions={{
+        ...mentions,
+        channels: { ...mentions.channels, canSearch: false },
+      }}
+    />,
+  );
+  expect(screen.queryByRole("group", { name: "Другие каналы" })).toBeNull();
+  typeAt(field, "~диз");
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "~design-review",
+  );
+});
+test("a failed channel search can be retried without modifying the draft", async () => {
+  const mentions = channelSource();
+  mentions.channels.search.mockRejectedValueOnce(new Error("network"));
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~qa");
+  fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+  await screen.findByRole("option", { name: /~qa/ });
+  expect(field.value).toBe("~qa");
+});
+
+test("late channel results belong to the exact team and do not replace the keyboard choice", async () => {
+  const mentions = channelSource();
+  let late!: (
+    rows: Awaited<ReturnType<typeof mentions.channels.search>>,
+  ) => void;
+  mentions.channels.search.mockReturnValueOnce(
+    new Promise((resolve) => {
+      late = resolve;
+    }),
+  );
+  const view = render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~");
+  await waitFor(() =>
+    expect(mentions.channels.search).toHaveBeenCalledTimes(1),
+  );
+  const otherAccount = channelSource();
+  let later!: (
+    rows: Awaited<ReturnType<typeof otherAccount.channels.search>>,
+  ) => void;
+  otherAccount.channels.search.mockReturnValueOnce(
+    new Promise((resolve) => {
+      later = resolve;
+    }),
+  );
+  view.rerender(<Editor mentions={{ ...otherAccount, teamId: id(75) }} />);
+  await act(async () => late([channelRoom(33, "old-team", "Старая команда")]));
+  expect(screen.queryByRole("option", { name: /~old-team/ })).toBeNull();
+  await act(async () => later([otherRoom]));
+  await screen.findByRole("option", { name: /~qa/ });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "~design-review",
+  );
+  typeAt(field, "См. ~qa, дальше", 7);
+  const option = await screen.findByRole("option", { name: /~qa/ });
+  fireEvent.click(option);
+  expect(field.value).toBe("См. ~qa, дальше");
+});
+
+test("IME keeps Enter for composition while a touch can choose a channel", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  fireEvent.compositionStart(field);
+  typeAt(field, "~qa");
+  const option = await screen.findByRole("option", { name: /~qa/ });
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  expect(field.value).toBe("~qa");
+  fireEvent.pointerDown(option, { pointerType: "touch" });
+  fireEvent.click(option);
+  expect(field.value).toBe("~qa ");
 });
