@@ -357,12 +357,9 @@ export function useComposerSuggestions({
       const below = Math.max(0, edge - box.bottom - 4);
       const minimum = Math.min(60, Math.max(0, edge - top));
       // An editor inside history can sit near the top. The list then opens
-      // below it when there is more room there.
-      if (
-        editor.matches(".own-post-editor") &&
-        above < Math.min(panel.scrollHeight, 160) &&
-        below > above
-      ) {
+      // below it when there is more room there. Reserve space for results
+      // from the start so the loading notice and the rows share one side.
+      if (editor.matches(".own-post-editor") && above < 160 && below > above) {
         panel.dataset.placement = "below";
         panel.style.setProperty("--draft-command-space", `${below}px`);
         panel.style.setProperty("--draft-command-shift", "0px");
@@ -507,15 +504,13 @@ export function useComposerSuggestions({
     const caret = option.from + completion.length;
     let prefix = node.value.slice(0, option.from);
     let suffix = node.value.slice(eligible.start);
-    const emphasis = mentionTerm?.underscore;
-    if (emphasis && completion.endsWith("_") && suffix.startsWith("_")) {
-      // Keep the entire raw username together for Mattermost and the renderer.
-      const stars = "*".repeat(emphasis.width);
-      prefix =
-        prefix.slice(0, emphasis.from) +
-        stars +
-        prefix.slice(emphasis.from + emphasis.width);
-      suffix = stars + suffix.slice(emphasis.width);
+    if (mentionTerm?.underscores && option.completion.endsWith("_")) {
+      // Any enclosing underscore can consume the raw username's last character.
+      for (const { open, close, width } of mentionTerm.underscores) {
+        const stars = "*".repeat(width);
+        prefix = prefix.slice(0, open) + stars + prefix.slice(open + width);
+        suffix = suffix.slice(0, close) + stars + suffix.slice(close + width);
+      }
     }
     const next = {
       message: prefix + completion + suffix,

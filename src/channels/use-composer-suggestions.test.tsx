@@ -7,10 +7,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { marked } from "marked";
 import { useRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import {
   mentionableText,
   mentionHandles,
@@ -485,7 +487,9 @@ test.each([
   ["_", "_", "*", "*"],
   ["__hi ", "__", "**hi ", "**"],
   ["> _hi\n> ", "_", "> *hi\n> ", "*"],
-  ["___", "___", "_**", "**_"],
+  ["___", "___", "***", "***"],
+  ["__outer _", "_ tail__", "**outer *", "* tail**"],
+  ["_outer __", "__ tail_", "*outer **", "** tail*"],
 ])(
   "underscore emphasis keeps the complete published handle in %s",
   async (open, close, left, right) => {
@@ -496,6 +500,15 @@ test.each([
     await screen.findByRole("option", { name: "@alice_" });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(field.value).toBe(left + "@alice_" + right);
+    const spans = (text: string) => {
+      const tags: string[] = [];
+      marked.walkTokens(lexPostMarkdown(text), (token) => {
+        if (token.type === "strong" || token.type === "em")
+          tags.push(token.type);
+      });
+      return tags;
+    };
+    expect(spans(field.value)).toEqual(spans(open + "@al" + close));
     expect(
       mentionHandles(mentionableText(field.value)).groupCandidates,
     ).toEqual(["alice_"]);
@@ -655,6 +668,40 @@ test("an inline edit sizes its picker to the history scroller", () => {
   fireEvent.scroll(history);
   expect(list.dataset.placement).toBe("below");
   expect(list.style.getPropertyValue("--draft-command-space")).toBe("146px");
+});
+
+test("the pending inline picker opens on the side that fits its eventual results", async () => {
+  const members = Array.from({ length: 18 }, (_, i) =>
+    person(i + 50, "person" + i),
+  );
+  const mentions = source(members);
+  const view = render(
+    <div className="channels-conversation">
+      <div className="timeline-scroll">
+        <Editor mentions={mentions} edited />
+      </div>
+    </div>,
+  );
+  const rect = (y: number, height: number) => new DOMRect(0, y, 390, height);
+  for (const [selector, y, height] of [
+    [".channels-conversation", 0, 500],
+    [".timeline-scroll", 50, 345],
+    [".own-post-editor", 116, 100],
+  ] as const) {
+    const element = view.container.querySelector(selector);
+    if (!element) throw new Error("Missing " + selector);
+    element.getBoundingClientRect = () => rect(y, height);
+  }
+  const field = input();
+  field.focus();
+  typeAt(field, "@person");
+  const panel = view.container.querySelector<HTMLElement>(
+    ".draft-command-popup",
+  );
+  expect(panel?.dataset.placement).toBe("below");
+  await screen.findByRole("option", { name: "@person17" });
+  expect(panel?.dataset.placement).toBe("below");
+  expect(panel?.style.getPropertyValue("--draft-command-space")).toBe("175px");
 });
 
 test("keyboard scrolling keeps any active member below the sticky section heading", async () => {

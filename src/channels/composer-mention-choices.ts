@@ -15,35 +15,54 @@ type MentionTerm = {
   from: number;
   term: string;
   closesMarkup?: true;
-  underscore?: { from: number; width: number };
+  underscores?: { open: number; close: number; width: number }[];
 };
 
-function closingMarkup(tokens: Token[], marker: string, before: string) {
-  const result: Pick<MentionTerm, "closesMarkup" | "underscore"> = {};
+function formattedTerm(
+  tokens: Token[],
+  marker: string,
+  before: string,
+  after: string,
+) {
+  const result: Pick<MentionTerm, "closesMarkup" | "underscores"> = {};
   markdown.walkTokens(tokens, (token) => {
     if (
-      (token.type !== "strong" &&
-        token.type !== "em" &&
-        token.type !== "del" &&
-        (token.type !== "link" || token.autolink)) ||
-      !token.text.endsWith(marker)
+      token.type !== "em" &&
+      token.type !== "strong" &&
+      token.type !== "del" &&
+      (token.type !== "link" || token.autolink)
     )
       return;
-    result.closesMarkup = true;
+    if (token.text.endsWith(marker) && /^[*_~\]]/u.test(after))
+      result.closesMarkup = true;
     if (
-      (token.type === "strong" || token.type === "em") &&
-      token.raw.startsWith("_")
-    ) {
-      // Blockquote and list prefixes are absent from inline tokens. Locate the
-      // opening delimiter on its source line, even in a multiline paragraph.
-      const lines = token.raw.slice(0, token.raw.indexOf(marker)).split("\n");
-      let lineEnd = before.length;
-      for (let i = 1; i < lines.length; i++)
-        lineEnd = before.lastIndexOf("\n", lineEnd - 1);
-      const from = before.lastIndexOf(lines[0], lineEnd - lines[0].length);
-      if (from >= 0)
-        result.underscore = { from, width: token.type === "em" ? 1 : 2 };
-    }
+      (token.type !== "em" && token.type !== "strong") ||
+      !token.raw.startsWith("_")
+    )
+      return;
+    const at = token.raw.indexOf(marker);
+    if (at < 0) return;
+    // Block containers strip prefixes from inline tokens. Match the first
+    // and last token fragments on the corresponding lines of the source.
+    const left = token.raw.slice(0, at).split("\n");
+    let end = before.length;
+    for (let i = 1; i < left.length; i++)
+      end = before.lastIndexOf("\n", end - 1);
+    const open = before.lastIndexOf(left[0], end - left[0].length);
+    const right = token.raw.slice(at + marker.length).split("\n");
+    let start = 0;
+    for (let i = 1; i < right.length; i++)
+      start = after.indexOf("\n", start) + 1;
+    const last = right[right.length - 1];
+    const part = after.indexOf(last, start);
+    if (open < 0 || part < 0) return;
+    const width = token.type === "em" ? 1 : 2;
+    result.underscores ??= [];
+    result.underscores.push({
+      open,
+      close: part + last.length - width,
+      width,
+    });
   });
   return result;
 }
@@ -72,10 +91,11 @@ export function composerMentionTerm(
     insideSourceEmail(tokens, match[0], caretMark)
   )
     return null;
-  const result = { from, term: match[1].trimEnd().toLowerCase() };
-  return /^[*_~\]]/u.test(message.slice(caret))
-    ? { ...result, ...closingMarkup(tokens, caretMark, before) }
-    : result;
+  return {
+    from,
+    term: match[1].trimEnd().toLowerCase(),
+    ...formattedTerm(tokens, caretMark, before, message.slice(caret)),
+  };
 }
 
 const specialMentions = ["here", "channel", "all"] as const;
