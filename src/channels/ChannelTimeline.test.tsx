@@ -165,6 +165,26 @@ test("respects hidden guest labels on joins and grouped invitations", () => {
   expect(view.container.textContent).toContain("joined the channel.");
 });
 
+test("an unrepresentable event date ends a group of additions", () => {
+  const maxDate = 8_640_000_000_000_000;
+  const rows = ["a", "b", "c"].map((id, i) => ({
+    ...post(id, maxDate - 1 + i),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  render(<ChannelTimeline {...base} page={page(...rows.reverse())} />);
+  expect(screen.getByText("Unknown date")).toBeTruthy();
+  expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
+    3,
+  );
+});
+
 test("groups fresh additions on the same side of the live unread divider", () => {
   const unread = createLiveUnread();
   const rows = ["a", "b", "c", "d", "e"].map((id, i) => ({

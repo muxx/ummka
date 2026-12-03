@@ -318,10 +318,18 @@ fn verify_query_plans(first: &mut AccountHistory) -> Result<(), HistoryError> {
          INSERT INTO history_thread_summary(post_id,root_version,reply_count,last_reply_at)
          SELECT id,1,0,0 FROM history_post WHERE id GLOB '0*';
          INSERT INTO history_post_attachment(post_id,payload)
-         SELECT id,NULL FROM history_post WHERE id GLOB '0*'; ANALYZE;")?;
-        let mut query=tx.prepare(&format!("EXPLAIN QUERY PLAN {READ}"))?;
-        let steps=query.query_map([ROOT],|row|row.get::<_,String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
-        assert!(steps.contains("USING PRIMARY KEY") && steps.contains("sqlite_autoindex_history_thread_summary") && !steps.contains("SCAN"),"{steps}");
+         SELECT id,NULL FROM history_post WHERE id GLOB '0*';")?;
+        let check_plan = || -> rusqlite::Result<()> {
+            let mut query = tx.prepare(&format!("EXPLAIN QUERY PLAN {READ}"))?;
+            let steps = query.query_map([ROOT], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
+            assert!(steps.contains("USING PRIMARY KEY") && steps.contains("sqlite_autoindex_history_thread_summary") && !steps.contains("SCAN"), "{steps}");
+            assert!(steps.contains("history_post_replies (root_id=?)"), "{steps}");
+            Ok(())
+        };
+        check_plan()?;
+        tx.execute_batch("ANALYZE")?;
+        check_plan()?;
         let peak:String=tx.query_row(&format!("EXPLAIN QUERY PLAN {LAST_OBSERVATION}"),[],|r|r.get(3))?;
         assert!(peak.contains("SEARCH history_thread_summary"),"{peak}");
         Ok(())

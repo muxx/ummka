@@ -208,7 +208,7 @@ export function TimelineDays({
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&
             !profileGroup.members?.has(next.id)) ||
-          !Number.isFinite(next.createAt) ||
+          !Number.isFinite(new Date(next.createAt).getTime()) ||
           next.createAt < first.createAt ||
           next.createAt - first.createAt >= 300_000 ||
           formats.key.format(next.createAt) !== calendar ||

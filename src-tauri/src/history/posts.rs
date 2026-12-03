@@ -338,8 +338,9 @@ pub(super) const READ: &str =
               p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id, p.channel_event,
               CASE WHEN s.post_id IS NULL AND p.root_id IS NULL AND p.type GLOB 'system_*'
                         AND p.type<>'system_auto_responder' THEN EXISTS (
-                  SELECT 1 FROM history_visible_post reply WHERE reply.root_id=p.id
-                     AND reply.channel_id=p.channel_id) END
+                  SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
+                     AND EXISTS (SELECT 1 FROM history_visible_post visible
+                                 WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
