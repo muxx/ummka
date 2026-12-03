@@ -2066,7 +2066,6 @@ export async function openAccountRestConnection(
       // The shared reader owns cancellation through delivery, including cache hits.
       return readOwnedEmojiImage(id, signal);
     },
-    borrowCustomEmojiImage: readOwnedEmojiImage.borrow,
     openRecipientConversation(
       recipientIds: readonly string[],
       signal?: AbortSignal,

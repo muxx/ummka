@@ -163,6 +163,7 @@ test("the signed emoji fixture waits for CRT even when the new config trails the
   assert.match(thread.posts[reply].message, /:aurora2:/u);
 
   const night = fetchSigned(`/emoji/${"h".repeat(26)}/image`);
+  await step("emoji-held");
   await step("emoji-release");
   assert.equal((await night).status, 200);
   await step("emoji-root-rendered");

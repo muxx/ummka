@@ -101,9 +101,13 @@ test("preserves the browse position and selection while a late page arrives duri
     searchCustomEmoji: vi
       .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
       .mockResolvedValue({ kind: "ready", emoji: [emoji(49, "late_match")] }),
-    readCustomEmojiImage: vi
-      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
-      .mockResolvedValue({ kind: "missing" }),
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi
+        .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
+        .mockRejectedValue(new Error("missing")),
+    },
   };
   const close = vi.fn();
   const anchor = document.createElement("button");
@@ -148,7 +152,7 @@ test("preserves the browse position and selection while a late page arrives duri
   expect(
     account.readCustomEmojiPage.mock.calls.map(([page]) => page.page),
   ).toEqual([0, 1]);
-  expect(account.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(account.imageSources.acquire).not.toHaveBeenCalled();
 
   fireEvent.compositionStart(combobox);
   fireEvent.change(combobox, { target: { value: "LATE" } });
@@ -187,7 +191,7 @@ test("preserves the browse position and selection while a late page arrives duri
   fireEvent.pointerMove(added, { clientX: 16, clientY: 25 });
   expect(combobox.getAttribute("aria-activedescendant")).toBe(added.id);
   expect(account.readCustomEmojiPage).toHaveBeenCalledTimes(2);
-  expect(account.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(account.imageSources.acquire).not.toHaveBeenCalled();
 });
 
 test("reads account history as recorded and applies the preferred tone without replacing explicit search matches", async () => {
@@ -233,9 +237,13 @@ test("reads account history as recorded and applies the preferred tone without r
     searchCustomEmoji: vi
       .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
-    readCustomEmojiImage: vi
-      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
-      .mockResolvedValue({ kind: "missing" }),
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi
+        .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
+        .mockRejectedValue(new Error("missing")),
+    },
   };
   const close = vi.fn(() => true);
   render(
@@ -331,9 +339,13 @@ test("tone selection preserves the active glyph, query and draft until native co
               ]
             : [],
       })),
-    readCustomEmojiImage: vi
-      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
-      .mockResolvedValue({ kind: "missing" }),
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi
+        .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
+        .mockRejectedValue(new Error("missing")),
+    },
     readRecentEmoji: vi
       .fn<ComposerEmojiAccount["readRecentEmoji"]>()
       .mockResolvedValue([]),

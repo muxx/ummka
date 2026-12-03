@@ -8,14 +8,6 @@ type ImageRequest = {
   result: Promise<CustomEmojiImage>;
   readers: number;
 };
-type StoredImage = {
-  id: string;
-  image: Blob;
-  cached: boolean;
-  readers: number;
-  url?: string;
-};
-
 // A picker page contains 48 tiles. Keep several viewed pages across opens.
 const maxImages = 1024;
 const maxBytes = 12 * 1024 * 1024;
@@ -26,18 +18,11 @@ export function shareCustomEmojiImages(
   missing?: (id: string) => void,
 ) {
   const pending = new Map<string, ImageRequest>();
-  const ready = new Map<string, StoredImage>();
-  const urls = new Set<StoredImage>();
+  const ready = new Map<string, Blob>();
   let bytes = 0;
-  function revoke(image: StoredImage) {
-    if (image.url) URL.revokeObjectURL(image.url);
-    image.url = undefined;
-    urls.delete(image);
-  }
   lifetime.addEventListener(
     "abort",
     () => {
-      for (const image of urls) revoke(image);
       ready.clear();
       bytes = 0;
       for (const { owner } of pending.values()) owner.abort(lifetime.reason);
@@ -50,10 +35,8 @@ export function shareCustomEmojiImages(
     const cached = ready.get(id);
     if (cached) {
       ready.delete(id);
-      bytes -= cached.image.size;
-      cached.cached = false;
+      bytes -= cached.size;
     }
-    for (const image of urls) if (image.id === id) revoke(image);
     const entry = pending.get(id);
     if (entry) {
       pending.delete(id);
@@ -68,11 +51,9 @@ export function shareCustomEmojiImages(
       if (!oldest) break;
       const [id, stored] = oldest;
       ready.delete(id);
-      bytes -= stored.image.size;
-      stored.cached = false;
-      if (!stored.readers) revoke(stored);
+      bytes -= stored.size;
     }
-    ready.set(id, { id, image, cached: true, readers: 0 });
+    ready.set(id, image);
     bytes += image.size;
   }
 
@@ -105,24 +86,6 @@ export function shareCustomEmojiImages(
     return cached;
   }
 
-  function borrow(id: string) {
-    const cached = cachedImage(id);
-    if (!cached) return;
-    cached.url ??= URL.createObjectURL(cached.image);
-    urls.add(cached);
-    cached.readers++;
-    let active = true;
-    return {
-      url: cached.url,
-      release() {
-        if (!active) return;
-        active = false;
-        cached.readers--;
-        if (!cached.cached && !cached.readers) revoke(cached);
-      },
-    };
-  }
-
   async function readShared(
     id: string,
     signal?: AbortSignal,
@@ -130,7 +93,7 @@ export function shareCustomEmojiImages(
     lifetime.throwIfAborted();
     signal?.throwIfAborted();
     const cached = cachedImage(id);
-    if (cached) return { kind: "found", image: cached.image };
+    if (cached) return { kind: "found", image: cached };
 
     const entry = pending.get(id) ?? request(id);
     const active = AbortSignal.any(
@@ -170,5 +133,5 @@ export function shareCustomEmojiImages(
     }
   }
 
-  return Object.assign(readShared, { borrow, invalidate });
+  return Object.assign(readShared, { invalidate });
 }

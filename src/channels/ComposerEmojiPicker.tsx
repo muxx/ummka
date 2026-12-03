@@ -44,11 +44,11 @@ import {
   openEmojiPaletteResults,
 } from "./emoji-palette-results.ts";
 import type { EmojiInsertion } from "./use-composer-tools.ts";
+import { useImageAddress } from "./use-image-address.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type ComposerEmojiAccount = EmojiCatalogAccount &
-  Pick<WorkspaceConnection, "readCustomEmojiImage"> &
-  Partial<Pick<WorkspaceConnection, "borrowCustomEmojiImage">> &
+  Pick<WorkspaceConnection, "lifetime" | "imageSources"> &
   ComposerEmojiHistoryAccount &
   ComposerEmojiToneAccount;
 
@@ -150,45 +150,14 @@ export function ServerEmojiFace({
   id: string;
   tile?: boolean;
 }) {
-  const face = useRef<HTMLSpanElement>(null);
-  const [image, setImage] = useState<{
-    account: ComposerEmojiAccount;
-    id: string;
-    url: string;
-  }>();
-  const url =
-    image?.account === account && image.id === id ? image.url : undefined;
-  useLayoutEffect(() => {
-    const cell = face.current;
-    if (!cell) return;
-    const cached = account.borrowCustomEmojiImage?.(id);
-    if (cached) {
-      setImage({ account, id, url: cached.url });
-      return cached.release;
-    }
-    const owner = new AbortController();
-    let release: (() => void) | undefined;
-    const visible = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      visible.disconnect();
-      void account.readCustomEmojiImage(id, owner.signal).then(
-        (result) => {
-          if (owner.signal.aborted || result.kind !== "found") return;
-          const cached = account.borrowCustomEmojiImage?.(id);
-          const url = cached?.url ?? URL.createObjectURL(result.image);
-          release = cached?.release ?? (() => URL.revokeObjectURL(url));
-          setImage({ account, id, url });
-        },
-        () => {},
-      );
-    });
-    visible.observe(cell);
-    return () => {
-      visible.disconnect();
-      owner.abort();
-      release?.();
-    };
-  }, [account, id]);
+  const source = useMemo(() => ({ kind: "emoji" as const, id }), [id]);
+  const {
+    target: face,
+    address,
+    signal,
+  } = useImageAddress(account.imageSources, source, account.lifetime);
+  const [failed, setFailed] = useState<string>();
+  const url = address?.url !== failed ? address?.url : undefined;
   return (
     <span className="composer-emoji-image" ref={face}>
       {url && (
@@ -196,6 +165,10 @@ export function ServerEmojiFace({
           alt=""
           key={url}
           src={url}
+          onError={() => {
+            if (signal) void address?.result(signal).catch(() => {});
+            setFailed(url);
+          }}
           ref={tile ? sizeEmojiTile : undefined}
           onLoad={
             tile

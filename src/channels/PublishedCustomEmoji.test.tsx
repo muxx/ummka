@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -29,6 +30,10 @@ const decode = vi.fn<() => Promise<void>>();
 const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
 
 beforeEach(() => {
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
+    32,
+  );
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -89,15 +94,24 @@ function account() {
     if (name === "missing-aurora" || name === "disabled") return undefined;
     return `id-${name}`;
   });
-  const readImage = vi.fn(async (_id: string, _signal?: AbortSignal) => ({
-    kind: "found" as const,
-    image: new Blob(["emoji"], { type: "image/png" }),
-  }));
+  const readImage = vi.fn(async (_id: string, signal: AbortSignal) => {
+    const url = createUrl();
+    signal.addEventListener("abort", () => revokeUrl(url), { once: true });
+    return { url, result: async () => null };
+  });
+
   return {
     owner,
     lifetime: owner.signal,
     readPublishedCustomEmojiId: readId,
-    readCustomEmojiImage: readImage,
+    readImage,
+    imageSources: {
+      peek: () => undefined,
+      acquire: (
+        source: import("../mattermost/account-image-sources.ts").ImageTarget,
+        signal: AbortSignal,
+      ) => readImage("id" in source ? source.id : "", signal),
+    },
   };
 }
 
@@ -150,7 +164,7 @@ test("resolves only visible custom tokens in the normal published channel and th
   );
   await screen.findByText(/мир.*👋 :MATTERMOST:/);
   expect(signed.readPublishedCustomEmojiId).not.toHaveBeenCalled();
-  expect(signed.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(signed.readImage).not.toHaveBeenCalled();
 
   enterView(":aurora_night:", ":aurora2:", ":missing-aurora:");
   await waitFor(() =>
@@ -178,9 +192,12 @@ test("resolves only visible custom tokens in the normal published channel and th
     "aurora_night",
     "missing-aurora",
   ]);
-  expect(
-    signed.readCustomEmojiImage.mock.calls.map(([id]) => id).sort(),
-  ).toEqual(["id-aurora2", "id-aurora2", "id-aurora_night", "id-aurora_night"]);
+  expect(signed.readImage.mock.calls.map(([id]) => id).sort()).toEqual([
+    "id-aurora2",
+    "id-aurora2",
+    "id-aurora_night",
+    "id-aurora_night",
+  ]);
 });
 
 test("the group notification rule agrees with a rendered shortcode and its literal adjacent spelling", async () => {
@@ -215,7 +232,7 @@ test("the group notification rule agrees with a rendered shortcode and its liter
 
 test("restores the literal and revokes the URL for an undecodable image or a retired account", async () => {
   const signed = account();
-  decode.mockRejectedValueOnce(new Error("bad image"));
+
   render(
     <>
       <PublishedCustomEmoji account={signed} name="broken" literal=":broken:" />
@@ -229,10 +246,10 @@ test("restores the literal and revokes the URL for an undecodable image or a ret
   );
   enterView(":broken:", ":works:", ":disabled:");
   expect(await screen.findByRole("img", { name: ":works:" })).toBeTruthy();
+  fireEvent.error(screen.getByRole("img", { name: ":broken:" }));
   expect(screen.getByText(":broken:")).toBeTruthy();
   expect(screen.getByText(":disabled:")).toBeTruthy();
-  expect(signed.readCustomEmojiImage).toHaveBeenCalledTimes(2);
-  expect(revokeUrl).toHaveBeenCalledTimes(1);
+  expect(signed.readImage).toHaveBeenCalledTimes(2);
   act(() => signed.owner.abort());
   expect(screen.getByText(":works:")).toBeTruthy();
   expect(screen.queryByRole("img", { name: ":works:" })).toBeNull();
@@ -242,10 +259,9 @@ test("restores the literal and revokes the URL for an undecodable image or a ret
 test("discards the old account's delayed image after the account changes", async () => {
   const previous = account();
   const current = account();
-  let finish: (
-    result: Awaited<ReturnType<typeof previous.readCustomEmojiImage>>,
-  ) => void = () => {};
-  previous.readCustomEmojiImage.mockImplementationOnce(
+  let finish: (result: Awaited<ReturnType<typeof previous.readImage>>) => void =
+    () => {};
+  previous.readImage.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
@@ -259,20 +275,18 @@ test("discards the old account's delayed image after the account changes", async
     />,
   );
   enterView(":aurora:");
-  await waitFor(() =>
-    expect(previous.readCustomEmojiImage).toHaveBeenCalledOnce(),
-  );
+  await waitFor(() => expect(previous.readImage).toHaveBeenCalledOnce());
   rerender(
     <PublishedCustomEmoji account={current} name="aurora" literal=":aurora:" />,
   );
   await act(async () =>
-    finish({ kind: "found", image: new Blob(["old image"]) }),
+    finish({ url: "ummka-image://localhost/old", result: async () => null }),
   );
-  expect(previous.readCustomEmojiImage.mock.calls[0]?.[1]?.aborted).toBe(true);
+  expect(previous.readImage.mock.calls[0]?.[1]?.aborted).toBe(true);
   expect(createUrl).not.toHaveBeenCalled();
   enterView(":aurora:");
   expect(await screen.findByRole("img", { name: ":aurora:" })).toBeTruthy();
-  expect(current.readCustomEmojiImage).toHaveBeenCalledOnce();
+  expect(current.readImage).toHaveBeenCalledOnce();
   expect(createUrl).toHaveBeenCalledOnce();
 });
 
@@ -388,3 +402,27 @@ test.each(["pretext", "text", "field"] as const)(
     expect(publishedOriginLink(row, origin.link)).toEqual({ notice: "edited" });
   },
 );
+
+test("keeps the message literal while its displayed image is loading", async () => {
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
+    false,
+  );
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
+    0,
+  );
+  const signed = account();
+  const scene = render(
+    <PublishedCustomEmoji account={signed} name="spark" literal=":spark:" />,
+  );
+  enterView(":spark:");
+  const image = await waitFor(() => {
+    const image = scene.container.querySelector("img");
+    if (!image) throw Error("Image has no source yet");
+    return image;
+  });
+  expect(scene.container.textContent).toBe(":spark:");
+  expect(image.style.display).toBe("none");
+  fireEvent.load(image);
+  expect(scene.container.textContent).toBe("");
+  expect(screen.getByRole("img", { name: ":spark:" })).toBe(image);
+});

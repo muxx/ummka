@@ -5110,7 +5110,6 @@ export function webviewServers(
         "composer-emoji-catalog",
         "composer-emoji-catalog",
         "composer-emoji-search",
-        "composer-emoji-image",
       );
       // One sidebar mount and ten menu opens share the same URL. Android
       // Wry may issue another GET per menu mount even while the sidebar is visible.
@@ -5119,6 +5118,15 @@ export function webviewServers(
       ).length;
       assert(teamGets >= 1 && teamGets <= (platform === "android" ? 11 : 1));
       expected.push(...Array<string>(teamGets).fill("signed-team-image"));
+      // Android Wry allows the WebView to refetch a previously unmounted image.
+      const emojiGets = visits.filter(
+        (step) => step === "composer-emoji-image",
+      ).length;
+      assert(
+        emojiGets >= 1 && emojiGets <= (platform === "android" ? 3 : 2),
+        "Unexpected number of signed picker image reads: " + emojiGets,
+      );
+      expected.push(...Array<string>(emojiGets).fill("composer-emoji-image"));
       recipientWindow.verify();
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,

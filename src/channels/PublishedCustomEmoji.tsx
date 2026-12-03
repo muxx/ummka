@@ -1,9 +1,10 @@
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ImageAddress } from "../mattermost/account-image-sources.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type EmojiAccount = Pick<
   WorkspaceConnection,
-  "lifetime" | "readCustomEmojiImage" | "readPublishedCustomEmojiId"
+  "lifetime" | "imageSources" | "readPublishedCustomEmojiId"
 >;
 
 export const PublishedEmojiAccount = createContext<EmojiAccount | null>(null);
@@ -21,39 +22,36 @@ export function PublishedCustomEmoji({
   const request = useMemo(() => ({ account, name }), [account, name]);
   const [shown, setShown] = useState<{
     request: typeof request;
-    url: string;
+    address: ImageAddress;
+    signal: AbortSignal;
   }>();
+  const [decoded, setDecoded] = useState<typeof shown>();
   useEffect(() => {
     const { account, name } = request;
     const target = element.current;
     if (!target || account.lifetime.aborted) return;
     const owner = new AbortController();
     const signal = AbortSignal.any([owner.signal, account.lifetime]);
-    let url: string | undefined;
-    const release = () => {
-      if (url) URL.revokeObjectURL(url);
-      url = undefined;
-    };
+
     async function load() {
       const id = await account.readPublishedCustomEmojiId(name, signal);
       if (!id || signal.aborted) return;
-      const result = await account.readCustomEmojiImage(id, signal);
-      if (signal.aborted || result.kind !== "found") return;
-      url = URL.createObjectURL(result.image);
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      if (!signal.aborted && url) setShown({ request, url });
+      const address = await account.imageSources.acquire(
+        { kind: "emoji", id },
+        signal,
+      );
+      signal.throwIfAborted();
+      setShown({ request, address, signal });
     }
     const observer = new IntersectionObserver((entries) => {
       if (signal.aborted || !entries.some((entry) => entry.isIntersecting))
         return;
       observer.disconnect();
-      void load().catch(release);
+      void load().catch(() => {});
     });
     function retire() {
       observer.disconnect();
-      release();
+      owner.abort();
       setShown(undefined);
     }
     observer.observe(target);
@@ -62,14 +60,31 @@ export function PublishedCustomEmoji({
       account.lifetime.removeEventListener("abort", retire);
       observer.disconnect();
       owner.abort();
-      release();
     };
   }, [request]);
 
   return (
     <span ref={element}>
       {shown?.request === request && !account.lifetime.aborted ? (
-        <img className="published-inline-emoji" alt={literal} src={shown.url} />
+        <>
+          {decoded !== shown && literal}
+          <img
+            key={shown.address.url}
+            className="published-inline-emoji"
+            alt={decoded === shown ? literal : ""}
+            style={decoded === shown ? undefined : { display: "none" }}
+            src={shown.address.url}
+            ref={(image) => {
+              if (image?.complete && image.naturalWidth) setDecoded(shown);
+            }}
+            onLoad={() => setDecoded(shown)}
+            onError={() => {
+              void shown.address.result(shown.signal).catch(() => {});
+              setShown(undefined);
+              setDecoded(undefined);
+            }}
+          />
+        </>
       ) : (
         literal
       )}

@@ -148,6 +148,16 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
     "image:aurora_night",
     "name:missing-aurora",
   ];
+  function checkPublishedEmojiGets(visits: number) {
+    // WebViews may refetch no-store images when the thread mounts. The root
+    // and reply may each load the night emoji once for each visit.
+    assert.deepEqual([...new Set(emojiRequests)].sort(), expectedEmojiRequests);
+    const count = (name: string) =>
+      emojiRequests.filter((item) => item === name).length;
+    assert.equal(count("name:missing-aurora"), 1);
+    assert.ok(count("image:aurora2") <= visits);
+    assert.ok(count("image:aurora_night") <= 1 + 2 * visits);
+  }
   let releaseEmoji: (() => void) | undefined;
   let releaseMissingEmoji: (() => void) | undefined;
   let channelDenied = false;
@@ -852,13 +862,15 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         rows.set(first.id, first);
         rows.set(second.id, second);
         emit("posted", first);
-      } else if (op === "emoji-release") {
+      } else if (op === "emoji-held" || op === "emoji-release") {
         await until(
           () => Boolean(releaseEmoji),
           "Visible emoji image was never requested by ID",
         );
-        releaseEmoji?.();
-        releaseEmoji = undefined;
+        if (op === "emoji-release") {
+          releaseEmoji?.();
+          releaseEmoji = undefined;
+        }
       } else if (op === "emoji-root-rendered") {
         assert.deepEqual(emojiRequests, ["image:aurora_night"]);
       } else if (op === "emoji-first-thread-rendered") {
@@ -866,7 +878,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
           () => Boolean(releaseMissingEmoji),
           "The first visit never checked the unknown emoji name",
         );
-        assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
+        checkPublishedEmojiGets(1);
       } else if (op === "emoji-release-missing") {
         assert(releaseMissingEmoji, "Missing emoji response was not held");
         releaseMissingEmoji();
@@ -1201,7 +1213,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         if (scenario === "typing")
           assert.deepEqual(typingActions, [...finalTypingActions, ""]);
         if (scenario === "emoji") {
-          assert.deepEqual([...emojiRequests].sort(), expectedEmojiRequests);
+          checkPublishedEmojiGets(2);
           console.log(
             "Signed published inline emoji HTTP",
             JSON.stringify(emojiRequests),

@@ -513,6 +513,10 @@ function mount(
     readPublishedCustomEmojiId: vi
       .fn<Connection["readPublishedCustomEmojiId"]>()
       .mockResolvedValue(undefined),
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn().mockRejectedValue(new Error("missing")),
+    },
     readCustomEmojiImage: vi
       .fn<Connection["readCustomEmojiImage"]>()
       .mockResolvedValue({ kind: "missing" }),

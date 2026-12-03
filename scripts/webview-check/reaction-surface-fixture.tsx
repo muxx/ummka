@@ -23,12 +23,11 @@ const authorId = "b".repeat(26);
 const channelId = "c".repeat(26);
 const postId = "d".repeat(26);
 const customId = "e".repeat(26);
-const customImage = new Blob(
-  [
+const customImage =
+  "data:image/svg+xml," +
+  encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="teal"/></svg>',
-  ],
-  { type: "image/svg+xml" },
-);
+  );
 const createAt = Date.UTC(2026, 10, 30, 12);
 const title = "Release readiness and test assignments";
 const post = {
@@ -108,8 +107,10 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
     { kind: "custom", name: "aurora", id: customId },
     { kind: "standard", name: "wave" },
   ],
-  readCustomEmojiImage: async () =>
-    ({ kind: "found", image: customImage }) as const,
+  imageSources: {
+    peek: () => undefined,
+    acquire: async () => ({ url: customImage, result: async () => null }),
+  },
   getSavedPostPresentation: () => "unsaved",
   subscribeToSavedPostState: () => noChange,
 };

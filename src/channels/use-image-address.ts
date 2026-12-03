@@ -14,6 +14,7 @@ export function useImageAddress(
   const [shown, setShown] = useState<{
     target: ImageTarget;
     address: ImageAddress;
+    signal: AbortSignal;
   }>();
   useLayoutEffect(() => {
     const cell = target.current;
@@ -26,13 +27,14 @@ export function useImageAddress(
     const load = () => {
       void sources.acquire(source, owner.signal).then(
         (address) => {
-          if (!owner.signal.aborted) setShown({ target: source, address });
+          if (!owner.signal.aborted)
+            setShown({ target: source, address, signal: owner.signal });
         },
         () => {},
       );
     };
     let observer: IntersectionObserver | undefined;
-    if (sources.peek(source)) load();
+    if (source.kind !== "emoji" && sources.peek(source)) load();
     else {
       observer = new IntersectionObserver((entries) => {
         if (
@@ -54,8 +56,12 @@ export function useImageAddress(
   }, [sources, source, lifetime]);
   const address =
     source && !lifetime?.aborted
-      ? (sources?.peek(source) ??
+      ? ((source.kind !== "emoji" ? sources?.peek(source) : undefined) ??
         (shown?.target === source ? shown.address : undefined))
       : undefined;
-  return { target, address };
+  return {
+    target,
+    address,
+    signal: shown?.target === source ? shown?.signal : undefined,
+  };
 }

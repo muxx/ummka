@@ -261,6 +261,7 @@ export async function checkOpenChannelEvents(
           }
           if (mode === "emoji") {
             await control("emoji-content");
+            await control("emoji-held");
             const source = await waitFor(() => {
               const row = item("a");
               if (
