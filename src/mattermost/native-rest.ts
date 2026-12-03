@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  type ChannelMember,
   type ChannelNotifyProps,
   ChannelsApi,
   CommandsApi,
@@ -712,6 +713,52 @@ export async function openAccountRestConnection(
         (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
       );
     }, signal);
+  }
+  async function loadChannelMember(
+    teamId: string,
+    channelId: string,
+    signal: AbortSignal,
+    request: () => Promise<ChannelMember & { teamId?: string }> = () =>
+      channels.getChannelMember({ userId, channelId }, { signal }),
+  ) {
+    assertKnownConversationIdentity(teamId, channelId);
+    const mark = await refreshNavigation(
+      signal,
+      () =>
+        invoke<number | null>("begin_channel_member_load", {
+          rid,
+          teamId,
+          channelId,
+        }),
+      async () => {
+        const member = await request();
+        if (
+          member.channelId !== channelId ||
+          member.userId !== userId ||
+          (member.teamId && member.teamId !== teamId)
+        )
+          throw new TypeError("Invalid Mattermost channel membership.");
+        return { counts: projectMemberCounts(member), teamId: member.teamId };
+      },
+      async (load, { counts, teamId: receiptTeam }) => {
+        const order = await invoke<string | null>(
+          "store_channel_member_counts",
+          {
+            rid,
+            load,
+            data: {
+              userId,
+              channelId,
+              ...counts,
+              ...(receiptTeam !== undefined && { teamId: receiptTeam }),
+            },
+          },
+        );
+        return order === null ? null : { channelId, order, counts };
+      },
+      (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
+    );
+    return mark || null;
   }
   const channelReads = accountChannelReadState(config, userId, readWhileOpen);
   const visibility = storedConversationVisibility(
@@ -1921,57 +1968,34 @@ export async function openAccountRestConnection(
       );
     },
     ...channelReads,
-    recordChannelUnread(teamId: string, channelId: string, postId: string) {
-      return withAccountLifetime(async (signal) => {
-        assertKnownConversationIdentity(teamId, channelId);
-        const stored = await refreshNavigation(
-          signal,
-          () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
-          () => channelReads.markPostUnread(channelId, postId, signal),
-          (load, mark) =>
-            invoke<boolean>("store_sidebar_unread", { rid, load, mark }),
-          (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
-        );
-        return stored ? readTeamSidebar(teamId) : null;
-      });
+    recordChannelUnread(
+      teamId: string,
+      channelId: string,
+      postId: string,
+      collapsedThreads: boolean,
+    ) {
+      return withAccountLifetime((signal) =>
+        loadChannelMember(teamId, channelId, signal, () =>
+          channelReads.markPostUnread(
+            channelId,
+            postId,
+            signal,
+            collapsedThreads,
+          ),
+        ),
+      );
+    },
+    checkChannelMember(teamId: string, channelId: string) {
+      return withAccountLifetime((signal) =>
+        loadChannelMember(teamId, channelId, signal),
+      );
     },
     recordChannelVisit(teamId: string, channelId: string | null) {
       return withAccountLifetime(async (signal) => {
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
         await channelReads.viewChannel(channelId, signal);
-        if (!channelId) return null;
-        const receipt = await refreshNavigation(
-          signal,
-          () =>
-            invoke<number | null>("begin_channel_member_load", {
-              rid,
-              teamId,
-              channelId,
-            }),
-          async () => {
-            const member = await channels.getChannelMember(
-              { userId, channelId },
-              { signal },
-            );
-            if (member.channelId !== channelId || member.userId !== userId)
-              throw new TypeError("Invalid Mattermost channel membership.");
-            return projectMemberCounts(member);
-          },
-          async (load, counts) => {
-            const order = await invoke<string | null>(
-              "store_channel_member_counts",
-              {
-                rid,
-                load,
-                data: { channelId, userId, ...counts },
-              },
-            );
-            return order === null ? null : { order, channelId, counts };
-          },
-          (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
-        );
-        return receipt || null;
+        return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },
     ...accountChannelJoinRequests(config, userId, readWhileOpen),

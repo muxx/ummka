@@ -107,7 +107,6 @@
     "allow-cancel-channel-member-load",
     "allow-begin-sidebar-load",
     "allow-store-team-sidebar",
-    "allow-store-sidebar-unread",
     "allow-cancel-sidebar-load",
     "allow-read-team-roles",
     "allow-begin-team-role-load",

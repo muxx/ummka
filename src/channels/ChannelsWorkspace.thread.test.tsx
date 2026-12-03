@@ -420,6 +420,7 @@ function mount(
       teamId,
     })),
     recordChannelVisit: vi.fn().mockResolvedValue(null),
+    checkChannelMember: vi.fn<Connection["checkChannelMember"]>(),
     recordChannelUnread: vi.fn<Connection["recordChannelUnread"]>(),
     refreshTeamSidebar: vi.fn(),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
@@ -13989,6 +13990,7 @@ test("a manual mark from the channel menu waits for confirmation and survives a 
       team.id,
       general,
       root.id,
+      true,
     ),
   );
   expect(
@@ -14001,7 +14003,18 @@ test("a manual mark from the channel menu waits for confirmation and survives a 
   expect(pending.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(pending);
   fireEvent.click((await savingMenu()).getByRole("button", { name: "Close" }));
-  const stored = await account.readTeamSidebar();
+  const stored = {
+    channelId: general,
+    order: "12",
+    counts: {
+      lastViewedAt: 123,
+      msgCount: 0,
+      msgCountRoot: 0,
+      mentionCount: 1,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    },
+  };
   await act(async () => held.resolve(stored));
   const marker = await screen.findByRole("separator", {
     name: "Unread messages",
@@ -14018,7 +14031,7 @@ test("a manual mark from the channel menu waits for confirmation and survives a 
   expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
 });
 
-test("checking an unconfirmed channel mark reads the directory without resending the write", async () => {
+test("checking an unconfirmed channel mark reads the membership without resending the write", async () => {
   const account = mount(true);
   account.recordChannelUnread.mockRejectedValueOnce(Error("response lost"));
   fireEvent.click(await rowActions(root.message));
@@ -14031,7 +14044,18 @@ test("checking an unconfirmed channel mark reads the directory without resending
   expect(
     screen.queryByRole("separator", { name: "Unread messages" }),
   ).toBeNull();
-  account.refreshTeamSidebar.mockResolvedValueOnce(true);
+  account.checkChannelMember.mockResolvedValueOnce({
+    channelId: general,
+    order: "13",
+    counts: {
+      lastViewedAt: 123,
+      msgCount: 0,
+      msgCountRoot: 0,
+      mentionCount: 1,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    },
+  });
   const before = account.refreshTeamSidebar.mock.calls.length;
   fireEvent.click(check);
   await waitFor(() =>
@@ -14039,7 +14063,11 @@ test("checking an unconfirmed channel mark reads the directory without resending
       screen.queryByRole("button", { name: "Check unread mark" }),
     ).toBeNull(),
   );
-  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before + 1);
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before);
+  expect(account.checkChannelMember).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    general,
+  );
   expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
 });
 
@@ -14117,15 +14145,29 @@ test("checking a lost reply mark reads membership without another thread or chan
   const check = await pane.findByRole("button", { name: "Check read status" });
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   const priorReads = account.readFollowedThreadState.mock.calls.length;
-  account.readFollowedThreadState.mockResolvedValueOnce({
-    id: root.id,
-    lastViewedAt: reply.createAt - 1,
-    unreadReplies: 1,
-    unreadMentions: 0,
-    following: true,
-  });
+  const receipt =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValueOnce(receipt.promise);
   fireEvent.click(check);
+  const header = pane.getByRole("button", { name: "Discussion actions" });
+  fireEvent.click(header);
+  const menu = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  expect(menu.getByRole("button", { name: "Check read status" })).toBeTruthy();
+  await act(async () =>
+    receipt.resolve({
+      id: root.id,
+      lastViewedAt: reply.createAt - 1,
+      unreadReplies: 1,
+      unreadMentions: 0,
+      following: true,
+    }),
+  );
   await pane.findByText("Checked: the thread is marked unread");
+  expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
+  expect(menu.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Check read status" })).toBeNull();
   expect(account.readFollowedThreadState).toHaveBeenCalledTimes(priorReads + 1);
   expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(1);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
@@ -14328,3 +14370,100 @@ test.each([false, true])(
     }
   },
 );
+
+test("the unread command in a flat feed starts at the selected reply", async () => {
+  const account = mount(false, true, {
+    additionalPosts: [
+      {
+        ...root,
+        id: "x".repeat(26),
+        createAt: reply.createAt - 1,
+        rootId: null,
+        message: "Between root and reply",
+        messageSource: null,
+      },
+    ],
+  });
+  account.recordChannelUnread.mockResolvedValue({
+    channelId: general,
+    order: "22",
+    counts: {
+      lastViewedAt: reply.createAt - 1,
+      msgCount: 1,
+      msgCountRoot: 0,
+      mentionCount: 1,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    },
+  });
+  await screen.findByText("Between root and reply");
+  fireEvent.click(await rowActions(reply.message));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  expect(
+    await screen.findByRole("separator", { name: "Unread messages" }),
+  ).toBeTruthy();
+  expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    general,
+    reply.id,
+    false,
+  );
+  const marker = screen.getByRole("separator", { name: "Unread messages" });
+  expect(
+    marker
+      .closest("[data-live-unread]")
+      ?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe(reply.id);
+});
+
+test("checking a lost header mark updates the open divider and next command without writing again", async () => {
+  const account = mount(true);
+  account.markThreadUnreadFromPost.mockImplementationOnce(
+    async (_team, _post, _signal, sending) => {
+      sending?.();
+      throw Error("Lost manual unread response");
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  const trigger = await pane.findByRole("button", {
+    name: "Discussion actions",
+  });
+  async function choose(label: string) {
+    fireEvent.click(trigger);
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    );
+    fireEvent.click(await menu.findByRole("button", { name: label }));
+  }
+  await choose("Mark as unread");
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+  );
+  account.readFollowedThreadState.mockResolvedValue({
+    id: root.id,
+    following: true,
+    lastViewedAt: reply.createAt - 1,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+  await choose("Check read status");
+  expect(
+    await pane.findByRole("separator", { name: "Unread replies" }),
+  ).toBeTruthy();
+  fireEvent.click(trigger);
+  expect(
+    within(
+      await screen.findByRole("dialog", { name: "Discussion actions" }),
+    ).getByRole("button", { name: "Mark as read" }),
+  ).toBeTruthy();
+  expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});

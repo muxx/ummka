@@ -166,7 +166,6 @@ fn main() {
         "cancel_channel_member_load",
         "begin_sidebar_load",
         "store_team_sidebar",
-        "store_sidebar_unread",
         "cancel_sidebar_load",
         "read_team_roles",
         "begin_team_role_load",

@@ -6,9 +6,9 @@ import {
   useState,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type { ThreadPost } from "../mattermost/thread-following.ts";
 import type {
   AccountThreadReads,
+  ThreadMarkPost,
   ThreadReadVisit,
 } from "../mattermost/thread-read-coordination.ts";
 import type {
@@ -58,9 +58,9 @@ export function useThreadPaneRead(
     if (!inbox || !reads) return;
     const active = reads.visit(
       { teamId, channelId, rootId },
-      (mark, postId) => {
+      (mark, postId, checked) => {
         setCommandMark(mark);
-        setManual({ status: "confirmed", mark, postId });
+        setManual({ status: checked ? "checked" : "confirmed", mark, postId });
       },
     );
     setVisit(active);
@@ -135,7 +135,7 @@ export function useThreadPaneRead(
     }
   }
 
-  async function markFromPost(post: ThreadPost) {
+  async function markFromPost(post: ThreadMarkPost) {
     if (
       !visit ||
       !inbox ||
@@ -198,8 +198,8 @@ export function useThreadPaneRead(
       const { following: _following, ...mark } = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
         if (
-          manual?.status === "unknown" ||
-          visit.getUncertainty()?.action !== "auto"
+          manual?.status === "unknown" &&
+          visit.getUncertainty()?.action === "auto"
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);

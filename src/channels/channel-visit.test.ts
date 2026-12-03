@@ -103,7 +103,7 @@ test("a signed visit updates only its visible row until an equally recent catalo
   const manual = {
     recordChannelUnread: vi.fn(),
     readTeamSidebar: vi.fn(),
-    refreshTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
   };
   const account = {
     ...manual,
@@ -117,15 +117,7 @@ test("a signed visit updates only its visible row until an equally recent catalo
   };
   const hook = renderHook(
     ({ snapshot, owner }) => {
-      useChannelVisit(
-        owner,
-        "team",
-        "A",
-        true,
-        true,
-        () => {},
-        () => {},
-      );
+      useChannelVisit(owner, "team", "A", true, true, () => {});
       return useVisitedSidebar(owner, snapshot);
     },
     { initialProps: { snapshot: sidebar, owner: account } },

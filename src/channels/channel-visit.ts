@@ -36,7 +36,12 @@ export function channelVisitQueue(account: View) {
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
+  function publishMark(mark: ChannelVisitReceipt) {
+    marks = new Map(marks).set(mark.channelId, mark);
+    for (const listener of listeners) listener();
+  }
   return {
+    publishMark,
     enqueue,
     snapshot: () => marks,
     subscribe(listener: () => void) {
@@ -68,10 +73,7 @@ export function channelVisitQueue(account: View) {
         try {
           const mark = await account.recordChannelVisit(teamId, channel);
           active = channel;
-          if (mark) {
-            marks = new Map(marks).set(mark.channelId, mark);
-            for (const listener of listeners) listener();
-          }
+          if (mark) publishMark(mark);
           if (generation === request && channel !== null) receipt(mark);
         } catch (error) {
           if (generation === request) receipt(null, error);
@@ -133,13 +135,12 @@ export function useChannelVisit(
   account: View &
     Pick<
       WorkspaceConnection,
-      "recordChannelUnread" | "readTeamSidebar" | "refreshTeamSidebar"
+      "recordChannelUnread" | "readTeamSidebar" | "checkChannelMember"
     >,
   teamId: string,
   channel: string | null,
   ready: boolean,
   online: boolean,
-  publish: (sidebar: TeamSidebar) => void,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
@@ -195,7 +196,7 @@ export function useChannelVisit(
     () => () => queue.select(teamId, null, connected.current, () => {}),
     [queue, teamId],
   );
-  async function markUnread(postId: string) {
+  async function markUnread(postId: string, collapsedThreads: boolean) {
     if (
       !channel ||
       current.current !== scope ||
@@ -212,17 +213,18 @@ export function useChannelVisit(
       return await queue.enqueue(async () => {
         if (current.current !== scope) return;
         try {
-          const sidebar = await account.recordChannelUnread(
+          const mark = await account.recordChannelUnread(
             teamId,
             channel,
             postId,
+            collapsedThreads,
           );
+          if (mark) queue.publishMark(mark);
           if (current.current !== scope) return;
-          if (!sidebar) {
+          if (!mark) {
             setManual({ scope, status: "unknown", postId: ownManual?.postId });
             return;
           }
-          publish(sidebar);
           setManual({ scope, status: "confirmed", postId });
           return true;
         } catch (error) {
@@ -254,11 +256,11 @@ export function useChannelVisit(
     scope.pending = true;
     setManual({ ...ownManual, status: "checking" });
     try {
-      if (!(await account.refreshTeamSidebar(teamId)))
-        throw Error("Channel observation superseded");
+      const mark = await account.checkChannelMember(teamId, channel);
+      if (!mark) throw Error("Channel observation superseded");
+      queue.publishMark(mark);
       const sidebar = await account.readTeamSidebar(teamId);
       if (current.current !== scope || !sidebar) return;
-      publish(sidebar);
       setManual({
         scope,
         status: "confirmed",

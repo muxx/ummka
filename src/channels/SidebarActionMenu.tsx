@@ -92,7 +92,6 @@ export function SidebarActionMenu({
   const lastFocused = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const mobileSheet = compact && isMobile;
   function close() {
     if (busy) return;
     dialog.current?.close();
@@ -123,7 +122,10 @@ export function SidebarActionMenu({
     const box = dialog.current;
     if (!box) return;
     const position = () => {
-      if (mobileSheet) {
+      // Rotation changes the long edge of a phone, not its action surface.
+      const phoneLandscape =
+        window.innerHeight <= 740 && window.innerWidth > window.innerHeight;
+      if (isMobile && (compact || phoneLandscape)) {
         box.style.removeProperty("left");
         box.style.removeProperty("top");
         return;
@@ -156,7 +158,7 @@ export function SidebarActionMenu({
       window.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("resize", position);
     };
-  }, [anchor, dialog, mobileSheet]);
+  }, [anchor, dialog, compact]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;

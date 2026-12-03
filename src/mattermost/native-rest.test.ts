@@ -1397,6 +1397,7 @@ test("opens a native account by installation and user ID", async () => {
     "borrowCustomEmojiImage",
     "changeOwnMembership",
     "changeTeamChannelArchive",
+    "checkChannelMember",
     "clearWorkingServerDraft",
     "close",
     "closeKnownConversation",
@@ -2520,26 +2521,27 @@ test("stores the exact signed unread counters and skips the POST after losing th
       raw: new Response(),
       value: async () => mark,
     });
-  const sidebar = {
-    selectedChannel: channelId,
-    data: { channels: [], categories: [] },
-  };
+  const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc
-      .mockResolvedValueOnce(39)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(sidebar);
+    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce("12");
     expect(
-      await account.recordChannelUnread(teamId, channelId, postId),
-    ).toEqual(sidebar);
-    expect(ipc).toHaveBeenCalledWith("store_sidebar_unread", {
+      await account.recordChannelUnread(teamId, channelId, postId, false),
+    ).toEqual({ channelId, order: "12", counts });
+    expect(
+      write.mock.calls[0][0].setPostUnreadRequest.collapsedThreadsSupported,
+    ).toBe(false);
+    expect(ipc).toHaveBeenCalledWith("store_channel_member_counts", {
       rid: 7,
       load: 39,
-      mark,
+      data: mark,
     });
+    expect(ipc).not.toHaveBeenCalledWith(
+      "begin_sidebar_load",
+      expect.anything(),
+    );
     ipc.mockResolvedValueOnce(null);
     expect(
-      await account.recordChannelUnread(teamId, channelId, postId),
+      await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toBeNull();
     expect(write).toHaveBeenCalledTimes(1);
   } finally {

@@ -100,20 +100,6 @@ pub struct SidebarSelectionReceipt {
     pub previous: SidebarSelectionDestination,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SidebarUnreadMark {
-    pub channel_id: String,
-    pub team_id: String,
-    pub user_id: String,
-    pub last_viewed_at: i64,
-    pub msg_count: i64,
-    pub msg_count_root: i64,
-    pub mention_count: i64,
-    pub mention_count_root: i64,
-    pub urgent_mention_count: i64,
-}
-
 pub struct SidebarLoad {
     owner: HistoryOwner,
     team: String,
@@ -128,9 +114,10 @@ pub struct ChannelMemberLoad {
     observation: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelMemberCounts {
+    team_id: Option<String>,
     user_id: String,
     channel_id: String,
     last_viewed_at: Option<i64>,
@@ -143,7 +130,8 @@ pub struct ChannelMemberCounts {
 
 const VISIBLE_CHANNEL: &str = "SELECT EXISTS(SELECT 1 FROM sidebar_channel
     JOIN sidebar_team USING (team_id) JOIN joined_team USING (team_id)
-    WHERE team_id=?1 AND channel_id=?2 AND published=1 AND delete_at=0)";
+    WHERE team_id=?1 AND channel_id=?2 AND published=1 AND delete_at=0
+    AND (?3 IS NULL OR (?3='' AND kind IN ('D','G')) OR (?3=team_id AND kind IN ('O','P'))))";
 
 macro_rules! sidebar_channel_columns {
     () => {
@@ -458,8 +446,11 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         let order = self.write(|tx| {
-            let visible: bool =
-                tx.query_row(VISIBLE_CHANNEL, [&team, &channel], |row| row.get(0))?;
+            let visible: bool = tx.query_row(
+                VISIBLE_CHANNEL,
+                params![team, channel, Option::<String>::None],
+                |row| row.get(0),
+            )?;
             visible
                 .then(|| super::posts::reserve_observation(tx))
                 .transpose()
@@ -480,7 +471,11 @@ impl AccountHistory {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
         }
-        if counts.user_id != self.owner.account.user_id()
+        if counts
+            .team_id
+            .as_ref()
+            .is_some_and(|team| !team.is_empty() && team != &load.team)
+            || counts.user_id != self.owner.account.user_id()
             || counts.channel_id != load.channel
             || [
                 counts.last_viewed_at,
@@ -497,18 +492,27 @@ impl AccountHistory {
             return Err(HistoryError::InvalidDirectory);
         }
         self.write(|tx| {
-            let visible: bool =
-                tx.query_row(VISIBLE_CHANNEL, [&load.team, &load.channel], |row| {
-                    row.get(0)
-                })?;
+            let visible: bool = tx.query_row(
+                VISIBLE_CHANNEL,
+                params![load.team, load.channel, counts.team_id],
+                |row| row.get(0),
+            )?;
             if !visible {
                 return Ok(None);
             }
+            // A signed POST confirms a write. A catalog that started before the
+            // acknowledgement may have read the former membership. GETs keep
+            // the order issued before their request.
+            let order = if counts.team_id.is_some() {
+                super::posts::reserve_observation(tx)?
+            } else {
+                load.observation
+            };
             let changed = tx.execute(
                 STORE_MEMBER_COUNTS,
                 params![
                     load.channel,
-                    load.observation,
+                    order,
                     counts.last_viewed_at,
                     counts.msg_count,
                     counts.msg_count_root,
@@ -517,47 +521,7 @@ impl AccountHistory {
                     counts.urgent_mention_count
                 ],
             )?;
-            Ok((changed == 1).then(|| load.observation.to_string()))
-        })
-    }
-
-    pub fn store_sidebar_unread(
-        &mut self,
-        load: SidebarLoad,
-        mark: &SidebarUnreadMark,
-    ) -> Result<bool, HistoryError> {
-        if self.owner != load.owner {
-            return Err(HistoryError::StaleOwner);
-        }
-        if mark.user_id != self.owner.account.user_id()
-            || !is_mattermost_id(&mark.channel_id)
-            || (!mark.team_id.is_empty() && mark.team_id != load.team)
-            || [
-                mark.last_viewed_at,
-                mark.msg_count,
-                mark.msg_count_root,
-                mark.mention_count,
-                mark.mention_count_root,
-                mark.urgent_mention_count,
-            ]
-            .into_iter()
-            .any(|count| !(0..(1i64 << 53)).contains(&count))
-        {
-            return Err(HistoryError::InvalidDirectory);
-        }
-        self.write(|tx| {
-            let current = tx.execute("UPDATE sidebar_team SET pending=NULL WHERE team_id=?1 AND pending=?2 AND published=1",
-                params![load.team,load.id])?;
-            if current == 0 { return Ok(false); }
-            let visible: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sidebar_channel
-                WHERE team_id=?1 AND channel_id=?2 AND delete_at=0 AND
-                ((?3='' AND kind IN ('D','G')) OR (?3=team_id AND kind IN ('O','P'))))",
-                params![load.team,mark.channel_id,mark.team_id], |row| row.get(0))?;
-            if !visible { return Ok(false); }
-            let rows = tx.prepare_cached(STORE_MEMBER_COUNTS)?.execute(params![
-                mark.channel_id,load.observation,mark.last_viewed_at,mark.msg_count,mark.msg_count_root,
-                mark.mention_count,mark.mention_count_root,mark.urgent_mention_count])?;
-            Ok(rows == 1)
+            Ok((changed == 1).then(|| order.to_string()))
         })
     }
 

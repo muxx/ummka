@@ -3,7 +3,7 @@ use crate::{
     history::{
         ChannelMemberCounts, ChannelMemberLoad, HistoryError, SidebarData, SidebarLoad,
         SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
-        SidebarSnapshot, SidebarUnreadMark,
+        SidebarSnapshot,
     },
     sessions::AccountSessions,
 };
@@ -85,25 +85,6 @@ pub(crate) async fn store_team_sidebar<R: Runtime>(
         })
         .await
 }
-#[tauri::command]
-pub(crate) async fn store_sidebar_unread<R: Runtime>(
-    webview: Webview<R>,
-    rid: ResourceId,
-    load: ResourceId,
-    mark: serde_json::Value,
-) -> Result<bool, ExchangeError> {
-    let account = session(&webview, rid)?;
-    let pending =
-        account.take_pending::<PendingSidebar>(load, ExchangeError::UnknownDirectoryLoad)?;
-    account
-        .with_history(&webview.state::<AccountSessions>(), move |db| {
-            let mark: SidebarUnreadMark =
-                serde_json::from_value(mark).map_err(|_| HistoryError::InvalidDirectory)?;
-            db.store_sidebar_unread(pending.0, &mark)
-        })
-        .await
-}
-
 #[tauri::command]
 pub(crate) fn cancel_sidebar_load<R: Runtime>(
     webview: Webview<R>,

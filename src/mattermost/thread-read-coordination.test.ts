@@ -94,7 +94,7 @@ function fixture() {
 function unreadCommand() {
   return {
     kind: "unread" as const,
-    lastPost: vi.fn(async () => ({ id: reply, rootId: root })),
+    lastPost: vi.fn(async () => ({ id: reply, rootId: root, createAt: 200 })),
   };
 }
 
@@ -486,4 +486,51 @@ test("a list command on the open root shares the visit and suppresses repeat aut
   });
   expect(proof.writes).toHaveLength(1);
   expect((await proof.visit.observe()).id).toBe(target.rootId);
+});
+
+test("opening a list row during its write delivers the receipt and holds automatic reading in its pane", async () => {
+  const proof = fixture();
+  proof.visit.detach();
+  const hold = deferred<void>();
+  proof.holdPreparation(hold.promise);
+  const writing = proof.account.withManualTarget(target, (commands) =>
+    commands.manual(unreadCommand()),
+  );
+  const notify = vi.fn();
+  const pane = proof.account.visit(target, notify);
+  expect(await pane.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  hold.resolve();
+  const result = await writing;
+  expect(result.kind).toBe("confirmed");
+  if (result.kind !== "confirmed")
+    throw new Error("Missing membership receipt");
+  expect(notify).toHaveBeenCalledWith(result.mark, reply, undefined);
+  expect(await pane.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  expect(proof.writes).toHaveLength(1);
+});
+
+test("checking an uncertain manual receipt publishes the signed state to the pane and unlocks all actions", async () => {
+  const proof = fixture();
+  proof.visit.detach();
+  const notify = vi.fn(),
+    changed = vi.fn();
+  const unsubscribe = proof.account.subscribeCheck(root, changed);
+  const pane = proof.account.visit(target, notify);
+  proof.request.mockRejectedValueOnce(new Error("lost receipt"));
+  expect((await pane.manual(unreadCommand())).kind).toBe("unknown");
+  expect(proof.account.needsCheck(root)).toBe(true);
+  const state = await proof.account.withManualTarget(target, (commands) =>
+    commands.observe(),
+  );
+  expect(notify).toHaveBeenCalledWith(state, undefined, true);
+  expect(proof.account.needsCheck(root)).toBe(false);
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(proof.writes).toHaveLength(1);
+  unsubscribe();
 });

@@ -1,11 +1,18 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
-import type { ThreadPost } from "../mattermost/thread-following.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
 import type {
   AccountThreadReads,
-  ThreadReadVisit,
+  ThreadMarkPost,
 } from "../mattermost/thread-read-coordination.ts";
 import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -47,7 +54,7 @@ export function ThreadReadAction({
   };
   placement: "header" | "list";
   action: "read" | "unread";
-  currentLastReply?: () => ThreadPost | undefined;
+  currentLastReply?: () => ThreadMarkPost | undefined;
   channelId: string;
   model: ThreadInboxModel;
   online: boolean;
@@ -62,9 +69,13 @@ export function ThreadReadAction({
   const id = useId();
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [needsCheck, setNeedsCheck] = useState(false);
-  const checked =
-    useRef<ReturnType<ThreadReadVisit["getUncertainty"]>>(undefined);
+  const needsCheck = useSyncExternalStore(
+    useCallback(
+      (listener) => reads.subscribeCheck(row.id, listener),
+      [reads, row.id],
+    ),
+    () => reads.needsCheck(row.id),
+  );
   const [feedback, setFeedback] = useState<{
     value: string;
     transient?: boolean;
@@ -114,7 +125,7 @@ export function ThreadReadAction({
       const reply = page.replies[0];
       if (reply) {
         report(text.marking);
-        return { id: reply.id, rootId: row.id };
+        return { id: reply.id, rootId: row.id, createAt: reply.createAt };
       }
       cursor = page.next ?? undefined;
     } while (cursor);
@@ -134,22 +145,18 @@ export function ThreadReadAction({
     try {
       await reads.withManualTarget(target, async (command) => {
         const unknown = command.getUncertainty();
-        if (unknown && needsCheck) {
+        if (needsCheck) {
           report(text.checkingMark);
           const mark = await command.observe(account.lifetime);
           if (!available()) return;
-          checked.current = unknown;
-          setNeedsCheck(false);
           model.observeRead(mark);
           report(text.markChecked, true);
           return;
         }
-        if (unknown && checked.current !== unknown) {
-          setNeedsCheck(true);
+        if (reads.needsCheck(row.id)) {
           report(text.markUnknown);
           return;
         }
-        checked.current = undefined;
         report(text.marking);
         const result = await command.manual(
           unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
@@ -163,7 +170,6 @@ export function ThreadReadAction({
           result.kind === "unknown" ||
           (result.kind === "not-sent" && result.reason === "previous-unknown")
         ) {
-          setNeedsCheck(true);
           report(text.markUnknown);
         } else if (result.kind === "not-sent" && result.reason === "empty") {
           report(text.noReplies);

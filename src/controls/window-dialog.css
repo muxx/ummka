@@ -133,7 +133,7 @@
   border: 0;
   border-radius: 0;
 }
-@media (max-width: 740px) {
+@media (max-width: 740px), (orientation: landscape) and (max-height: 740px) {
   .window-dialog[data-presentation="actions"] {
     --sheet-inset: 0px;
     --sheet-bottom: 0px;

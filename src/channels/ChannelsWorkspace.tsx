@@ -1314,7 +1314,6 @@ export function ChannelsWorkspace({
       : null,
     timeline.status === "ready" && !!timeline.page,
     online,
-    publishSidebar,
     sessionIssue,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
@@ -3886,21 +3885,23 @@ export function ChannelsWorkspace({
               reportFeedback(text.unreadOffline);
               return;
             }
-            void channelVisit.markUnread(post.rootId || post.id).then(
-              (applied) => {
-                if (applied)
-                  reportFeedback(text.unreadConfirmed, {
-                    announcementOnly: true,
-                    route: presentationScope,
-                  });
-              },
-              (error: unknown) => {
-                if (workspaceFailure(error, "network") === "forbidden")
-                  reportFeedback(text.unreadRefused, {
-                    route: presentationScope,
-                  });
-              },
-            );
+            void channelVisit
+              .markUnread(post.id, settings?.collapsedThreads === true)
+              .then(
+                (applied) => {
+                  if (applied)
+                    reportFeedback(text.unreadConfirmed, {
+                      announcementOnly: true,
+                      route: presentationScope,
+                    });
+                },
+                (error: unknown) => {
+                  if (workspaceFailure(error, "network") === "forbidden")
+                    reportFeedback(text.unreadRefused, {
+                      route: presentationScope,
+                    });
+                },
+              );
           },
         }
       : undefined,
