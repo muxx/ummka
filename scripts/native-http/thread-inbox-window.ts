@@ -60,7 +60,7 @@ export function threadInboxWindowFixture(
     update_at: created,
     message,
   });
-  const original = make(root, "Release **checklist**", 500, other);
+  const original = make(root, "## Release checklist", 500, other);
   const old = make("a".repeat(26), "Earlier answer", 550, other);
   const own = make("b".repeat(26), "My later answer", 562, me);
   const fresh = make(

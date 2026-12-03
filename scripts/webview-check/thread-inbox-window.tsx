@@ -145,6 +145,15 @@ export async function checkThreadInboxWindow(url: string) {
     await ui.findByRole("button", { name: /Release checklist/ });
     click(followed);
     const opener = await ui.findByRole("button", { name: /Release checklist/ });
+    const preview = opener.querySelector(".inbox-excerpt");
+    const previewTitle = preview?.querySelector("strong");
+    if (
+      !preview ||
+      previewTitle?.textContent !== "Release checklist" ||
+      getComputedStyle(previewTitle).fontSize !==
+        getComputedStyle(preview).fontSize
+    )
+      throw Error("The thread preview should show a bold heading at body size");
     await checkEnlargedMentionCount(opener);
     if (present) {
       await present.show();
@@ -164,6 +173,7 @@ export async function checkThreadInboxWindow(url: string) {
     }
     const pane = await ui.findByRole("complementary", { name: "Thread" }),
       thread = within(pane);
+    await thread.findByRole("heading", { name: "Release checklist", level: 2 });
     const marker = await thread.findByRole(
       "separator",
       { name: "Unread replies" },
