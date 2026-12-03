@@ -41,7 +41,9 @@ export function useImageAddress(
     else {
       observer = new IntersectionObserver((entries) => {
         if (
-          !entries.some((entry) => entry.isIntersecting) ||
+          !entries.some(
+            (entry) => entry.isIntersecting ?? entry.intersectionRatio > 0,
+          ) ||
           owner.signal.aborted
         )
           return;

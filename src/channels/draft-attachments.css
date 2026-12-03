@@ -58,7 +58,7 @@
   background: transparent;
   cursor: pointer;
 }
-.draft-attachment .draft-attachment__name {
+.draft-attachment[data-draft-file] .draft-attachment__name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -166,7 +166,7 @@
   height: 100%;
   object-fit: cover;
 }
-.draft-attachment .draft-attachment__retry {
+.draft-attachment[data-draft-file] .draft-attachment__retry {
   grid-column: 1 / -1;
   justify-self: start;
   min-height: 21px;
@@ -259,7 +259,7 @@ button.draft-attachment__name:hover span,
     left: -5px;
     content: "";
   }
-  .draft-attachment .draft-attachment__name {
+  .draft-attachment[data-draft-file] .draft-attachment__name {
     grid-column: 1 / -1;
     width: calc(100% - 44px);
   }
@@ -274,14 +274,14 @@ button.draft-attachment__name:hover span,
   .draft-attachment__status {
     grid-row: 2;
   }
-  .draft-attachment .draft-attachment__retry,
+  .draft-attachment[data-draft-file] .draft-attachment__retry,
   .draft-box .draft-check-files {
     min-height: 44px;
   }
   .draft-box .draft-check-files {
     min-width: 44px;
   }
-  .draft-attachment .draft-attachment__retry {
+  .draft-attachment[data-draft-file] .draft-attachment__retry {
     padding-inline: 2px;
   }
   .draft-attachment__remove {
