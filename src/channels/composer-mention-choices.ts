@@ -85,7 +85,7 @@ export function composerChannelTerm(
   caret: number,
 ): MentionTerm | null {
   const match =
-    /(?:^|[\s([{"'«>*_])(~([\p{L}\p{M}\p{N}._-]+(?: [\p{L}\p{M}\p{N}._-]+)* ?|))$/u.exec(
+    /(?:^|[\s([{"'«“‘>*_])(~((?:[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*)?))$/u.exec(
       message.slice(0, caret),
     );
   return match ? checkedTerm(message, caret, match[1], match[2], false) : null;

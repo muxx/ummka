@@ -544,7 +544,7 @@ export function useComposerSuggestions({
     const beforeClosingMarkup = terms?.term.closesMarkup;
     const beforePunctuation =
       option.channel &&
-      /^[,.;:!?)}\]»]/u.test(node.value.slice(eligible.start));
+      /^[\p{Pe}\p{Pf}\p{Po}]/u.test(node.value.slice(eligible.start));
     const completion =
       beforeClosingMarkup ||
       beforePunctuation ||

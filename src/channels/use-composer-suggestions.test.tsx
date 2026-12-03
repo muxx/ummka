@@ -800,11 +800,28 @@ test("delayed completion respects the threshold and resolves local names across 
   field.focus();
   typeAt(field, "~д");
   expect(screen.queryByRole("listbox")).toBeNull();
-  typeAt(field, "~диз рев");
+  typeAt(field, "~диз    рев  ");
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("~design-review ");
   expect(mentions.channels.search).not.toHaveBeenCalled();
 });
+test.each([
+  ['"', '"'],
+  ["'", "'"],
+  ["«", "»"],
+  ["“", "”"],
+])(
+  "completes a channel inside %s %s and keeps the caret before the quote",
+  (open, close) => {
+    render(<Editor mentions={channelSource()} online={false} />);
+    const field = input();
+    field.focus();
+    typeAt(field, open + "~диз" + close, 5);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(open + "~design-review" + close);
+    expect(field.selectionStart).toBe(field.value.length - 1);
+  },
+);
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
