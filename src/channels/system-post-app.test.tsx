@@ -1696,6 +1696,57 @@ test("link recovery clears a compact reply composer opened from the timeline", a
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
 });
 
+test("link recovery keeps compact channel command options inside a scrolled workspace", async () => {
+  const { account } = boot();
+  account.readStoredCommandCatalog.mockResolvedValue(
+    ["header", "health", "hello", "helm", "help", "here"].map((trigger) => ({
+      trigger,
+      autoComplete: true,
+    })),
+  );
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const editor = draft.closest(".draft-box");
+  const conversation = draft.closest(".channels-conversation");
+  const panes = draft.closest(".channels-panes");
+  const history = conversation?.querySelector(".channels-conversation-body");
+  if (!editor || !conversation || !panes || !history)
+    throw Error("Missing channel layout");
+  let offset = 0;
+  Object.defineProperty(panes, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 46, 390, 278),
+  });
+  Object.defineProperty(conversation, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 46 - offset, 390, 378),
+  });
+  Object.defineProperty(history, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 100 - offset, 390, 20),
+  });
+  Object.defineProperty(editor, "getBoundingClientRect", {
+    value: () => new DOMRect(12, 120 - offset, 366, 260),
+  });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  act(() => enqueue("failed", href(root.id)));
+  await screen.findByText(/Couldn’t open the linked message/);
+  act(() => draft.focus());
+  fireEvent.change(draft, { target: { value: "/he" } });
+  const commands = await screen.findByRole("listbox", {
+    name: "Composer suggestions",
+  });
+  offset = 100;
+  fireEvent.scroll(panes);
+  expect(commands.style.getPropertyValue("--draft-command-space")).toBe("60px");
+  expect(commands.style.getPropertyValue("--draft-command-shift")).toBe("90px");
+  const options = within(commands).getAllByRole("option");
+  expect(options).toHaveLength(6);
+  fireEvent.click(options[0]);
+  expect(draft.value).toBe("/header ");
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["failed"]));
+});
+
 test("a permalink waits for preferences despite a failed sidebar refresh", async () => {
   queue.push({ id: "room", href: href(root.id) });
   const { account } = boot();
