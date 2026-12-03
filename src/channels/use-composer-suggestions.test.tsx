@@ -822,6 +822,22 @@ test.each([
     expect(field.selectionStart).toBe(field.value.length - 1);
   },
 );
+test("punctuated display names match locally and reach the signed directory", async () => {
+  const mentions = channelSource();
+  const research = channelRoom(31, "research", "R&D");
+  mentions.channels.joined.push(research);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~R&D");
+  expect(screen.getByRole("option", { name: /~research/ })).toBeTruthy();
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.slice(0, 2)).toEqual([
+      mentions.teamId,
+      "r&d",
+    ]),
+  );
+});
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;

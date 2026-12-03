@@ -84,11 +84,12 @@ export function composerChannelTerm(
   message: string,
   caret: number,
 ): MentionTerm | null {
-  const match =
-    /(?:^|[\s([{"'«“‘>*_])(~((?:[\p{L}\p{M}\p{N}._-][\p{L}\p{M}\p{N}._ -]*)?))$/u.exec(
-      message.slice(0, caret),
-    );
-  return match ? checkedTerm(message, caret, match[1], match[2], false) : null;
+  const match = /(?:^|[\s([{"'«“‘>*_])(~((?:[^\s~][^~\r\n]*)?))$/u.exec(
+    message.slice(0, caret),
+  );
+  // A later person or emoji trigger starts its own suggestion list.
+  if (!match || /\s[@＠:]/u.test(match[2])) return null;
+  return checkedTerm(message, caret, match[1], match[2], false);
 }
 
 function checkedTerm(

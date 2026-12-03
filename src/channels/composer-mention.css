@@ -104,6 +104,11 @@
 .composer-mention .composer-channel__option {
   grid-template-columns: 24px fit-content(55%) minmax(0, 1fr);
 }
+.composer-channel__option .draft-command-title,
+.composer-channel__option .draft-command-description {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .composer-channel__option .directory-kind {
   flex: 0 0 24px;
   display: grid;
