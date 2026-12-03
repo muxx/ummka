@@ -323,17 +323,22 @@ function targetPostRow(
     return row;
 }
 
+function intersectsVisibleWindow(bounds: DOMRect[]) {
+  return (
+    Math.min(window.innerWidth, ...bounds.map((rect) => rect.right)) >
+      Math.max(0, ...bounds.map((rect) => rect.left)) &&
+    Math.min(window.innerHeight, ...bounds.map((rect) => rect.bottom)) >
+      Math.max(0, ...bounds.map((rect) => rect.top))
+  );
+}
+
 function postPositionVisible(row: HTMLElement, control: HTMLElement) {
   const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
-  if (!pane) return false;
+  const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
+  if (!pane || !workspace) return false;
   const box = row.getBoundingClientRect();
   const focus = control === row ? box : control.getBoundingClientRect();
-  return (
-    Math.min(pane.right, box.right, focus.right) >
-      Math.max(pane.left, box.left, focus.left) &&
-    Math.min(pane.bottom, box.bottom, focus.bottom) >
-      Math.max(pane.top, box.top, focus.top)
-  );
+  return intersectsVisibleWindow([pane, workspace, box, focus]);
 }
 
 function confirmVisiblePost(
@@ -366,13 +371,14 @@ function channelPositionVisible(scene: HTMLElement, channelId: string) {
     feed.closest("[inert], [hidden]")
   )
     return false;
-  const box = feed.getBoundingClientRect();
-  const windowBox = scene.getBoundingClientRect();
-  return (
-    Math.min(window.innerWidth, box.right, windowBox.right) >
-      Math.max(0, box.left, windowBox.left) &&
-    Math.min(window.innerHeight, box.bottom, windowBox.bottom) >
-      Math.max(0, box.top, windowBox.top)
+  const workspace = feed.closest(".channels-panes")?.getBoundingClientRect();
+  return Boolean(
+    workspace &&
+      intersectsVisibleWindow([
+        feed.getBoundingClientRect(),
+        workspace,
+        scene.getBoundingClientRect(),
+      ]),
   );
 }
 

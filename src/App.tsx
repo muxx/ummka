@@ -242,7 +242,7 @@ function EntryRoute({
             onSessionEnded={reopen}
             systemPost={request}
             opening={opening}
-            linkNotice={opening ? notice : null}
+            linkNotice={notice}
             siteName={identity?.siteName}
             deviceServers={{
               installations: launch.installations,

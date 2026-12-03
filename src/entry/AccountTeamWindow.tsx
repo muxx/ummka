@@ -993,6 +993,7 @@ function AccountWindow({
         </button>
       )}
       {systemPost &&
+        !linkNotice &&
         (needsTeam === systemPost ||
           (directory && !selected) ||
           (!loading && !handle && notice)) && (

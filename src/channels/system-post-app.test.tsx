@@ -2791,6 +2791,37 @@ test("hidden scrolls and a stale visible notification never acknowledge a row be
   );
 });
 
+test("a focused reply only confirms after it enters the outer workspace scroller", async () => {
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({ id: "reply", href: href(reply.id) });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      reply.id,
+    ),
+  );
+  const workspace = document.activeElement?.closest(".channels-panes");
+  if (!workspace) throw Error("Missing workspace scroller");
+  let clipped = true;
+  Object.defineProperty(workspace, "getBoundingClientRect", {
+    value: () => new DOMRect(0, clipped ? 90 : 0, 400, 500),
+  });
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  fireEvent.scroll(workspace);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(acks).toEqual([]);
+  clipped = false;
+  fireEvent.scroll(workspace);
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "reply", row: reply.id, thread: true }]),
+  );
+});
+
 test("a visible window waits for native input focus even with its destination already selected", async () => {
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   queue.push({ id: "1", href: href(root.id) });
@@ -2961,6 +2992,27 @@ test.each(["installation read", "destination lookup"] as const)(
     expect(selected).toBe(base);
   },
 );
+
+test("the team chooser offers one decline while retrying the pending lookup", async () => {
+  queue.push({ id: "first", href: href(reply.id) });
+  const { account } = boot({ initialTeam: null });
+  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+  const notice = await screen.findByRole("complementary", {
+    name: "Message link",
+  });
+  account.readPostDestination.mockImplementationOnce(
+    () => new Promise<never>(() => undefined),
+  );
+  fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledTimes(2),
+  );
+  expect(
+    screen.getAllByRole("button", { name: "Don’t open this link" }),
+  ).toHaveLength(1);
+  closeLink();
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
+});
 
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
   const manual = "https://neighbor.example.test";
