@@ -226,8 +226,7 @@ export async function refreshRevisitedHistory(
             signal,
           );
           signal.throwIfAborted();
-          if (anchor.post === null)
-            restrict?.({ kind: "unavailable", postId: id });
+          if (anchor.deleted) restrict?.({ kind: "unavailable", postId: id });
         } catch (error) {
           signal.throwIfAborted();
           if (
@@ -235,10 +234,11 @@ export async function refreshRevisitedHistory(
             ![403, 404].includes(error.response.status)
           )
             throw error;
-          const archived = isArchivedPostResponse(error);
           void error.response.body?.cancel().catch(() => {});
-          restrict?.({ kind: archived ? "body" : "unavailable", postId: id });
-          if (!archived && !confirmedChannel) {
+          // The account publishes a committed archive in SQLite observation order.
+          if (isArchivedPostResponse(error)) continue;
+          restrict?.({ kind: "unavailable", postId: id });
+          if (!confirmedChannel) {
             const proof = await connection.refreshChannelHistory(
               {
                 kind: "latest",

@@ -426,23 +426,38 @@ test("returning directly to a saved event position rechecks its channel page onl
   ]);
 });
 
-test.each(["archived", "deleted", "lost channel"] as const)(
+test.each(["archived", "recovered", "deleted", "lost channel"] as const)(
   "a denied event count checks the correct scope (%s)",
   async (mode) => {
     const native = account();
     const event = { ...old, type: "system_add_to_channel" };
     const saved = page(root, event);
     native.readChannelWindow.mockResolvedValue(saved);
-    native.readPostAnchor.mockRejectedValue(
-      new ResponseError(
+    const archived = mode === "archived" || mode === "recovered";
+    const recovered = {
+      ...event,
+      message: "Recovered",
+      updateAt: event.updateAt + 1,
+    };
+    native.readPostAnchor.mockImplementation(async (_id, signal) => {
+      if (archived) {
+        native.notify(channelId, signal, undefined, undefined, undefined, [
+          { kind: "body", postId: event.id },
+        ]);
+        if (mode === "recovered") {
+          native.readChannelWindow.mockResolvedValue(page(root, recovered));
+          native.notify(channelId, undefined, [{ ...recovered, kind: "save" }]);
+        }
+      }
+      throw new ResponseError(
         new Response(
           null,
-          mode === "archived"
+          archived
             ? { status: 403, headers: { "First-Inaccessible-Post-Time": "1" } }
             : { status: 404 },
         ),
-      ),
-    );
+      );
+    });
     native.refreshChannelHistory.mockImplementation(async (q) => {
       if (q.kind === "latest" && mode === "lost channel")
         throw new ResponseError(new Response(null, { status: 403 }));
@@ -456,11 +471,13 @@ test.each(["archived", "deleted", "lost channel"] as const)(
       await waitFor(() => expect(view.result.current.status).toBe("forbidden"));
     else
       await waitFor(() =>
-        expect(view.result.current.page?.posts).toEqual([root]),
+        expect(view.result.current.page?.posts).toEqual(
+          mode === "recovered" ? [root, recovered] : [root],
+        ),
       );
     expect(
       native.refreshChannelHistory.mock.calls.map(([q]) => q.kind),
-    ).toEqual(mode === "archived" ? ["before"] : ["before", "latest"]);
+    ).toEqual(archived ? ["before"] : ["before", "latest"]);
   },
 );
 test("restoring an event without a paging cursor keeps its readable neighbor after a point 404", async () => {
