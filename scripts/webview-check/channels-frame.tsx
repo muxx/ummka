@@ -12,16 +12,15 @@ import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 
 import "../../src/channels/search.css";
 
-async function checkFullscreenBrandTransition(host: HTMLElement) {
+function checkFullscreenBrandTransition(host: HTMLElement) {
   const mark = host.querySelector<HTMLElement>(".channels-fullscreen-brand");
   if (!mark) throw Error("Missing the fullscreen lockup");
   const opacity = () => Number(getComputedStyle(mark).opacity);
-  const startReveal = async () => {
+  const startReveal = () => {
     if (opacity() !== 0) throw Error("The fullscreen lockup flashed");
     const [transition] = mark.getAnimations();
     if (!transition) throw Error("Missing the fullscreen reveal transition");
     transition.pause();
-    await transition.ready;
     transition.currentTime = 200;
     if (opacity() !== 0)
       throw Error("The fullscreen lockup appeared too early");
@@ -33,13 +32,13 @@ async function checkFullscreenBrandTransition(host: HTMLElement) {
     throw Error("The fullscreen lockup is visible in the compact layout");
   mark.setAttribute("data-visible", "");
   host.style.width = "1180px";
-  const interrupted = await startReveal();
+  const interrupted = startReveal();
   mark.removeAttribute("data-visible");
   if (opacity() !== 0 || mark.getAnimations().length !== 0)
     throw Error("The system controls did not cancel the pending reveal");
 
   mark.setAttribute("data-visible", "");
-  const fresh = await startReveal();
+  const fresh = startReveal();
   if (fresh === interrupted)
     throw Error("The fullscreen delay did not restart");
   fresh.currentTime = 300;
@@ -431,7 +430,7 @@ export async function checkChannelsFrame() {
         }
       }
     }
-    if (overlay) await checkFullscreenBrandTransition(host);
+    if (overlay) checkFullscreenBrandTransition(host);
     host.style.width = "820px";
     await waitFor(() => {
       if (scene.style.getPropertyValue("--navigation-choice") !== "180px")
