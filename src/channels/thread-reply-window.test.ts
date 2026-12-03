@@ -1562,6 +1562,34 @@ test("late author labels cannot restore a retired reminder link at the same post
   }
 });
 
+test.each(["close", "forbidden", "deleted"] as const)(
+  "a signed body cannot restore an archived visit after %s or revive its old request",
+  async (reason) => {
+    const pending = pendingPage();
+    const reader = openThreadReplyWindow(
+      { readThreadPage: () => pending.promise },
+      scope,
+      focus,
+    );
+    const opening = reader.open();
+    await Promise.resolve();
+    reader.restrictHistory({ kind: "body", postId: rootId });
+    expect(reader.getSnapshot().unavailable).toBe("archived");
+    if (reason === "close") reader.close();
+    else if (reason === "forbidden") reader.unavailable("forbidden");
+    else reader.restoredWindow([{ kind: "remove", channelId, id: rootId }]);
+    expect(
+      reader.restoredWindow([
+        { ...local("r", 120), kind: "save", rootId: null },
+      ]),
+    ).toBeUndefined();
+    pending.resolve(page([local("a", 90)]));
+    await opening;
+    expect(reader.getSnapshot().root).toBeNull();
+    expect(reader.getSnapshot().replies).toEqual([]);
+  },
+);
+
 test("a current committed reply returns to its mounted thread after an archive refusal", async () => {
   const hidden = local("a", 160);
   const other = local("b", 170);

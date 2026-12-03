@@ -5665,7 +5665,7 @@ export function ChannelsWorkspace({
                           : undefined
                     }
                     eventReader={eventThread}
-                    historyAccess={channelHistoryAccess.get(panePost.channelId)}
+                    historyByChannel={channelHistoryAccess}
                     liveUnread={threadUnread}
                     renderComposer={composer}
                   />

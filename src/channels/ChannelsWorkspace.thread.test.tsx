@@ -1780,6 +1780,61 @@ test.each([false, true])(
   },
 );
 
+test.each([true, false])(
+  "the open thread recovers its archived root and only newly confirmed replies (reply first: %s)",
+  async (replyFirst) => {
+    const account = mount(true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const pane = within(thread);
+    await pane.findByText(reply.message);
+    const next = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(next.promise);
+    const publish = (post: typeof root) =>
+      act(async () =>
+        account.notifyChannelHistoryChanged(general, undefined, [
+          {
+            ...post,
+            kind: "save",
+            rootId: post.rootId || null,
+            messageSource: null,
+          },
+        ]),
+      );
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      ),
+    );
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    await publish(secondRoot);
+    expect(pane.queryByRole("textbox")).toBeNull();
+    const fresh = { ...reply, updateAt: 410, message: "Current signed reply" };
+    if (replyFirst) await publish(fresh);
+    expect(pane.queryByText(fresh.message)).toBeNull();
+    const revised = { ...root, updateAt: 400, message: "Current signed root" };
+    await publish(revised);
+    expect(await pane.findByText(revised.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    if (!replyFirst) await publish(fresh);
+    expect(await pane.findByText(fresh.message)).toBeTruthy();
+    await act(async () =>
+      next.resolve({ ...page, root: revised, replies: [fresh] }),
+    );
+    expect(await pane.findByText(fresh.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(pane.getByRole("textbox")).toBeTruthy();
+  },
+);
+
 test("a committed permalink denial hides its reply in the mounted thread", async () => {
   const account = mount(true, true);
   fireEvent.click(
