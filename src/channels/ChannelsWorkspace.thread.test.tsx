@@ -10392,6 +10392,17 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   };
   fireEvent.keyDown(document, shortcut);
   expect(document.querySelector(".quick-switch-dialog[open]")).toBeNull();
+  const updateAction = screen.getByRole("button", {
+    name: buildPlatform.isAndroid ? "Install" : "Restart",
+  });
+  updateAction.focus();
+  expect(fireEvent.keyDown(updateAction, { key: "Escape" })).toBe(false);
+  expect(replyDraft.isConnected).toBe(true);
+  if (buildPlatform.isAndroid) {
+    expect(androidBack).toBeTypeOf("function");
+    await act(async () => androidBack?.());
+    expect(replyDraft.isConnected).toBe(true);
+  }
   const user = userEvent.setup();
   channelDraft.focus();
   await user.tab();
