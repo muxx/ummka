@@ -136,6 +136,7 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
+import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
   type CommandIntent,
@@ -341,6 +342,7 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
+  const incomingTyping = createEditorTyping(accountLifetime.signal);
   let retired:
     | "unknown_connection"
     | "cancelled"
@@ -1169,9 +1171,29 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
+      let readerActive = false;
+      let foregroundSince = -Infinity;
+      const visibilityChanged = () => {
+        if (document.visibilityState === "hidden") incomingTyping.clear();
+        else foregroundSince = performance.now();
+      };
+      document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
-          apply,
+          (notice, delivery) => {
+            // The native reader drains old receipts before opening the next socket.
+            if (
+              notice.kind !== "typing" ||
+              (readerActive &&
+                document.visibilityState !== "hidden" &&
+                notice.ageMs <= performance.now() - foregroundSince)
+            )
+              incomingTyping.apply(
+                notice,
+                liveTyping?.enabled ? liveTyping.intervalMs : null,
+              );
+            return apply(notice, delivery);
+          },
           accountSignal(signal),
           onSocket,
           (change) => {
@@ -1180,13 +1202,21 @@ export async function openAccountRestConnection(
               if (change.policyGeneration > policyGeneration) {
                 policyGeneration = change.policyGeneration;
                 liveTyping = null;
+                incomingTyping.clear();
               }
             }
             onAudience?.(change);
           },
+          (active) => {
+            readerActive = active;
+            if (!active) incomingTyping.clear();
+          },
         ),
+      ).finally(() =>
+        document.removeEventListener("visibilitychange", visibilityChanged),
       );
     },
+    incomingTyping: incomingTyping.view,
     composerTyping: {
       enabled: () => !retired && liveTyping?.enabled === true,
       signal: composerTyping(
@@ -2191,6 +2221,7 @@ export async function openAccountRestConnection(
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
       liveTyping = null;
+      incomingTyping.clear();
       const published = await readWhileOpen(
         () =>
           refreshNavigation(

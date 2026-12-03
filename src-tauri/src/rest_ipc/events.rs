@@ -34,6 +34,8 @@ pub(crate) enum Notice {
         address: ChannelTyping,
         #[serde(rename = "ageMs")]
         age_ms: u64,
+        #[serde(rename = "decodedOffsetMs")]
+        decoded_offset_ms: u64,
     },
     Reconcile,
 }
@@ -41,6 +43,10 @@ pub(crate) enum Notice {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum EventPacket {
+    Reader {
+        generation: u32,
+        active: bool,
+    },
     Notice {
         receipt: String,
         generation: u32,
@@ -438,6 +444,7 @@ enum Address {
 }
 
 struct WindowSink {
+    started: Instant,
     account: Account,
     sessions: AccountSessions,
     owner: std::sync::Arc<Session>,
@@ -492,13 +499,26 @@ impl crate::realtime::EventConsumer for WindowSink {
     const LIMIT: usize = 32;
     const PROBE_RESUME: bool = true;
     fn connection_id(&self, id: Option<&str>) {
-        let mut window = self.owner.events.lock().unwrap();
-        let allowed = window.allowed;
-        if let Some(listener) = window.current(&self.observer) {
+        let packet = {
+            let mut window = self.owner.events.lock().unwrap();
+            let allowed = window.allowed;
+            let Some(listener) = window.current(&self.observer) else {
+                return;
+            };
+            let was_active = listener.connection_id.is_some();
             listener.connection_id = id
                 .filter(|_| allowed && listener.available)
                 .map(str::to_owned);
-        }
+            let active = listener.connection_id.is_some();
+            if was_active == active {
+                return;
+            }
+            EventPacket::Reader {
+                generation: listener.generation,
+                active,
+            }
+        };
+        let _ = self.events.send(packet);
     }
     fn socket(&self, typing: Option<&TypingSlot>) {
         if typing.is_none() {
@@ -650,6 +670,10 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),
                 Address::Typing(address, received) => Notice::Typing {
                     address,
+                    decoded_offset_ms: u64::try_from(
+                        received.duration_since(self.started).as_millis(),
+                    )
+                    .unwrap_or(u64::MAX),
                     age_ms: u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX),
                 },
                 Address::Reconcile => Notice::Reconcile,
@@ -680,6 +704,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
         .account()
         .ok_or(ExchangeError::InvalidExchangeState)?;
     let sink = WindowSink {
+        started: Instant::now(),
         account: account.clone(),
         sessions: webview.state::<AccountSessions>().inner().clone(),
         owner: owner.clone(),

@@ -48,6 +48,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
         Ok(())
     });
     let sink = WindowSink {
+        started: Instant::now(),
         account,
         sessions,
         owner,
@@ -433,6 +434,9 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             if index != 0 {
                 assert!(age >= 50, "decoded during the previous receipt: {age} ms");
             }
+            let decoded = packet["notice"]["decodedOffsetMs"].as_u64().unwrap();
+            assert!(u128::from(decoded) <= sink.started.elapsed().as_millis());
+            notice["decodedOffsetMs"] = json!(decoded);
             notice["ageMs"] = json!(age);
         }
         assert_eq!(packet["notice"], notice);
