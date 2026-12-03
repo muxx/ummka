@@ -197,11 +197,8 @@ export function UpdateNotice({
           "--update-room",
           `${Math.max(0, rect.width - 16)}px`,
         );
-        const top = Math.min(
-          rect.top - outer.top + 8,
-          outer.height - card.offsetHeight - 8,
-        );
-        card.style.setProperty("--update-anchor", `${Math.max(8, top)}px`);
+        card.style.setProperty("--update-anchor", `${rect.top - outer.top + 8}px`);
+        card.style.setProperty("--update-height", `${card.offsetHeight}px`);
         card.style.setProperty("--update-visibility", "visible");
       }
     };

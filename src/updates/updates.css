@@ -54,7 +54,7 @@
 .update-card-body p {
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .update-card-body button {
   padding: 0 4px;
@@ -108,11 +108,27 @@
 .app-update-card[data-reading-overlay] {
   --update-dismiss-column: 46px;
   visibility: var(--update-visibility, hidden);
-  top: var(--update-anchor);
+  --update-safe-left: calc(8px + env(safe-area-inset-left));
+  --update-safe-right: calc(8px + env(safe-area-inset-right));
+  --update-safe-bottom: calc(8px + env(safe-area-inset-bottom));
+  --update-visible-left: clamp(
+    var(--update-safe-left),
+    var(--update-left),
+    calc(100% - 140px - var(--update-safe-right))
+  );
+  top: clamp(
+    calc(8px + env(safe-area-inset-top)),
+    var(--update-anchor),
+    calc(100% - var(--update-height) - var(--update-safe-bottom))
+  );
   bottom: auto;
-  left: max(var(--update-left), env(safe-area-inset-left));
-  width: min(250px, var(--update-room));
-  max-height: calc(100% - 16px);
+  left: var(--update-visible-left);
+  width: min(
+    250px,
+    max(140px, var(--update-room)),
+    calc(100% - var(--update-visible-left) - var(--update-safe-right))
+  );
+  max-height: calc(100% - 8px - env(safe-area-inset-top) - var(--update-safe-bottom));
   overflow: auto;
   border-color: var(--field-border);
   border-radius: 12px;
