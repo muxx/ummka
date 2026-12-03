@@ -1029,6 +1029,8 @@ export function openThreadReplyWindow(
     close() {
       observeForwardPage = undefined;
       listeners.clear();
+      observedUnavailable = undefined;
+      archived.clear();
       stop();
     },
   };
