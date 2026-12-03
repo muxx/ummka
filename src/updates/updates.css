@@ -6,89 +6,154 @@
   clip-path: inset(50%);
   pointer-events: none;
 }
-.app-update-strip {
-  --keyboard-focus: var(--link);
-  --focus-offset: -2px;
+.app-update-idle button {
+  display: none;
+}
+.app-update-card {
+  position: absolute;
+  z-index: 4;
+  inset: auto auto max(9px, env(safe-area-inset-bottom))
+    calc(9px + env(safe-area-inset-left));
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 8px;
-  min-height: 34px;
-  padding: 2px 12px;
+  width: calc(var(--sidebar-width) - 18px - env(safe-area-inset-left));
+  container: update-card / inline-size;
   background: var(--surface);
   color: var(--text);
-  border-bottom: 1px solid var(--divider);
+  border: 1px solid var(--divider);
+  border-radius: 10px;
+  box-shadow:
+    0 2px 6px #0618391c,
+    0 5px 16px #06183930;
   font:
-    500 13px / 1.35 -apple-system,
+    550 13px / 1.35 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
 }
-.app-update-actions {
-  display: flex;
+.update-card-body {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: inherit;
+  gap: 4px;
+  min-height: 42px;
+  padding: 3px 4px 3px 9px;
+  box-sizing: border-box;
 }
-.app-update-strip p {
-  flex: 1;
+.update-card-actions {
+  display: contents;
+}
+.update-glyph {
+  width: 16px;
+  height: 16px;
+  color: var(--link);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.update-card-body p {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.app-update-strip button,
-.app-update-entry {
+.update-card-body button {
+  padding: 0 4px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--link);
   font: inherit;
-  background: transparent;
-  border: 0;
+  font-weight: 600;
   cursor: pointer;
 }
-.app-update-strip button {
-  flex: none;
-  min-height: 26px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-weight: 600;
+.update-card-body button:not([aria-disabled="true"]):hover {
+  background: var(--row-hover);
 }
-.app-update-strip button[aria-disabled="true"] {
+.update-card-body button[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
 }
-.app-update-strip button:not([aria-disabled="true"]):hover {
-  background: var(--row-hover);
-}
-.app-update-strip .update-dismiss {
-  width: 28px;
+.update-card-body .update-dismiss {
+  width: 26px;
   padding: 0;
   color: var(--muted);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 400;
 }
-.app-update-entry {
-  --keyboard-focus: currentColor;
+.app-update-card {
+  --keyboard-focus: var(--link);
   --focus-offset: -2px;
-  margin-left: auto;
-  max-width: 55%;
+}
+@container update-card (max-width: 207px) {
+  .update-card-body {
+    grid-template-columns: 16px minmax(0, 1fr) 26px;
+    gap: 1px 5px;
+    padding-block: 5px;
+  }
+  .update-card-body p {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .update-card-body button:not(.update-dismiss) {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    margin-inline-start: -4px;
+  }
+  .update-card-body .update-dismiss {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+  }
+}
+@container channels-frame (width > 740px) {
+  .channels-frame:has(> .app-update-card) .workspace-categories::after {
+    content: "";
+    display: block;
+    height: var(--update-clearance, 78px);
+  }
+}
+@container channels-frame (width <= 740px) {
+  .app-update-card {
+    inset: var(--update-anchor, calc(52px + env(safe-area-inset-top))) auto auto
+      max(8px, env(safe-area-inset-left));
+    width: min(
+      250px,
+      calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))
+    );
+    border-color: var(--field-border);
+    border-radius: 12px;
+    box-shadow: 0 2px 8px #06183923;
+  }
+  .update-card-body {
+    min-height: 46px;
+    gap: 4px;
+    padding: 0 2px 0 10px;
+  }
+  .update-card-body button {
+    min-height: 46px;
+    min-width: 44px;
+  }
+  .update-card-body .update-dismiss {
+    width: 46px;
+    font-size: 20px;
+  }
+}
+
+.update-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.app-update-card[data-android] .update-card-body button {
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
-  font-size: 13px;
-  border-radius: 8px;
-  color: inherit;
-  background: transparent;
 }
-.app-update-strip[data-android] {
-  min-height: 48px;
-  padding: 0 4px 0 12px;
-  gap: 4px;
-}
-.channels-frame > .app-update-strip[data-android] {
-  padding-left: calc(12px + env(safe-area-inset-left));
-  padding-right: calc(4px + env(safe-area-inset-right));
-}
-.app-update-strip[data-android] button {
-  min-height: 44px;
-}
-.app-update-strip[data-android] .update-dismiss {
+.app-update-card[data-android] .update-card-body .update-dismiss {
   width: 44px;
 }

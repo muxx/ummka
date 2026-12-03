@@ -670,7 +670,20 @@ export function ChannelsFrame({
           </button>
         </div>
       </header>
-      <UpdateNotice saveDrafts={saveDrafts} />
+      <UpdateNotice
+        saveDrafts={saveDrafts}
+        anchor={
+          compact
+            ? {
+                navigation: ".channels-sidebar .channels-team",
+                conversation: ".channels-conversation > .channels-pane-head",
+                thread: ".channels-thread:not([hidden]) > .channels-pane-head",
+                details:
+                  ".channels-panes > aside:not([hidden]) .context-panel-header",
+              }[visiblePage]
+            : undefined
+        }
+      />
       <div
         {...interactionLock}
         className="channels-panes"
