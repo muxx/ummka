@@ -96,6 +96,7 @@
   height: 14px;
 }
 .draft-attachment__status {
+  display: grid;
   grid-column: 1 / -1;
   padding-inline-end: 8px;
   color: var(--muted);
@@ -103,6 +104,14 @@
   font-size: 0.72rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.draft-attachment__status > span {
+  grid-area: 1 / 1;
+}
+.draft-attachment__measure {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
 }
 .draft-attachment[data-state="failed"] .draft-attachment__status {
   color: var(--text);

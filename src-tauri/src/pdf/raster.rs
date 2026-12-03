@@ -94,6 +94,7 @@ pub(crate) enum CardImageFormat {
     Gif = 3,
     Webp = 4,
     Avif = 5,
+    Heif = 6,
 }
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
@@ -107,6 +108,7 @@ impl TryFrom<i32> for CardImageFormat {
             3 => Ok(Self::Gif),
             4 => Ok(Self::Webp),
             5 => Ok(Self::Avif),
+            6 => Ok(Self::Heif),
             _ => Err(PdfError::Invalid),
         }
     }

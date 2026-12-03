@@ -175,6 +175,14 @@ function AttachmentTile({
       : retained?.size == null
         ? ""
         : draftFileSize(String(retained.size), language);
+  const bytes =
+    upload?.kind === "ready" ? upload.size : selected?.document.size;
+  const longestStatus =
+    selected && !failed
+      ? (bytes == null ? "" : draftFileSize(bytes, language) + " · ") +
+        label.uploading +
+        " · 100 %"
+      : undefined;
   const image =
     selected?.document.mimeType?.startsWith("image/") ||
     /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name);
@@ -240,8 +248,15 @@ function AttachmentTile({
       </button>
       {description && (
         <span className="draft-attachment__status" id={status}>
-          {failed && <DraftFileIcon name="failure" />}
-          {description}
+          <span>
+            {failed && <DraftFileIcon name="failure" />}
+            {description}
+          </span>
+          {longestStatus && (
+            <span aria-hidden="true" className="draft-attachment__measure">
+              {longestStatus}
+            </span>
+          )}
         </span>
       )}
       {active && (

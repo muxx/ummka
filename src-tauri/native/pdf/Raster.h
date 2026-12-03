@@ -49,7 +49,7 @@ static inline int ummka_write_raster(int fd, const uint8_t *bytes, size_t length
 
 // Card frames prefix the normal raster with oriented source size and format.
 typedef enum {
-    UMMKA_CARD_PNG = 1, UMMKA_CARD_JPEG, UMMKA_CARD_GIF, UMMKA_CARD_WEBP, UMMKA_CARD_AVIF
+    UMMKA_CARD_PNG = 1, UMMKA_CARD_JPEG, UMMKA_CARD_GIF, UMMKA_CARD_WEBP, UMMKA_CARD_AVIF, UMMKA_CARD_HEIF
 } UmmkaCardImageFormat;
 
 static inline int ummka_write_card_header(int fd, uint32_t source_w, uint32_t source_h,
