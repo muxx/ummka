@@ -36,11 +36,20 @@ export function channelVisitQueue(account: View) {
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
-  function publish(mark: ChannelVisitReceipt) {
-    const previous = marks.get(mark.channelId);
-    if (previous && BigInt(mark.order) <= BigInt(previous.order)) return;
-    marks = new Map(marks).set(mark.channelId, mark);
+  function publishMany(receipts: readonly ChannelVisitReceipt[]) {
+    let next = marks;
+    for (const mark of receipts) {
+      const previous = next.get(mark.channelId);
+      if (previous && BigInt(mark.order) <= BigInt(previous.order)) continue;
+      if (next === marks) next = new Map(marks);
+      next.set(mark.channelId, mark);
+    }
+    if (next === marks) return;
+    marks = next;
     for (const listener of listeners) listener();
+  }
+  function publish(mark: ChannelVisitReceipt) {
+    publishMany([mark]);
   }
   return {
     enqueue,
@@ -50,6 +59,7 @@ export function channelVisitQueue(account: View) {
       return tail.then(read);
     },
     publish,
+    publishMany,
     snapshot: () => marks,
     subscribe(listener: () => void) {
       listeners.add(listener);

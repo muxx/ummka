@@ -255,6 +255,7 @@ import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   type ChannelVisitReceipt,
+  personalReadReceipts,
   projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
@@ -2639,7 +2640,7 @@ export async function openAccountRestConnection(
       teamId: string,
       channels: readonly string[] | null,
       signal: AbortSignal,
-      publish: (mark: ChannelVisitReceipt) => void,
+      publish: (marks: readonly ChannelVisitReceipt[]) => void,
       check: ReadStateCheck,
     ) {
       return withAccountLifetime(async (active) => {
@@ -2655,7 +2656,12 @@ export async function openAccountRestConnection(
                 .map((id) =>
                   check(
                     "team/" + id,
-                    (signal) => refreshTeamSidebar(id, signal),
+                    async (signal) => {
+                      if (!(await refreshTeamSidebar(id, signal))) return;
+                      const stored = await readTeamSidebar(id);
+                      signal.throwIfAborted();
+                      publish(personalReadReceipts(stored));
+                    },
                     active,
                   ),
                 )
@@ -2666,7 +2672,7 @@ export async function openAccountRestConnection(
                     async (signal) => {
                       const mark = await loadChannelMember(team, id, signal);
                       signal.throwIfAborted();
-                      if (mark) publish(mark);
+                      if (mark) publish([mark]);
                     },
                     active,
                   ),

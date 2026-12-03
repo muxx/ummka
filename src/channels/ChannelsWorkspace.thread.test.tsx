@@ -14844,6 +14844,69 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
+test("a later background catalog clears a shared DM mention in the open sidebar", async () => {
+  const slot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(true, true, { direct: "D", eventSlot: slot });
+  await screen.findByText(root.message);
+  const saved = await account.readTeamSidebar();
+  account.readTeamSidebar.mockResolvedValue({
+    ...saved,
+    memberOrders: { [general]: "41" },
+    data: {
+      ...saved.data,
+      channels: saved.data.channels.map(
+        (room: ReturnType<typeof projectTeamSidebar>["channels"][number]) =>
+          room.id === general
+            ? { ...room, mentionCount: 1, mentionCountRoot: 1 }
+            : room,
+      ),
+    },
+  });
+  account.refreshTeamSidebar.mockResolvedValue(true);
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const background = deferred<void>();
+  account.refreshReadSidebars.mockImplementationOnce(
+    async (_team, _channels, _signal, publish) => {
+      await background.promise;
+      publish([
+        {
+          channelId: general,
+          order: "42",
+          counts: {
+            lastViewedAt: 20,
+            msgCount: 3,
+            msgCountRoot: 3,
+            mentionCount: 0,
+            mentionCountRoot: 0,
+            urgentMentionCount: 0,
+          },
+        },
+      ]);
+    },
+  );
+  const owner = slot.current;
+  if (!owner) throw Error("Missing mounted observer");
+  let done!: Promise<void>;
+  await act(async () => {
+    done = owner.apply({ kind: "reconcile" }, owner.signal);
+  });
+  try {
+    expect(
+      await screen.findByRole("button", { name: "Direct message Mentions: 1" }),
+    ).toBeTruthy();
+  } finally {
+    await act(async () => {
+      background.resolve();
+      await done;
+    });
+  }
+  expect(
+    screen.queryByRole("button", { name: "Direct message Mentions: 1" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "Direct message" })).toBeTruthy();
+  expect(screen.getByText(root.message)).toBeTruthy();
+});
+
 test("returning to Threads reads signed state once even without a socket notice", async () => {
   const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { account } = liveWorkspace();

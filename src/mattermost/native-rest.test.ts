@@ -2619,13 +2619,13 @@ test("a remote read requests its one known membership without viewing the channe
       publish,
       checkScope,
     );
-    expect(publish).toHaveBeenLastCalledWith(
+    expect(publish).toHaveBeenLastCalledWith([
       expect.objectContaining({
         channelId: channel,
         order: "13",
         counts: expect.objectContaining({ lastViewedAt: 50, mentionCount: 2 }),
       }),
-    );
+    ]);
     expect(ipc).toHaveBeenCalledWith("begin_channel_member_load", {
       rid: 7,
       teamId: other,
@@ -2674,9 +2674,9 @@ test("a remote read requests its one known membership without viewing the channe
         checkScope,
       ),
     ).rejects.toBe(failure);
-    expect(publish).toHaveBeenLastCalledWith(
+    expect(publish).toHaveBeenLastCalledWith([
       expect.objectContaining({ channelId: channel, order: "14" }),
-    );
+    ]);
     ipc.mockReset();
   } finally {
     read.mockRestore();
@@ -2697,18 +2697,42 @@ test("after missed events the active observer keeps its own team check", async (
   const read = vi
     .spyOn(directory, "loadTeamDirectory")
     .mockResolvedValue({ teamId: other, channels: [], categories: [] });
+  const publish = vi.fn();
+  const counts = {
+    lastViewedAt: 20,
+    msgCount: 6,
+    msgCountRoot: null,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: null,
+  };
+  const shared = { kind: "D", id: "d".repeat(26), ...counts };
+  const group = { kind: "G", id: "g".repeat(26), ...counts };
+  const normal = { kind: "O", id: "c".repeat(26), ...counts };
   try {
     ipc
       .mockResolvedValueOnce({ [team]: [], [other]: [] })
       .mockResolvedValueOnce(23)
-      .mockResolvedValueOnce(true);
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce({
+        data: { channels: [shared, normal, group], categories: [] },
+        memberOrders: {
+          [shared.id]: "42",
+          [group.id]: "43",
+          [normal.id]: "44",
+        },
+      });
     await account.refreshReadSidebars(
       team,
       null,
       new AbortController().signal,
-      vi.fn(),
+      publish,
       checkScope,
     );
+    expect(publish).toHaveBeenCalledExactlyOnceWith([
+      { channelId: shared.id, order: "42", counts },
+      { channelId: group.id, order: "43", counts },
+    ]);
     expect(read.mock.calls.map((call) => call[2])).toEqual([other]);
   } finally {
     read.mockRestore();

@@ -116,4 +116,35 @@ export type TeamSidebar = {
   selection?: SidebarSelection;
 };
 
+export function personalReadReceipts(sidebar: TeamSidebar | null) {
+  const receipts: ChannelVisitReceipt[] = [];
+  if (!sidebar?.memberOrders) return receipts;
+  for (const room of sidebar.data.channels) {
+    if (room.kind !== "D" && room.kind !== "G") continue;
+    const order = sidebar.memberOrders[room.id];
+    if (order === undefined) continue;
+    const {
+      lastViewedAt,
+      msgCount,
+      msgCountRoot,
+      mentionCount,
+      mentionCountRoot,
+      urgentMentionCount,
+    } = room;
+    receipts.push({
+      channelId: room.id,
+      order,
+      counts: {
+        lastViewedAt,
+        msgCount,
+        msgCountRoot,
+        mentionCount,
+        mentionCountRoot,
+        urgentMentionCount,
+      },
+    });
+  }
+  return receipts;
+}
+
 export type StoredTeamSidebar = TeamSidebar & { selection: SidebarSelection };

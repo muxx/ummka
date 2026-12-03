@@ -78,6 +78,15 @@ test.each([403, 404, 503])(
             return 1;
           case "store_channel_member_counts":
             return "14";
+          case "store_team_sidebar":
+            return true;
+          case "read_team_sidebar":
+            return {
+              data: {
+                channels: [{ id: "g".repeat(26), kind: "G", mentionCount: 0 }],
+              },
+              memberOrders: { ["g".repeat(26)]: "42" },
+            };
           case "cancel_channel_member_load":
             return;
         }
@@ -149,9 +158,9 @@ test.each([403, 404, 503])(
         },
       });
       await vi.waitFor(() =>
-        expect(publish).toHaveBeenCalledExactlyOnceWith(
+        expect(publish).toHaveBeenCalledExactlyOnceWith([
           expect.objectContaining({ channelId: channel, order: "14" }),
-        ),
+        ]),
       );
       expect(acknowledgements).toEqual([]);
       release.resolve();
@@ -207,10 +216,17 @@ test.each([403, 404, 503])(
         releaseRetry.resolve();
         await vi.waitFor(
           () => {
-            expect(publish).toHaveBeenLastCalledWith(
+            expect(publish).toHaveBeenCalledWith([
               expect.objectContaining({ channelId: denied }),
-            );
+            ]);
             expect(catalog).toHaveBeenCalledTimes(2);
+            expect(publish).toHaveBeenCalledWith([
+              expect.objectContaining({
+                channelId: "g".repeat(26),
+                order: "42",
+                counts: expect.objectContaining({ mentionCount: 0 }),
+              }),
+            ]);
           },
           { timeout: 3000 },
         );

@@ -3412,7 +3412,7 @@ export function ChannelsWorkspace({
             team.id,
             channels,
             signal,
-            visits.publish,
+            visits.publishMany,
             check,
           );
         }),
