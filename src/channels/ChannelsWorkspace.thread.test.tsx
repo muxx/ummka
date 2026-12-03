@@ -13331,3 +13331,76 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
     expect(entry.textContent).toBe("Drafts1");
   },
 );
+
+test("returning to a retained channel applies a body receipt before SQLite responds", async () => {
+  const account = mount(false);
+  await screen.findByText(reply.message);
+  const viewport = document.querySelector<HTMLElement>(".timeline-scroll");
+  if (!viewport) throw Error("Missing timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  const select = async (name: string) => {
+    const drawer = screen.queryByRole("button", { name: "Open channels" });
+    if (drawer) fireEvent.click(drawer);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("main", { name });
+  };
+  await select("Design");
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      general,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: root.id }],
+    ),
+  );
+  const held = deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+  account.readChannelWindow.mockReturnValue(held.promise);
+  await select("General");
+  expect(await screen.findByText(reply.message)).toBeTruthy();
+  expect(screen.queryByText(root.message)).toBeNull();
+});
+
+test("a signed history limit in Threads keeps its reader for the confirmed root", async () => {
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const element = await screen.findByRole("complementary", { name: "Thread" });
+  const pane = within(element);
+  await pane.findByText("Unread proof");
+  await act(async () =>
+    account.notifyChannelHistoryChanged(
+      post.channelId,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [
+        { kind: "body", postId: post.id },
+        { kind: "cutoff", time: post.createAt },
+      ],
+    ),
+  );
+  expect(pane.queryByText("Unread proof")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: /Review this build/ }),
+  ).toBeNull();
+  expect(pane.queryByText(/Review this build/)).toBeNull();
+  account.readThreadPage.mockReturnValue(deferred<typeof page>().promise);
+  const confirmed = {
+    ...post,
+    kind: "save" as const,
+    message: "Verified again from Threads",
+    updateAt: 502,
+  };
+  await act(async () =>
+    account.notifyChannelHistoryChanged(post.channelId, undefined, [confirmed]),
+  );
+  expect(await pane.findByText(confirmed.message)).toBeTruthy();
+  expect(pane.queryByText("Unread proof")).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(element);
+});

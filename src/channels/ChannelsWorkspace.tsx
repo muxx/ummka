@@ -38,7 +38,7 @@ import type {
   LiveHistoryAccess,
   LocalPost,
 } from "../mattermost/local-history.ts";
-import { hidePost } from "../mattermost/local-history.ts";
+import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import {
@@ -178,6 +178,7 @@ import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
   type RetainedChannelWindow,
+  restrictedPage,
   type TimelineRequest,
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
@@ -3158,13 +3159,11 @@ export function ChannelsWorkspace({
     },
   );
   const restrictOpenHistory = useEffectEvent(
-    (eventChannel: string, access: LiveHistoryAccess) => {
-      channelUnread.restrict(access);
-      threadUnread.restrict(access);
-      const previous = channelHistoryAccess.get(eventChannel);
+    (channelId: string, access: LiveHistoryAccess) => {
+      const previous = channelHistoryAccess.get(channelId);
       const unavailablePosts = new Map(previous?.unavailablePosts);
       if (access.kind !== "cutoff") hidePost(unavailablePosts, access);
-      channelHistoryAccess.set(eventChannel, {
+      channelHistoryAccess.set(channelId, {
         revoked: previous?.revoked ?? false,
         cutoff:
           access.kind === "cutoff"
@@ -3172,9 +3171,20 @@ export function ChannelsWorkspace({
             : (previous?.cutoff ?? 0),
         unavailablePosts,
       });
-      if (eventChannel === chosen) timeline.restrictHistory(access);
+      const retained = retainedChannels.get(channelId);
+      if (retained) {
+        retained.page = restrictedPage(
+          retained.page,
+          access.kind === "cutoff" ? access.time : 0,
+          (post) => isPostHidden(unavailablePosts, post.id, post.rootId),
+        );
+      }
+      if (channelId !== eventChannel) return;
+      channelUnread.restrict(access);
+      threadUnread.restrict(access);
+      if (channelId === chosen) timeline.restrictHistory(access);
       const reader = eventThread.current;
-      if (reader?.channelId === eventChannel)
+      if (reader?.channelId === channelId)
         reader.restrictHistory(
           access,
           panePost?.rootId ? undefined : panePost?.createAt,
@@ -3185,48 +3195,60 @@ export function ChannelsWorkspace({
           selection.removedRoot.createAt <= access.time
         )
           inbox.hideRoot(selection.id, "limited");
-        inbox.model?.restrictRemovedRoots(eventChannel, access.time);
+        inbox.model?.restrictRemovedRoots(channelId, access.time);
       } else if (inbox.model?.removedRoot(access.postId))
         inbox.hideRoot(access.postId, "forbidden");
     },
   );
+  const watchedHistoryChannels = JSON.stringify([
+    ...new Set([
+      ...retainedChannels.keys(),
+      ...(eventLocation && eventChannel ? [eventChannel] : []),
+    ]),
+  ]);
   useLayoutEffect(() => {
-    if (!eventLocation || !eventChannel) return;
-    return connection.subscribeToChannelHistory(
-      eventChannel,
-      (source, rows, order, _dispatch, _reaction, access) => {
-        for (const restriction of access ?? [])
-          restrictOpenHistory(eventChannel, restriction);
-        const previous = channelHistoryAccess.get(eventChannel);
-        if (previous && rows?.length) {
-          const unavailablePosts = new Map(previous.unavailablePosts);
-          const cutoff = confirmHistoryBodies(
-            rows,
-            unavailablePosts,
-            previous.cutoff,
-          );
-          if (
-            cutoff !== previous.cutoff ||
-            unavailablePosts.size !== (previous.unavailablePosts?.size ?? 0)
-          )
-            channelHistoryAccess.set(eventChannel, {
-              ...previous,
-              cutoff,
+    const channels: string[] = JSON.parse(watchedHistoryChannels);
+    const subscriptions = channels.map((channelId) =>
+      connection.subscribeToChannelHistory(
+        channelId,
+        (source, rows, order, _dispatch, _reaction, access) => {
+          for (const restriction of access ?? [])
+            restrictOpenHistory(channelId, restriction);
+          const previous = channelHistoryAccess.get(channelId);
+          if (previous && rows?.length) {
+            const unavailablePosts = new Map(previous.unavailablePosts);
+            const cutoff = confirmHistoryBodies(
+              rows,
               unavailablePosts,
-            });
-        }
-        if (
-          !inbox.visible &&
-          source &&
-          !source.aborted &&
-          rows &&
-          !connection.lifetime.aborted
-        )
-          reserveSignedChannelPage(rows, order);
-      },
+              previous.cutoff,
+            );
+            if (
+              cutoff !== previous.cutoff ||
+              unavailablePosts.size !== (previous.unavailablePosts?.size ?? 0)
+            )
+              channelHistoryAccess.set(channelId, {
+                ...previous,
+                cutoff,
+                unavailablePosts,
+              });
+          }
+          if (
+            channelId === eventChannel &&
+            !inbox.visible &&
+            source &&
+            !source.aborted &&
+            rows &&
+            !connection.lifetime.aborted
+          )
+            reserveSignedChannelPage(rows, order);
+        },
+      ),
     );
+    return () => {
+      for (const unsubscribe of subscriptions) unsubscribe();
+    };
   }, [
-    eventLocation,
+    watchedHistoryChannels,
     eventChannel,
     inbox.visible,
     connection,
@@ -5650,7 +5672,7 @@ export function ChannelsWorkspace({
                       selection
                         ? (reason) => {
                             inbox.finishOpening(selection.id);
-                            if (reason !== "failed")
+                            if (reason === "forbidden")
                               inbox.hideRoot(selection.id, reason);
                           }
                         : position?.system

@@ -148,6 +148,7 @@ export function useWorkspaceThreadInbox(
   const denied =
     selection &&
     !inbox?.removedRoot(selection.id) &&
+    !inbox?.isRootLimited(selection.id) &&
     inbox?.isRootUnavailable(selection.id);
   const reopeningId = reopeningRow.current?.id;
   const reopeningDenied = reopeningId && inbox?.isRootUnavailable(reopeningId);

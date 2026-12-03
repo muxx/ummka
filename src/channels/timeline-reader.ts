@@ -133,7 +133,7 @@ function sameReading(before: ReadingPosition, after: ReadingPosition) {
         before.every((id, index) => after[index] === id);
 }
 
-function restrictedPage(
+export function restrictedPage(
   page: LocalChannelWindow,
   cutoff: number,
   excludes?: (post: LocalPost) => boolean,

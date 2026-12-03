@@ -145,7 +145,10 @@ export function openThreadInbox(
       positions: Partial<Record<ThreadInboxTab, number>>;
     } | null
   >();
-  const roots = new Map<string, { order: number; post: Row["post"] }>();
+  const roots = new Map<
+    string,
+    { order: number; post: Row["post"]; limitedChannel?: string }
+  >();
   const parked = new Map<string, ParkedThreadWindow>();
   // A reaction list survives partial post updates and carries its read order with it.
   const reactionReadTimes = new WeakMap<
@@ -303,6 +306,10 @@ export function openThreadInbox(
     const channels = new Set(
       [...parked.values()].map(({ replies }) => replies.root.channelId),
     );
+    for (const root of roots.values()) {
+      const channel = root.post?.channelId ?? root.limitedChannel;
+      if (channel) channels.add(channel);
+    }
     for (const [channelId, unsubscribe] of historySubscriptions) {
       if (channels.has(channelId)) continue;
       unsubscribe();
@@ -362,6 +369,45 @@ export function openThreadInbox(
         .filter((change) => change.channelId === channelId)
         .map((change) => [change.id, change]),
     );
+    let previewsChanged = false;
+    for (const rule of access) {
+      if (rule.kind === "unavailable") {
+        const root = roots.get(rule.postId);
+        if ((root?.post?.channelId ?? root?.limitedChannel) === channelId)
+          previewsChanged = denyRoot(rule.postId) || previewsChanged;
+        continue;
+      }
+      for (const [id, root] of roots) {
+        const post = root.post;
+        if (
+          post?.channelId !== channelId ||
+          (rule.kind === "cutoff"
+            ? post.createAt > rule.time
+            : post.id !== rule.postId)
+        )
+          continue;
+        roots.set(id, {
+          order: ++pageReadOrder,
+          post: null,
+          limitedChannel: channelId,
+        });
+        discardRootWindow(id);
+        previewsChanged = true;
+      }
+    }
+    for (const change of byId.values()) {
+      if (roots.get(change.id)?.limitedChannel !== channelId) continue;
+      if (change.kind === "remove") {
+        previewsChanged = denyRoot(change.id) || previewsChanged;
+      } else if (!change.cachedProjection && change.rootId === null) {
+        observeRoot(change.id, change, ++pageReadOrder);
+        previewsChanged = true;
+      }
+    }
+    if (previewsChanged) {
+      updatePageRoots();
+      publish();
+    }
     for (const [key, window] of parked) {
       const { root, replies, cardRevisions } = window.replies;
       if (root.channelId !== channelId) continue;
@@ -446,6 +492,7 @@ export function openThreadInbox(
       roots.delete(id);
       deniedRoots.delete(id);
     }
+    syncHistorySubscriptions();
   }
   function cancelReads() {
     for (const task of pending.values()) task.cancel();
@@ -690,6 +737,7 @@ export function openThreadInbox(
     ) {
       if (!closed && pages[filter].rows) positions[filter] = position;
     },
+    isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
       deniedRoots.has(id) ||
       removedRoots.has(id) ||
