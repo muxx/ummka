@@ -53,20 +53,22 @@ export function useMediaAction(identity?: string) {
   };
 }
 
-export function MediaSave({
-  save,
-  language,
-  name,
-}: {
+type MediaSaveProps = {
   save: (signal: AbortSignal) => Promise<unknown>;
   language: EntryLanguage;
   name: string;
-}) {
+};
+
+export function MediaSave(props: MediaSaveProps) {
+  return useContext(MediaDownloads) ? (
+    <MediaSaveButton key={props.name} {...props} />
+  ) : null;
+}
+
+function MediaSaveButton({ save, language, name }: MediaSaveProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const allowed = useContext(MediaDownloads);
-  const start = useMediaAction(allowed ? name : undefined);
-  if (!allowed) return null;
+  const start = useMediaAction(name);
   const label = (language === "ru" ? "Скачать " : "Download ") + name;
   return (
     <>

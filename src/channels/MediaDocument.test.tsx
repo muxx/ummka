@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { csvRows, MediaDocument } from "./MediaDocument.tsx";
-import { MediaSave } from "./MediaViewer.tsx";
+import { MediaDownloads, MediaSave } from "./MediaViewer.tsx";
 
 test("CSV preserves quoted newlines, delimiters, escaped quotes, empty cells and a BOM", () => {
   expect(csvRows('\uFEFFname,note,\r\n"one, two","a""b\nc",\r\n')).toEqual([
@@ -55,4 +55,20 @@ test("cancelling a native download leaves the action available", async () => {
   fireEvent.click(button);
   await vi.waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("restoring download permission offers a new action after cancelling the old one", () => {
+  const save = vi.fn((_signal: AbortSignal) => new Promise<void>(() => {}));
+  const content = (allowed: boolean) => (
+    <MediaDownloads value={allowed}>
+      <MediaSave name="chart.png" language="en" save={save} />
+    </MediaDownloads>
+  );
+  const view = render(content(true));
+  const button = () => within(view.container).getByRole("button");
+  fireEvent.click(button());
+  view.rerender(content(false));
+  expect(save.mock.calls[0]?.[0].aborted).toBe(true);
+  view.rerender(content(true));
+  expect(button().hasAttribute("disabled")).toBe(false);
 });
