@@ -38,7 +38,7 @@ function Mark({ icon }: { icon: Icon }) {
   );
 }
 
-export function useMediaAction(identity?: string) {
+function useMediaAction(identity?: string) {
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     if (identity === undefined) return;
