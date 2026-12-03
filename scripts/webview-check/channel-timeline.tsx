@@ -1,12 +1,46 @@
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isAndroid } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
+import {
+  PostActionScope,
+  usePostActionScope,
+} from "../../src/channels/post-action-scope.ts";
 import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 
+const groupedChannel = "b".repeat(26);
+const noChange = () => {};
+const savedPosts: Parameters<typeof usePostActionScope>[6] = {
+  getSavedPostState: () => false,
+  getSavedPostPresentation: () => "unsaved",
+  isSavedPostPending: () => false,
+  subscribeToSavedPostState: () => noChange,
+  setPostSaved: async () => {},
+};
+
+function GroupedMessageActions({ children }: { children: ReactNode }) {
+  const actions = usePostActionScope(
+    groupedChannel,
+    "https://example.test",
+    "fixture",
+    "a".repeat(26),
+    "en",
+    true,
+    savedPosts,
+    true,
+    noChange,
+    noChange,
+  );
+  return <PostActionScope value={actions}>{children}</PostActionScope>;
+}
+
 export async function checkChannelTimeline() {
   const fixture = document.createElement("div");
+  if (isAndroid) fixture.dataset.android = "";
   // A simulated wide channel must not widen the mobile WebView's viewport.
   fixture.style.overflow = "clip";
   const host = document.createElement("div");
@@ -155,9 +189,9 @@ export async function checkChannelTimeline() {
       throw Error("Unexpected channel scroll reads: " + edgeReads.join(","));
     const checkShort = () => {
       const gap = pane.getBoundingClientRect().bottom - row(20).bottom;
-      if (Math.abs(gap - 14) > 1)
+      if (Math.abs(gap - 2) > 1)
         throw Error(
-          `Short channel history is displaced by ${gap}px from the composer`,
+          `Short channel history should leave a 2px focus inset, got ${gap}px`,
         );
       const day = pane.querySelector(".timeline-day")?.getBoundingClientRect();
       if (!day || Math.abs(row(20).top - day.bottom) > 1)
@@ -251,11 +285,21 @@ export async function checkChannelTimeline() {
     )
       throw Error("Empty channel explanation moved away from the start");
     const grouped: LocalChannelWindow["posts"] = (
-      ["standard", "standard", "important", "urgent", "standard"] as const
+      [
+        "standard",
+        "standard",
+        "standard",
+        "standard",
+        "standard",
+        "standard",
+        "important",
+        "urgent",
+        "standard",
+      ] as const
     ).map((displayPriority, index) => ({
-      id: String(index),
-      channelId: "groups",
-      userId: "ada",
+      id: String(index).padStart(26, "0"),
+      channelId: groupedChannel,
+      userId: index < 5 ? "ada" : "bob",
       rootId: null,
       createAt: stamp + index * 60_000,
       updateAt: stamp + index * 60_000,
@@ -263,7 +307,8 @@ export async function checkChannelTimeline() {
       isPinned: false,
       type: "",
       hashtags: "",
-      message: "Short message",
+      message:
+        index === 2 || index === 4 ? "```sh\nnpm test\n```" : "Short message",
       messageSource: null,
       displayPriority,
       aiAttribution: { kind: "none" },
@@ -277,45 +322,129 @@ export async function checkChannelTimeline() {
             <DisplayPreferences
               value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
             >
-              <ChannelTimeline
-                channelId="groups"
-                locale="en"
-                timeZone="UTC"
-                offline={false}
-                author={() => ({ name: "Ada Example", isBot: false })}
-                page={{
-                  posts: [...grouped].reverse(),
-                  older: { kind: "end" },
-                  newer: { kind: "end" },
-                  firstInaccessiblePostTime: 0,
-                }}
-              />
+              <PublishedReaderWindow value={{ limit: 3, open: () => {} }}>
+                <GroupedMessageActions>
+                  <ChannelTimeline
+                    channelId={groupedChannel}
+                    locale="en"
+                    timeZone="UTC"
+                    offline={false}
+                    author={() => ({ name: "Ada Example", isBot: false })}
+                    page={{
+                      posts: [...grouped].reverse(),
+                      older: { kind: "end" },
+                      newer: { kind: "end" },
+                      firstInaccessiblePostTime: 0,
+                    }}
+                  />
+                </GroupedMessageActions>
+              </PublishedReaderWindow>
             </DisplayPreferences>,
           ),
         );
         const rows = [...host.querySelectorAll(".timeline-post")];
         const continued = rows
           .filter((row) => row.hasAttribute("data-continuation"))
-          .map((row) => row.getAttribute("data-post-id"))
-          .join(",");
+          .map((row) => row.getAttribute("data-post-id"));
         const body = (row: Element) =>
           row.querySelector(".published-post")?.getBoundingClientRect();
         const first = body(rows[0]);
         const second = body(rows[1]);
         if (
-          continued !== "1,4" ||
+          continued.join(",") !==
+            [1, 2, 3, 4, 8].map((i) => grouped[i].id).join(",") ||
           !first ||
           !second ||
           Math.abs(first.left - second.left) > 0.5 ||
           rows[1].getBoundingClientRect().height >=
             rows[0].getBoundingClientRect().height ||
-          rows[2].querySelector(".timeline-priority")?.textContent !==
+          rows[6].querySelector(".timeline-priority")?.textContent !==
             "Important" ||
-          rows[3].querySelector(".timeline-priority")?.textContent !== "Urgent"
+          rows[7].querySelector(".timeline-priority")?.textContent !== "Urgent"
         )
           throw Error(
             "Grouped channel changed its aligned body or priority headings",
           );
+        const codeBox = (row: Element) =>
+          row
+            .querySelector(".post-code-preview-box, .post-code-desktop > pre")
+            ?.getBoundingClientRect();
+        const code = codeBox(rows[2]);
+        const endOfGroupCode = codeBox(rows[4]);
+        const fourth = body(rows[3]);
+        const codeMenu = rows[2].querySelector(".timeline-post-actions");
+        const nextMenu = rows[3]
+          .querySelector(".timeline-post-actions")
+          ?.getBoundingClientRect();
+        const newAuthorMenu = rows[5]
+          .querySelector(".timeline-post-actions")
+          ?.getBoundingClientRect();
+        if (
+          !code ||
+          !endOfGroupCode ||
+          !fourth ||
+          !codeMenu ||
+          !nextMenu ||
+          !newAuthorMenu
+        )
+          throw Error("Missing grouped code, text or post menu");
+        const usingMouse = matchMedia(
+          "(hover: hover) and (pointer: fine)",
+        ).matches;
+        if (
+          !usingMouse &&
+          (nextMenu.top < code.bottom - 0.5 ||
+            newAuthorMenu.top < endOfGroupCode.bottom - 0.5)
+        )
+          throw Error("A post menu crosses the preceding code box");
+        if (!isAndroid && usingMouse) {
+          const toolbarBox = (row: Element) =>
+            row.querySelector(".timeline-post-tools")?.getBoundingClientRect();
+          for (const index of [2, 4]) {
+            const copy = rows[index]
+              .querySelector(".post-code-copy-button")
+              ?.getBoundingClientRect();
+            const ownToolbar = toolbarBox(rows[index]);
+            const nextToolbar = toolbarBox(rows[index + 1]);
+            if (!copy || !ownToolbar || !nextToolbar)
+              throw Error("Missing Copy code or a post toolbar");
+            const center = copy.top + copy.height / 2;
+            if (center < ownToolbar.bottom || center >= nextToolbar.top)
+              throw Error("A post toolbar blocks the center of Copy code");
+          }
+          const wrapper = rows[2]
+            .querySelector(".post-code-desktop")
+            ?.getBoundingClientRect();
+          if (!wrapper || code.right > wrapper.right + 0.5)
+            throw Error("The code box exceeds the post body width");
+        }
+        if (isAndroid) {
+          const button = rows[2]
+            .querySelector(".post-code-preview")
+            ?.getBoundingClientRect();
+          if (
+            !button ||
+            button.height < 44 ||
+            Math.abs(code.top - button.top) > 0.5 ||
+            Math.abs(code.bottom - button.bottom) > 0.5
+          )
+            throw Error("A single-line code box should fill its touch target");
+        }
+        const compactTouch = matchMedia(
+          "(max-width: 740px) and (pointer: coarse)",
+        ).matches;
+        if (usingMouse || compactTouch) {
+          const expected = usingMouse ? 8 : 12;
+          const gaps = [
+            second.top - first.bottom,
+            code.top - second.bottom,
+            fourth.top - code.bottom,
+          ];
+          if (gaps.some((gap) => Math.abs(gap - expected) > 0.5))
+            throw Error(
+              `Expected ${expected}px gaps between grouped text and code, got ${gaps.join(", ")}px`,
+            );
+        }
         const clock = rows[1].querySelector(".timeline-continuation-time");
         if (!clock || !second) throw Error("Missing grouped channel clock");
         const glyphs = document.createRange();

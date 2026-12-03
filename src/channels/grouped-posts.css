@@ -1,3 +1,7 @@
+.timeline-post {
+  --timeline-group-start: 1px;
+  --timeline-group-end: 3px;
+}
 .channel-timeline .timeline-post {
   --post-avatar-width: 34px;
   --timeline-message-gutter: clamp(12px, min(2.1vw, 5%), 34px);
@@ -54,7 +58,6 @@
 @media (width > 740px) {
   :is(.channel-timeline, .thread-feed) .timeline-post:not([data-continuation]) {
     --timeline-message-block-padding: 7px;
-    padding-block: var(--timeline-message-block-padding);
   }
   :is(.channel-timeline, .thread-feed)
     .timeline-post:not([data-continuation])
@@ -67,7 +70,13 @@
   }
 }
 .timeline-post[data-continuation] {
-  padding-block: 1px 3px;
+  padding-block: var(--timeline-group-start) var(--timeline-group-end);
+}
+@media (hover: hover) and (pointer: fine),
+  (max-width: 740px) and (pointer: coarse) {
+  .timeline-post[data-has-continuation] {
+    padding-block-end: var(--timeline-group-end);
+  }
 }
 .timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
   background: var(--message-hover);
@@ -223,6 +232,9 @@
   background: var(--row-hover);
 }
 @media (hover: hover) and (pointer: fine) {
+  .timeline-post {
+    --timeline-group-start: 5px;
+  }
   .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;
@@ -330,6 +342,10 @@
 }
 
 @media (max-width: 740px) and (pointer: coarse) {
+  .timeline-post {
+    --timeline-group-start: 6px;
+    --timeline-group-end: var(--timeline-group-start);
+  }
   .timeline-post[data-continuation] {
     box-sizing: border-box;
     min-block-size: 32px;
@@ -337,7 +353,7 @@
   .timeline-post[data-has-post-menu] {
     padding-inline-end: 44px;
   }
-  [data-android] .timeline-post[data-has-post-menu] {
+  [data-android] .timeline-post:not([data-continuation])[data-has-post-menu] {
     padding-inline-end: var(--timeline-message-gutter);
   }
   [data-android]
@@ -346,14 +362,6 @@
     > header {
     min-block-size: 27px;
     padding-inline-end: calc(44px - var(--timeline-message-gutter));
-  }
-  [data-android]
-    .timeline-post[data-continuation][data-has-post-menu]
-    .post-body-disclosure-content::before {
-    content: "";
-    float: inline-end;
-    inline-size: calc(44px - var(--timeline-message-gutter));
-    block-size: 31px;
   }
   .timeline-post[data-continuation] > .timeline-post-body {
     display: block;

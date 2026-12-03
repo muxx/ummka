@@ -43,11 +43,13 @@ type Props = {
   timeZone?: string;
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
+  unreadId?: string | null;
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
   children: (
     post: TimelineMessage,
     continuation: boolean,
+    hasContinuation: boolean,
     members?: readonly GroupedMember[],
   ) => ReactNode;
 };
@@ -125,6 +127,7 @@ export function TimelineDays({
   author,
   boundary,
   separateEvents,
+  unreadId,
   unknownDate,
   children,
 }: Props) {
@@ -158,7 +161,14 @@ export function TimelineDays({
     full: string;
     label: string;
     iso?: string;
-    rows: ReactNode[];
+    rows: (
+      | {
+          post: TimelineMessage;
+          continuation: boolean;
+          members?: readonly GroupedMember[];
+        }
+      | { node: ReactNode }
+    )[];
   };
   const days: Day[] = [];
   const occurrences = new Map<string, number>();
@@ -167,7 +177,7 @@ export function TimelineDays({
   for (let index = 0; index < messages.length; index++) {
     const post = messages[index];
     if (index === boundary?.index) {
-      day?.rows.push(boundary.node);
+      day?.rows.push({ node: boundary.node });
       previous = undefined;
     }
     const date = new Date(post.createAt);
@@ -188,9 +198,9 @@ export function TimelineDays({
       };
       days.push(day);
     }
-    const member = groupMember(
-      own ? timelinePostPresentation(post, own, surface).post : post,
-    );
+    const presentation = own && timelinePostPresentation(post, own, surface);
+    const member = groupMember(presentation?.post ?? post);
+    const reading = presentation?.reading?.kind;
     const first =
       separateEvents &&
       !separateEvents.has(post.id) &&
@@ -225,13 +235,24 @@ export function TimelineDays({
         });
       }
       if (members.size >= 3) {
-        day.rows.push(children(post, false, [...members.values()]));
+        day.rows.push({
+          post,
+          continuation: false,
+          members: [...members.values()],
+        });
         index += members.size - 1;
         previous = undefined;
         continue;
       }
     }
-    day.rows.push(children(post, continues(previous, member, author)));
+    day.rows.push({
+      post,
+      continuation:
+        post.id !== unreadId &&
+        reading !== "deleted" &&
+        reading !== "unavailable" &&
+        continues(previous, member, author),
+    });
     previous = valid ? member : undefined;
   }
   return (
@@ -253,7 +274,16 @@ export function TimelineDays({
                 <span>{label}</span>
               )}
             </div>
-            {rows}
+            {rows.map((row, index) => {
+              if ("node" in row) return row.node;
+              const next = rows[index + 1];
+              return children(
+                row.post,
+                row.continuation,
+                !!next && "continuation" in next && next.continuation,
+                row.members,
+              );
+            })}
           </div>
         ))}
         {boundary &&

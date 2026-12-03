@@ -208,6 +208,7 @@ export function TimelinePost({
   focusable,
   addressed,
   continuation = false,
+  hasContinuation = false,
   eventMembers,
   inThread,
   mentionProfiles,
@@ -230,6 +231,7 @@ export function TimelinePost({
   focusable?: boolean;
   addressed?: boolean;
   continuation?: boolean;
+  hasContinuation?: boolean;
   eventMembers?: readonly GroupedMember[];
   inThread?: boolean;
   mentionProfiles?: MentionProfiles | null;
@@ -429,6 +431,7 @@ export function TimelinePost({
       data-editing={Boolean(edit) || undefined}
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
+      data-has-continuation={hasContinuation || undefined}
       data-local-id={stored.localId}
       data-outgoing={post.outgoing?.state.kind}
       data-toolbar-buttons={toolbarButtons || undefined}

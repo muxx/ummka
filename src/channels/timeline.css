@@ -23,7 +23,8 @@
   overflow: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  padding-block-end: 14px;
+  /* Continuations end with 3px of padding. Leave room for an outer focus ring. */
+  padding-block-end: 2px;
 }
 .timeline-scroll > * {
   flex: none;
@@ -102,6 +103,9 @@
   grid-template-columns: var(--post-avatar-width) minmax(0, 1fr);
   column-gap: 10px;
   padding: var(--timeline-message-block-padding) var(--timeline-message-gutter);
+}
+.timeline-post:focus {
+  --focus-offset: -2px;
 }
 .timeline-post:hover {
   background: var(--message-hover);

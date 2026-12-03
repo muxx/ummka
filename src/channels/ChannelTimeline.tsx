@@ -1038,9 +1038,10 @@ export function ChannelTimeline({
           locale={locale}
           timeZone={timeZone}
           author={author}
+          unreadId={live.marker}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation, members) => (
+          {(post, continuation, hasContinuation, members) => (
             <Fragment key={post.localId ?? post.id}>
               {post.id === live.marker && (
                 <LiveUnreadDivider language={locale} />
@@ -1048,7 +1049,8 @@ export function ChannelTimeline({
               <TimelinePost
                 post={post}
                 eventMembers={members}
-                continuation={continuation && post.id !== live.marker}
+                continuation={continuation}
+                hasContinuation={hasContinuation}
                 addressed={address?.anchorId === post.id}
                 focusable
                 locale={locale}
