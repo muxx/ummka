@@ -684,6 +684,63 @@ test.each(["create", "delete"] as const)(
   },
 );
 
+test("returning to the window preserves an in-flight signed favorite verification", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    const { account } = start();
+    await draft();
+    const before = await account.readTeamSidebar(winter);
+    if (!before) throw Error("Missing sidebar");
+    const favorite = {
+      ...before,
+      data: {
+        ...before.data,
+        categories: before.data.categories.map((row) => ({
+          ...row,
+          channelIds:
+            row.kind === "favorites"
+              ? [...row.channelIds, home]
+              : row.channelIds.filter((id) => id !== home),
+        })),
+      },
+    };
+    const held = deferred();
+    account.refreshTeamSidebar.mockClear();
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      await held.promise;
+      account.readTeamSidebar.mockResolvedValue(favorite);
+      return true;
+    });
+    fireEvent.click(
+      (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
+    );
+    await waitFor(() =>
+      expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+    );
+    focus.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    focus.mockReturnValue(true);
+    await act(async () => {
+      fireEvent(window, new Event("focus"));
+    });
+    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+    await act(async () => held.release());
+    await screen.findByText("Channel added to favorites");
+    expect(
+      within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+        "button",
+        { name: "Home" },
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("It is unclear whether this channel is in favorites"),
+    ).toBeNull();
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  } finally {
+    focus.mockRestore();
+  }
+});
+
 test("favorite confirmation leaves a newer visible category intact when the signed catalog is older", async () => {
   const { account } = start();
   await draft();

@@ -7,6 +7,7 @@ import {
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
+import * as directory from "./navigation-data.ts";
 import * as workspace from "./workspace-server.ts";
 
 const platform = vi.hoisted(() => ({ mobile: false }));
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 test.each([403, 404])(
-  "a denied membership (%s) keeps the account observer delivering events",
+  "denied channel and background team reads (%s) keep the account observer delivering events",
   async (status) => {
     const team = "t".repeat(26),
       channel = "c".repeat(26),
@@ -65,7 +66,10 @@ test.each([403, 404])(
             acknowledgements.push((args as { receipt: string }).receipt);
             return true;
           case "read_state_teams":
-            return { [team]: [channel, denied] };
+            return (args as { channels: string[] | null }).channels === null
+              ? { [team]: [], [denied]: [] }
+              : { [team]: [channel, denied] };
+          case "begin_sidebar_load":
           case "begin_channel_member_load":
             return 1;
           case "store_channel_member_counts":
@@ -90,6 +94,9 @@ test.each([403, 404])(
         };
       },
     );
+    const catalog = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockRejectedValue(new ResponseError(new Response(null, { status })));
     const account = await openAccountRestConnection(
       "https://chat.example.test",
       userId,
@@ -105,6 +112,8 @@ test.each([403, 404])(
           signal,
           publish,
         );
+      } else if (notice.kind === "reconcile") {
+        await account.refreshReadSidebars(team, null, signal, publish);
       } else following(notice);
     }, owner.signal);
     try {
@@ -136,7 +145,23 @@ test.each([403, 404])(
       await vi.waitFor(() =>
         expect(acknowledgements).toEqual(["read", "next"]),
       );
-      expect(following).toHaveBeenCalledExactlyOnceWith({ kind: "reconcile" });
+      expect(catalog.mock.calls.map((call) => call[2])).toEqual([denied]);
+      const next = {
+        kind: "ownReadChange",
+        scope: "teamThreads",
+        teamId: team,
+        timestamp: null,
+      };
+      send({
+        kind: "notice",
+        receipt: "after-denial",
+        generation: 0,
+        notice: next,
+      });
+      await vi.waitFor(() =>
+        expect(acknowledgements).toEqual(["read", "next", "after-denial"]),
+      );
+      expect(following).toHaveBeenCalledExactlyOnceWith(next);
       expect(invoke).not.toHaveBeenCalledWith(
         "close_channel_observer",
         expect.anything(),

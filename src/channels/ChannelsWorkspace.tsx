@@ -224,7 +224,10 @@ import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
-import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import {
+  createSidebarReadQueue,
+  useSidebarCategoryCatalog,
+} from "./use-sidebar-category-catalog.ts";
 import {
   useObserveWorkingDrafts,
   useWorkingDraftList,
@@ -812,16 +815,23 @@ export function ChannelsWorkspace({
     (): Promise<TeamSidebar | null> => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each mounted account and team owns its sidebar checks.
+  const orderSidebarRead = useMemo(createSidebarReadQueue, [
+    connection,
+    team.id,
+  ]);
   const sidebarReadAttempt = useRef(0);
   const refresh = useCallback(
-    async (signal: AbortSignal) => {
-      const attempt =
-        workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
-      sidebarReadAttempt.current = attempt;
-      const stored = await connection.refreshTeamSidebar(team.id, signal);
-      return stored ? attempt : undefined;
-    },
-    [connection, team.id, workingDrafts],
+    (signal: AbortSignal) =>
+      orderSidebarRead(async () => {
+        signal.throwIfAborted();
+        const attempt =
+          workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
+        sidebarReadAttempt.current = attempt;
+        const stored = await connection.refreshTeamSidebar(team.id, signal);
+        return stored ? attempt : undefined;
+      }),
+    [connection, team.id, workingDrafts, orderSidebarRead],
   );
   const storedDirectory = useWorkspaceRead(
     connection,
@@ -897,6 +907,7 @@ export function ChannelsWorkspace({
     [publishSidebar, captureSidebarFocus],
   );
   const sidebarCatalog = useSidebarCategoryCatalog({
+    orderRead: orderSidebarRead,
     connection,
     teamId: team.id,
     online,

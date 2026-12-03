@@ -2642,36 +2642,35 @@ export async function openAccountRestConnection(
           { rid, preferred: teamId, channels },
         );
         active.throwIfAborted();
-        if (channels === null) {
-          // The mounted team's directory observer owns its reconnect check.
-          await Promise.all(
-            Object.keys(targets)
-              .filter((id) => id !== teamId)
-              .map((id) => refreshTeamSidebar(id, active)),
-          );
-          return;
+        async function readScope(read: () => Promise<unknown>) {
+          try {
+            await read();
+          } catch (error) {
+            active.throwIfAborted();
+            if (
+              !(error instanceof ResponseError) ||
+              ![403, 404].includes(error.response.status)
+            )
+              throw error;
+            await error.response.body?.cancel().catch(() => {});
+          }
         }
-        const results = await Promise.allSettled(
-          Object.entries(targets).flatMap(([team, ids]) =>
-            ids.map(async (id) => {
-              let mark: ChannelVisitReceipt | null;
-              try {
-                mark = await loadChannelMember(team, id, active);
-              } catch (error) {
-                active.throwIfAborted();
-                if (
-                  !(error instanceof ResponseError) ||
-                  ![403, 404].includes(error.response.status)
-                )
-                  throw error;
-                await error.response.body?.cancel().catch(() => {});
-                return;
-              }
-              active.throwIfAborted();
-              if (mark) publish(mark);
-            }),
-          ),
-        );
+        // The mounted team's directory observer owns its reconnect check.
+        const checks =
+          channels === null
+            ? Object.keys(targets)
+                .filter((id) => id !== teamId)
+                .map((id) => readScope(() => refreshTeamSidebar(id, active)))
+            : Object.entries(targets).flatMap(([team, ids]) =>
+                ids.map((id) =>
+                  readScope(async () => {
+                    const mark = await loadChannelMember(team, id, active);
+                    active.throwIfAborted();
+                    if (mark) publish(mark);
+                  }),
+                ),
+              );
+        const results = await Promise.allSettled(checks);
         active.throwIfAborted();
         const failed = results.find((result) => result.status === "rejected");
         if (failed) throw failed.reason;

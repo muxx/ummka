@@ -26,14 +26,28 @@ type Owner = {
   managed: Managed | null;
   reading: boolean;
   issue: Cause | null;
-  catalog: Promise<unknown>;
 };
+
+// A team has one SQLite reservation for a directory load. Keep the whole
+// action readback together, including its matching snapshot and publication.
+export function createSidebarReadQueue() {
+  let tail = Promise.resolve();
+  return <T>(read: () => Promise<T>) => {
+    const work = tail.then(read);
+    tail = work.then(
+      () => {},
+      () => {},
+    );
+    return work;
+  };
+}
 
 export function useSidebarCategoryCatalog({
   connection,
   teamId,
   online,
   snapshot,
+  orderRead,
   unavailable,
   access,
   publish,
@@ -44,6 +58,7 @@ export function useSidebarCategoryCatalog({
   teamId: string;
   online: boolean;
   snapshot: TeamSidebar | null;
+  orderRead: ReturnType<typeof createSidebarReadQueue>;
   unavailable: boolean;
   access: { readonly revision: number };
   publish: (sidebar: TeamSidebar) => void;
@@ -58,7 +73,6 @@ export function useSidebarCategoryCatalog({
       managed: null,
       reading: false,
       issue: null,
-      catalog: Promise.resolve(),
     }),
     [connection, teamId],
   );
@@ -186,7 +200,7 @@ export function useSidebarCategoryCatalog({
     expected?: ExpectedChannelMembership,
   ) {
     const revision = access.revision;
-    const work = owner.catalog.then(async () => {
+    return orderRead(async () => {
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
       const refreshed = expected
@@ -199,11 +213,6 @@ export function useSidebarCategoryCatalog({
       if (sidebar && accept(sidebar)) current.current.publish(sidebar);
       return sidebar;
     });
-    owner.catalog = work.then(
-      () => {},
-      () => {},
-    );
-    return work;
   }
   return {
     scope: owner,
