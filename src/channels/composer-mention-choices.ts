@@ -87,8 +87,8 @@ export function composerChannelTerm(
   const match = /(?:^|[\s([{"'«“‘>*_])(~((?:[^\s~][^~\r\n]*)?))$/u.exec(
     message.slice(0, caret),
   );
-  // A later person or emoji trigger starts its own suggestion list.
-  if (!match || /\s[@＠:]/u.test(match[2])) return null;
+  // A later emoji trigger starts its own suggestion list.
+  if (!match || /\s:/u.test(match[2])) return null;
   return checkedTerm(message, caret, match[1], match[2], false);
 }
 

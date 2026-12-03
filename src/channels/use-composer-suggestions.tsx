@@ -201,10 +201,12 @@ export function useComposerSuggestions({
   const delayedChannels = mentions?.channels?.delayed === true;
   const terms = useMemo(() => {
     if (!mentionable || !eligible) return null;
+    // A valid @ term cannot contain a tilde. If both would match, @ is later.
+    const person = composerMentionTerm(eligible.message, eligible.start);
     const channel =
-      hasChannels && composerChannelTerm(eligible.message, eligible.start);
-    const person =
-      !channel && composerMentionTerm(eligible.message, eligible.start);
+      !person &&
+      hasChannels &&
+      composerChannelTerm(eligible.message, eligible.start);
     const term = channel || person;
     if (!term || (channel && delayedChannels && term.term.length < 2))
       return null;
@@ -543,8 +545,7 @@ export function useComposerSuggestions({
       return;
     const beforeClosingMarkup = terms?.term.closesMarkup;
     const beforePunctuation =
-      option.channel &&
-      /^[\p{Pe}\p{Pf}\p{Po}]/u.test(node.value.slice(eligible.start));
+      option.channel && /^\p{P}/u.test(node.value.slice(eligible.start));
     const completion =
       beforeClosingMarkup ||
       beforePunctuation ||

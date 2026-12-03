@@ -838,6 +838,30 @@ test("punctuated display names match locally and reach the signed directory", as
     ]),
   );
 });
+test.each(["—", "–", "…"])(
+  "preserves the suffix and caret before %s",
+  (mark) => {
+    render(<Editor mentions={channelSource()} online={false} />);
+    const field = input();
+    field.focus();
+    typeAt(field, "See ~диз" + mark + "next", 8);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("See ~design-review" + mark + "next");
+    expect(field.selectionStart).toBe("See ~design-review".length);
+  },
+);
+test("a later person trigger takes over after a channel, including after selection", async () => {
+  render(<Editor mentions={channelSource()} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~диз");
+  fireEvent.keyDown(field, { key: "Enter" });
+  typeAt(field, field.value + "(@ali");
+  fireEvent.click(await screen.findByRole("option", { name: /@alice/ }));
+  expect(field.value).toBe("~design-review (@alice ");
+  typeAt(field, "See ~qa (@ali");
+  expect(await screen.findByRole("option", { name: /@alice/ })).toBeTruthy();
+});
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;

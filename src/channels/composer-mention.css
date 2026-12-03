@@ -38,6 +38,11 @@
 .composer-mention__option .draft-command-title {
   font-weight: 500;
 }
+.composer-channel__option .draft-command-title,
+.composer-channel__option .draft-command-description {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .composer-mention__option[aria-selected="true"] .draft-command-title {
   font-weight: 700;
 }
@@ -103,11 +108,6 @@
 
 .composer-mention .composer-channel__option {
   grid-template-columns: 24px fit-content(55%) minmax(0, 1fr);
-}
-.composer-channel__option .draft-command-title,
-.composer-channel__option .draft-command-description {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .composer-channel__option .directory-kind {
   flex: 0 0 24px;
