@@ -875,7 +875,7 @@ export function createTimelineReader(
 
   function restrictHistory(access: LiveHistoryAccess) {
     if (access.kind === "cutoff") {
-      if (access.time <= confirmedCutoff) return;
+      if (access.rootId || access.time <= confirmedCutoff) return;
       confirmedCutoff = access.time;
     } else {
       if (!hidePost(unavailable, access)) return;
