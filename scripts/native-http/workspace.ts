@@ -657,6 +657,29 @@ export async function respondToWorkspace(
       ],
     },
   };
+  if (path === `users/me/teams/${team}/threads/${townRoot}`) {
+    assert.equal(req.method, "GET");
+    assert.equal(url.search, "");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    if (!acceptedThreadReply)
+      return json(
+        { message: "Thread membership not found" },
+        "unfollowed-town-thread",
+        404,
+      );
+    return json(
+      {
+        id: townRoot,
+        delete_at: 0,
+        last_viewed_at: reply.create_at,
+        unread_replies: 0,
+        unread_mentions: 0,
+        post: message,
+      },
+      "followed-town-thread",
+    );
+  }
   const earlierReply = {
     ...reply,
     id: earlierReplyId,

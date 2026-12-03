@@ -7,12 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type {
-  AccountThreadReads,
-  ThreadReadVisit,
-} from "../mattermost/thread-read-coordination.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
@@ -31,7 +26,6 @@ export type ThreadInboxRow = NonNullable<
 type Selection = {
   id: string;
   row?: ThreadInboxRow;
-  visit?: ThreadReadVisit;
   post?: LocalPost | null;
   opening?: boolean;
   confirmedRoot?: LocalPost;
@@ -60,7 +54,6 @@ const empty = () => null;
 
 export function useWorkspaceThreadInbox(
   connection: WorkspaceConnection,
-  threadReads: AccountThreadReads,
   teamId: string,
   collapsedThreads: boolean | null,
   online: boolean,
@@ -89,14 +82,6 @@ export function useWorkspaceThreadInbox(
       registration.capture();
       parkCurrent.current = null;
     };
-  }, []);
-  const currentVisit = useRef<{
-    rootId: string;
-    visit: ThreadReadVisit;
-  } | null>(null);
-  const detachVisit = useCallback(() => {
-    currentVisit.current?.visit.detach();
-    currentVisit.current = null;
   }, []);
   const visited = useRef(false);
   const connected = useRef(online);
@@ -136,10 +121,9 @@ export function useWorkspaceThreadInbox(
       opening.current?.controller.abort();
       opening.current = null;
       parkCurrent.current = null;
-      detachVisit();
       next.close();
     };
-  }, [connection, teamId, collapsedThreads, detachVisit]);
+  }, [connection, teamId, collapsedThreads]);
   const windows =
     scope?.connection === connection &&
     scope.teamId === teamId &&
@@ -158,23 +142,16 @@ export function useWorkspaceThreadInbox(
     inbox?.isRootUnavailable(selection.id);
   const reopeningId = reopeningRow.current?.id;
   const reopeningDenied = reopeningId && inbox?.isRootUnavailable(reopeningId);
-  const discardSelection = useCallback(
-    (id?: string) => {
-      if (id === undefined || reopeningRow.current?.id === id)
-        reopeningRow.current = null;
-      if (opening.current && (id === undefined || opening.current.id === id)) {
-        opening.current.controller.abort();
-        opening.current = null;
-      }
-      if (id === undefined || parkCurrent.current?.id === id)
-        parkCurrent.current = null;
-      if (id === undefined || currentVisit.current?.rootId === id) {
-        currentVisit.current?.visit.revoke();
-        detachVisit();
-      }
-    },
-    [detachVisit],
-  );
+  const discardSelection = useCallback((id?: string) => {
+    if (id === undefined || reopeningRow.current?.id === id)
+      reopeningRow.current = null;
+    if (opening.current && (id === undefined || opening.current.id === id)) {
+      opening.current.controller.abort();
+      opening.current = null;
+    }
+    if (id === undefined || parkCurrent.current?.id === id)
+      parkCurrent.current = null;
+  }, []);
   const hideRoot = useCallback(
     (id: string, issue: Denial) => {
       discardSelection(id);
@@ -264,9 +241,8 @@ export function useWorkspaceThreadInbox(
     parkCurrent.current = null;
     opening.current?.controller.abort();
     opening.current = null;
-    detachVisit();
     setSelection(null);
-  }, [detachVisit]);
+  }, []);
   const closeThread = useCallback(() => {
     reopeningRow.current = null;
     leaveThread();
@@ -298,7 +274,6 @@ export function useWorkspaceThreadInbox(
       parkCurrent.current = null;
       opening.current?.controller.abort();
       opening.current = null;
-      detachVisit();
     }
     if (!visible || selection?.id !== post.id) {
       previousRestoreRowCount.current = 0;
@@ -312,7 +287,7 @@ export function useWorkspaceThreadInbox(
     const prior = visible && selection?.id === post.id ? selection : null;
     setSelection({
       id: post.id,
-      ...(prior && { row: prior.row, visit: prior.visit }),
+      ...(prior && { row: prior.row }),
       post,
       confirmedRoot: post,
       parked: inbox.takeWindow(post.channelId, post.id) ?? prior?.parked,
@@ -375,11 +350,6 @@ export function useWorkspaceThreadInbox(
       } = request;
       const observeRoot = inbox.beginRootRead();
       try {
-        const visit = threadReads.visit({ teamId, channelId, rootId: id });
-        currentVisit.current = { rootId: id, visit };
-        setSelection((prior) =>
-          prior?.id === id ? { ...prior, visit } : prior,
-        );
         if (!connected.current) throw Error("Offline");
         const found = await inspectPostTarget(
           connection,
@@ -413,7 +383,6 @@ export function useWorkspaceThreadInbox(
           sessionIssue(issue);
         } else if (issue === "forbidden") hideRoot(id, issue);
         else {
-          detachVisit();
           setSelection((prior) => {
             if (prior?.id !== id || !prior.opening) return prior;
             const { row, post, parked } = prior;
@@ -426,16 +395,7 @@ export function useWorkspaceThreadInbox(
         if (opening.current === request) opening.current = null;
       }
     },
-    [
-      inbox,
-      threadReads,
-      teamId,
-      connection,
-      hideRoot,
-      discardSelection,
-      sessionIssue,
-      detachVisit,
-    ],
+    [inbox, teamId, connection, hideRoot, discardSelection, sessionIssue],
   );
   function choose(row: ThreadInboxRow, offset?: number) {
     if (!inbox) return;
@@ -446,7 +406,6 @@ export function useWorkspaceThreadInbox(
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
-    detachVisit();
     setRestoring(undefined);
     const { id, post } = row;
     const selectionOffset = selection?.id !== id ? offset : undefined;
@@ -532,80 +491,6 @@ export function useWorkspaceThreadInbox(
     },
     [inbox],
   );
-  const selectedId = selection?.id;
-  const selectedVisit = selection?.visit;
-  const selectionReady = Boolean(selection?.post && !selection.opening);
-  async function confirmView(signal: AbortSignal) {
-    if (
-      !inbox ||
-      !selectedId ||
-      !selectedVisit ||
-      !selectionReady ||
-      inbox.isRootUnavailable(selectedId) ||
-      !connected.current
-    )
-      throw Error("No active thread to mark");
-    try {
-      const outcome = await selectedVisit.auto(signal);
-      if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(selectedId))
-        await inbox.confirmRead(outcome.mark);
-      if (outcome.kind === "unknown") {
-        const issue = workspaceFailure(outcome.error, "network");
-        if (
-          !signal.aborted &&
-          (issue === "session" || issue === "unauthorized")
-        )
-          sessionIssue(issue);
-      } else if ("error" in outcome && outcome.error !== undefined) {
-        throw outcome.error;
-      }
-    } catch (error) {
-      if (!signal.aborted) {
-        const issue = workspaceFailure(error, "network");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        else if (
-          error instanceof ResponseError &&
-          error.response.status === 403
-        )
-          hideRoot(selectedId, "forbidden");
-      }
-      throw error;
-    }
-  }
-  async function checkView(signal: AbortSignal, onRevoked: () => void) {
-    if (
-      !inbox ||
-      !selectedId ||
-      !selectedVisit?.getAutoReview() ||
-      inbox.isRootUnavailable(selectedId)
-    )
-      return;
-    const active = () =>
-      !signal.aborted && currentVisit.current?.visit === selectedVisit;
-    try {
-      const { following: _following, ...mark } =
-        await selectedVisit.observe(signal);
-      if (active() && !inbox.isRootUnavailable(selectedId))
-        inbox.observeRead(mark);
-    } catch (error) {
-      if (
-        !active() ||
-        (error instanceof DOMException && error.name === "AbortError")
-      )
-        return;
-      const issue = workspaceFailure(error, "network");
-      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      // A missing membership also returns 404. Only 403 revokes this panel's access.
-      else if (
-        error instanceof ResponseError &&
-        error.response.status === 403
-      ) {
-        onRevoked();
-        hideRoot(selectedId, "forbidden");
-      }
-    }
-  }
   const active =
     inbox && visible && !paused && !accessDenied ? selection : null;
   const resumeAccessRead = useEffectEvent(() => {
@@ -658,8 +543,6 @@ export function useWorkspaceThreadInbox(
     pause,
     resume,
     choose,
-    confirmView,
-    checkView,
     slow: active?.id !== undefined && active.id === slowRoot,
     finishOpening,
     registerWindow,

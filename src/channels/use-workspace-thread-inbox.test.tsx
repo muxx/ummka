@@ -3,7 +3,6 @@ import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type { AccountThreadReads } from "../mattermost/thread-read-coordination.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
@@ -56,18 +55,10 @@ test.each(["account", "team"])(
       readFollowedThreadTotals: totals,
       subscribeToChannelHistory: () => () => {},
     } as unknown as WorkspaceConnection;
-    const reads = {} as AccountThreadReads;
     const sessionIssue = vi.fn();
     const mounted = renderHook(
       ({ connection, teamId, online }) =>
-        useWorkspaceThreadInbox(
-          connection,
-          reads,
-          teamId,
-          true,
-          online,
-          sessionIssue,
-        ),
+        useWorkspaceThreadInbox(connection, teamId, true, online, sessionIssue),
       { initialProps: { connection: account, teamId: team, online: true } },
     );
     act(() => mounted.result.current.show());
@@ -102,8 +93,6 @@ test.each(["account", "team"])(
 test.each(["request", "list"])(
   "a warm thread loses its retained data and registration when %s revokes access",
   async (source) => {
-    const visit = { revoke: vi.fn(), detach: vi.fn() };
-    const reads = { visit: () => visit } as unknown as AccountThreadReads;
     const account = {
       publishFollowedThreads,
       readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
@@ -126,7 +115,7 @@ test.each(["request", "list"])(
     const onSessionIssue = vi.fn();
     const capture = vi.fn();
     const { result } = renderHook(() =>
-      useWorkspaceThreadInbox(account, reads, team, true, true, onSessionIssue),
+      useWorkspaceThreadInbox(account, team, true, true, onSessionIssue),
     );
     act(() => result.current.show());
     await waitFor(() =>
@@ -155,7 +144,6 @@ test.each(["request", "list"])(
       result.current.registerWindow(root.id, capture);
     });
     expect(result.current.selection?.parked?.replies.replies).toEqual([reply]);
-    expect(result.current.selection?.visit).toBe(visit);
     const signal = inspect.mock.lastCall?.[3];
     expect(signal?.aborted).toBe(false);
 
@@ -172,8 +160,6 @@ test.each(["request", "list"])(
     };
     expect(result.current.selection).toEqual(denial);
     expect(model.takeWindow(root.channelId, root.id)).toBeUndefined();
-    expect(visit.revoke).toHaveBeenCalledOnce();
-    expect(visit.detach).toHaveBeenCalledOnce();
     expect(signal?.aborted).toBe(true);
     expect(onSessionIssue).not.toHaveBeenCalled();
     if (source === "list") {
@@ -195,8 +181,6 @@ test.each(["request", "list"])(
 );
 
 test("returning to the section reopens the selected reading and retires it on refusal", async () => {
-  const visit = { revoke: vi.fn(), detach: vi.fn() };
-  const reads = { visit: () => visit } as unknown as AccountThreadReads;
   const account = {
     publishFollowedThreads,
     readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
@@ -225,7 +209,7 @@ test("returning to the section reopens the selected reading and retires it on re
     );
   const sessionIssue = vi.fn();
   const { result } = renderHook(() =>
-    useWorkspaceThreadInbox(account, reads, team, true, true, sessionIssue),
+    useWorkspaceThreadInbox(account, team, true, true, sessionIssue),
   );
   act(() => {
     result.current.show();
