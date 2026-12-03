@@ -6,10 +6,12 @@ import { windowAppearance } from "./appearance/window";
 import { isAndroid } from "./build-platform";
 import { copyPublishedMentions } from "./channels/published-mention-copy";
 import { observeTextTooltips } from "./controls/text-tooltip";
+import { installAbortSignalMethods } from "./device/abort-signal";
 import { entryLanguage } from "./entry/language";
 import "./appearance/base.css";
 import "./controls/text-tooltip.css";
 
+installAbortSignalMethods();
 const container = document.getElementById("root");
 if (!container) throw new Error("React mount element is missing");
 

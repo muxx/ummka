@@ -63,9 +63,7 @@ type MediaSaveProps = {
 export function MediaSave(props: MediaSaveProps) {
   return useContext(MediaDownloads) ? (
     <MediaSaveButton key={props.name} {...props} />
-  ) : (
-    (props.tile?.(() => {}, true) ?? null)
-  );
+  ) : null;
 }
 
 function MediaSaveButton({ save, language, name, tile }: MediaSaveProps) {

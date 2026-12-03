@@ -9,11 +9,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import { MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
 import {
   AttachmentWindow,
@@ -102,6 +104,7 @@ function setup(
     openCachedPdf: vi.fn(),
   },
   resultFile?: string,
+  allowDownload = true,
 ) {
   const readPostFiles =
     vi.fn<
@@ -123,6 +126,11 @@ function setup(
       resultFile={resultFile}
       scope="first"
     />,
+    {
+      wrapper: ({ children }) => (
+        <MediaDownloads value={allowDownload}>{children}</MediaDownloads>
+      ),
+    },
   );
   return {
     readPostFiles,
@@ -937,6 +945,29 @@ test("gallery navigation reaches a fifth image and returns focus to the tile tha
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test("downloads disabled still opens ordinary file details", async () => {
+  const post = message({
+    files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
+  });
+  const save = vi.fn();
+  setup(
+    [post],
+    "en",
+    true,
+    { saveMessageFile: save, observeOriginal: vi.fn(), openCachedPdf: vi.fn() },
+    undefined,
+    false,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment index.html/ }),
+  );
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /Download index.html/ }),
+  ).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
 test("a plain file tile and its download button both save exactly one original", async () => {
   let finish!: (value: string) => void;
   const save = vi
@@ -1001,34 +1032,42 @@ test("an addressed fifth photo is visible and marked inside the four-item grid",
 });
 
 test("resolving a bare attachment ID offers download and closing the viewer cancels it", async () => {
-  const save = vi
-    .fn()
-    .mockImplementation(
-      (_post, _file, _name, _online, signal: AbortSignal) =>
-        new Promise<void>((resolve) =>
-          signal.addEventListener("abort", () => resolve(), { once: true }),
-        ),
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    installAbortSignalMethods();
+    const save = vi
+      .fn()
+      .mockImplementation(
+        (_post, _file, _name, _online, signal: AbortSignal) =>
+          new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true }),
+          ),
+      );
+    const post = message({ fileIds: [a] });
+    const fixture = setup([post], "en", true, {
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+      saveMessageFile: save,
+    });
+    fixture.readPostFiles.mockResolvedValue([
+      { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+    const download = await screen.findByRole("button", {
+      name: "Download notes.txt",
+    });
+    fireEvent.click(download);
+    const signal = save.mock.calls[0][4] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close" })),
     );
-  const post = message({ fileIds: [a] });
-  const fixture = setup([post], "en", true, {
-    observeOriginal: vi.fn(),
-    openCachedPdf: vi.fn(),
-    saveMessageFile: save,
-  });
-  fixture.readPostFiles.mockResolvedValue([
-    { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
-  ]);
-  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
-  const download = await screen.findByRole("button", {
-    name: "Download notes.txt",
-  });
-  fireEvent.click(download);
-  const signal = save.mock.calls[0][4] as AbortSignal;
-  expect(signal.aborted).toBe(false);
-  await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Close" })),
-  );
-  expect(signal.aborted).toBe(true);
+    expect(signal.aborted).toBe(true);
+  } finally {
+    if (any) Object.defineProperty(AbortSignal, "any", any);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
 });
 
 test("a bare file ID resolved to Markdown opens the document from its tile", async () => {
@@ -1054,32 +1093,39 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
   );
 });
 
-test("saving a cold Android PDF waits for the reader's existing acquisition", async () => {
-  const r = readerFixture(async () => false);
-  let ready!: (value: { status: "ready"; size: bigint }) => void;
-  r.acquire.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        ready = resolve;
-      }),
-  );
-  const save = vi.fn().mockResolvedValue(undefined);
-  setup([pdf()], "en", true, {
-    ...r.connection,
-    saveCachedAttachment: undefined,
-    saveMessageFile: save,
-  });
-  fireEvent.click(pdfTrigger());
-  await screen.findByRole("button", { name: /Cancel download of/ });
-  const button = within(screen.getByRole("dialog")).getByRole("button", {
-    name: "Download Roadmap.pdf",
-  });
-  fireEvent.click(button);
-  expect(save).not.toHaveBeenCalled();
-  await act(async () => ready({ status: "ready", size: 12n }));
-  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-  expect(r.acquire).toHaveBeenCalledTimes(1);
-});
+test.each(["tile", "reader"])(
+  "saving a cold Android PDF from the %s shares acquisition",
+  async (entry) => {
+    const r = readerFixture(async () => false);
+    let ready!: (value: { status: "ready"; size: bigint }) => void;
+    r.acquire.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          ready = resolve;
+        }),
+    );
+    const save = vi.fn().mockResolvedValue(undefined);
+    setup([pdf()], "en", true, {
+      ...r.connection,
+      saveCachedAttachment: undefined,
+      saveMessageFile: save,
+    });
+    if (entry === "tile")
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download Roadmap.pdf" }),
+      );
+    fireEvent.click(pdfTrigger());
+    await screen.findByRole("button", { name: /Cancel download of/ });
+    const button = within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Download Roadmap.pdf",
+    });
+    if (entry === "reader") fireEvent.click(button);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => ready({ status: "ready", size: 12n }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(r.acquire).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("one photo reserves its scaled dimensions before pixel data arrives", () => {
   setup([

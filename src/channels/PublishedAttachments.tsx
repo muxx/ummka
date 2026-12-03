@@ -21,10 +21,15 @@ import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
   ImageStage,
+  MediaDownloads,
   MediaHeader,
   MediaSave,
 } from "./MediaViewer.tsx";
-import { PdfReader, type ReaderConnection } from "./PdfReader.tsx";
+import {
+  PdfReader,
+  type ReaderConnection,
+  saveObservedPdf,
+} from "./PdfReader.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfPlace } from "./pdf-layout.ts";
 import {
@@ -660,6 +665,7 @@ export function PublishedAttachments({
   authorName: string;
   language: EntryLanguage;
 }) {
+  const canDownload = useContext(MediaDownloads);
   const window = useContext(AttachmentWindow);
   const row = useId();
   const observation = post.attachments;
@@ -719,14 +725,21 @@ export function PublishedAttachments({
           const name = attachmentName(item, i + 1, language);
           const save =
             saveFile && hasDetails(item) && !item.archived
-              ? (signal: AbortSignal) =>
-                  saveFile(
-                    post.id,
-                    item.id,
-                    name,
-                    window.online,
-                    window.forScope(signal),
-                  )
+              ? (signal: AbortSignal) => {
+                  const active = window.forScope(signal);
+                  const download = () =>
+                    saveFile(post.id, item.id, name, window.online, active);
+                  return isReadablePdf(item) &&
+                    !window.connection.saveCachedAttachment
+                    ? saveObservedPdf(
+                        window.connection,
+                        item.id,
+                        window.online,
+                        active,
+                        download,
+                      )
+                    : download();
+                }
               : undefined;
           const width = item.width && item.height ? item.width : 310;
           const height = item.width && item.height ? item.height : 156;
@@ -737,6 +750,7 @@ export function PublishedAttachments({
                 "--photo-height": (100 * height) / width + "%",
               } as CSSProperties);
           const downloadOnly =
+            canDownload &&
             save &&
             !isPicture(item) &&
             !isReadablePdf(item) &&

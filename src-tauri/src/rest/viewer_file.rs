@@ -7,6 +7,7 @@ struct Descriptor {
     post_id: String,
     channel_id: String,
     name: String,
+    extension: Option<String>,
     #[serde(default)]
     archived: bool,
     #[serde(default)]
@@ -16,6 +17,7 @@ struct Descriptor {
 pub(crate) struct ViewerFile {
     pub(crate) name: String,
     pub(crate) mime: String,
+    pub(crate) extension: Option<String>,
 }
 
 fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
@@ -48,6 +50,7 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
     };
     Some(ViewerFile {
         name: parsed.name,
+        extension: parsed.extension,
         mime,
     })
 }
@@ -193,6 +196,16 @@ mod tests {
             wrong[key] = json!(value);
             assert!(parse(&wrong).is_none(), "{key}");
         }
+        let mut sparse = source.clone();
+        sparse["name"] = json!("notes");
+        sparse["extension"] = json!("md");
+        sparse["mime_type"] = json!("application/octet-stream");
+        let text = parse(&sparse).unwrap();
+        assert!(crate::history::text_document(
+            Some(&text.mime),
+            text.extension.as_deref(),
+            Some(&text.name)
+        ));
         let mut unknown = source;
         unknown.as_object_mut().unwrap().remove("mime_type");
         assert_eq!(parse(&unknown).unwrap().mime, "application/octet-stream");

@@ -206,7 +206,11 @@ pub(crate) async fn read_message_document<R: Runtime>(
                     crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
                     _ => Error::Unavailable,
                 })?;
-            if !crate::history::text_document(Some(&info.mime), None, Some(&info.name)) {
+            if !crate::history::text_document(
+                Some(&info.mime),
+                info.extension.as_deref(),
+                Some(&info.name),
+            ) {
                 return Err(Error::Unavailable);
             }
             true
