@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleOwner
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
   private val documents = DocumentPicker(this)
+  private val saveDocument = SaveDocument(this)
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
@@ -90,18 +91,25 @@ class MainActivity : TauriActivity() {
   fun dismissDocumentPicker(id: String) = runOnUiThread { documents.dismiss(id) }
 
   @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+  @androidx.annotation.Keep
+  fun presentSaveDocument(id: String, name: String, mime: String) = runOnUiThread { saveDocument.show(id, name, mime) }
+  @androidx.annotation.Keep
+  fun dismissSaveDocument(id: String) = runOnUiThread { saveDocument.dismiss(id) }
+
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-    if (!documents.receive(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+    if (!saveDocument.receive(requestCode, resultCode, data) && !documents.receive(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
     documents.save(outState)
+    saveDocument.save(outState)
   }
 
   override fun onDestroy() {
     if (!isChangingConfigurations) {
       documents.ownerClosed()
+      saveDocument.ownerClosed()
       BrowserSignInActivity.ownerClosed()
     }
     super.onDestroy()
@@ -115,6 +123,7 @@ class MainActivity : TauriActivity() {
     WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
     handleKeyboardInsetsAndBack()
     documents.restore(savedInstanceState)
+    saveDocument.restore(savedInstanceState)
     if (browserLink != null && savedInstanceState == null) openBrowserLink(browserLink)
   }
 

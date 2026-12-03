@@ -225,8 +225,23 @@ export async function checkPublishedCardImages(port: string) {
     );
     if (viewer !== trigger.querySelector("img")?.src)
       throw Error("Viewer lost the selected card source");
-    if (dialog.querySelector("footer")?.textContent !== "image/png · Preview")
-      throw Error("Viewer did not show the format of its decoded PNG");
+    const bounds = dialog.getBoundingClientRect();
+    const picture = dialog.querySelector("img")?.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    if (
+      !picture ||
+      !bounds.width ||
+      Math.abs(bounds.width - (viewport?.width ?? innerWidth)) > 2 ||
+      Math.abs(bounds.height - (viewport?.height ?? innerHeight)) > 2 ||
+      picture.left < bounds.left + 15 ||
+      picture.right > bounds.right - 15 ||
+      picture.bottom > bounds.bottom - 15 ||
+      !dialog.querySelector('button[aria-label^="Download "]')
+    ) {
+      throw Error(
+        "The image must fit inside the viewport with padding and native download",
+      );
+    }
     if (navigator.userAgent.includes("Android")) await nativeBack();
     else flushSync(() => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => {

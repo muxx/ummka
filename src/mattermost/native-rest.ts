@@ -979,6 +979,7 @@ export async function openAccountRestConnection(
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
   let liveLastActiveTime: boolean | undefined;
+  let liveMobileFileDownload = false;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -1464,6 +1465,35 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    readMessageDocument(postId: string, fileId: string, online: boolean) {
+      accountLifetime.signal.throwIfAborted();
+      return invoke<string>("read_message_document", {
+        rid,
+        postId,
+        fileId,
+        online,
+      });
+    },
+    saveMessageFile(
+      postId: string,
+      fileId: string,
+      name: string,
+      online: boolean,
+      signal?: AbortSignal,
+    ) {
+      const active = signal
+        ? AbortSignal.any([signal, accountLifetime.signal])
+        : accountLifetime.signal;
+      active.throwIfAborted();
+      if (isAndroid)
+        return invoke<void>("save_message_media", {
+          rid,
+          source: { kind: "attachment", postId, fileId },
+        });
+      return online
+        ? saveDesktopAttachment("server", rid, fileId, name, active)
+        : saveDesktopAttachment("cache", rid, fileId, name, active);
+    },
     ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
       saveAttachment(
         fileId: string,
@@ -2451,9 +2481,12 @@ export async function openAccountRestConnection(
         return {
           ...saved,
           ...(saved.server &&
-            (liveFileUpload || liveLastActiveTime) && {
+            (liveFileUpload ||
+              liveMobileFileDownload ||
+              liveLastActiveTime) && {
               server: {
                 ...saved.server,
+                ...(liveMobileFileDownload && { mobileFileDownload: true }),
                 ...(liveFileUpload && { fileUpload: liveFileUpload }),
                 ...(liveLastActiveTime && { lastActiveTimeEnabled: true }),
               },
@@ -2583,7 +2616,12 @@ export async function openAccountRestConnection(
             async (
               load,
               {
-                server: { fileUpload, lastActiveTimeEnabled, ...server },
+                server: {
+                  fileUpload,
+                  mobileFileDownload,
+                  lastActiveTimeEnabled,
+                  ...server
+                },
                 syncedDraftsAllowed,
                 eventAddress,
                 typing,
@@ -2603,6 +2641,7 @@ export async function openAccountRestConnection(
               return (
                 route && {
                   route,
+                  mobileFileDownload,
                   fileUpload,
                   lastActiveTimeEnabled,
                   syncedDraftsAllowed,
@@ -2619,6 +2658,7 @@ export async function openAccountRestConnection(
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveMobileFileDownload = published.mobileFileDownload === true;
         liveLastActiveTime = published.lastActiveTimeEnabled;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;

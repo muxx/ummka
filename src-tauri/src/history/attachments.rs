@@ -41,6 +41,30 @@ struct ReceivedFile {
     archived: Option<bool>,
 }
 
+impl StoredPost {
+    pub(crate) fn has_text_attachment(&self, id: &str) -> bool {
+        self.attachments.as_ref().is_some_and(|attachments| {
+            !attachments.hidden()
+                && attachments.files.iter().flatten().any(|file| {
+                    file.id == id
+                        && file.archived != Some(true)
+                        && (matches!(
+                            file.mime_type.as_deref(),
+                            Some("text/markdown" | "text/csv")
+                        ) || file
+                            .extension
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|ext| !ext.is_empty())
+                            .or_else(|| file.name.as_deref()?.rsplit_once('.').map(|(_, ext)| ext))
+                            .is_some_and(|ext| {
+                                ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("csv")
+                            }))
+                })
+        })
+    }
+}
+
 fn unique_ids<'a>(mut ids: impl Iterator<Item = &'a str>) -> bool {
     let mut seen = HashSet::new();
     ids.all(|id| is_mattermost_id(id) && seen.insert(id))

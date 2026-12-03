@@ -222,6 +222,40 @@ pub(crate) async fn save_attachment<R: Runtime>(
     attempt
 }
 
+pub(super) async fn save_media<R: Runtime>(
+    window: tauri::Window<R>,
+    mut input: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
+    name: String,
+    cancel: &CancellationToken,
+    account: &crate::rest::RestConnection,
+) -> Result<(), super::media_save::Error> {
+    use super::media_save::Error;
+    use tokio::io::AsyncWriteExt;
+    let Some(choice) = panel::choose(window, name_for_panel(Some(name)), cancel)
+        .await
+        .map_err(|_| Error::Unavailable)?
+    else {
+        return Err(Error::Cancelled);
+    };
+    let mut output = tokio::task::spawn_blocking(move || destination::Destination::open(choice))
+        .await
+        .map_err(|_| Error::Unavailable)?
+        .map_err(|_| Error::Unavailable)?;
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+        result = async {
+            tokio::io::copy(&mut input, output.staging_stream()).await?;
+            output.staging_stream().flush().await
+        } => result.map_err(|_| Error::Unavailable)?,
+    }
+    let _generation = account.hold_image_delivery().ok_or(Error::Cancelled)?;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    output.publish().map_err(|_| Error::Unavailable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

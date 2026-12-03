@@ -158,7 +158,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
   const post = message({
     fileIds: [b, a],
     files: [
-      { id: a, name: "same.pdf", size: 1024, mimeType: "application/pdf" },
+      { id: a, name: "same.txt", size: 1024, mimeType: "text/plain" },
       {
         id: c,
         name: "photo.png",
@@ -166,7 +166,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
         width: 20,
         height: 30,
       },
-      { id: b, name: "same.pdf", size: 0, archived: true },
+      { id: b, name: "same.txt", size: 0, archived: true },
     ],
   });
   const f = setup([post], "ru", false);
@@ -174,9 +174,9 @@ test("renders only server-observed cards, orders by identity, and restores the c
   expect(cards.map((el) => el.dataset.fileId)).toEqual([b, a, c]);
   expect(cards[0].getAttribute("aria-label")).toContain("0 Б, В архиве");
   fireEvent.click(cards[1]);
-  const modal = screen.getByRole("dialog", { name: "same.pdf" });
+  const modal = screen.getByRole("dialog", { name: "same.txt" });
   expect(within(modal).getByText("1 КБ")).toBeTruthy();
-  expect(within(modal).getByText("PDF")).toBeTruthy();
+  expect(within(modal).getByText("TXT")).toBeTruthy();
   const close = within(modal).getByRole("button", { name: "Закрыть" });
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Escape" });
@@ -196,13 +196,13 @@ test("60 file-only posts do not fetch before activation and the open reads only 
   expect(f.readPostFiles).not.toHaveBeenCalled();
   f.readPostFiles.mockResolvedValueOnce([
     { id: b, name: "two.txt" },
-    { id: a, name: "first.pdf" },
+    { id: a, name: "first.txt" },
   ]);
   const trigger = screen.getAllByRole("button", {
     name: "Open attachment 1, details on server",
   })[0];
   fireEvent.click(trigger);
-  expect(await screen.findByRole("dialog", { name: "first.pdf" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "first.txt" })).toBeTruthy();
   expect(f.readPostFiles).toHaveBeenCalledTimes(1);
   expect(f.readPostFiles).toHaveBeenCalledWith(
     room,
@@ -566,7 +566,7 @@ test.each([true, false])(
       name: /Open attachment sky.png/,
     });
     expect(button.querySelector("img")?.src).toBe(
-      "ummka-image://localhost/thumbnail",
+      "ummka-image://localhost/preview",
     );
     fireEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "sky.png" });
@@ -574,10 +574,12 @@ test.each([true, false])(
       "ummka-image://localhost/preview",
     );
     const reads = vi.mocked(sources.acquire).mock.calls;
-    const preview = reads.find(
-      ([source]) =>
-        source.kind === "attachment" && source.request.variant === "preview",
-    );
+    const preview = [...reads]
+      .reverse()
+      .find(
+        ([source]) =>
+          source.kind === "attachment" && source.request.variant === "preview",
+      );
     expect(preview?.[0]).toMatchObject({
       request: { fileId: a, access: online ? "obtain" : "cache" },
     });
@@ -748,7 +750,7 @@ test.each([true, false])(
       fireEvent.click(retry);
       expect(dialog.getByAltText("")).toBeTruthy();
     } else expect(retry).toBeNull();
-    expect(dialog.getByText("Name")).toBeTruthy();
+    expect(dialog.getByRole("heading", { name: "sky.png" })).toBeTruthy();
   },
 );
 
@@ -902,4 +904,50 @@ test("channel Files keeps confirmed rows and a cached preview through reconnect"
   );
   expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("gallery navigation reaches a fifth image and returns focus to the tile that opened it", async () => {
+  const files = [a, b, c, "d".repeat(26), "e".repeat(26)].map((id, i) => ({
+    id,
+    name: `photo-${i + 1}.png`,
+    mimeType: "image/png",
+  }));
+  setup([message({ files })]);
+  expect(
+    screen.getAllByRole("button", { name: /Open attachment photo/ }),
+  ).toHaveLength(4);
+  const trigger = screen.getByRole("button", {
+    name: "Open attachment photo-4.png",
+  });
+  expect(trigger.textContent).toContain("+1");
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowRight" });
+  const last = screen.getByRole("dialog", { name: "photo-5.png" });
+  expect(within(last).queryByRole("button", { name: "Next image" })).toBeNull();
+  fireEvent.click(within(last).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("a plain file tile and its download button both save exactly one original", async () => {
+  const save = vi.fn().mockResolvedValue("saved");
+  const post = message({
+    files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
+  });
+  setup([post], "en", true, {
+    saveMessageFile: save,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  });
+  const actions = screen.getAllByRole("button", {
+    name: /Download index.html/,
+  });
+  expect(actions).toHaveLength(2);
+  for (const action of actions) {
+    await act(async () => fireEvent.click(action));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  expect(save.mock.calls).toEqual([
+    [post.id, a, "index.html", true],
+    [post.id, a, "index.html", true],
+  ]);
 });

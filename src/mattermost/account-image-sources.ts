@@ -20,6 +20,7 @@ export type ImageResult = {
   picture: { sourceWidth: number; sourceHeight: number; format: number } | null;
 };
 export type ImageAddress = {
+  saveOriginal?: () => Promise<void>;
   url: string;
   result: (signal: AbortSignal) => Promise<ImageResult | null>;
 };
@@ -122,6 +123,13 @@ export function accountImageSources(
             }
             const address = {
               url: `${origin}/${path}`,
+              ...(source.kind === "card" && {
+                saveOriginal: () =>
+                  invoke<void>("save_message_media", {
+                    rid,
+                    source: { kind: "image", path },
+                  }),
+              }),
               result: async (signal: AbortSignal) => {
                 const active = AbortSignal.any([
                   signal,

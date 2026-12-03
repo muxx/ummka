@@ -16,6 +16,14 @@ import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { MediaDocument } from "./MediaDocument.tsx";
+import {
+  type GalleryStep,
+  ImageStage,
+  MediaDownloads,
+  MediaHeader,
+  MediaSave,
+} from "./MediaViewer.tsx";
 import { PdfReader, type ReaderConnection } from "./PdfReader.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfPlace } from "./pdf-layout.ts";
@@ -36,7 +44,12 @@ import "./pdf-reader.css";
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<TeamWorkspace["connection"], "readPostFiles"> &
     ReaderConnection &
-    Partial<Pick<TeamWorkspace["connection"], "imageSources" | "lifetime">>;
+    Partial<
+      Pick<
+        TeamWorkspace["connection"],
+        "imageSources" | "lifetime" | "readMessageDocument" | "saveMessageFile"
+      >
+    >;
 };
 type Selection = {
   row: string;
@@ -105,8 +118,37 @@ type DetailState =
   | { kind: "loading" | "unavailable" | "failure" | "idle" | "denied" | "gone" }
   | { kind: "ready"; file: PublishedFile; postId: string | null };
 
+function fileExtension(file: PublishedFile) {
+  return (
+    file.extension?.trim() || /\.([^./]+)$/.exec(file.name ?? "")?.[1]
+  )?.toLowerCase();
+}
+
 function isReadablePdf(file: PublishedFile) {
-  return !file.archived && file.extension?.trim().toLowerCase() === "pdf";
+  return (
+    !file.archived &&
+    (file.mimeType === "application/pdf" || fileExtension(file) === "pdf")
+  );
+}
+
+function isPicture(file: PublishedFile) {
+  if (file.archived) return false;
+  const type = file.mimeType?.toLowerCase();
+  const ext = fileExtension(file);
+  if (type === "image/gif" || ext === "gif") return true;
+  return (
+    file.hasPreviewImage !== false &&
+    (/^(png|jpe?g|webp|avif|bmp|tiff?)$/.test(ext ?? "") ||
+      /^image\/(png|jpeg|webp|avif|bmp|tiff)$/.test(type ?? ""))
+  );
+}
+
+function textFormat(file: PublishedFile) {
+  if (file.archived) return;
+  const ext = fileExtension(file);
+  if (ext === "md" || ext === "csv") return ext;
+  if (file.mimeType === "text/markdown") return "md";
+  if (file.mimeType === "text/csv") return "csv";
 }
 
 function FileImage({
@@ -114,11 +156,13 @@ function FileImage({
   variant,
   language,
   authorized = true,
+  compact = false,
 }: {
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
   authorized?: boolean;
+  compact?: boolean;
 }) {
   const window = useContext(AttachmentWindow);
   const online = Boolean(window?.online && authorized);
@@ -156,7 +200,7 @@ function FileImage({
       ref={target}
       className={`file-image-${variant}`}
       style={
-        variant === "thumbnail"
+        variant === "thumbnail" && !compact
           ? { width: thumbnailWidth, height: (thumbnailWidth * height) / width }
           : undefined
       }
@@ -178,7 +222,7 @@ function FileImage({
           <span role="status">
             {online ? text.previewFailure : text.previewOffline}
           </span>
-          {online && (
+          {online && !compact && (
             <button
               type="button"
               onClick={() => {
@@ -204,6 +248,7 @@ function FileDetails({
   fallback,
   language,
   selection,
+  step,
   window,
 }: {
   postId?: string;
@@ -216,6 +261,7 @@ function FileDetails({
   fallback: string;
   language: EntryLanguage;
   selection: Selection;
+  step?: GalleryStep;
   window: ReturnType<typeof useAttachmentWindow>;
 }) {
   const text = attachmentCopy[language];
@@ -343,6 +389,15 @@ function FileDetails({
         : "ready"
       : state.kind;
   const pdf = postId && displayed && isReadablePdf(displayed);
+  const picture = postId && displayed && isPicture(displayed);
+  const format = postId && displayed && textFormat(displayed);
+  const readDocument = window.connection.readMessageDocument;
+  const [raw, setRaw] = useState(false);
+  const saveFile = window.connection.saveMessageFile;
+  const save =
+    postId && displayed && saveFile
+      ? () => saveFile(postId, file.id, name, online)
+      : undefined;
   const context = inThread
     ? `${text.inThread} ${window.roomTitle}`
     : window.roomTitle;
@@ -350,15 +405,93 @@ function FileDetails({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className={pdf ? "pdf-reader" : "attachment-details modal-layout"}
+      className={
+        pdf
+          ? "pdf-reader media-viewer"
+          : picture
+            ? "media-viewer media-gallery"
+            : format && readDocument
+              ? "media-viewer"
+              : "attachment-details modal-layout"
+      }
       aria-labelledby={heading}
       onCancel={(e) => {
         e.preventDefault();
         window.close(selection.row);
       }}
     >
-      {pdf ? (
+      {picture ? (
+        <>
+          <MediaHeader
+            name={name}
+            heading={heading}
+            language={language}
+            close={() => window.close(selection.row)}
+            closeRef={closeButton}
+            save={save}
+          >
+            {step && (
+              <small className="media-counter" aria-live="polite">
+                {step.index + 1} / {step.count}
+              </small>
+            )}
+          </MediaHeader>
+          <ImageStage step={step} language={language}>
+            <FileImage
+              file={displayed}
+              variant="preview"
+              language={language}
+              authorized={!cachedImage}
+            />
+          </ImageStage>
+        </>
+      ) : format && postId && readDocument ? (
+        <>
+          <MediaHeader
+            hasModes
+            heading={heading}
+            name={name}
+            language={language}
+            close={() => window.close(selection.row)}
+            closeRef={closeButton}
+            save={save}
+          >
+            <div className="media-modes">
+              <button
+                type="button"
+                aria-pressed={!raw}
+                onClick={() => setRaw(false)}
+              >
+                {format === "csv"
+                  ? language === "ru"
+                    ? "Таблица"
+                    : "Table"
+                  : language === "ru"
+                    ? "Документ"
+                    : "Document"}
+              </button>
+              <button
+                type="button"
+                aria-pressed={raw}
+                onClick={() => setRaw(true)}
+              >
+                {language === "ru" ? "Исходник" : "Source"}
+              </button>
+            </div>
+          </MediaHeader>
+          <MediaDocument
+            read={readDocument}
+            postId={postId}
+            fileId={file.id}
+            online={online}
+            language={language}
+            raw={raw}
+            format={format}
+          />
+        </>
+      ) : pdf ? (
         <PdfReader
+          download={save}
           connection={window.connection}
           online={online}
           places={window.places}
@@ -563,20 +696,88 @@ export function PublishedAttachments({
       </p>
     );
   if (!files.length || !window) return null;
+  const pictures = files.filter(isPicture);
+  const onlyPictures = pictures.length === files.length;
+  const gallery = onlyPictures && files.length > 1;
+  const index = file ? pictures.indexOf(file) : -1;
+  const step =
+    selected && index >= 0 && pictures.length > 1
+      ? {
+          index,
+          count: pictures.length,
+          previous:
+            index > 0
+              ? () => window.open(row, pictures[index - 1].id, selected.button)
+              : undefined,
+          next:
+            index < pictures.length - 1
+              ? () => window.open(row, pictures[index + 1].id, selected.button)
+              : undefined,
+        }
+      : undefined;
+  const saveFile = window.connection.saveMessageFile;
   return (
     <>
-      <ul className="post-files">
-        {files.map((item, i) => {
+      <ul
+        className={`post-files ${gallery ? "media-grid" : onlyPictures ? "single-picture" : "media-tiles"}`}
+      >
+        {(gallery ? files.slice(0, 4) : files).map((item, i) => {
+          const name = attachmentName(item, i + 1, language);
+          const save =
+            saveFile && hasDetails(item) && !item.archived
+              ? () => saveFile(post.id, item.id, name, window.online)
+              : undefined;
+          const downloadOnly =
+            save &&
+            !isPicture(item) &&
+            !isReadablePdf(item) &&
+            !textFormat(item);
           return (
             <li key={item.id}>
-              <AttachmentButton
-                item={item}
-                index={i}
-                language={language}
-                addressed={window.resultFile === item.id}
-                offlineOwner={window.online ? undefined : window.connection}
-                open={(button) => window.open(row, item.id, button)}
-              />
+              {onlyPictures ? (
+                <button
+                  className="media-photo"
+                  type="button"
+                  data-file-id={item.id}
+                  data-navigation-file={
+                    window.resultFile === item.id || undefined
+                  }
+                  aria-label={[
+                    `${text.open} ${name}`,
+                    item.size !== undefined &&
+                      attachmentSize(item.size, language),
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  onClick={(e) => window.open(row, item.id, e.currentTarget)}
+                >
+                  <FileImage
+                    file={item}
+                    language={language}
+                    compact
+                    variant={gallery ? "thumbnail" : "preview"}
+                  />
+                  {gallery && i === 3 && files.length > 4 && (
+                    <span className="media-more">+{files.length - 4}</span>
+                  )}
+                </button>
+              ) : (
+                <>
+                  <AttachmentButton
+                    compact
+                    item={item}
+                    index={i}
+                    language={language}
+                    addressed={window.resultFile === item.id}
+                    offlineOwner={window.online ? undefined : window.connection}
+                    open={(button) => window.open(row, item.id, button)}
+                    download={downloadOnly ? save : undefined}
+                  />
+                  {save && (
+                    <MediaSave save={save} language={language} name={name} />
+                  )}
+                </>
+              )}
             </li>
           );
         })}
@@ -584,6 +785,7 @@ export function PublishedAttachments({
       {selected && file && (
         <FileDetails
           key={file.id}
+          step={step}
           postId={post.id}
           read={async (signal) => {
             const files = await window.connection.readPostFiles(
@@ -612,6 +814,8 @@ function AttachmentButton({
   language,
   addressed,
   offlineOwner,
+  compact = false,
+  download,
   open,
 }: {
   item: PublishedFile;
@@ -619,11 +823,15 @@ function AttachmentButton({
   language: EntryLanguage;
   addressed?: boolean;
   offlineOwner?: ReaderConnection;
+  compact?: boolean;
+  download?: () => Promise<unknown>;
   open: (button: HTMLButtonElement) => void;
 }) {
+  const allowed = useContext(MediaDownloads);
   const text = attachmentCopy[language];
   const name = attachmentName(item, index + 1, language);
   const [missing, setMissing] = useState<ReaderConnection>();
+  const [error, setError] = useState(false);
   const pdf = isReadablePdf(item);
   useEffect(() => {
     if (!offlineOwner || !pdf) return;
@@ -642,13 +850,17 @@ function AttachmentButton({
   return (
     <button
       type="button"
+      disabled={Boolean(download) && !allowed}
       className="post-file"
-      data-thumbnail={(!item.archived && item.hasPreviewImage) || undefined}
+      data-thumbnail={
+        (compact ? isPicture(item) : !item.archived && item.hasPreviewImage) ||
+        undefined
+      }
       data-file-id={item.id}
       data-navigation-file={addressed || undefined}
       data-unnamed={!hasDetails(item) || undefined}
       aria-label={[
-        `${text.open} ${item.name?.trim() || index + 1}`,
+        `${download ? (language === "ru" ? "Скачать" : "Download") : text.open} ${item.name?.trim() || index + 1}`,
         item.size !== undefined && attachmentSize(item.size, language),
         !hasDetails(item) && text.onServer,
         item.archived && text.archived,
@@ -656,12 +868,28 @@ function AttachmentButton({
       ]
         .filter(Boolean)
         .join(", ")}
-      onClick={(event) => open(event.currentTarget)}
+      onClick={async (event) => {
+        if (!download) {
+          open(event.currentTarget);
+          return;
+        }
+        setError(false);
+        try {
+          if ((await download()) === "missing") setError(true);
+        } catch (e) {
+          if (e !== "cancelled") setError(true);
+        }
+      }}
     >
-      {!item.archived && item.hasPreviewImage && (
-        <FileImage file={item} variant="thumbnail" language={language} />
+      {(compact ? isPicture(item) : !item.archived && item.hasPreviewImage) && (
+        <FileImage
+          file={item}
+          variant="thumbnail"
+          language={language}
+          compact={compact}
+        />
       )}
-      <span className="post-file-label">
+      {(!compact || !isPicture(item)) && (
         <svg
           aria-hidden="true"
           width="20"
@@ -681,13 +909,25 @@ function AttachmentButton({
             <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M8 13h8M8 17h5" />
           )}
         </svg>
+      )}
+      <span className="post-file-label">
         <bdi className="post-file-name">{name}</bdi>
         {item.size !== undefined && (
-          <small>{attachmentSize(item.size, language)}</small>
+          <small>
+            {compact && item.extension && item.extension.toUpperCase() + " · "}
+            {attachmentSize(item.size, language)}
+          </small>
         )}
         {!hasDetails(item) && <small>{text.onServer}</small>}
         {item.archived && <small>{text.archived}</small>}
         {cue && <small>{cue}</small>}
+        {error && (
+          <small role="alert">
+            {language === "ru"
+              ? "Не удалось скачать файл"
+              : "Couldn’t download the file"}
+          </small>
+        )}
       </span>
     </button>
   );

@@ -136,6 +136,30 @@ pub(crate) fn grant_image_source<R: Runtime>(
     Ok(format!("{rid}/{grant}/{nonce}"))
 }
 
+pub(super) async fn original_for_save<R: Runtime>(
+    view: &Webview<R>,
+    owner: &Arc<Session>,
+    path: &str,
+) -> Option<(Vec<u8>, u32, CancellationToken)> {
+    let (origin, grant) = resolve(view, path)?;
+    if !Arc::ptr_eq(&origin, owner) || grant.lifetime.is_cancelled() {
+        return None;
+    }
+    let Content::Raster(Raster::Card {
+        observation, place, ..
+    }) = &grant.content
+    else {
+        return None;
+    };
+    let picture = grant.result.lock().unwrap().result.picture?;
+    let bytes = observation.deliver(*place, &grant.lifetime).await.ok()??;
+    use sha2::{Digest, Sha256};
+    if <[u8; 32]>::from(Sha256::digest(&bytes)) != picture.original_digest {
+        return None;
+    }
+    Some((bytes, picture.format, grant.lifetime.clone()))
+}
+
 fn address(path: &str) -> Option<(ResourceId, ResourceId, Uuid)> {
     let mut parts = path.split('/');
     let rid = parts.next()?.parse().ok()?;

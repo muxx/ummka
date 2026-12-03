@@ -59,6 +59,8 @@ fn main() {
         "prepare_original_viewer",
         "show_original_viewer",
         "cancel_original_viewer",
+        "save_message_media",
+        "read_message_document",
         "prepare_file_export",
         "save_attachment",
         "cancel_file_export",

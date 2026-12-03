@@ -13,6 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { MediaSave } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
@@ -27,6 +28,7 @@ export type ReaderConnection = Pick<
 >;
 type Props = {
   connection: ReaderConnection;
+  download?: () => Promise<unknown>;
   online: boolean;
   fileId: string;
   postId: string;
@@ -71,6 +73,7 @@ function disabled(error: unknown) {
 }
 export function PdfReader({
   connection,
+  download,
   online,
   fileId,
   postId,
@@ -314,6 +317,9 @@ export function PdfReader({
         <div className="pdf-title-row">
           <h2 id={heading}>{name}</h2>
           {visible && systemButton(false)}
+          {download && !save && (
+            <MediaSave name={name} language={language} save={download} />
+          )}
           <button
             className="pdf-close"
             ref={closeButton}

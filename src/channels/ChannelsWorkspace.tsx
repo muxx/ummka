@@ -120,6 +120,7 @@ import {
   createLiveUnread,
   unreadViewportPosition,
 } from "./live-unread.ts";
+import { MediaDownloads } from "./MediaViewer.tsx";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
@@ -6308,17 +6309,27 @@ export function ChannelsWorkspace({
                       <DisplayPreferences value={policy.user?.display}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
-                            <CardImageConnection value={cardImages}>
-                              <PostActionScope value={actions}>
-                                <HideGuestTags
-                                  value={
-                                    policy.server.value?.hideGuestTags === true
-                                  }
-                                >
-                                  {content}
-                                </HideGuestTags>
-                              </PostActionScope>
-                            </CardImageConnection>
+                            <MediaDownloads
+                              value={
+                                !isAndroid ||
+                                (online &&
+                                  policy.server.value?.mobileFileDownload ===
+                                    true)
+                              }
+                            >
+                              <CardImageConnection value={cardImages}>
+                                <PostActionScope value={actions}>
+                                  <HideGuestTags
+                                    value={
+                                      policy.server.value?.hideGuestTags ===
+                                      true
+                                    }
+                                  >
+                                    {content}
+                                  </HideGuestTags>
+                                </PostActionScope>
+                              </CardImageConnection>
+                            </MediaDownloads>
                             <div role="status">
                               {publishedReactions.notice && (
                                 <FeedbackNotice>

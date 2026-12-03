@@ -5124,6 +5124,17 @@ export function webviewServers(
         "composer-emoji-catalog",
         "composer-emoji-search",
       );
+      const rasters = visits.filter(
+        (step) => step === "published-reply-raster",
+      );
+      assert(
+        rasters.length > 0,
+        "Reply picture must load through the signed image route",
+      );
+      expected.push(
+        ...rasters,
+        ...visits.filter((step) => step === "published-pdf-original"),
+      );
       // One sidebar mount and ten menu opens share the same URL. Android
       // Wry may issue another GET per menu mount even while the sidebar is visible.
       const teamGets = visits.filter(

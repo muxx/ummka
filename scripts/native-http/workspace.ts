@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json as readJson } from "node:stream/consumers";
 import {
@@ -376,6 +377,25 @@ export async function respondToWorkspace(
       value: "true",
     }));
   if (
+    path === `files/${replyFile}/preview` ||
+    path === `files/${replyFile}/thumbnail` ||
+    path === `files/${townFile}`
+  ) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    const pdf = path === `files/${townFile}`;
+    const bytes = pdf
+      ? await readFile(new URL("./fixtures/to-unicode.pdf", import.meta.url))
+      : Buffer.from(emojiCatalogPng.prefix, "base64");
+    res
+      .writeHead(200, {
+        "Content-Type": pdf ? "application/pdf" : "image/png",
+        "Content-Length": bytes.length,
+      })
+      .end(bytes);
+    return pdf ? "published-pdf-original" : "published-reply-raster";
+  }
+  if (
     path === "emoji" ||
     path === "emoji/search" ||
     path === `emoji/${emojiCatalogIds.wave}/image`
@@ -669,7 +689,7 @@ export async function respondToWorkspace(
         {
           id: replyFile,
           name: "reply-photo.png",
-          size: 0,
+          size: Buffer.from(emojiCatalogPng.prefix, "base64").length,
           mime_type: "image/png",
         },
       ],

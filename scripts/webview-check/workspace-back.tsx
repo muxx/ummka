@@ -354,7 +354,7 @@ export async function verifyWorkspaceBack(
       });
     });
     await fixtureStep("return-from-reply-attachment", () =>
-      verifyAttachmentReturn(replyRow, "reply-photo.png", "0 B", () =>
+      verifyAttachmentReturn(replyRow, "reply-photo.png", "1 KB", () =>
         press("attachment-reply"),
       ),
     );

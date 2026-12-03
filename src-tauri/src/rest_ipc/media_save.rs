@@ -1,0 +1,177 @@
+use super::{image_resource, session};
+use serde::Deserialize;
+use std::io::Cursor;
+use tauri::Manager;
+use tauri::{Runtime, Webview};
+use tokio::io::AsyncRead;
+use tokio_util::sync::CancellationToken;
+
+#[cfg(target_os = "android")]
+mod android;
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Source {
+    Image {
+        path: String,
+    },
+    #[cfg(target_os = "android")]
+    Attachment {
+        file_id: String,
+        post_id: String,
+    },
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Error {
+    Unavailable,
+    #[cfg(target_os = "android")]
+    Disabled,
+    Cancelled,
+}
+
+type Reader = Box<dyn AsyncRead + Send + Unpin>;
+
+#[tauri::command]
+pub(crate) async fn save_message_media<R: Runtime>(
+    webview: Webview<R>,
+    rid: u32,
+    source: Source,
+) -> Result<(), Error> {
+    if webview.label() != "main" {
+        return Err(Error::Unavailable);
+    }
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    #[cfg(target_os = "android")]
+    if !owner
+        .http
+        .mobile_file_download_allowed(&owner.lifetime)
+        .await
+        .map_err(|_| Error::Unavailable)?
+    {
+        return Err(Error::Disabled);
+    }
+    let (reader, name, mime, lifetime): (Reader, String, String, CancellationToken) = match source {
+        Source::Image { path } => {
+            let (bytes, format, lifetime) =
+                image_resource::original_for_save(&webview, &owner, &path)
+                    .await
+                    .ok_or(Error::Unavailable)?;
+            let (extension, mime) = match format {
+                1 => ("png", "image/png"),
+                2 => ("jpg", "image/jpeg"),
+                3 => ("gif", "image/gif"),
+                4 => ("webp", "image/webp"),
+                5 => ("avif", "image/avif"),
+                _ => return Err(Error::Unavailable),
+            };
+            (
+                Box::new(Cursor::new(bytes)),
+                format!("image.{extension}"),
+                mime.into(),
+                lifetime,
+            )
+        }
+        #[cfg(target_os = "android")]
+        Source::Attachment { file_id, post_id } => {
+            let info = owner
+                .http
+                .viewer_file(&post_id, &file_id, &owner.lifetime)
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            let cache = owner
+                .http
+                .original_cache(&webview.state::<crate::sessions::AccountSessions>())
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            let original = cache
+                .obtain(&file_id, &owner.lifetime)
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            (
+                Box::new(tokio::fs::File::from_std(original)),
+                info.name,
+                info.mime,
+                owner.lifetime.clone(),
+            )
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let save = {
+        let _ = mime;
+        super::file_export::save_media(webview.window(), reader, name, &lifetime, &owner.http)
+    };
+    #[cfg(target_os = "android")]
+    let save = android::save(&webview, reader, name, mime, &lifetime);
+    save.await
+}
+
+#[tauri::command]
+pub(crate) async fn read_message_document<R: Runtime>(
+    webview: Webview<R>,
+    rid: u32,
+    post_id: String,
+    file_id: String,
+    online: bool,
+) -> Result<String, Error> {
+    use crate::sessions::AccountSessions;
+    use tokio::io::AsyncReadExt;
+    const MAX_TEXT: u64 = 512 * 1024;
+    if webview.label() != "main" {
+        return Err(Error::Unavailable);
+    }
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let accounts = webview.state::<AccountSessions>();
+    let authorize = || {
+        let post = post_id.clone();
+        let file = file_id.clone();
+        owner.with_history(&accounts, move |history| {
+            let Some(visible) = history.read_post(&post)? else {
+                return Ok(false);
+            };
+            Ok(visible.has_text_attachment(&file)
+                && !history
+                    .card_image_visibility(&visible.channel_id, &post)?
+                    .departed)
+        })
+    };
+    if !authorize().await.map_err(|_| Error::Unavailable)? {
+        return Err(Error::Unavailable);
+    }
+    let cache = owner
+        .http
+        .original_cache(&accounts)
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    let file = if online {
+        cache
+            .obtain(&file_id, &owner.lifetime)
+            .await
+            .map_err(|_| Error::Unavailable)?
+    } else {
+        cache
+            .open(&file_id)
+            .await
+            .map_err(|_| Error::Unavailable)?
+            .ok_or(Error::Unavailable)?
+    };
+    let mut content = String::new();
+    tokio::fs::File::from_std(file)
+        .take(MAX_TEXT + 1)
+        .read_to_string(&mut content)
+        .await
+        .map_err(|_| Error::Unavailable)?;
+    if content.len() as u64 > MAX_TEXT
+        || content.contains('\0')
+        || !authorize().await.map_err(|_| Error::Unavailable)?
+    {
+        return Err(Error::Unavailable);
+    }
+    Ok(content)
+}
