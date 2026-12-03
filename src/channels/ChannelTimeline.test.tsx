@@ -1096,7 +1096,10 @@ test("an outward gesture loads a short window without a scroll event", () => {
   fireEvent.touchStart(pane, { touches: [{ clientX: 20, clientY: 100 }] });
   fireEvent.touchMove(pane, { touches: [{ clientX: 90, clientY: 97 }] });
   expect(load).not.toHaveBeenCalled();
+  fireEvent.touchMove(pane, { touches: [{ clientX: 90, clientY: 200 }] });
+  expect(load).not.toHaveBeenCalled();
   fireEvent.wheel(pane, { deltaY: -60 });
+  fireEvent.touchStart(pane, { touches: [{ clientX: 20, clientY: 100 }] });
   fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 40 }] });
   fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 65 }] });
   fireEvent.keyDown(pane, { key: "PageUp" });

@@ -180,12 +180,7 @@ function chainsToChannel(
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private lastScrollEdge?: { direction: TimelineDirection; postId: string };
-  private touchPoint?: {
-    x: number;
-    y: number;
-    scrolling: boolean;
-    target: EventTarget;
-  };
+  private touchPoint?: { x: number; y: number; scrolling: boolean };
 
   private focusFrame?: number;
 
@@ -733,7 +728,7 @@ class TimelineScroller extends Component<ScrollProps> {
             )
               this.readAtRest(event.target, event.deltaY);
           }}
-          onTouchStartCapture={({ touches, target }) => {
+          onTouchStartCapture={({ touches }) => {
             const finger = touches[0];
             this.touchPoint =
               touches.length === 1
@@ -741,7 +736,6 @@ class TimelineScroller extends Component<ScrollProps> {
                     x: finger.clientX,
                     y: finger.clientY,
                     scrolling: false,
-                    target,
                   }
                 : undefined;
           }}
@@ -755,16 +749,19 @@ class TimelineScroller extends Component<ScrollProps> {
             const finger = touches[0];
             const delta = previous.y - finger.clientY;
             const horizontal = Math.abs(previous.x - finger.clientX);
-            if (
-              !previous.scrolling &&
-              Math.abs(delta) <= Math.max(8, horizontal)
-            )
-              return;
+            if (!previous.scrolling) {
+              if (Math.max(Math.abs(delta), horizontal) <= 8) return;
+              // A horizontal gesture keeps its axis even at a code block's
+              // limit, where the browser cannot emit a nested scroll event.
+              if (horizontal >= Math.abs(delta)) {
+                this.touchPoint = undefined;
+                return;
+              }
+            }
             this.touchPoint = {
               x: finger.clientX,
               y: finger.clientY,
               scrolling: true,
-              target: previous.target,
             };
             if (Math.abs(delta) > horizontal) this.readAtRest(target, delta);
           }}
@@ -793,20 +790,6 @@ class TimelineScroller extends Component<ScrollProps> {
               this.readAtRest(target, -1);
             else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
               this.readAtRest(target, 1);
-          }}
-          onScrollCapture={({ target, currentTarget }) => {
-            // Once a nested scroller takes the touch, only actual channel
-            // movement may page the list for the remainder of this gesture.
-            const touch = this.touchPoint;
-            if (
-              touch &&
-              !touch.scrolling &&
-              target !== currentTarget &&
-              target instanceof Element &&
-              touch.target instanceof Node &&
-              target.contains(touch.target)
-            )
-              this.touchPoint = undefined;
           }}
           onScroll={() => {
             const pane = this.pane.current;
