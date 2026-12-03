@@ -1186,6 +1186,9 @@ test.each([true, false])(
       document.dispatchEvent(new Event("visibilitychange"));
       send({ kind: "reader", active: true, generation });
       socket("socket2", generation);
+      typing("queued-before-restore", null, generation, 1000);
+      await ack("queued-before-restore");
+      expect(main.snapshot()).toEqual([]);
       typing("stale", null, generation + 1);
       typing("current", rootId, generation);
       await ack("current");

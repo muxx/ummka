@@ -1161,8 +1161,10 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
       let readerActive = false;
+      let foregroundSince = -Infinity;
       const visibilityChanged = () => {
         if (document.visibilityState === "hidden") incomingTyping.clear();
+        else foregroundSince = performance.now();
       };
       document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
@@ -1171,7 +1173,9 @@ export async function openAccountRestConnection(
             // The native reader drains old receipts before opening the next socket.
             if (
               notice.kind !== "typing" ||
-              (readerActive && document.visibilityState !== "hidden")
+              (readerActive &&
+                document.visibilityState !== "hidden" &&
+                notice.ageMs <= performance.now() - foregroundSince)
             )
               incomingTyping.apply(
                 notice,
