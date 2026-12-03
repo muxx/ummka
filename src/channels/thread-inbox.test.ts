@@ -1342,3 +1342,28 @@ test("remote read changes replace stale reads and refresh the loaded depth in pl
   expect(account.readFollowedThreads.mock.lastCall?.[0].before).toBe(c.id);
   view.close();
 });
+
+test("a local confirmation reissues the remote refresh for an adjacent thread", async () => {
+  const { account, view } = setup();
+  const slow = deferred<Page>();
+  const read = { lastViewedAt: 60, unreadReplies: 0, unreadMentions: 0 };
+  const rows = [
+    { ...a, ...read },
+    { ...b, ...read },
+  ];
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a, b]))
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce(page(rows));
+  await view.show("followed");
+  const remote = view.refreshReadState();
+  await Promise.resolve();
+  const signal = account.readFollowedThreads.mock.lastCall?.[1];
+  await view.confirmRead({ id: a.id, ...read });
+  expect(signal?.aborted).toBe(true);
+  slow.resolve(page([a, b]));
+  await remote;
+  expect(view.getSnapshot().page.rows).toEqual(rows);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  view.close();
+});

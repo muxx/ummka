@@ -609,12 +609,14 @@ export function openThreadInbox(
       cancel() {
         controller.abort();
         if (key === "totals") counts = { ...counts, status: "idle" };
-        else if (previous)
+        else if (previous) {
+          if (refreshing) refreshNeeded.add(key);
           pages[key] = {
             ...pages[key],
             status: previous.status,
             refreshing: previous.refreshing,
           };
+        }
       },
     });
     if (key === "totals") counts = { ...counts, status: "loading" };

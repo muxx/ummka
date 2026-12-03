@@ -9,6 +9,7 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
+  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -2633,34 +2634,45 @@ export async function openAccountRestConnection(
       teamId: string,
       channels: readonly string[] | null,
       signal: AbortSignal,
-      publish: (marks: ChannelVisitReceipt[]) => void,
+      publish: (mark: ChannelVisitReceipt) => void,
     ) {
-      return readWhileOpen(async () => {
+      return withAccountLifetime(async (active) => {
         const targets = await invoke<Record<string, string[]>>(
           "read_state_teams",
           { rid, preferred: teamId, channels },
         );
-        signal.throwIfAborted();
+        active.throwIfAborted();
         if (channels === null) {
           // The mounted team's directory observer owns its reconnect check.
           await Promise.all(
             Object.keys(targets)
               .filter((id) => id !== teamId)
-              .map((id) => refreshTeamSidebar(id, signal)),
+              .map((id) => refreshTeamSidebar(id, active)),
           );
           return;
         }
         const results = await Promise.allSettled(
           Object.entries(targets).flatMap(([team, ids]) =>
-            ids.map((id) => loadChannelMember(team, id, signal)),
+            ids.map(async (id) => {
+              let mark: ChannelVisitReceipt | null;
+              try {
+                mark = await loadChannelMember(team, id, active);
+              } catch (error) {
+                active.throwIfAborted();
+                if (
+                  !(error instanceof ResponseError) ||
+                  ![403, 404].includes(error.response.status)
+                )
+                  throw error;
+                await error.response.body?.cancel().catch(() => {});
+                return;
+              }
+              active.throwIfAborted();
+              if (mark) publish(mark);
+            }),
           ),
         );
-        signal.throwIfAborted();
-        publish(
-          results.flatMap((result) =>
-            result.status === "fulfilled" && result.value ? [result.value] : [],
-          ),
-        );
+        active.throwIfAborted();
         const failed = results.find((result) => result.status === "rejected");
         if (failed) throw failed.reason;
       }, signal);

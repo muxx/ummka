@@ -10,6 +10,7 @@ import {
   PreferencesApi,
   type Reaction,
   ReactionsApi,
+  ResponseError,
   SystemApi,
   TeamsApi,
   type User,
@@ -2608,13 +2609,13 @@ test("a remote read requests its one known membership without viewing the channe
       .mockResolvedValueOnce(23)
       .mockResolvedValueOnce("13");
     await account.refreshReadSidebars(team, [channel], signal, publish);
-    expect(publish).toHaveBeenLastCalledWith([
+    expect(publish).toHaveBeenLastCalledWith(
       expect.objectContaining({
         channelId: channel,
         order: "13",
         counts: expect.objectContaining({ lastViewedAt: 50, mentionCount: 2 }),
       }),
-    ]);
+    );
     expect(ipc).toHaveBeenCalledWith("begin_channel_member_load", {
       rid: 7,
       teamId: other,
@@ -2622,12 +2623,12 @@ test("a remote read requests its one known membership without viewing the channe
     });
     ipc.mockResolvedValueOnce({});
     await account.refreshReadSidebars(team, [channel], signal, publish);
-    expect(publish).toHaveBeenLastCalledWith([]);
+    expect(publish).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledOnce();
     expect(list).not.toHaveBeenCalled();
     expect(view).not.toHaveBeenCalled();
     const denied = "d".repeat(26);
-    const failure = new Error("membership unavailable");
+    const failure = new ResponseError(new Response(null, { status: 401 }));
     ipc.mockImplementation(async (op, args) => {
       if (op === "read_state_teams") return { [team]: [channel, denied] };
       if (op === "begin_channel_member_load")
@@ -2651,9 +2652,9 @@ test("a remote read requests its one known membership without viewing the channe
     await expect(
       account.refreshReadSidebars(team, [channel, denied], signal, publish),
     ).rejects.toBe(failure);
-    expect(publish).toHaveBeenLastCalledWith([
+    expect(publish).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: channel, order: "14" }),
-    ]);
+    );
     ipc.mockReset();
   } finally {
     read.mockRestore();

@@ -36,10 +36,8 @@ export function channelVisitQueue(account: View) {
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
-  function publish(receipts: ChannelVisitReceipt[]) {
-    if (!receipts.length) return;
-    marks = new Map(marks);
-    for (const mark of receipts) marks.set(mark.channelId, mark);
+  function publish(mark: ChannelVisitReceipt) {
+    marks = new Map(marks).set(mark.channelId, mark);
     for (const listener of listeners) listener();
   }
   return {
@@ -75,7 +73,7 @@ export function channelVisitQueue(account: View) {
         try {
           const mark = await account.recordChannelVisit(teamId, channel);
           active = channel;
-          if (mark) publish([mark]);
+          if (mark) publish(mark);
           if (generation === request && channel !== null) receipt(mark);
         } catch (error) {
           if (generation === request) receipt(null, error);
@@ -231,7 +229,7 @@ export function useChannelVisit(
             postId,
             collapsedThreads,
           );
-          if (mark) queue.publish([mark]);
+          if (mark) queue.publish(mark);
           if (current.current !== scope) return;
           if (!mark) {
             setManual(uncertain);
@@ -269,7 +267,7 @@ export function useChannelVisit(
     try {
       const mark = await account.checkChannelMember(teamId, channel);
       if (!mark) throw Error("Channel observation superseded");
-      queue.publish([mark]);
+      queue.publish(mark);
       const sidebar = await account.readTeamSidebar(teamId);
       if (current.current !== scope || !sidebar) return;
       const row = sidebar.data.channels.find((row) => row.id === channel);

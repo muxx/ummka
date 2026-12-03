@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
@@ -34,6 +35,120 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
+
+test.each([403, 404])(
+  "a denied membership (%s) keeps the account observer delivering events",
+  async (status) => {
+    const team = "t".repeat(26),
+      channel = "c".repeat(26),
+      denied = "d".repeat(26),
+      userId = "u".repeat(26);
+    const started = deferred<(packet: unknown) => void>();
+    const stopped = deferred<void>(),
+      release = deferred<void>();
+    const acknowledgements: string[] = [];
+    vi.mocked(invoke)
+      .mockImplementation(async (op, args) => {
+        switch (op) {
+          case "prepare_channel_observer":
+            return "observer";
+          case "run_channel_observer":
+            started.resolve(
+              (args as { events: { onmessage(packet: unknown): void } }).events
+                .onmessage,
+            );
+            return stopped.promise;
+          case "close_channel_observer":
+            stopped.resolve();
+            return;
+          case "acknowledge_channel_notice":
+            acknowledgements.push((args as { receipt: string }).receipt);
+            return true;
+          case "read_state_teams":
+            return { [team]: [channel, denied] };
+          case "begin_channel_member_load":
+            return 1;
+          case "store_channel_member_counts":
+            return "14";
+          case "cancel_channel_member_load":
+            return;
+        }
+      })
+      .mockResolvedValueOnce(7);
+    vi.spyOn(ChannelsApi.prototype, "getChannelMember").mockImplementation(
+      async ({ channelId }) => {
+        if (channelId === denied) {
+          await release.promise;
+          throw new ResponseError(new Response(null, { status }));
+        }
+        return {
+          userId,
+          channelId,
+          lastViewedAt: 55,
+          mentionCount: 0,
+          msgCount: 5,
+        };
+      },
+    );
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const owner = new AbortController();
+    const publish = vi.fn(),
+      following = vi.fn();
+    const done = account.observeChannelEvents(async (notice, signal) => {
+      if (notice.kind === "ownReadChange" && notice.scope === "channelViews") {
+        await account.refreshReadSidebars(
+          team,
+          Object.keys(notice.channelTimes),
+          signal,
+          publish,
+        );
+      } else following(notice);
+    }, owner.signal);
+    try {
+      const send = await started.promise;
+      send({
+        kind: "notice",
+        receipt: "read",
+        generation: 0,
+        notice: {
+          kind: "ownReadChange",
+          scope: "channelViews",
+          channelTimes: { [channel]: 55, [denied]: 52 },
+        },
+      });
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ channelId: channel, order: "14" }),
+        ),
+      );
+      expect(acknowledgements).toEqual([]);
+      release.resolve();
+      await vi.waitFor(() => expect(acknowledgements).toEqual(["read"]));
+      send({
+        kind: "notice",
+        generation: 0,
+        receipt: "next",
+        notice: { kind: "reconcile" },
+      });
+      await vi.waitFor(() =>
+        expect(acknowledgements).toEqual(["read", "next"]),
+      );
+      expect(following).toHaveBeenCalledExactlyOnceWith({ kind: "reconcile" });
+      expect(invoke).not.toHaveBeenCalledWith(
+        "close_channel_observer",
+        expect.anything(),
+      );
+    } finally {
+      release.resolve();
+      owner.abort();
+      await done;
+      await account.close();
+    }
+  },
+);
 
 test.each([false, true])(
   "offline cancels an earlier generation before the next notice (personal reads: %s)",

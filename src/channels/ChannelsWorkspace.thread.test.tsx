@@ -6581,6 +6581,24 @@ test("a denied live channel read removes the open messages and the thread compos
     screen.queryByRole("textbox", { name: "Reply in thread…" }),
   ).toBeNull();
   expect(target.signal.aborted).toBe(true);
+  const sidebar = slot.current;
+  if (!sidebar) throw Error("No team event consumer after channel denial");
+  await act(async () =>
+    sidebar.apply(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [design]: 125 },
+      },
+      sidebar.signal,
+    ),
+  );
+  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    [design],
+    sidebar.signal,
+    expect.any(Function),
+  );
 });
 
 function liveWorkspace(collapsed = true, second = false, viewer?: string) {
@@ -14730,59 +14748,74 @@ test.each([true, false])(
   },
 );
 
-test("remote read state updates the thread list before a pane is opened and preserves an open draft", async () => {
-  const { account, target } = liveWorkspace();
-  const post = unreadInbox(account, true);
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  await screen.findByRole("button", { name: /Review this build/ });
-  const signalRead = async (changedTeam: string) => {
-    const owner = target();
-    await act(async () =>
-      owner.apply(
-        {
-          kind: "ownReadChange",
-          scope: "teamThreads",
-          teamId: changedTeam,
-          timestamp: null,
-        },
-        owner.signal,
-      ),
-    );
-  };
-  account.readFollowedThreads.mockClear();
-  const renamed = { ...post, message: "Signed row after reading elsewhere" };
-  account.readFollowedThreads.mockResolvedValue({
-    items: [
-      { ...inboxItem(renamed), unreadReplies: 0 },
-      inboxItem({ ...localRoot(), message: "Local channel still unread" }),
-    ],
-    nextBefore: null,
-  });
-  await signalRead("q".repeat(26));
-  expect(
-    (
-      await screen.findByRole("button", { name: /Local channel still unread/ })
-    ).closest("[data-unread]"),
-  ).toBeTruthy();
-  const updated = await screen.findByRole("button", {
-    name: /Signed row after reading elsewhere/,
-  });
-  expect(updated.closest("[data-unread]")).toBeNull();
-  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
-  fireEvent.click(updated);
-  const pane = await screen.findByRole("complementary", { name: "Thread" });
-  const editor = await within(pane).findByRole("textbox", {
-    name: "Reply in thread…",
-  });
-  fireEvent.change(editor, { target: { value: "A draft on this device" } });
-  const before = account.markFollowedThreadRead.mock.calls.length;
-  await signalRead(team.id);
-  expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
-  expect(
-    within(pane).getByRole("textbox", { name: "Reply in thread…" }),
-  ).toHaveProperty("value", "A draft on this device");
-  expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(before);
-});
+test.each(["thread", "teamThreads"] as const)(
+  "a remote %s read updates a shared DM in another team and preserves an open draft",
+  async (scope) => {
+    const { account, target } = liveWorkspace();
+    const post = unreadInbox(account, true);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Review this build/ });
+    const signalRead = async (changedTeam: string) => {
+      const owner = target();
+      await act(async () =>
+        owner.apply(
+          {
+            kind: "ownReadChange",
+            ...(scope === "teamThreads"
+              ? { scope, teamId: changedTeam, timestamp: null }
+              : {
+                  scope,
+                  teamId: changedTeam,
+                  threadId: post.id,
+                  channelId: post.channelId,
+                  timestamp: 125,
+                  unreadReplies: 0,
+                  unreadMentions: 0,
+                  previousUnreadReplies: 1,
+                  previousUnreadMentions: 0,
+                }),
+          },
+          owner.signal,
+        ),
+      );
+    };
+    account.readFollowedThreads.mockClear();
+    const renamed = { ...post, message: "Signed row after reading elsewhere" };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(renamed), unreadReplies: 0 },
+        inboxItem({ ...localRoot(), message: "Local channel still unread" }),
+      ],
+      nextBefore: null,
+    });
+    await signalRead("q".repeat(26));
+    expect(
+      (
+        await screen.findByRole("button", {
+          name: /Local channel still unread/,
+        })
+      ).closest("[data-unread]"),
+    ).toBeTruthy();
+    const updated = await screen.findByRole("button", {
+      name: /Signed row after reading elsewhere/,
+    });
+    expect(updated.closest("[data-unread]")).toBeNull();
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+    fireEvent.click(updated);
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const editor = await within(pane).findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: "A draft on this device" } });
+    const before = account.markFollowedThreadRead.mock.calls.length;
+    await signalRead(team.id);
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
+    expect(
+      within(pane).getByRole("textbox", { name: "Reply in thread…" }),
+    ).toHaveProperty("value", "A draft on this device");
+    expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(before);
+  },
+);
 
 test("personal channel events refresh the signed sidebar even while only the Threads list is open", async () => {
   const { account, target } = liveWorkspace();

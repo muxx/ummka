@@ -3175,7 +3175,8 @@ export function ChannelsWorkspace({
           inbox.visible,
         ])
       : settings &&
-          (inbox.visible ||
+          (published ||
+            inbox.visible ||
             directoryOpen ||
             (isMobile && page !== "conversation"))
         ? team.id
@@ -3547,12 +3548,9 @@ export function ChannelsWorkspace({
               : [notice.channelId],
             signal,
           );
-        } else if (
-          notice.scope !== "thread" ||
-          notice.teamId === null ||
-          notice.teamId === team.id
-        ) {
-          // A team bulk read also updates memberships in shared D/G threads.
+        } else {
+          // A shared D/G thread can be marked from any team. Read this team's
+          // signed list and totals even when the event names another team.
           await inbox.model?.refreshReadState();
         }
         return;
