@@ -2492,7 +2492,7 @@ export async function openAccountRestConnection(
                       ...(archived.length && { archived }),
                     },
                   );
-                  active.throwIfAborted();
+                  // A committed change belongs to every reader, including the replacement view.
                   if (
                     stored.kind === "applied" &&
                     (stored.changes.length || stored.archived?.length)

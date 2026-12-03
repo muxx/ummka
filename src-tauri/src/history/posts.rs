@@ -184,7 +184,7 @@ pub(crate) enum OwnPostWrite {
 pub(crate) struct CachedPostObservation {
     owner: HistoryOwner,
     post_id: String,
-    channel_revision: Option<(String, i64)>,
+    channel_revision: Option<(KnownPostChannel, i64)>,
     observation_order: i64,
 }
 
@@ -441,9 +441,28 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
         .map(Option::flatten)
 }
 
-fn cached_channel(tx: &Transaction<'_>, post_id: &str) -> rusqlite::Result<Option<String>> {
-    tx.prepare_cached("SELECT channel_id FROM history_post WHERE id=?1")?
-        .query_row([post_id], |row| row.get(0))
+struct KnownPostChannel {
+    id: String,
+    stored: bool,
+}
+
+// A point read can establish the channel without inserting a timeline row.
+pub(super) const KNOWN_POST_CHANNEL: &str =
+    "SELECT channel_id,1 FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0 FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+     LIMIT 1";
+
+fn known_post_channel(
+    tx: &Transaction<'_>,
+    post_id: &str,
+) -> rusqlite::Result<Option<KnownPostChannel>> {
+    tx.prepare_cached(KNOWN_POST_CHANNEL)?
+        .query_row([post_id], |row| {
+            Ok(KnownPostChannel {
+                id: row.get(0)?,
+                stored: row.get(1)?,
+            })
+        })
         .optional()
 }
 
@@ -649,8 +668,10 @@ impl AccountHistory {
         }
         let owner = self.owner.clone();
         self.write(|tx| {
-            let channel_revision = cached_channel(tx, &post_id)?
-                .map(|channel| deletion_revision(tx, &channel).map(|revision| (channel, revision)))
+            let channel_revision = known_post_channel(tx, &post_id)?
+                .map(|channel| {
+                    deletion_revision(tx, &channel.id).map(|revision| (channel, revision))
+                })
                 .transpose()?;
             Ok(CachedPostObservation {
                 owner,
@@ -669,9 +690,11 @@ impl AccountHistory {
             return Err(HistoryError::StaleOwner);
         }
         self.write(|tx| {
-            let channel = cached_channel(tx, &ticket.post_id)?;
-            if let Some((id, revision)) = &ticket.channel_revision {
-                if channel.as_ref() != Some(id) || deletion_revision(tx, id)? != *revision {
+            let channel = known_post_channel(tx, &ticket.post_id)?.map(|channel| channel.id);
+            if let Some((known, revision)) = &ticket.channel_revision {
+                if channel.as_ref() != Some(&known.id)
+                    || deletion_revision(tx, &known.id)? != *revision
+                {
                     return Ok(CachedPostRead::Superseded);
                 }
             } else if let Some(id) = &channel
@@ -713,7 +736,7 @@ impl AccountHistory {
             || ticket
                 .channel_revision
                 .as_ref()
-                .is_some_and(|(channel, _)| channel != channel_id)
+                .is_some_and(|(channel, _)| channel.id != channel_id)
             || observation.create_at <= 0
             || observation
                 .root_id
@@ -727,18 +750,19 @@ impl AccountHistory {
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
                 // The post may have reached SQLite while this first GET was in flight.
-                let current = cached_channel(tx, &ticket.post_id)?;
+                let current = known_post_channel(tx, &ticket.post_id)?;
                 if current
-                    .as_deref()
-                    .is_some_and(|channel| channel != channel_id)
+                    .as_ref()
+                    .is_some_and(|channel| channel.id != channel_id)
                 {
                     return Err(HistoryError::InvalidPost);
                 }
                 if super::departure::is_departed(tx, channel_id)? {
                     return Ok(CachedPostRead::Unavailable);
                 }
-                let invalidated = if let Some((_, revision)) = ticket.channel_revision {
-                    if current.is_none() {
+                let stored = current.is_some_and(|channel| channel.stored);
+                let invalidated = if let Some((known, revision)) = ticket.channel_revision {
+                    if known.stored && !stored {
                         return Ok(CachedPostRead::Unavailable);
                     }
                     deletion_revision(tx, channel_id)? != revision
@@ -757,7 +781,7 @@ impl AccountHistory {
                 )? {
                     return Ok(CachedPostRead::Superseded);
                 }
-                if current.is_none() {
+                if !stored {
                     return Ok(CachedPostRead::Uncached);
                 }
                 // Point navigation may confirm current metadata. A page owns post versions and position.
@@ -903,8 +927,8 @@ impl AccountHistory {
                 let mut denied = Vec::new();
                 for id in archived {
                     if !is_mattermost_id(&id)
-                        || cached_channel(tx, &id)?
-                            .is_some_and(|channel| channel != load.channel_id)
+                        || known_post_channel(tx, &id)?
+                            .is_some_and(|channel| channel.id != load.channel_id)
                     {
                         return Err(HistoryError::InvalidPost);
                     }
@@ -924,8 +948,8 @@ impl AccountHistory {
                 }
                 for change in changes {
                     if let PostChange::Save(post) = &change {
-                        if cached_channel(tx, &post.id)?
-                            .is_some_and(|channel| channel != load.channel_id)
+                        if known_post_channel(tx, &post.id)?
+                            .is_some_and(|channel| channel.id != load.channel_id)
                         {
                             return Err(HistoryError::InvalidPost);
                         }

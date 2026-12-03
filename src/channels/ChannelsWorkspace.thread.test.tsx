@@ -12832,6 +12832,56 @@ function mountVersionedReplyDraft() {
 }
 
 test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "a reply draft hides its point-read root while the initial thread page is pending",
+  async () => {
+    const { account } = mountVersionedReplyDraft();
+    const signed = {
+      ...root,
+      rootId: null,
+      messageSource: null,
+      message: "Root from a signed point read",
+    };
+    account.readSavedPost.mockResolvedValue(null);
+    account.readPostAnchor.mockResolvedValue({
+      postId: root.id,
+      channelId: general,
+      post: signed,
+      rootId: null,
+    });
+    const held = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(held.promise);
+    const drafts = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(drafts.textContent).toBe("Drafts2"));
+    fireEvent.click(drafts);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Local reply draft/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Continue from this device" }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(signed.message);
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      ),
+    );
+    expect(pane.queryByText(signed.message)).toBeNull();
+    await act(async () => held.resolve(page));
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
   "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
   async () => {
     if (!isAndroid)

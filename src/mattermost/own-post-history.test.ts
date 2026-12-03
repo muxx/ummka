@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { PostsApi } from "../../vendor/mattermost/index.js";
+import { PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelPostChange } from "./channel-post-records.ts";
 import type { LocalPost } from "./local-history.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -130,6 +130,48 @@ async function fixture(
   });
   return { account, updates };
 }
+
+test("publishes a committed archive to the current reader after the event view closes", async () => {
+  const started = deferred<void>();
+  const receipt = deferred<void>();
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 17;
+    if (command === "begin_channel_history_load") return 21;
+    if (command !== "store_channel_history_changes") throw Error(command);
+    expect(args).toMatchObject({
+      load: 21,
+      changes: [],
+      archived: [target.id],
+    });
+    started.resolve();
+    await receipt.promise;
+    return { kind: "applied", changes: [], archived: [target.id] };
+  });
+  const account = await openAccountRestConnection(serverUrl, accountId);
+  vi.spyOn(PostsApi.prototype, "getPost").mockRejectedValueOnce(
+    new ResponseError(
+      new Response(null, {
+        status: 403,
+        headers: { "First-Inaccessible-Post-Time": "1" },
+      }),
+    ),
+  );
+  const view = new AbortController();
+  const read = account.applyChannelPostEvents(
+    channelId,
+    [{ kind: "edited", channelId, postId: target.id, rootId: null }],
+    view.signal,
+  );
+  await started.promise;
+  view.abort();
+  const current = vi.fn();
+  account.subscribeToChannelHistory(channelId, current);
+  receipt.resolve();
+  await expect(read).rejects.toBe(view.signal.reason);
+  expect(current.mock.calls.map((call) => call[5])).toEqual([
+    [{ kind: "body", postId: target.id }],
+  ]);
+});
 
 test.each(["edited", "deleted"] as const)(
   "a delayed HTTP commit callback cannot publish after a newer %s event",
