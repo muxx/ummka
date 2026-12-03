@@ -438,7 +438,8 @@ export function openThreadInbox(
         if (
           post?.channelId !== channelId ||
           (rule.kind === "cutoff"
-            ? post.createAt > rule.time
+            ? (rule.rootId !== undefined && rule.rootId !== id) ||
+              post.createAt > rule.time
             : post.id !== rule.postId)
         )
           continue;
@@ -470,7 +471,8 @@ export function openThreadInbox(
       const withheld = (post: LocalPost) =>
         access.some((restriction) =>
           restriction.kind === "cutoff"
-            ? post.createAt <= restriction.time
+            ? (!restriction.rootId || restriction.rootId === root.id) &&
+              post.createAt <= restriction.time
             : post.id === restriction.postId,
         );
       const removed = (post: LocalPost) =>
@@ -817,6 +819,14 @@ export function openThreadInbox(
         if (root?.channelId === channelId && root.createAt <= cutoff)
           revokeRoot(id);
       }
+    },
+    restrictWindows(channelId: string, access: LiveHistoryAccess) {
+      observeParkedPosts(channelId, [], undefined, [access]);
+    },
+    keepChannelWindows(joined: ReadonlySet<string>) {
+      for (const [key, { replies }] of parked)
+        if (!joined.has(replies.root.channelId)) parked.delete(key);
+      syncHistorySubscriptions();
     },
     takeWindow(channelId: string, id: string) {
       const key = windowKey(channelId, id);

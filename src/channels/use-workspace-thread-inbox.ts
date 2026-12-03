@@ -62,13 +62,14 @@ export function useWorkspaceThreadInbox(
   connection: WorkspaceConnection,
   threadReads: AccountThreadReads,
   teamId: string,
-  enabled: boolean,
+  collapsedThreads: boolean | null,
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const [scope, setScope] = useState<{
     connection: WorkspaceConnection;
     teamId: string;
+    collapsedThreads: boolean;
     model: ThreadInboxModel;
   } | null>(null);
   const [visible, setVisible] = useState(false);
@@ -84,7 +85,9 @@ export function useWorkspaceThreadInbox(
     const registration = { id, capture };
     parkCurrent.current = registration;
     return () => {
-      if (parkCurrent.current === registration) parkCurrent.current = null;
+      if (parkCurrent.current !== registration) return;
+      registration.capture();
+      parkCurrent.current = null;
     };
   }, []);
   const currentVisit = useRef<{
@@ -107,7 +110,7 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
     reopeningRow.current = null;
     visited.current = false;
-    if (!enabled) {
+    if (collapsedThreads === null) {
       setScope(null);
       return;
     }
@@ -128,7 +131,7 @@ export function useWorkspaceThreadInbox(
       teamId,
       connection.subscribeToChannelHistory,
     );
-    setScope({ connection, teamId, model: next });
+    setScope({ connection, teamId, collapsedThreads, model: next });
     return () => {
       opening.current?.controller.abort();
       opening.current = null;
@@ -136,11 +139,14 @@ export function useWorkspaceThreadInbox(
       detachVisit();
       next.close();
     };
-  }, [connection, teamId, enabled, detachVisit]);
-  const inbox =
-    enabled && scope?.connection === connection && scope.teamId === teamId
+  }, [connection, teamId, collapsedThreads, detachVisit]);
+  const windows =
+    scope?.connection === connection &&
+    scope.teamId === teamId &&
+    scope.collapsedThreads === collapsedThreads
       ? scope.model
       : null;
+  const inbox = collapsedThreads ? windows : null;
   const state = useSyncExternalStore(
     inbox?.subscribe ?? noSubscription,
     inbox?.getSnapshot ?? empty,
@@ -200,11 +206,11 @@ export function useWorkspaceThreadInbox(
   const selectionId = selection?.id;
   const invalidateChannel = useCallback(
     (channelId: string) => {
-      inbox?.revokeChannel(channelId);
+      windows?.revokeChannel(channelId);
       if (selectionId && selectionChannel === channelId)
         hideRoot(selectionId, "forbidden");
     },
-    [inbox, selectionId, selectionChannel, hideRoot],
+    [windows, selectionId, selectionChannel, hideRoot],
   );
   useLayoutEffect(() => {
     if (reopeningDenied && reopeningRow.current?.id === reopeningId)
@@ -632,6 +638,7 @@ export function useWorkspaceThreadInbox(
     (reopeningDenied ? undefined : reopeningId);
   return {
     model: inbox,
+    windows,
     state,
     opened: Boolean(inbox && visited.current),
     visible: Boolean(inbox && visible && !paused),

@@ -40,7 +40,9 @@ export interface LocalChannelWindow {
 }
 
 type HiddenPost = { kind: "unavailable" | "body"; postId: string };
-export type LiveHistoryAccess = { kind: "cutoff"; time: number } | HiddenPost;
+export type LiveHistoryAccess =
+  | { kind: "cutoff"; time: number; rootId?: string }
+  | HiddenPost;
 export type HiddenPosts = Map<string, HiddenPost["kind"]>;
 
 export function hidePost(hidden: HiddenPosts, access: HiddenPost) {

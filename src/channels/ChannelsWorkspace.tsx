@@ -1157,10 +1157,7 @@ export function ChannelsWorkspace({
     connection,
     workspace.threadReads,
     team.id,
-    settings?.collapsedThreads === true &&
-      !["forbidden", "session", "unauthorized"].includes(
-        directory.state.status,
-      ),
+    directoryDenied ? null : (settings?.collapsedThreads ?? null),
     online,
     sessionIssue,
   );
@@ -2787,11 +2784,17 @@ export function ChannelsWorkspace({
   ]);
   useLayoutEffect(() => {
     if (!confirmedChannelIds) return;
+    inbox.windows?.keepChannelWindows(confirmedChannelIds);
     for (const id of retainedChannels.keys())
       if (!confirmedChannelIds.has(id)) retainedChannels.delete(id);
     for (const id of channelHistoryAccess.keys())
       if (!confirmedChannelIds.has(id)) channelHistoryAccess.delete(id);
-  }, [confirmedChannelIds, retainedChannels, channelHistoryAccess]);
+  }, [
+    confirmedChannelIds,
+    retainedChannels,
+    channelHistoryAccess,
+    inbox.windows,
+  ]);
   const notificationKind =
     !historyDenied &&
     channel?.deleteAt === 0 &&
@@ -3202,6 +3205,11 @@ export function ChannelsWorkspace({
   );
   const restrictOpenHistory = useEffectEvent(
     (channelId: string, access: LiveHistoryAccess) => {
+      if (access.kind === "cutoff" && access.rootId) {
+        if (channelId === eventChannel && access.rootId === eventRoot)
+          threadUnread.restrict(access);
+        return;
+      }
       const previous = channelHistoryAccess.get(channelId);
       const unavailablePosts = new Map(previous?.unavailablePosts);
       if (access.kind !== "cutoff") hidePost(unavailablePosts, access);
@@ -3442,6 +3450,7 @@ export function ChannelsWorkspace({
             },
             onHistoryAccess(access) {
               signal.throwIfAborted();
+              inbox.windows?.restrictWindows(eventChannel, access);
               restrictOpenHistory(eventChannel, access);
             },
           },
@@ -5666,17 +5675,26 @@ export function ChannelsWorkspace({
                     author={author}
                     online={online}
                     sessionIssue={sessionIssue}
+                    readingWindow={
+                      inbox.windows
+                        ? {
+                            retained: selection?.parked,
+                            take: selection
+                              ? undefined
+                              : inbox.windows.takeWindow,
+                            park: inbox.windows.parkWindow,
+                            register: inbox.registerWindow,
+                          }
+                        : undefined
+                    }
                     inboxWindow={
                       selection
                         ? {
                             confirmedRoot: selection.confirmedRoot,
                             replyCount: selectionRow?.replyCount,
                             opening: selection.opening,
-                            retained: selection.parked,
                             restoreFocus: selection.restoreFocus,
                             selectionOffset: selection.selectionOffset,
-                            park: inbox.model?.parkWindow,
-                            register: inbox.registerWindow,
                           }
                         : undefined
                     }

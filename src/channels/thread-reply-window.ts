@@ -834,7 +834,11 @@ export function openThreadReplyWindow(
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
       if (lifetime.signal.aborted && !observedUnavailable) return;
       if (access.kind === "cutoff") {
-        if (access.time <= cutoff) return;
+        if (
+          (access.rootId && access.rootId !== rootId) ||
+          access.time <= cutoff
+        )
+          return;
         cutoff = access.time;
         for (const [id, row] of archived)
           if (row && row.createAt <= cutoff) archived.set(id, null);

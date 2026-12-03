@@ -810,6 +810,40 @@ test("parks four windows within one inbox and removes them on access loss or clo
   expect(replacement.takeWindow(channelId, b.id)).toBeUndefined();
 });
 
+test("a signed history restriction clears affected parked threads and preserves neighboring roots", () => {
+  const { account } = setup();
+  const changes = createChannelHistoryChanges();
+  const view = openThreadInbox(account, teamId, changes.subscribe);
+  const channel = observedRoot.channelId;
+  const a = observedRoot;
+  const b = { ...a, id: "b".repeat(26) };
+  function park(root: typeof a) {
+    view.parkWindow({
+      replies: {
+        root,
+        replies: [],
+        up: { status: "end" },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      },
+      place: { top: 0, atEnd: true },
+    });
+  }
+  for (const restriction of [
+    { kind: "cutoff", time: a.createAt, rootId: a.id },
+    { kind: "unavailable", postId: a.id },
+  ] as const) {
+    park(a);
+    park(b);
+    changes.notify(channel, undefined, undefined, undefined, undefined, [
+      restriction,
+    ]);
+    expect(view.takeWindow(channel, a.id)).toBeUndefined();
+    expect(view.takeWindow(channel, b.id)?.replies.root).toEqual(b);
+  }
+  view.close();
+});
+
 test.each(["compact", "equal"])(
   "a parked thread preserves complete reaction information across %s observations",
   async (scenario) => {
