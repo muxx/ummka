@@ -136,6 +136,26 @@ export function UpdateEntry({
 export function useInstallingUpdate() {
   return useContext(Updates)?.installing ?? false;
 }
+function preventInteraction(event: {
+  key?: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}) {
+  if (event.key === "Tab") return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+export function useUpdateInteractionLock() {
+  const installing = useInstallingUpdate();
+  return installing
+    ? {
+        inert: true,
+        onClickCapture: preventInteraction,
+        onKeyDownCapture: preventInteraction,
+      }
+    : {};
+}
 export function UpdateNotice({
   saveDrafts,
 }: {

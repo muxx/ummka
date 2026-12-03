@@ -16,7 +16,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
-import { UpdateNotice, useInstallingUpdate } from "../updates/AppUpdates";
+import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { PanelState } from "./PanelState.tsx";
 import {
   PaneExpansion,
@@ -166,16 +166,6 @@ function ChannelListIcon() {
   );
 }
 
-function preventInteraction(event: {
-  key?: string;
-  preventDefault(): void;
-  stopPropagation(): void;
-}) {
-  if (event.key === "Tab") return;
-  event.preventDefault();
-  event.stopPropagation();
-}
-
 export function ChannelsFrame({
   compact = false,
   saveDrafts,
@@ -244,7 +234,7 @@ export function ChannelsFrame({
   const lastConversationControl = useRef<HTMLElement>(null);
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
-  const installing = useInstallingUpdate();
+  const interactionLock = useUpdateInteractionLock();
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
@@ -598,9 +588,7 @@ export function ChannelsFrame({
     >
       {panes.storageUnavailable && <PaneWidthNotice language={language} />}
       <header
-        onClickCapture={installing ? preventInteraction : undefined}
-        onKeyDownCapture={installing ? preventInteraction : undefined}
-        inert={installing || undefined}
+        {...interactionLock}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -684,9 +672,7 @@ export function ChannelsFrame({
       </header>
       <UpdateNotice saveDrafts={saveDrafts} />
       <div
-        onClickCapture={installing ? preventInteraction : undefined}
-        onKeyDownCapture={installing ? preventInteraction : undefined}
-        inert={installing || undefined}
+        {...interactionLock}
         className="channels-panes"
         data-page={visiblePage}
         data-android-route={

@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
-import { UpdateEntry, UpdateNotice } from "../updates/AppUpdates";
+import {
+  UpdateEntry,
+  UpdateNotice,
+  useUpdateInteractionLock,
+} from "../updates/AppUpdates";
 import lockup from "./brand/lockup.svg?no-inline";
 import smallLockup from "./brand/lockup-small.svg?no-inline";
 import "./window.css";
@@ -16,6 +20,7 @@ export function EntryWindow({
   back?: BackAction;
   notice?: ReactNode;
 }) {
+  const interactionLock = useUpdateInteractionLock();
   const overlay = usesMacOSOverlay;
   return (
     <div
@@ -24,6 +29,7 @@ export function EntryWindow({
       data-mobile={isMobile || undefined}
     >
       <header
+        {...interactionLock}
         className="entry-bar"
         data-tauri-drag-region={overlay || undefined}
       >
@@ -59,7 +65,7 @@ export function EntryWindow({
         <UpdateEntry />
       </header>
       <UpdateNotice />
-      <main className="entry-body">
+      <main {...interactionLock} className="entry-body">
         <div className="entry-layout">
           <img
             className="entry-brand"
