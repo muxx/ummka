@@ -9,6 +9,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
+pub(crate) mod file_drop;
+#[cfg(target_os = "macos")]
 #[path = "picker/macos.rs"]
 mod platform;
 #[cfg(target_os = "android")]

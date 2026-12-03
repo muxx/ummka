@@ -25,6 +25,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
+import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
@@ -206,7 +207,13 @@ test("format and preview return the source selection without saving or submittin
   preferences.close();
 });
 
-test("preview shows only ready files without transferring or submitting any attachment", async () => {
+test("preview shows ready files and a drop restores the draft and queues its file", async () => {
+  const drop = vi.spyOn(fileDrop, "useComposerFileDrop");
+  const policy = {
+    kind: "allowed",
+    maxFileBytes: "1000",
+    checkSize: () => "withinLimit" as const,
+  } as const;
   const native = {
     choose: vi.fn(),
     startUpload: vi.fn(),
@@ -259,7 +266,12 @@ test("preview shows only ready files without transferring or submitting any atta
   const { connection, rows } = storage();
   rows.set("A/", { message: "Draft source", revision: "1" });
   const view = render(
-    <DraftComposer {...inputs(connection)} attachments={attachments} />,
+    <DraftComposer
+      {...inputs(connection)}
+      online
+      upload={policy}
+      attachments={attachments}
+    />,
   );
   try {
     const message = await field();
@@ -288,7 +300,34 @@ test("preview shows only ready files without transferring or submitting any atta
     expect(native.startUpload).not.toHaveBeenCalled();
     expect(native.submit).not.toHaveBeenCalled();
     expect(connection.saveDraft).not.toHaveBeenCalled();
+    const onDrop = drop.mock.lastCall;
+    expect(onDrop?.[0]).toBe(true);
+    if (!onDrop) throw Error("Missing composer drop target");
+    const file = {
+      id: "dropped",
+      document: { name: "drop.txt", size: "20", mimeType: "text/plain" },
+      upload: { kind: "selected" },
+    };
+    native.choose.mockResolvedValue([{ kind: "added", file }]);
+    native.read.mockResolvedValue({ files: [file], channelDenial: null });
+    await act(() => onDrop[1]("native-drop"));
+    expect((await field()).value).toBe("Draft source");
+    expect(
+      screen.queryByRole("region", { name: "Предпросмотр сообщения" }),
+    ).toBeNull();
+    expect(native.choose).toHaveBeenCalledExactlyOnceWith(
+      { channelId: "A" },
+      policy,
+      "native-drop",
+    );
+    expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
+      { channelId: "A" },
+      file.id,
+      policy,
+    );
+    expect(await screen.findByText("drop.txt")).toBeTruthy();
   } finally {
+    drop.mockRestore();
     view.unmount();
     workspace.close();
   }

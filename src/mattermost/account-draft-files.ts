@@ -209,9 +209,10 @@ export async function openDraftFileWorkspace(
     return result;
   }
   const files = {
-    choose(draft: FileAddress, policy: UploadPolicy) {
+    choose(draft: FileAddress, policy: UploadPolicy, dropToken?: string) {
       return request<Selection[]>("choose_draft_files", {
         draft,
+        ...(dropToken && { dropToken }),
         policy: uploadPolicy(policy),
       });
     },
@@ -303,8 +304,8 @@ export async function openDraftFileWorkspace(
         { kind: "removeRetainedFile", fileId },
       );
     },
-    choose: (draft: DraftLocation, policy: UploadPolicy) =>
-      files.choose(address(draft), policy),
+    choose: (draft: DraftLocation, policy: UploadPolicy, token?: string) =>
+      files.choose(address(draft), policy, token),
     read: (draft: DraftLocation) => files.read(address(draft)),
     startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
       files.startUpload(address(draft), file, policy),
@@ -326,7 +327,8 @@ export async function openDraftFileWorkspace(
       });
       const draft = { channelId, edit: { postId, owner } };
       return {
-        choose: (policy: UploadPolicy) => files.choose(draft, policy),
+        choose: (policy: UploadPolicy, token?: string) =>
+          files.choose(draft, policy, token),
         read: () => files.read<EditSnapshot>(draft),
         startUpload: (file: string, policy: UploadPolicy) =>
           files.startUpload(draft, file, policy),

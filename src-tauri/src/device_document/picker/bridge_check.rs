@@ -17,14 +17,41 @@ pub(crate) enum Choice {
     CompleteLatePicker,
     ComposerPair,
     ComposerReply,
+    #[cfg(target_os = "macos")]
+    ComposerReplyDrop {
+        x: f64,
+        y: f64,
+    },
 }
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
 static LATE_PICKER: Mutex<Option<Uuid>> = Mutex::new(None);
 
 #[tauri::command]
-pub(crate) fn prepare_draft_picker_fixture(choice: Choice) -> Result<(), PresentationError> {
+pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
+    #[allow(unused_variables)] window: WebviewWindow<R>,
+    choice: Choice,
+) -> Result<(), PresentationError> {
     match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { x, y } => {
+            unsafe extern "C" {
+                fn ummka_fixture_drop(
+                    view: *mut std::ffi::c_void,
+                    url: *const objc2_foundation::NSURL,
+                    x: f64,
+                    y: f64,
+                );
+            }
+            let url = document("composer-reply")?.0;
+            window
+                .with_webview(move |webview| {
+                    // with_webview supplies the live WKWebView on the main thread.
+                    unsafe { ummka_fixture_drop(webview.inner().cast(), &*url, x, y) };
+                })
+                .map_err(|_| PresentationError::Unavailable)?;
+            return Ok(());
+        }
         Choice::ObserveLatePicker => {
             return LATE_PICKER
                 .lock()
@@ -77,6 +104,8 @@ pub(super) fn show<R: Runtime>(
         .take()
         .ok_or(PresentationError::Unavailable)?;
     let files: &[&str] = match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { .. } => unreachable!(),
         Choice::Pair => &["bridge-slow", "bridge-fast"],
         Choice::Fast => &["bridge-fast"],
         Choice::Retry => &["bridge-retry"],

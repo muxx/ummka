@@ -302,6 +302,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     workspace: ResourceId,
     draft: Draft,
     policy: Policy,
+    drop_token: Option<Uuid>,
 ) -> Result<Vec<Selection>, SelectionError> {
     let webview = window.as_ref();
     let account = account(webview, rid)?;
@@ -311,6 +312,23 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         UploadPolicy::Allowed { max_file_bytes } => max_file_bytes,
         UploadPolicy::Denied => return Err(DraftFilesError::PermissionDenied.into()),
         UploadPolicy::Unknown => return Err(DraftFilesError::PolicyUnavailable.into()),
+    };
+    // Claim the OS selection before a history read can queue behind a writer.
+    // These are locators only. Opening them still requires live draft membership.
+    let dropped = match drop_token {
+        None => None,
+        #[cfg(target_os = "macos")]
+        Some(token) if window.label() == "main" => Some(
+            window
+                .state::<picker::file_drop::FileDrop>()
+                .documents(token)
+                .map_err(SelectionError::Picker)?,
+        ),
+        Some(_) => {
+            return Err(SelectionError::Picker(
+                picker::PresentationError::Unavailable,
+            ));
+        }
     };
     let (lifetime, before) = with_current_draft(
         &account,
@@ -328,9 +346,12 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         },
     )
     .await?;
-    let selected = picker::pick_for_draft_files(&window, &lifetime)
-        .await
-        .map_err(SelectionError::Picker)?;
+    let selected = match dropped {
+        Some(documents) => documents,
+        None => picker::pick_for_draft_files(&window, &lifetime)
+            .await
+            .map_err(SelectionError::Picker)?,
+    };
     let prepared = prepare_files(
         &lifetime,
         max_file_bytes,
