@@ -121,9 +121,9 @@ test.each([true, false])(
     expect(screen.queryByText("@third")).toBeNull();
     fireEvent.click(toggle);
     expect(group?.textContent).toContain(
-      "@Ada Lovelace added @first, @second, @third, and @fourth to the channel. Show less",
+      "@Ada Lovelace added @first, @second, @third, and @fourth to the channel.",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(group?.querySelector("[aria-expanded]")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: /Open thread, 1 reply/ }),
     );

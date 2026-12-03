@@ -45,15 +45,9 @@
   cursor: pointer;
   text-underline-offset: 0.13em;
 }
-@media (pointer: coarse) {
-  .system-event__link {
-    float: right;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
-    margin-inline-start: 0.5em;
+@media (hover: hover) {
+  .system-event__link:hover {
+    text-decoration: underline;
   }
 }
 .system-event__text time {

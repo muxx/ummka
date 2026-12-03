@@ -330,25 +330,6 @@ export function SystemEventText({
   const first = members?.find((p) => p.memberId === self) ?? data;
   const others = members?.filter((p) => p.memberId !== first.memberId) ?? [];
   const guest = !hideGuests && post.type === "system_add_guest_to_chan";
-  const toggle = others.length > 0 && (
-    <button
-      type="button"
-      className="system-event__link reading-disclosure-action"
-      aria-expanded={expanded}
-      onClick={(event) => {
-        keyboardOpening.current = !expanded && event.detail === 0;
-        setExpanded(!expanded);
-      }}
-    >
-      {expanded
-        ? ru
-          ? "Свернуть"
-          : "Show less"
-        : ru
-          ? `и ещё ${others.length}`
-          : `and ${others.length} others`}
-    </button>
-  );
   const destination = guest
     ? others.length
       ? " to the channel as guests."
@@ -358,7 +339,7 @@ export function SystemEventText({
     <>
       {ru ? guest ? "Гости канала: " : "Теперь в канале " : <>{actor} added </>}
       {member(first, true)}
-      {expanded && (
+      {expanded ? (
         <span ref={revealed} tabIndex={-1}>
           {others.map((p, index) => (
             <Fragment key={p.memberId}>
@@ -367,10 +348,25 @@ export function SystemEventText({
             </Fragment>
           ))}
         </span>
+      ) : (
+        others.length > 0 && (
+          <>
+            {" "}
+            <button
+              type="button"
+              className="system-event__link"
+              aria-expanded={false}
+              onClick={(event) => {
+                keyboardOpening.current = event.detail === 0;
+                setExpanded(true);
+              }}
+            >
+              {ru ? `и ещё ${others.length}` : `and ${others.length} others`}
+            </button>
+          </>
+        )
       )}
-      {!ru && expanded && destination}
-      {toggle && <> {toggle}</>}
-      {ru ? <> · Инициатор&nbsp;— {actor}</> : !expanded && destination}
+      {ru ? <> · Инициатор {actor}</> : destination}
     </>
   );
 }
