@@ -2,7 +2,7 @@ use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
     EventConnectionError, EventRoute, EventSettings, OwnDraftChange, OwnPostReminderReceipt,
-    OwnScheduledPostChange, PostReactionAddress, ProfilePictureChange, TypingSlot,
+    OwnReadChange, OwnScheduledPostChange, PostReactionAddress, ProfilePictureChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -25,6 +25,7 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
+    OwnReadChange(OwnReadChange),
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
@@ -435,6 +436,7 @@ enum Address {
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
+    Read(OwnReadChange),
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
@@ -595,6 +597,9 @@ impl crate::realtime::EventConsumer for WindowSink {
             self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
             return Ok(None);
         }
+        if let Some(change) = event.own_read_change(self.account.user_id())? {
+            return Ok(Some(Address::Read(change)));
+        }
         if let Some(change) = event.own_draft_change(self.account.user_id())? {
             return Ok(Some(Address::Draft(change)));
         }
@@ -664,6 +669,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::Reactions { addresses }
                 }
                 Address::Membership(change) => Notice::OwnChannelMembership(change),
+                Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),

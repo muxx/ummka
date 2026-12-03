@@ -21,6 +21,8 @@ mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
 mod profile_picture;
 pub(crate) use profile_picture::ProfilePictureChange;
+mod read_state;
+pub use read_state::OwnReadChange;
 mod reminder_receipt;
 mod scheduled_post_change;
 mod typing;

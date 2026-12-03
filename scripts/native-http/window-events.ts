@@ -69,7 +69,7 @@ export function windowEventsFixture() {
       const expected = [
         "?connection_id=&sequence_number=0",
         `?connection_id=${queue}&sequence_number=1`,
-        `?connection_id=${queue}&sequence_number=41`,
+        `?connection_id=${queue}&sequence_number=42`,
         `?connection_id=${replacement}&sequence_number=1`,
       ];
       assert.equal(url.search, expected[visits - 1]);
@@ -173,6 +173,17 @@ export function windowEventsFixture() {
               { from_webhook: "true" },
             ),
             ...Array.from({ length: 25 }, (_, index) => post(index + 16)),
+            eventTextFrame(
+              JSON.stringify({
+                event: "thread_read_changed",
+                seq: 41,
+                data: { timestamp: 4100 },
+                broadcast: {
+                  channel_id: channel,
+                  user_id: "Abc01234567890123456789012",
+                },
+              }),
+            ),
             Buffer.from([0x88, 2, 0x03, 0xe8]),
           ]),
         );

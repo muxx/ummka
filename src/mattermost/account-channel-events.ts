@@ -50,7 +50,35 @@ type ChannelAudienceChange =
   | MembershipAudienceChange
   | { kind: "policyChanged"; freshQueue?: boolean; policyGeneration: number };
 
+type OwnReadChange =
+  | { scope: "channelViews"; channelTimes: Record<string, number> }
+  | {
+      scope: "channelUnread";
+      channelId: string;
+      postId: string;
+      lastViewedAt: number;
+      msgCount: number;
+      msgCountRoot: number;
+      mentionCount: number;
+      mentionCountRoot: number;
+      urgentMentionCount: number;
+    }
+  | {
+      scope: "thread";
+      teamId: string | null;
+      channelId: string;
+      threadId: string;
+      timestamp: number;
+      unreadReplies: number;
+      unreadMentions: number;
+      previousUnreadReplies: number;
+      previousUnreadMentions: number;
+    }
+  | { scope: "channelThreads"; channelId: string; timestamp: number }
+  | { scope: "teamThreads"; teamId: string; timestamp: number | null };
+
 export type ChannelEventNotice =
+  | ({ kind: "ownReadChange" } & OwnReadChange)
   | ChannelHistoryNotice
   | ChannelReactionNotice
   | {

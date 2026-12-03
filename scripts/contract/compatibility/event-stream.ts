@@ -14,6 +14,13 @@ export type FixtureFrame = {
   event?: string;
   seq?: number;
   data?: {
+    channel_times?: Record<string, number>;
+    thread_id?: string;
+    timestamp?: number;
+    unread_replies?: number;
+    unread_mentions?: number;
+    previous_unread_mentions?: number;
+    previous_unread_replies?: number;
     connection_id?: string;
     post?: string;
     draft?: string;
