@@ -131,6 +131,7 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
+import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
   type CommandIntent,
@@ -332,6 +333,7 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
+  const incomingTyping = createEditorTyping(accountLifetime.signal);
   let retired:
     | "unknown_connection"
     | "cancelled"
@@ -1160,15 +1162,25 @@ export async function openAccountRestConnection(
     ) {
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
-          apply,
+          (notice, delivery) => {
+            incomingTyping.apply(
+              notice,
+              liveTyping?.enabled ? liveTyping.intervalMs : null,
+            );
+            return apply(notice, delivery);
+          },
           accountSignal(signal),
-          onSocket,
+          (socket) => {
+            if (socket === null) incomingTyping.clear();
+            onSocket?.(socket);
+          },
           (change) => {
             if (change.kind === "policyChanged") {
               if (change.policyGeneration < policyGeneration) return;
               if (change.policyGeneration > policyGeneration) {
                 policyGeneration = change.policyGeneration;
                 liveTyping = null;
+                incomingTyping.clear();
               }
             }
             onAudience?.(change);
@@ -1176,6 +1188,7 @@ export async function openAccountRestConnection(
         ),
       );
     },
+    incomingTyping: incomingTyping.view,
     composerTyping: {
       enabled: () => !retired && liveTyping?.enabled === true,
       signal: composerTyping(
@@ -2159,6 +2172,7 @@ export async function openAccountRestConnection(
       latestPolicyRead = read;
       liveOwnProfilePolicy = undefined;
       liveTyping = null;
+      incomingTyping.clear();
       const published = await readWhileOpen(
         () =>
           refreshNavigation(

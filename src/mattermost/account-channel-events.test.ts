@@ -1007,3 +1007,198 @@ async function checkRetiredNotice(
     ]);
   }
 }
+
+test("the signed account observer feeds exact editor addresses before history settles", async () => {
+  platform.mobile = true;
+  const channelId = "c".repeat(26);
+  const rootId = "r".repeat(26);
+  const authorId = "p".repeat(26);
+  const ready = deferred<(event: unknown) => void>();
+  const stopped = deferred<void>();
+  const history = deferred<void>();
+  const result = {
+    server: {
+      collapsedThreads: "disabled",
+      separateUnreads: false,
+      nameFormat: "username",
+      lockNameFormat: false,
+      userStatusesEnabled: true,
+      fileUpload: { kind: "disabled" },
+    },
+    eventAddress: { url: "", securePort: "443" },
+    typing: { enabled: true, intervalMs: "9000", maxMembers: "200" },
+  } satisfies Awaited<ReturnType<typeof workspace.loadWorkspaceConfiguration>>;
+  const policy = vi
+    .spyOn(workspace, "loadWorkspaceConfiguration")
+    .mockResolvedValue(result);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  const acknowledged: string[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    const request = args as {
+      receipt: string;
+      events: { onmessage: (event: unknown) => void };
+    };
+    switch (command) {
+      case "open_rest_connection":
+        return 37;
+      case "begin_workspace_policy_load":
+        return 1;
+      case "store_workspace_policy":
+        return "sameInstallation";
+      case "prepare_channel_observer":
+        return "observer";
+      case "run_channel_observer":
+        ready.resolve(request.events.onmessage);
+        return stopped.promise;
+      case "acknowledge_channel_notice":
+        acknowledged.push(request.receipt);
+        return true;
+      case "close_channel_observer":
+        stopped.resolve();
+        return;
+      case "close_rest_connection":
+      case "set_channel_observer_active":
+        return;
+      default:
+        throw Error(`Unexpected operation ${command}`);
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+  const control = new AbortController();
+  const observing = account.observeChannelEvents(async (notice) => {
+    if (notice.kind === "posts") await history.promise;
+  }, control.signal);
+  const main = account.incomingTyping({ channelId });
+  const thread = account.incomingTyping({ channelId, rootId });
+  const mainChanged = vi.fn(),
+    threadChanged = vi.fn();
+  const offMain = main.subscribe(mainChanged),
+    offThread = thread.subscribe(threadChanged);
+  const send = await ready.promise;
+  function socket(value: string | null, generation: number) {
+    send({ kind: "socket", socket: value, generation });
+  }
+  function typing(
+    receipt: string,
+    root: string | null,
+    generation: number,
+    ageMs = 0,
+  ) {
+    send({
+      kind: "notice",
+      receipt,
+      generation,
+      notice: {
+        kind: "typing",
+        channelId,
+        userId: authorId,
+        rootId: root,
+        ageMs,
+      },
+    });
+  }
+  async function ack(receipt: string) {
+    await vi.waitFor(() => expect(acknowledged).toContain(receipt));
+  }
+  try {
+    socket("socket1", 0);
+    typing("unknown", null, 0);
+    await ack("unknown");
+    expect(main.snapshot()).toEqual([]);
+    expect(mainChanged).not.toHaveBeenCalled();
+    await account.refreshWorkspaceServerPolicy();
+    typing("expired", rootId, 0, 9000);
+    await ack("expired");
+    expect(thread.snapshot()).toEqual([]);
+    expect(threadChanged).not.toHaveBeenCalled();
+    ipc.mockClear();
+    typing("main", null, 0);
+    await ack("main");
+    typing("thread", rootId, 0);
+    await ack("thread");
+    expect([main.snapshot(), thread.snapshot()]).toEqual([
+      [authorId],
+      [authorId],
+    ]);
+    expect(mainChanged).toHaveBeenCalledOnce();
+    expect(threadChanged).toHaveBeenCalledOnce();
+    send({
+      kind: "notice",
+      receipt: "posted",
+      generation: 0,
+      notice: {
+        kind: "posts",
+        changes: [
+          {
+            kind: "created",
+            channelId,
+            rootId,
+            postId: "q".repeat(26),
+            authorId,
+            audience: { mentioned: false, following: false },
+          },
+        ],
+      },
+    });
+    await vi.waitFor(() => expect(thread.snapshot()).toEqual([]));
+    expect(main.snapshot()).toEqual([authorId]);
+    expect(acknowledged).not.toContain("posted");
+    history.resolve();
+    await ack("posted");
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "acknowledge_channel_notice",
+      "acknowledge_channel_notice",
+      "acknowledge_channel_notice",
+    ]);
+    expect(policy).toHaveBeenCalledOnce();
+
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect([main.snapshot(), thread.snapshot()]).toEqual([[], []]);
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    socket("socket2", 2);
+    typing("stale", null, 0);
+    typing("current", rootId, 2);
+    await ack("current");
+    expect(acknowledged).not.toContain("stale");
+    expect([main.snapshot(), thread.snapshot()]).toEqual([[], [authorId]]);
+
+    const pending =
+      deferred<
+        Awaited<ReturnType<typeof workspace.loadWorkspaceConfiguration>>
+      >();
+    policy.mockReturnValueOnce(pending.promise);
+    const refreshing = account.refreshWorkspaceServerPolicy();
+    try {
+      expect(thread.snapshot()).toEqual([]);
+      typing("refreshing", null, 2);
+      await ack("refreshing");
+      expect(main.snapshot()).toEqual([]);
+    } finally {
+      pending.resolve({
+        ...result,
+        typing: { ...result.typing, enabled: false },
+      });
+      await refreshing;
+    }
+    typing("disabled", rootId, 2);
+    await ack("disabled");
+    expect(thread.snapshot()).toEqual([]);
+  } finally {
+    history.resolve();
+    offMain();
+    offThread();
+    control.abort();
+    try {
+      await observing;
+    } finally {
+      await account.close();
+    }
+  }
+});

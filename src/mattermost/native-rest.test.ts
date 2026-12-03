@@ -1413,6 +1413,7 @@ test("opens a native account by installation and user ID", async () => {
     "getSavedPostState",
     "getSavedPostUpperBound",
     "hasCachedOriginal",
+    "incomingTyping",
     "isPostSending",
     "isSavedPostPending",
     "lifetime",
