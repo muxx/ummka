@@ -2880,6 +2880,59 @@ test("hidden scrolls and a stale visible notification never acknowledge a row be
   );
 });
 
+test("a modal intercepting the initial post focus leaves the link dismissible after close", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Source message");
+  await openSyntheticDesign();
+  await screen.findByText("Source message");
+  const ready = deferred();
+  const readChannelWindow = account.readChannelWindow.getMockImplementation();
+  if (!readChannelWindow) throw Error("Missing channel window fixture");
+  let held = false;
+  account.readChannelWindow.mockImplementation(async (query) => {
+    if (!held && query.kind === "around" && query.postId === root.id) {
+      held = true;
+      await ready.promise;
+    }
+    return readChannelWindow(query);
+  });
+  const blockedFocus = vi.fn();
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+    this: HTMLElement,
+    options,
+  ) {
+    if (
+      this.dataset.postId === root.id &&
+      document.querySelector("dialog[open]")
+    ) {
+      blockedFocus();
+      return;
+    }
+    focus.call(this, options);
+  });
+  act(() => enqueue("first", href(root.id)));
+  await waitFor(() => expect(held).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  const appearance = await screen.findByRole("dialog", { name: "Appearance" });
+  await act(async () => ready.resolve());
+  await waitFor(() => expect(blockedFocus).toHaveBeenCalled());
+  expect(acks).toEqual([]);
+  act(() => enqueue("next", href(reply.id)));
+  fireEvent(appearance, new Event("cancel", { cancelable: true }));
+  await screen.findByText(/The linked message is waiting/);
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    root.id,
+  ]);
+  closeLink();
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(reply.id);
+});
+
 test("a focused reply only confirms after it enters the outer workspace scroller", async () => {
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   queue.push({ id: "reply", href: href(reply.id) });

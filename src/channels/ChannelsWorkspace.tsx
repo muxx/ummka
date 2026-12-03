@@ -3971,7 +3971,8 @@ export function ChannelsWorkspace({
       if (
         request.signal.aborted ||
         document.visibilityState !== "visible" ||
-        !document.hasFocus()
+        !document.hasFocus() ||
+        document.querySelector("dialog[open]")
       )
         return;
       const page = panes.dataset.page;
@@ -4011,8 +4012,14 @@ export function ChannelsWorkspace({
       }
       // The WebView can position the destination before its window has focus.
       const location = destinationPosition();
-      if (location === "visible" || destination.position === "absent")
-        destination.position = location;
+      if (location === "visible") destination.position = location;
+      else if (destination.position === "absent") {
+        // A modal can have intercepted the ready row's only focus attempt.
+        destination.position =
+          timeline.focus && document.querySelector("dialog[open]")
+            ? "positioned"
+            : location;
+      }
       if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
         return;
@@ -4026,6 +4033,7 @@ export function ChannelsWorkspace({
     window.addEventListener("focus", schedule);
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", schedule);
+    document.addEventListener("close", schedule, true);
     scene.addEventListener("focusin", schedule);
     scene.addEventListener("focusout", schedule);
     scene.addEventListener("scroll", schedule, true);
@@ -4038,6 +4046,7 @@ export function ChannelsWorkspace({
       window.removeEventListener("focus", schedule);
       window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", schedule);
+      document.removeEventListener("close", schedule, true);
       scene.removeEventListener("focusin", schedule);
       scene.removeEventListener("focusout", schedule);
       scene.removeEventListener("scroll", schedule, true);
