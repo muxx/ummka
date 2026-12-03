@@ -232,6 +232,9 @@
   background: var(--row-hover);
 }
 @media (hover: hover) and (pointer: fine) {
+  .timeline-post {
+    --timeline-group-start: 9px;
+  }
   .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;

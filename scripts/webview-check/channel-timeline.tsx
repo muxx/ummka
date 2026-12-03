@@ -374,8 +374,13 @@ export async function checkChannelTimeline() {
           const toolbar = rows[2]
             .querySelector(".timeline-post-tools")
             ?.getBoundingClientRect();
-          if (!copy || !toolbar || copy.right > toolbar.left + 0.5)
-            throw Error("The post toolbar crosses its Copy code button");
+          if (!copy || !toolbar || copy.top + copy.height / 2 < toolbar.bottom)
+            throw Error("The post toolbar blocks the center of Copy code");
+          const wrapper = rows[2]
+            .querySelector(".post-code-desktop")
+            ?.getBoundingClientRect();
+          if (!wrapper || code.right > wrapper.right + 0.5)
+            throw Error("The code box exceeds the post body width");
         }
         if (isAndroid) {
           const button = rows[2]
