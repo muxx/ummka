@@ -446,6 +446,7 @@ enum Address {
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
+    TeamDeparture(String),
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -601,7 +602,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 team_id: team_id.to_owned(),
                 own,
             })?;
-            return Ok(None);
+            return Ok(own.then(|| Address::TeamDeparture(team_id.to_owned())));
         }
         if event
             .guests_deactivated()
@@ -704,6 +705,13 @@ impl crate::realtime::EventConsumer for WindowSink {
                         .await
                         .map_err(history_event_error)?;
                     Notice::OwnChannelMembership(change)
+                }
+                Address::TeamDeparture(team) => {
+                    self.owner
+                        .with_history(&self.sessions, move |view| view.remove_departed_team(&team))
+                        .await
+                        .map_err(history_event_error)?;
+                    Notice::Reconcile
                 }
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),

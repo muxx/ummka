@@ -71,6 +71,9 @@ function Permalink({
           reference.postId,
           remote,
           owner.signal,
+          ["O", "P"].includes(reference.channelType)
+            ? reference.team
+            : undefined,
         );
         if (!post || version !== revision || owner.signal.aborted) return;
         sourceRoot = post.rootId;

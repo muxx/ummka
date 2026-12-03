@@ -2871,6 +2871,7 @@ export async function openAccountRestConnection(
       postId: string,
       online: boolean,
       signal: AbortSignal,
+      sourceTeam?: string,
     ) {
       return withAccountLifetime(async (active) => {
         const cached = () =>
@@ -2879,6 +2880,7 @@ export async function openAccountRestConnection(
             channelId,
             postId,
             requireMembership: true,
+            sourceTeam,
           });
         if (!online) return cached();
         const load = await historyWriter.begin(channelId);

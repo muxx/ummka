@@ -46,6 +46,14 @@ impl super::AccountHistory {
                 params![channel, member],
             )?;
             if member {
+                let restored = tx.execute(
+                    "UPDATE channel_membership_change SET departed=0, empty_revision=lower(hex(randomblob(16)))
+                     WHERE channel_id=?1 AND departed=1",
+                    [channel],
+                )?;
+                if restored != 0 {
+                    super::posts::advance_deletion_revision(tx, channel)?;
+                }
                 tx.execute(
                     "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
                     [channel],

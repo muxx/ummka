@@ -476,6 +476,50 @@ fn permalink_source_requires_its_own_channel_and_is_hidden_after_departure()
             .read_post_for_channel(ROOT, Some(CHANNEL))?
             .is_none()
     );
+    offline.set_permalink_membership(CHANNEL, true)?;
+    let refresh = offline.begin_channel_load(CHANNEL)?;
+    offline.apply_channel_page(refresh, &[root(12, json!([]))])?;
+    assert!(
+        offline
+            .read_post_for_channel(ROOT, Some(CHANNEL))?
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let team = super::super::DirectoryTeam {
+        id: TEAM.into(),
+        name: "source".into(),
+        display_name: "Source".into(),
+        preference_rank: None,
+        roles: None,
+        group_constrained: None,
+        last_team_icon_update: None,
+    };
+    let teams = [team];
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, json!([]))])?;
+    assert!(
+        view.read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_some()
+    );
+    let stale = view.begin_team_directory_load()?;
+    view.remove_departed_team(TEAM)?;
+    assert!(!view.store_team_directory(stale, &teams, None)?);
+    drop(view);
+    let mut reopened = AccountHistory::open(temp.path(), &identity)?;
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
     Ok(())
 }
 

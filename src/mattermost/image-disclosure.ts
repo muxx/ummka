@@ -6,7 +6,7 @@ export function disclosureScope(server: string, user: string) {
 const defaultKey = (scope: string) => scope + "default";
 export function observeImageDefault(scope: string) {
   const key = defaultKey(scope);
-  const started = localStorage.getItem(key);
+  const started = globalThis.localStorage?.getItem(key);
   return () => {
     if (started && localStorage.getItem(key) === started) {
       localStorage.removeItem(key);

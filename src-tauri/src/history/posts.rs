@@ -1011,10 +1011,24 @@ impl AccountHistory {
         id: &str,
         member_channel: Option<&str>,
     ) -> Result<Option<StoredPost>, HistoryError> {
+        self.read_post_for_team(id, member_channel, None)
+    }
+
+    pub(crate) fn read_post_for_team(
+        &mut self,
+        id: &str,
+        member_channel: Option<&str>,
+        source_team: Option<&str>,
+    ) -> Result<Option<StoredPost>, HistoryError> {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
+            if let Some(team) = source_team
+                && !tx.prepare_cached("SELECT 1 FROM joined_team WHERE name=?1")?.exists([team])?
+            {
+                return Ok(None);
+            }
             if let Some(channel) = member_channel
                 && (super::departure::is_departed(tx, channel)? || tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2)))",
