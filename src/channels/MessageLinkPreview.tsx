@@ -148,7 +148,8 @@ function Permalink({
         ) {
           void read(online);
         } else if (change.kind === "deleted" && sourceRoot === undefined) {
-          void read(false);
+          revision++;
+          void read(online);
         }
       },
     );

@@ -364,6 +364,28 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
+  const permalinkMembership = new Map<string, Promise<boolean>>();
+  function verifySourceChannel(team: string, channelId: string) {
+    const key = JSON.stringify([team, channelId]);
+    const pending = permalinkMembership.get(key);
+    if (pending) return pending;
+    const signal = accountLifetime.signal;
+    const check = checkPermalinkRejoin(
+      rid,
+      team,
+      channelId,
+      signal,
+      async () => {
+        const member = await channels.getChannelMember(
+          { channelId, userId },
+          { signal },
+        );
+        return member.channelId === channelId && member.userId === userId;
+      },
+    ).finally(() => permalinkMembership.delete(key));
+    permalinkMembership.set(key, check);
+    return check;
+  }
   const { retireEmoji, ...imageSources } = accountImageSources(
     rid,
     accountLifetime.signal,
@@ -2884,23 +2906,9 @@ export async function openAccountRestConnection(
             sourceTeam,
           });
         if (!online) return cached();
-        if (
-          sourceTeam &&
-          !(await checkPermalinkRejoin(
-            rid,
-            sourceTeam,
-            channelId,
-            active,
-            async () => {
-              const member = await channels.getChannelMember(
-                { channelId, userId },
-                { signal: active },
-              );
-              return member.channelId === channelId && member.userId === userId;
-            },
-          ))
-        )
+        if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
           return null;
+        active.throwIfAborted();
         const load = await historyWriter.begin(channelId);
         const changes: ReturnType<typeof channelPostChange>[] = [];
         let denied = false;

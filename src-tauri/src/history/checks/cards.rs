@@ -540,6 +540,16 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
             .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
             .is_some()
     );
+    // A roster refresh can be the first observation of a departure while offline.
+    for roster in [&[][..], teams.as_slice()] {
+        let load = reopened.begin_team_directory_load()?;
+        assert!(reopened.store_team_directory(load, roster, None)?);
+    }
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
     Ok(())
 }
 

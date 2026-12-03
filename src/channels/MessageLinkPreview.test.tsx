@@ -215,3 +215,41 @@ test("an edit refreshes the source, deleting its root removes the quoted reply",
   await act(async () => changed({ kind: "deleted", postId: parent }));
   expect(screen.queryByText("Edited source")).toBeNull();
 });
+
+test("a root deletion before the first source response fences the captured reply", async () => {
+  const parent = "r".repeat(26);
+  let deliver!: (post: typeof source) => void;
+  let changed!: NonNullable<
+    Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
+  >;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          deliver = resolve;
+        }),
+    )
+    .mockResolvedValue(null);
+  renderQuote({
+    readPermalinkPost: read,
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {} }),
+    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    subscribeToChannelHistory: (
+      _channel,
+      _listener,
+      _previews,
+      invalidated,
+    ) => {
+      if (!invalidated) throw Error("Missing invalidation");
+      changed = invalidated;
+      return () => {};
+    },
+  });
+  await act(async () => changed({ kind: "deleted", postId: parent }));
+  await act(async () => deliver({ ...source, rootId: parent }));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Private release")).toBeNull();
+});
