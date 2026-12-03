@@ -30,6 +30,7 @@ pub use membership::{ChannelMembershipEvent, MembershipChange};
 pub use post_change::{ChannelPostChange, PostChangeKind};
 pub use reminder_receipt::OwnPostReminderReceipt;
 pub use scheduled_post_change::OwnScheduledPostChange;
+pub(crate) use typing::ChannelTyping;
 pub use typing::TypingEvent;
 
 use crate::rest::is_mattermost_id;

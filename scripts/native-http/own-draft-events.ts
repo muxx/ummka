@@ -13,6 +13,7 @@ function route(path: string) {
 }
 const channel = "c".repeat(26);
 const root = "r".repeat(26);
+const otherRoot = "w".repeat(26);
 const team = "t".repeat(26);
 const initialQueue = "a".repeat(26);
 const replacement = "b".repeat(26);
@@ -30,7 +31,7 @@ function frame(
   return JSON.stringify({ seq, event, data, broadcast });
 }
 
-function post(seq: number) {
+function post(seq: number, rootId = "", author?: string) {
   return frame(
     seq,
     "posted",
@@ -38,10 +39,20 @@ function post(seq: number) {
       post: JSON.stringify({
         id: String(seq).padStart(26, "0"),
         channel_id: channel,
-        root_id: "",
+        root_id: rootId,
+        user_id: author,
       }),
     },
     { channel_id: channel },
+  );
+}
+
+function typing(seq: number, user: string, rootId: string, recipient = "") {
+  return frame(
+    seq,
+    "typing",
+    { user_id: user, parent_id: rootId },
+    { user_id: recipient, channel_id: channel, omit_users: { [user]: true } },
   );
 }
 
@@ -145,7 +156,13 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         send(
           frame(0, "hello", { connection_id: replacement }),
           post(1),
-          scheduled(2, "updated", owner, scheduledRoot, ""),
+          typing(2, peer, ""),
+          typing(3, owner, ""),
+          typing(4, peer, "private address", "x".repeat(26)),
+          typing(5, peer, root),
+          post(6, root, peer),
+          typing(7, peer, otherRoot),
+          scheduled(8, "updated", owner, scheduledRoot, ""),
         );
         break;
       case 4:
@@ -161,7 +178,11 @@ export function ownDraftEventsFixture(owner: string, peer: string) {
         );
         break;
       case 5:
-        send(draft(6, "draft_deleted", peer, root), post(7));
+        send(
+          draft(6, "draft_deleted", peer, root),
+          post(7),
+          typing(8, owner, root),
+        );
         break;
     }
   }

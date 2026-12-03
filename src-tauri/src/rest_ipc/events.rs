@@ -1,11 +1,12 @@
 use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
-    ChannelPostChange, Continuity, EventActivity, EventAvailability, EventConnectionError,
-    EventRoute, EventSettings, OwnDraftChange, OwnPostReminderReceipt, OwnScheduledPostChange,
-    PostReactionAddress, ProfilePictureChange, TypingSlot,
+    ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
+    EventConnectionError, EventRoute, EventSettings, OwnDraftChange, OwnPostReminderReceipt,
+    OwnScheduledPostChange, PostReactionAddress, ProfilePictureChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
+use std::time::Instant;
 
 mod membership;
 use membership::{ActiveMembers, ChannelAudienceChange, OwnChannelMembership, own_membership};
@@ -17,13 +18,23 @@ use uuid::Uuid;
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Notice {
-    Posts { changes: Vec<ChannelPostChange> },
-    Reactions { addresses: Vec<PostReactionAddress> },
+    Posts {
+        changes: Vec<ChannelPostChange>,
+    },
+    Reactions {
+        addresses: Vec<PostReactionAddress>,
+    },
     OwnChannelMembership(OwnChannelMembership),
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
     ProfilePicture(ProfilePictureChange),
+    Typing {
+        #[serde(flatten)]
+        address: ChannelTyping,
+        #[serde(rename = "ageMs")]
+        age_ms: u64,
+    },
     Reconcile,
 }
 
@@ -422,6 +433,7 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     ProfilePicture(ProfilePictureChange),
+    Typing(ChannelTyping, Instant),
     Reconcile,
 }
 
@@ -585,6 +597,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));
         }
+        if let Some(typing) = event.channel_typing(self.account.user_id())? {
+            return Ok(Some(Address::Typing(typing, Instant::now())));
+        }
         event
             .channel_post_change(self.account.user_id())
             .map(|change| change.map(Address::Post))
@@ -633,6 +648,10 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),
+                Address::Typing(address, received) => Notice::Typing {
+                    address,
+                    age_ms: u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX),
+                },
                 Address::Reconcile => Notice::Reconcile,
             };
             deliver(&self.owner, &self.observer, &self.events, notice).await?;

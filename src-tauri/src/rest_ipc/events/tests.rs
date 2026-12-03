@@ -376,3 +376,93 @@ async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
         assert_eq!(packet["change"], json!({"kind":"activeMembersChanged"}));
     }
 }
+
+#[tokio::test]
+async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
+    let (sink, _, packets) = fixture().await;
+    let channel = "c".repeat(26);
+    let user = "a".repeat(26);
+    let first_root = "r".repeat(26);
+    let other_root = "b".repeat(26);
+    let post = "p".repeat(26);
+    let account = sink.account.user_id();
+    let typing = |author: &str, root: &str, recipient: &str| {
+        frame(
+            "typing",
+            json!({"user_id":author,"parent_id":root}),
+            json!({"channel_id":channel,"user_id":recipient,"omit_users":{(author):true}}),
+        )
+    };
+    let posted = frame(
+        "posted",
+        json!({"post":json!({"id":post,"root_id":first_root,"channel_id":channel,"user_id":user}).to_string()}),
+        json!({"channel_id":channel}),
+    );
+    let addresses: Vec<_> = [
+        typing(&user, "", ""),
+        typing(account, "invalid own root", ""),
+        typing(&user, "invalid foreign root", "x".repeat(26).as_str()),
+        typing(&user, &first_root, account),
+        posted,
+        typing(&user, &other_root, ""),
+    ]
+    .into_iter()
+    .filter_map(|event| sink.project(event, Continuity::Continuing).unwrap())
+    .collect();
+    let mut applying = std::pin::pin!(sink.apply(addresses));
+    for (index, mut notice) in [
+        json!({"kind":"typing","channelId":channel,"userId":user,"rootId":null}),
+        json!({"kind":"typing","channelId":channel,"userId":user,"rootId":first_root}),
+        json!({"kind":"posts", "changes":[{"kind":"created","channelId":channel,"postId":post,"rootId":first_root,"authorId":user,"notification":{"image":false,"otherFile":false},"audience":{"mentioned":false,"following":false}}]}),
+        json!({"kind":"typing","channelId":channel,"userId":user,"rootId":other_root}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(futures_util::poll!(&mut applying).is_pending());
+        let packet = {
+            let events = packets.lock().unwrap();
+            assert_eq!(events.len(), index + 2, "one pending receipt at a time");
+            events.last().unwrap().clone()
+        };
+        assert_eq!(packet["kind"], "notice");
+        assert_eq!(packet["generation"], 1);
+        if notice["kind"] == "typing" {
+            let age = packet["notice"]["ageMs"].as_u64().expect("monotonic age");
+            if index != 0 {
+                assert!(age >= 50, "decoded during the previous receipt: {age} ms");
+            }
+            notice["ageMs"] = json!(age);
+        }
+        assert_eq!(packet["notice"], notice);
+        if index == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert!(futures_util::poll!(&mut applying).is_pending());
+            assert_eq!(packets.lock().unwrap().len(), 2);
+        }
+        let receipt = sink.owner.events.lock().unwrap().current(&sink.observer).unwrap().pending.take().unwrap();
+        assert_eq!(packet["receipt"], receipt.id);
+        assert!(receipt.valid);
+        receipt.ack.send(()).unwrap();
+    }
+    assert_eq!(applying.await, Ok(()));
+
+    for malformed in [
+        typing("bad author", "", ""),
+        typing(&user, "bad root", ""),
+        typing(&user, "", "bad recipient"),
+        frame(
+            "typing",
+            json!({"user_id":user,"parent_id":""}),
+            json!({"channel_id":"bad channel"}),
+        ),
+    ] {
+        assert!(matches!(
+            sink.project(malformed, Continuity::Continuing),
+            Err(EventConnectionError::Protocol(
+                crate::realtime::StreamError::InvalidFrame
+            ))
+        ));
+    }
+    assert_eq!(packets.lock().unwrap().len(), 5);
+}
