@@ -480,6 +480,24 @@ test.each(["archived", "recovered", "deleted", "lost channel"] as const)(
     ).toEqual(archived ? ["before"] : ["before", "latest"]);
   },
 );
+test("a storage failure during a background count leaves the restored window visible", async () => {
+  const native = account();
+  const saved = page(root, { ...old, type: "system_add_to_channel" });
+  native.readChannelWindow.mockResolvedValue(saved);
+  const count = deferred<never>();
+  native.refreshChannelHistory.mockReturnValueOnce(count.promise);
+  const view = open(native, {
+    request: { kind: "restore", requestId: 1, position: [root.id] },
+  });
+  await waitFor(() => expect(view.result.current.page).toBe(saved));
+  await act(async () => count.reject("history_storage_unavailable"));
+  expect(view.result.current).toMatchObject({
+    status: "ready",
+    notice: "storage",
+    page: saved,
+  });
+});
+
 test("a newer signed body survives an older unscoped refusal", async () => {
   const native = account();
   const event = { ...old, type: "system_add_to_channel" };

@@ -231,14 +231,11 @@ async function recheckEvent(
     if (!confirmed) restrict?.({ kind: "unavailable", postId });
   };
   try {
-    const anchor = await retryPostObservation(
-      () => {
-        started = performance.now();
-        confirmed = false;
-        return connection.readPostAnchor(postId, signal);
-      },
-      signal,
-    );
+    const anchor = await retryPostObservation(() => {
+      started = performance.now();
+      confirmed = false;
+      return connection.readPostAnchor(postId, signal);
+    }, signal);
     signal.throwIfAborted();
     if (anchor.deleted) hide();
     return "checked";

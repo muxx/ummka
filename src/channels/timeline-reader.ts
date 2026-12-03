@@ -758,7 +758,8 @@ export function createTimelineReader(
       const failure = workspaceFailure(error, "network");
       if (failure === "network" || failure === "storage") {
         if (edge) failEdge(edge, historyPageFailure(error, online));
-        else if (returnPlace) publish({ ...state, notice: failure });
+        else if (returnPlace || savedWasShown)
+          publish({ ...state, notice: failure });
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
