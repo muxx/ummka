@@ -15267,6 +15267,59 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
   );
 });
 
+test("a category confirmation keeps newly unread channels outside the original selection", async () => {
+  const account = mount(true, true, { unreadCategory: true });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  const saved = await account.readTeamSidebar();
+  const readDesign = {
+    ...saved,
+    data: {
+      ...saved.data,
+      channels: saved.data.channels.map(
+        (room: ReturnType<typeof projectTeamSidebar>["channels"][number]) =>
+          room.id === design
+            ? { ...room, msgCountRoot: room.totalMsgCountRoot }
+            : room,
+      ),
+    },
+  };
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  async function returnToWindow(sidebar: typeof saved) {
+    account.readTeamSidebar.mockResolvedValue(sidebar);
+    focused.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    focused.mockReturnValue(true);
+    await act(async () => {
+      fireEvent(window, new Event("focus"));
+    });
+  }
+  try {
+    await returnToWindow(readDesign);
+    fireEvent.click(button);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark all as read" }),
+    );
+    const prompt = within(
+      await screen.findByRole("dialog", {
+        name: "Mark this category as read?",
+      }),
+    );
+    await returnToWindow(saved);
+    account.markChannelsRead.mockResolvedValue({ [general]: 125 });
+    fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+    await waitFor(() =>
+      expect(account.markChannelsRead).toHaveBeenCalledExactlyOnceWith(
+        [general],
+        expect.any(AbortSignal),
+      ),
+    );
+  } finally {
+    focused.mockRestore();
+  }
+});
+
 test("an empty category leaves its bulk command disabled", async () => {
   const account = mount(true);
   fireEvent.click(

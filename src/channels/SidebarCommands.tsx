@@ -84,7 +84,10 @@ export function SidebarCommands({
 }) {
   const { connection, team, online, limit, report } = context;
   const text = sidebarCategoryCopy[menu.language];
-  const [page, setPage] = useState<Page>();
+  const [selection, setPage] = useState<
+    Exclude<Page, "readAll"> | { kind: "readAll"; channelIds: string[] }
+  >();
+  const page = typeof selection === "object" ? selection.kind : selection;
   const [focus, setFocus] = useState<string>();
   const [name, setName] = useState(category?.displayName ?? "");
   if (!online && page === "readAll") setPage(undefined);
@@ -259,7 +262,11 @@ export function SidebarCommands({
           .map((room) => room.id)
       : [];
   const rooms = context.snapshot?.data.channels ?? [];
-  const readIds = channel ? [channel.id] : categoryUnreads;
+  const readIds = channel
+    ? [channel.id]
+    : typeof selection === "object"
+      ? selection.channelIds
+      : categoryUnreads;
   const readKeys = [
     ...readIds.map((id) => "read:" + id),
     ...(category ? ["read-category:" + category.id] : []),
@@ -332,7 +339,13 @@ export function SidebarCommands({
         label={titles[target]}
         detail={detail}
         disabled={disabled || blocked}
-        onClick={() => setPage(target)}
+        onClick={() =>
+          setPage(
+            target === "readAll"
+              ? { kind: target, channelIds: categoryUnreads }
+              : target,
+          )
+        }
       />
     );
   }
