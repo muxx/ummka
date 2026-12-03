@@ -131,10 +131,12 @@
 }
 
 .published-post > :first-child,
+.published-post > .post-code-desktop:first-child > pre,
 .published-post li > :first-child {
   margin-block-start: 0;
 }
-.published-post > :last-child {
+.published-post > :last-child,
+.published-post > .post-code-desktop:last-child > pre {
   margin-block-end: 0;
 }
 @media (max-width: 740px) {
