@@ -382,6 +382,29 @@ export function useComposerSuggestions({
   const listId = `${id}-commands`;
   const hintId = `${id}-hint`;
   const optionId = (index: number) => `${listId}-${index}`;
+  const activeId = selected >= 0 ? optionId(selected) : undefined;
+  // A signed response can insert sections above the current keyboard choice.
+  const layout = options
+    .map((option) => option.mention?.section ?? "command")
+    .join("|");
+  useLayoutEffect(() => {
+    if (!eligible || !layout) return;
+    const list = popup.current;
+    const row = activeId && list?.ownerDocument.getElementById(activeId);
+    if (list && row) {
+      const viewport = list.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      const heading = row.parentElement?.querySelector(
+        ":scope > .composer-mention__heading",
+      );
+      const headingHeight = heading?.getBoundingClientRect().height ?? 0;
+      list.scrollTop +=
+        Math.min(
+          0,
+          bounds.top - headingHeight - viewport.top - list.clientTop,
+        ) || Math.max(0, bounds.bottom - viewport.bottom);
+    }
+  }, [activeId, eligible, layout]);
   const missingText = missing ? copy[language].missing(missing) : "";
 
   function retain(next: Input | null) {
@@ -511,21 +534,6 @@ export function useComposerSuggestions({
       (selected + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
       options.length;
     setCursor(optionCursor(options[index], index));
-    const list = popup.current;
-    const row = list?.ownerDocument.getElementById(optionId(index));
-    if (list && row) {
-      const viewport = list.getBoundingClientRect();
-      const bounds = row.getBoundingClientRect();
-      const heading = row.parentElement?.querySelector(
-        ":scope > .composer-mention__heading",
-      );
-      const headingHeight = heading?.getBoundingClientRect().height ?? 0;
-      list.scrollTop +=
-        Math.min(
-          0,
-          bounds.top - headingHeight - viewport.top - list.clientTop,
-        ) || Math.max(0, bounds.bottom - viewport.bottom);
-    }
     return true;
   }
 
@@ -546,7 +554,7 @@ export function useComposerSuggestions({
             : "draft-command-option"
         }
         id={optionId(index)}
-        key={optionId(index)}
+        key={optionCursor(option, index)}
         role="option"
         tabIndex={-1}
         aria-selected={selected === index}
@@ -627,7 +635,7 @@ export function useComposerSuggestions({
       "aria-autocomplete":
         (source || mentions) && enabled ? ("list" as const) : undefined,
       "aria-controls": options.length ? listId : undefined,
-      "aria-activedescendant": selected >= 0 ? optionId(selected) : undefined,
+      "aria-activedescendant": activeId,
       "aria-describedby": hint || missing ? hintId : undefined,
     },
     panel: (

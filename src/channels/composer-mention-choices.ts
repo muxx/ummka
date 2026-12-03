@@ -92,30 +92,30 @@ export const mentionChoiceCopy = {
   },
 } satisfies Record<EntryLanguage, unknown>;
 
-function startsWord(text: string, term: string) {
+function matchesPrefix(text: string, term: string, separators: string) {
   const value = text.toLowerCase();
-  return (
-    value.startsWith(term) ||
-    value.split(/\s+/u).some((word) => word.startsWith(term))
-  );
+  if (value.startsWith(term)) return true;
+  for (const separator of separators) {
+    if (value.includes(separator + term)) return true;
+    if (term.startsWith(separator) && value.includes(term)) return true;
+  }
+  return false;
 }
 
-/** Mattermost matches the username, names and nickname by prefix. */
+/** Web searches handles from each dot, hyphen or underscore, and names by word. */
 function personMatches(person: MentionPerson, term: string) {
-  if (!term) return true;
-  return [
-    person.username,
-    person.remoteUsername,
-    person.nickname,
-    `${person.firstName} ${person.lastName}`,
-  ].some((field) => startsWord(field, term));
+  return (
+    matchesPrefix(person.username, term, ".-_") ||
+    matchesPrefix(person.remoteUsername, term, ".-_") ||
+    matchesPrefix(person.nickname, term, " ") ||
+    matchesPrefix(`${person.firstName} ${person.lastName}`, term, " ")
+  );
 }
 
 function groupMatches(group: SuggestedMentionGroup, term: string) {
   return (
-    !term ||
-    group.name.toLowerCase().startsWith(term) ||
-    startsWord(group.displayName, term)
+    matchesPrefix(group.name, term, ".-_") ||
+    matchesPrefix(group.displayName, term, " ")
   );
 }
 

@@ -347,8 +347,13 @@ test("incoming people do not change a special mention selected with the keyboard
   await waitFor(() =>
     expect(mentions.account.readMentionPeople).toHaveBeenCalled(),
   );
+  const list = screen.getByRole("listbox");
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  const channel = screen.getByRole("option", { selected: true });
+  channel.getBoundingClientRect = () => new DOMRect(0, 340, 390, 48);
   await act(async () => resolve({ users: [alice], outOfChannel: [bob] }));
   await screen.findByRole("option", { name: "@alice. Алиса" });
+  expect(list.scrollTop).toBe(128);
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("@channel ");
 });

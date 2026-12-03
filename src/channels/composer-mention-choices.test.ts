@@ -151,3 +151,23 @@ test("a person is named by full name and nickname", () => {
   expect(mentionAvatarName(bob)).toBe("Боб");
   expect(mentionAvatarName(person("d", "dan"))).toBe("dan");
 });
+
+test.each(["engineering", "-engineering", "tools", "ws", "delivery"])(
+  "matches group handle segments and display names for %s",
+  (term) => {
+    const group = {
+      ...design,
+      name: "release-engineering.tools_ws",
+      displayName: "Delivery",
+    };
+    expect(
+      composerMentionChoices({
+        term,
+        groups: { term, rows: [group] },
+        channelMentions: false,
+        edited: false,
+        language: "en",
+      }).map((row) => row.handle),
+    ).toEqual([group.name]);
+  },
+);
