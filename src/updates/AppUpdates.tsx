@@ -26,7 +26,6 @@ import "./updates.css";
 
 const words = {
   ru: {
-    entry: "Проверить обновления",
     menu: "Обновления Ummka",
     area: "Обновления Ummka",
     current: `Установлена Ummka ${version}`,
@@ -53,7 +52,6 @@ const words = {
     hide: "Скрыть до следующей проверки",
   },
   en: {
-    entry: "Check for updates",
     menu: "Ummka updates",
     area: "Ummka updates",
     current: `Ummka ${version} is up to date`,
@@ -106,30 +104,24 @@ const Updates = createContext<{
   dismiss: () => void;
   notice: Notice | null;
   installing: boolean;
+  offeredVersion?: string;
   language: EntryLanguage;
 } | null>(null);
 
-export function UpdateEntry({
-  account = false,
-  onSelect,
-}: {
-  account?: boolean;
-  onSelect?: () => void;
-}) {
+export function UpdateEntry({ onSelect }: { onSelect?: () => void }) {
   const update = useContext(Updates);
   if (!update) return null;
   const w = words[update.language];
   return (
     <button
       type="button"
-      className={account ? "entry-secondary" : "app-update-entry"}
-      data-update-focus-target={!account || undefined}
+      className="entry-secondary"
       onClick={() => {
         onSelect?.();
         update.manual();
       }}
     >
-      {account ? w.menu : w.entry}
+      {w.menu}
     </button>
   );
 }
@@ -160,13 +152,110 @@ export function useUpdateInteractionLock() {
 }
 export function UpdateNotice({
   saveDrafts,
+  anchor,
 }: {
   saveDrafts?: SaveUpdateDrafts;
+  anchor?: string;
 }) {
   const update = useContext(Updates);
+  const manual = update?.manual;
+  const language = update?.language;
+  useEffect(() => {
+    if (usesMacOSOverlay && manual)
+      return nativeUpdateMenu(language === "ru", manual);
+  }, [language, manual]);
+  const surface = useRef<HTMLElement>(null);
+  // Expose an empty live region for a paint before publishing a retained offer.
+  const [regionReady, setRegionReady] = useState(!update?.notice);
+  useEffect(() => {
+    if (regionReady) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setRegionReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [regionReady]);
+  const notice = regionReady ? update?.notice : null;
+  const showing = Boolean(notice);
+  useLayoutEffect(() => {
+    const card = surface.current;
+    const frame = card?.closest<HTMLElement>(".channels-frame");
+    if (!card || !frame || !showing) return;
+    const panes = frame.querySelector<HTMLElement>(".channels-panes");
+    if (!panes) return;
+    let content: HTMLElement | null = null;
+    const measure = () => {
+      card.toggleAttribute("data-narrow", card.clientWidth <= 207);
+      if (content) {
+        card.style.setProperty(
+          "--update-room",
+          `${Math.max(0, content.clientWidth - (anchor ? 16 : 18))}px`,
+        );
+        if (!anchor) return;
+        const rect = content.getBoundingClientRect();
+        const outer = frame.getBoundingClientRect();
+        // A pane can be sliding into view. Its layout position already points to its destination.
+        let left = 8;
+        let node: HTMLElement = content;
+        while (node !== frame) {
+          left += node.offsetLeft;
+          const parent = node.offsetParent;
+          if (!(parent instanceof HTMLElement)) break;
+          left += parent.clientLeft;
+          node = parent;
+        }
+        card.style.setProperty("--update-left", `${left}px`);
+        card.style.setProperty(
+          "--update-anchor",
+          `${rect.top - outer.top + 8}px`,
+        );
+        card.style.setProperty("--update-height", `${card.offsetHeight}px`);
+        card.setAttribute("data-positioned", "");
+      }
+    };
+    let pendingFrame = 0;
+    const size = new ResizeObserver(() => {
+      cancelAnimationFrame(pendingFrame);
+      pendingFrame = requestAnimationFrame(measure);
+    });
+    const layout = new MutationObserver(() => bind());
+    const bind = () => {
+      size.disconnect();
+      layout.disconnect();
+      size.observe(card);
+      content = panes.querySelector<HTMLElement>(
+        anchor ?? ".channels-sidebar > .channels-pane-body",
+      );
+      if (content) size.observe(content);
+      if (anchor) {
+        size.observe(frame);
+        card.style.removeProperty("--update-anchor");
+        card.removeAttribute("data-positioned");
+        // Details panes can mount lazily or replace a retained, hidden panel.
+        layout.observe(panes, { childList: true });
+        for (const pane of panes.children) {
+          layout.observe(pane, {
+            childList: true,
+            attributes: true,
+            attributeFilter: ["hidden"],
+          });
+        }
+        const bar = frame.querySelector(".channels-bar");
+        if (bar) size.observe(bar);
+      }
+      measure();
+    };
+    bind();
+    return () => {
+      cancelAnimationFrame(pendingFrame);
+      layout.disconnect();
+      size.disconnect();
+      card.style.removeProperty("--update-anchor");
+      card.removeAttribute("data-positioned");
+    };
+  }, [showing, anchor]);
   const previousFocus = useRef<HTMLElement | null>(null);
   const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
-    const strip = controls?.parentElement;
+    const strip = controls?.closest("section");
     if (!strip) return;
     return () => {
       const previous = previousFocus.current;
@@ -188,10 +277,10 @@ export function UpdateNotice({
       };
   }, []);
   if (!update) return null;
-  const { notice } = update;
   const w = words[update.language];
   return (
     <section
+      ref={surface}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
         if (
@@ -202,36 +291,59 @@ export function UpdateNotice({
           previousFocus.current = from;
         }
       }}
-      className={notice ? "app-update-strip" : "app-update-idle"}
+      className={notice ? "app-update-card" : "app-update-idle"}
+      data-reading-overlay={Boolean(anchor) || undefined}
+      data-action-below={
+        Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
+      }
       data-android={isAndroid || undefined}
       aria-label={notice ? w.area : undefined}
     >
-      <p role="status">{notice?.text}</p>
-      {notice && (
-        <span className="app-update-actions" ref={controlsRef}>
-          {notice.action && (
-            <button
-              type="button"
-              ref={actionRef}
-              aria-disabled={!notice.run || undefined}
-              onClick={() => notice.run?.(saveDrafts)}
-            >
-              {notice.action}
-            </button>
+      <div className="update-card-body">
+        <svg className="update-glyph" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
+        </svg>
+        <p role="status">
+          {notice && update.offeredVersion ? (
+            <>
+              {update.language === "ru" && (
+                <span className="update-visually-hidden">Доступна </span>
+              )}
+              {`Ummka ${update.offeredVersion}`}
+              {update.language === "en" && (
+                <span className="update-visually-hidden"> is available</span>
+              )}
+            </>
+          ) : (
+            notice?.text
           )}
-          <button
-            ref={close}
-            className="update-dismiss"
-            aria-disabled={update.installing || undefined}
-            type="button"
-            aria-label={w.hide}
-            data-tooltip={w.hide}
-            onClick={update.dismiss}
-          >
-            ×
-          </button>
-        </span>
-      )}
+        </p>
+        {notice && (
+          <span className="update-card-actions" ref={controlsRef}>
+            {notice.action && (
+              <button
+                type="button"
+                ref={actionRef}
+                aria-disabled={!notice.run || undefined}
+                onClick={() => notice.run?.(saveDrafts)}
+              >
+                {notice.action}
+              </button>
+            )}
+            <button
+              ref={close}
+              className="update-dismiss"
+              aria-disabled={update.installing || undefined}
+              type="button"
+              aria-label={w.hide}
+              data-tooltip={w.hide}
+              onClick={update.dismiss}
+            >
+              ×
+            </button>
+          </span>
+        )}
+      </div>
     </section>
   );
 }
@@ -265,7 +377,7 @@ function UpdateProvider({
   const installing = phase === "applying";
   useLayoutEffect(() => {
     if (!installing) return;
-    // The update strip sits outside the inert workspace. Its keys must not navigate underneath it.
+    // The update card sits outside the inert workspace. Its keys must not navigate underneath it.
     function keepWorkspacePosition(event: KeyboardEvent) {
       if (event.key === "Tab") return;
       event.stopImmediatePropagation();
@@ -316,17 +428,6 @@ function UpdateProvider({
     }
   }, []);
   const manual = useCallback(() => void check(true), [check]);
-  useEffect(() => {
-    if (!usesMacOSOverlay) return;
-    const subscription = nativeUpdateMenu(language === "ru", manual);
-    void subscription.catch(console.error);
-    return () => {
-      void subscription.then(
-        (remove) => remove(),
-        () => {},
-      );
-    };
-  }, [language, manual]);
   useEffect(() => {
     const tick = () => {
       if (!document.hidden && Date.now() - last.current >= day)
@@ -438,6 +539,8 @@ function UpdateProvider({
         dismiss,
         installing,
         notice: currentNotice,
+        offeredVersion:
+          currentNotice && phase === "offer" ? versionOffered : undefined,
         language,
       }}
     >

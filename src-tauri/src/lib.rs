@@ -91,7 +91,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "macos")]
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]
-            app_updates::enable_update_menu,
+            app_updates::set_update_menu,
             #[cfg(target_os = "macos")]
             app_updates::check_app_update,
             #[cfg(target_os = "macos")]

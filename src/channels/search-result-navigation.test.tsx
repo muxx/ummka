@@ -3600,7 +3600,7 @@ test("file search navigation stays on the same result until the installer handof
     vi
       .spyOn(buildPlatform, "usesMacOSOverlay", "get")
       .mockReturnValue(!isAndroid),
-    vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
+    vi.spyOn(updateClient, "nativeUpdateMenu").mockReturnValue(() => {}),
     vi
       .spyOn(updateClient, "checkUpdate")
       .mockResolvedValue({ version: "0.1.6", downloaded: true }),

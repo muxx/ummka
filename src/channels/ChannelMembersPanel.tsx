@@ -207,7 +207,11 @@ export function ChannelMembersPanel({
           remember={reading.remember}
           start={reading.start}
         >
-          <div className="channel-member-results" ref={scroll}>
+          <div
+            data-update-content
+            className="channel-member-results"
+            ref={scroll}
+          >
             {controls.top}
             {online && rows.length > 0 && (
               <ul className="channel-member-list">

@@ -824,6 +824,7 @@ export function ChannelBookmarksPanel(props: Props) {
         remember={remember}
       >
         <div
+          data-update-content
           className="channel-bookmark-body"
           ref={body}
           data-channel-files=""
