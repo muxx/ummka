@@ -189,6 +189,7 @@ export function UpdateNotice({
         : item.bottom - overlay.top + 4;
     };
     const measure = () => {
+      card.toggleAttribute("data-narrow", card.clientWidth <= 207);
       if (content) {
         const rect = content.getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
@@ -198,7 +199,7 @@ export function UpdateNotice({
         );
         card.style.setProperty(
           "--update-left",
-          `${rect.left - outer.left + 8}px`,
+          `${frame.clientWidth <= 740 ? 8 : rect.left - outer.left + 8}px`,
         );
         card.style.setProperty(
           "--update-room",
@@ -212,7 +213,11 @@ export function UpdateNotice({
       );
       revealFocusedRow();
     };
-    const size = new ResizeObserver(measure);
+    let pendingFrame = 0;
+    const size = new ResizeObserver(() => {
+      cancelAnimationFrame(pendingFrame);
+      pendingFrame = requestAnimationFrame(measure);
+    });
     const layout = new MutationObserver(() => bind());
     const bind = () => {
       size.disconnect();
@@ -241,6 +246,7 @@ export function UpdateNotice({
     panes.addEventListener("focusin", revealFocusedRow);
     return () => {
       panes.removeEventListener("focusin", revealFocusedRow);
+      cancelAnimationFrame(pendingFrame);
       layout.disconnect();
       size.disconnect();
       card.style.removeProperty("--update-anchor");

@@ -1,6 +1,6 @@
 .channels-frame {
   position: relative;
-  container: channels-frame / inline-size;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
