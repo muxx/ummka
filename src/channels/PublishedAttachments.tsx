@@ -139,12 +139,14 @@ function FileImage({
   language,
   authorized = true,
   compact = false,
+  inlinePhoto = false,
 }: {
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
   authorized?: boolean;
   compact?: boolean;
+  inlinePhoto?: boolean;
 }) {
   const window = useContext(AttachmentWindow);
   const online = Boolean(window?.online && authorized);
@@ -199,6 +201,7 @@ function FileImage({
           onError={() => setFailed(source)}
         />
       )}
+      {inlinePhoto && failedPreview && <span role="status">{file.name}</span>}
       {variant === "preview" && failedPreview && (
         <span className="attachment-status">
           <span role="status">
@@ -765,6 +768,7 @@ export function PublishedAttachments({
                     file={item}
                     language={language}
                     compact
+                    inlinePhoto={!gallery}
                     variant="thumbnail"
                   />
                   {gallery && i === 3 && files.length > 4 && (

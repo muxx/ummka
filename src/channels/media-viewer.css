@@ -290,7 +290,7 @@
   height: 100%;
   object-fit: cover;
 }
-.single-picture .file-image-preview {
+.single-picture .file-image-thumbnail {
   display: block;
   width: auto;
   padding: 0;
@@ -430,7 +430,7 @@
   padding-bottom: var(--photo-height);
   content: "";
 }
-.single-picture .media-photo[data-sized-photo] .file-image-preview {
+.single-picture .media-photo[data-sized-photo] .file-image-thumbnail {
   position: absolute;
   top: 0;
   left: 0;
