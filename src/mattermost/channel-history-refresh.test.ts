@@ -585,7 +585,13 @@ test.each(["applied", "superseded"] as const)(
       committed,
     );
     expect(committed.mock.calls.map((call) => [call[0], call[2]])).toEqual([
-      [[], [{ kind: "body", postId: id }]],
+      [
+        [],
+        [
+          { kind: "body", postId: id },
+          ...(kind === "applied" ? [{ kind: "cutoff", time: 150 }] : []),
+        ],
+      ],
     ]);
   },
 );
