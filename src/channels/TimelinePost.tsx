@@ -322,9 +322,6 @@ export function TimelinePost({
       <span className="inbox-sr">{outgoingCopy[locale].sending}</span>
     </span>
   );
-  const attemptBody = post.outgoing && (
-    <p className="timeline-attempt-text">{post.message}</p>
-  );
   const recovery =
     post.outgoing &&
     post.outgoing.state.kind !== "sending" &&
@@ -564,24 +561,22 @@ export function TimelinePost({
         )}
         {editor ||
           (recovery ? (
-            attemptBody
+            <p className="timeline-attempt-text">{post.message}</p>
           ) : (
             <PostBodyDisclosure locale={locale}>
-              {attemptBody || (
-                <PublishedPostBody
-                  message={post.message}
-                  source={post}
-                  mentionProfiles={mentionProfiles}
-                  highlight={
-                    addressed && search?.postId === post.id
-                      ? search.pattern
-                      : null
-                  }
-                  locale={locale}
-                  authorName={name}
-                  inThread={inThread}
-                />
-              )}
+              <PublishedPostBody
+                message={post.message}
+                source={post}
+                mentionProfiles={mentionProfiles}
+                highlight={
+                  addressed && search?.postId === post.id
+                    ? search.pattern
+                    : null
+                }
+                locale={locale}
+                authorName={name}
+                inThread={inThread}
+              />
             </PostBodyDisclosure>
           ))}
         {!edit &&
