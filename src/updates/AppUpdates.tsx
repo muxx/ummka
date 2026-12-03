@@ -213,10 +213,17 @@ export function UpdateNotice({
           "--update-anchor",
           `${rect.top - outer.top + 8}px`,
         );
-        card.style.setProperty(
-          "--update-left",
-          `${frame.clientWidth <= 740 ? 8 : rect.left - outer.left + 8}px`,
-        );
+        // A pane can be sliding into view. Its layout position already points to its destination.
+        let left = 8;
+        let node: HTMLElement = content;
+        while (node !== frame) {
+          left += node.offsetLeft;
+          const parent = node.offsetParent;
+          if (!(parent instanceof HTMLElement)) break;
+          left += parent.clientLeft;
+          node = parent;
+        }
+        card.style.setProperty("--update-left", `${left}px`);
         card.style.setProperty(
           "--update-room",
           `${Math.max(0, rect.width - 16)}px`,
