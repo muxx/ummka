@@ -5,7 +5,7 @@ import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
-const termPattern = /(?<![\p{L}\p{N}_])@([\p{L}\p{N}._-]{0,64})$/u;
+const termPattern = /(?<![\p{L}\p{N}_])[@＠]([\p{L}\p{N}._ -]{0,64})$/u;
 
 type MentionTerm = { from: number; term: string };
 
@@ -16,7 +16,7 @@ export function composerMentionTerm(
 ): MentionTerm | null {
   const before = message.slice(0, caret);
   const match = termPattern.exec(before);
-  if (!match) return null;
+  if (!match || match[1] !== match[1].trim()) return null;
   // ASCII letters preserve Markdown email and URL autolinks when the caret
   // is inside their domain. The marker must be absent from the source.
   let caretMark = "ummkacaret";

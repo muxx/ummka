@@ -127,6 +127,11 @@ export function useComposerSuggestions({
   const id = useId();
   const popup = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
+  const completedWithEnter = useRef(false);
+  const [pickedMention, setPickedMention] = useState<{
+    from: number;
+    text: string;
+  } | null>(null);
   const current = useRef<Input | null>(null);
   const request = useRef<AbortController | null>(null);
   const selection = useRef<{ node: HTMLTextAreaElement; input: Input }>(null);
@@ -169,13 +174,17 @@ export function useComposerSuggestions({
       ? beforeCaret
       : null;
   const mentionable = Boolean(mentions) && !commandText;
-  const mentionTerm = useMemo(
-    () =>
-      mentionable && eligible
-        ? composerMentionTerm(eligible.message, eligible.start)
-        : null,
-    [mentionable, eligible],
-  );
+  const mentionTerm = useMemo(() => {
+    if (!mentionable || !eligible) return null;
+    const term = composerMentionTerm(eligible.message, eligible.start);
+    if (
+      term &&
+      pickedMention?.from === term.from &&
+      eligible.message.startsWith(pickedMention.text, term.from)
+    )
+      return null;
+    return term;
+  }, [mentionable, eligible, pickedMention]);
   const mentioned = useComposerMentionChoices({
     source: mentions,
     term: mentionTerm?.term ?? null,
@@ -394,9 +403,16 @@ export function useComposerSuggestions({
   function type(node: HTMLTextAreaElement) {
     const value = node.value;
     if (
+      pickedMention &&
+      !value.startsWith(pickedMention.text, pickedMention.from)
+    )
+      setPickedMention(null);
+    const commandInput = source && value.startsWith("/");
+    // Android keyboards can keep the current word composing until a tap.
+    // Keep mention results available while the IME owns keyboard events.
+    if (
       enabled &&
-      !composing.current &&
-      ((source && value.startsWith("/")) || (mentions && value.includes("@")))
+      (commandInput ? !composing.current : mentions && /[@＠]/u.test(value))
     )
       retain(fieldInput(node));
     else dismiss();
@@ -408,8 +424,7 @@ export function useComposerSuggestions({
   }
   function composition(node: HTMLTextAreaElement, active: boolean) {
     composing.current = active;
-    if (active) dismiss();
-    else type(node);
+    type(node);
   }
   function choose(option: Option) {
     const node = field.current;
@@ -426,6 +441,8 @@ export function useComposerSuggestions({
     const completion = option.completion.endsWith(" ")
       ? option.completion
       : `${option.completion} `;
+    if (option.mention)
+      setPickedMention({ from: option.from, text: completion });
     const caret = option.from + completion.length;
     const next = {
       message:
@@ -454,6 +471,11 @@ export function useComposerSuggestions({
       event.nativeEvent.keyCode === 229
     )
       return true;
+    if (event.key === "Enter" && event.repeat && completedWithEnter.current) {
+      event.preventDefault();
+      return true;
+    }
+    if (event.key === "Enter") completedWithEnter.current = false;
     if (event.key === "Tab") {
       dismiss();
       return false;
@@ -475,7 +497,10 @@ export function useComposerSuggestions({
       return false;
     if (event.key === "Enter" && (selected >= 0 || (slash && event.repeat))) {
       event.preventDefault();
-      if (!event.repeat && selected >= 0) choose(options[selected]);
+      if (!event.repeat && selected >= 0) {
+        completedWithEnter.current = true;
+        choose(options[selected]);
+      }
       return true;
     }
     if (selected < 0 || !["ArrowDown", "ArrowUp"].includes(event.key))
@@ -491,16 +516,15 @@ export function useComposerSuggestions({
     if (list && row) {
       const viewport = list.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
-      // A section heading stays visible above the first row of its section.
-      const heading = row.previousElementSibling;
-      const headingHeight =
-        heading instanceof HTMLElement &&
-        heading.classList.contains("composer-mention__heading")
-          ? heading.getBoundingClientRect().height
-          : 0;
+      const heading = row.parentElement?.querySelector(
+        ":scope > .composer-mention__heading",
+      );
+      const headingHeight = heading?.getBoundingClientRect().height ?? 0;
       list.scrollTop +=
-        Math.min(0, bounds.top - headingHeight - viewport.top) ||
-        Math.max(0, bounds.bottom - viewport.bottom);
+        Math.min(
+          0,
+          bounds.top - headingHeight - viewport.top - list.clientTop,
+        ) || Math.max(0, bounds.bottom - viewport.bottom);
     }
     return true;
   }

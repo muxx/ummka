@@ -2131,6 +2131,18 @@ test("the channel composer completes @ from its signed scope without sending", a
   await screen.findByRole("option", { name: "@alice. Алиса" });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("Привет @alice ");
+  const now = vi
+    .spyOn(performance, "now")
+    .mockReturnValue(performance.now() + 1500);
+  try {
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    });
+  } finally {
+    now.mockRestore();
+  }
+  fireEvent.keyUp(input, { key: "Enter" });
+  expect(input.value).toBe("Привет @alice ");
   expect(readMentionPeople).toHaveBeenCalledExactlyOnceWith(
     "t".repeat(26),
     "c".repeat(26),

@@ -213,20 +213,20 @@ test("code, addresses, IME and commands keep their own input", async () => {
   typeAt(field, "mail@al");
   typeAt(field, "```\n@al");
   typeAt(field, "/away @al");
-  fireEvent.compositionStart(field);
-  typeAt(field, "@ал");
   await settle();
   expect(read).not.toHaveBeenCalled();
-  expect(screen.queryByRole("listbox")).toBeNull();
-  fireEvent.compositionEnd(field);
-  await waitFor(() =>
-    expect(read).toHaveBeenCalledExactlyOnceWith(
-      id(2),
-      id(1),
-      "ал",
-      expect.any(AbortSignal),
-    ),
+  fireEvent.compositionStart(field);
+  typeAt(field, "@al");
+  const aliceOption = await screen.findByRole("option", {
+    name: "@alice. Алиса",
+  });
+  expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(
+    true,
   );
+  expect(field.value).toBe("@al");
+  fireEvent.click(aliceOption);
+  fireEvent.compositionEnd(field);
+  expect(field.value).toBe("@alice ");
   typeAt(field, "/");
   expect(labels()).toEqual(["/away"]);
 
@@ -383,4 +383,41 @@ test("an inline edit sizes its picker to the history scroller", () => {
   fireEvent.scroll(history);
   expect(list.dataset.placement).toBe("below");
   expect(list.style.getPropertyValue("--draft-command-space")).toBe("146px");
+});
+
+test("keyboard scrolling keeps any active member below the sticky section heading", async () => {
+  render(<Editor mentions={source([alice, mallory])} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  const second = await screen.findByRole("option", { name: /@mallory/ });
+  const list = screen.getByRole("listbox");
+  const heading = within(list).getByText("В канале");
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  heading.getBoundingClientRect = () => new DOMRect(0, 100, 390, 25);
+  second.getBoundingClientRect = () => new DOMRect(0, 100, 390, 48);
+  list.scrollTop = 90;
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(field.getAttribute("aria-activedescendant")).toBe(second.id);
+  expect(list.scrollTop).toBe(65);
+});
+
+test("a full-width trigger accepts a multiword search and the completed handle closes the search", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople.mockResolvedValue({
+    users: [alice],
+    outOfChannel: [],
+  });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "＠Алиса Ли");
+  await screen.findByRole("option", { name: /@alice/ });
+  expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe(
+    "алиса ли",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+  typeAt(field, "@alice привет");
+  expect(screen.queryByRole("listbox")).toBeNull();
 });

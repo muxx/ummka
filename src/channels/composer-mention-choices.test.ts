@@ -25,6 +25,8 @@ const docs = { id: "e".repeat(26), name: "docs", displayName: "Документ�
 
 test.each([
   ["@", 1, { from: 0, term: "" }],
+  ["＠Анна Се", 8, { from: 0, term: "анна се" }],
+  ["Привет @Anna Se", 15, { from: 7, term: "anna se" }],
   ["Привет, @", 9, { from: 8, term: "" }],
   ["Привет @Al и пока", 10, { from: 7, term: "al" }],
   ["(@al", 4, { from: 1, term: "al" }],
