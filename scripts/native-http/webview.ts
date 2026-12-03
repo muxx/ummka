@@ -5121,20 +5121,16 @@ export function webviewServers(
         openings > 0 && exits > 0,
         "Opening and leaving a visible channel must reach Mattermost",
       );
-      // A retired account or an absent team cannot start a directory read after its view receipt.
-      // Every read that starts must still fetch all three parts of the signed sidebar.
-      const refreshed =
-        count(visits, "live-members") - count(expected, "live-members");
+      const memberReads = count(visits, "channel-visit-member");
       assert(
-        refreshed > 0 && refreshed <= openings,
-        "Unexpected number of sidebar refreshes after opening a channel",
+        memberReads > 0 && memberReads <= openings,
+        "Expected a scoped signed membership read after visiting a joined channel",
       );
       expected.push(
         ...Array<string>(openings).fill("channel-visit-open"),
         ...Array<string>(exits).fill("channel-visit-clear"),
+        ...Array<string>(memberReads).fill("channel-visit-member"),
       );
-      for (let i = 0; i < refreshed; i++)
-        expected.push("live-channels", "live-members", "live-categories");
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,

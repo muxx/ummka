@@ -95,7 +95,7 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
-import { useChannelVisit } from "./channel-visit.ts";
+import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -918,10 +918,11 @@ export function ChannelsWorkspace({
     storedSnapshot,
   );
   const { available, departed } = sidebarActions;
-  const snapshot = useMemo(
+  const availableSnapshot = useMemo(
     () => available(storedSnapshot),
     [available, storedSnapshot],
   );
+  const snapshot = useVisitedSidebar(connection, availableSnapshot);
   const published = useMemo(() => available(stored), [available, stored]);
   const directory = {
     ...storedDirectory,
@@ -966,7 +967,7 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const displaySidebar = sidebarActions.display;
+  const displaySidebar = useVisitedSidebar(connection, sidebarActions.display);
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,
@@ -1319,7 +1320,6 @@ export function ChannelsWorkspace({
       : null,
     timeline.status === "ready" && !!timeline.page,
     online,
-    publishSidebar,
     sessionIssue,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;

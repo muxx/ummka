@@ -2490,7 +2490,7 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
-test("a view receipt refreshes the joined team's sidebar once and a departed team or cleared channel starts no directory request", async () => {
+test("a visit stores only its signed membership while departure and an absent catalog row issue no member read", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(
     "https://chat.example.test",
@@ -2512,25 +2512,42 @@ test("a view receipt refreshes the joined team's sidebar once and a departed tea
   const read = vi
     .spyOn(directory, "loadTeamDirectory")
     .mockResolvedValue({ teamId, channels: [], categories: [] });
+  const counts = {
+    lastViewedAt: 7,
+    msgCount: 4,
+    msgCountRoot: 3,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  };
+  const membership = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
   try {
-    ipc
-      .mockResolvedValueOnce(23)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(null);
-    await account.recordChannelVisit(teamId, channelId);
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(ipc).toHaveBeenCalledWith(
-      "store_team_sidebar",
-      expect.objectContaining({ load: 23, rid: 7 }),
-    );
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce("13");
+    expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
+      channelId,
+      order: "13",
+      counts,
+    });
+    expect(ipc).toHaveBeenCalledWith("store_channel_member_counts", {
+      load: 23,
+      rid: 7,
+      data: { channelId, userId: "u".repeat(26), ...counts },
+    });
     ipc.mockResolvedValueOnce(null);
     await account.recordChannelVisit(teamId, channelId);
     await account.recordChannelVisit(teamId, null);
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(membership).toHaveBeenCalledExactlyOnceWith(
+      { userId: "u".repeat(26), channelId },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(read).not.toHaveBeenCalled();
     expect(
       view.mock.calls.map(([request]) => request.viewChannelRequest.channelId),
     ).toEqual([channelId, channelId, ""]);
   } finally {
+    membership.mockRestore();
     view.mockRestore();
     read.mockRestore();
     await account.close();

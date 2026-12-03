@@ -945,6 +945,27 @@ export async function respondToWorkspace(
     visible.favoriteWrites = (visible.favoriteWrites ?? 0) + 1;
     return json(rows, "live-favorite-write");
   }
+  const visited = [...joinedIds, ...directIds].find(
+    (id) => path === `channels/${id}/members/${member}`,
+  );
+  if (visited) {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    return json(
+      {
+        channel_id: visited,
+        user_id: member,
+        last_viewed_at: 100,
+        msg_count: 0,
+        msg_count_root: 0,
+        mention_count: 0,
+        mention_count_root: 0,
+        urgent_mention_count: 0,
+      },
+      "channel-visit-member",
+    );
+  }
   const ownPresence = path === "users/status/ids";
   const post =
     ownPresence ||

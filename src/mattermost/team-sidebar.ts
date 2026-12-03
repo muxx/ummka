@@ -1,3 +1,4 @@
+import type { ChannelMember } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import type { loadTeamDirectory } from "./navigation-data.ts";
 
@@ -7,6 +8,23 @@ function amount(value: number | undefined) {
     throw new TypeError("Invalid Mattermost sidebar counter or time.");
   return value;
 }
+
+export function projectMemberCounts(m: ChannelMember) {
+  return {
+    lastViewedAt: amount(m.lastViewedAt),
+    msgCount: amount(m.msgCount),
+    msgCountRoot: amount(m.msgCountRoot),
+    mentionCount: amount(m.mentionCount),
+    mentionCountRoot: amount(m.mentionCountRoot),
+    urgentMentionCount: amount(m.urgentMentionCount),
+  };
+}
+
+export type ChannelVisitReceipt = {
+  channelId: string;
+  order: string;
+  counts: ReturnType<typeof projectMemberCounts>;
+};
 
 export function projectTeamSidebar({
   channels,
@@ -40,12 +58,7 @@ export function projectTeamSidebar({
         lastRootPostAt: amount(c.lastRootPostAt),
         totalMsgCount: amount(c.totalMsgCount),
         totalMsgCountRoot: amount(c.totalMsgCountRoot),
-        lastViewedAt: amount(m.lastViewedAt),
-        msgCount: amount(m.msgCount),
-        msgCountRoot: amount(m.msgCountRoot),
-        mentionCount: amount(m.mentionCount),
-        mentionCountRoot: amount(m.mentionCountRoot),
-        urgentMentionCount: amount(m.urgentMentionCount),
+        ...projectMemberCounts(m),
         muted: m.notifyProps?.markUnread === "mention",
         ...(m.roles === undefined ? {} : { roles: m.roles }),
       };
@@ -97,6 +110,7 @@ export type SidebarSelectionReceipt = {
 };
 
 export type TeamSidebar = {
+  memberOrders?: Record<string, string>;
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };
   selectedChannel: string | null;
   selection?: SidebarSelection;

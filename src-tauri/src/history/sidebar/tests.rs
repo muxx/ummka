@@ -306,6 +306,9 @@ fn upgrades_populated_directories_with_unknown_roles_and_restores_the_next_assig
         assert!(next.store_team_directory(load, &team.teams, None).unwrap());
         channels.data.channels[0].roles = Some("custom_writer channel_user".into());
         save(&mut next, TEAM, &channels.data);
+        let updated = next.read_sidebar(TEAM).unwrap().unwrap();
+        assert_ne!(channels.member_orders, updated.member_orders);
+        channels.member_orders = updated.member_orders;
         drop(next);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]),
@@ -985,4 +988,75 @@ fn upgrading_conflicting_team_marks_keeps_the_selected_teams_complete_row() {
             .last_viewed_at,
         Some(100)
     );
+}
+
+#[test]
+fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_counts() {
+    for kind in ["D", "G"] {
+        let dir = tempdir().unwrap();
+        let mut db = open(dir.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(2);
+        data.channels[0].kind = kind.into();
+        let id = data.channels[0].id.clone();
+        let counts = || ChannelMemberCounts {
+            channel_id: id.clone(),
+            user_id: USER.into(),
+            last_viewed_at: Some(395),
+            msg_count: Some(61),
+            msg_count_root: Some(58),
+            mention_count: Some(0),
+            mention_count_root: Some(0),
+            urgent_mention_count: Some(0),
+        };
+        save(&mut db, TEAM, &data);
+        save(&mut db, OTHER, &data);
+        let catalog = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let view = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        let order = db
+            .store_channel_member_counts(view, counts())
+            .unwrap()
+            .unwrap();
+        data.categories[0].display_name = "Renamed during visit".into();
+        assert!(db.store_sidebar(catalog, &data).unwrap());
+        drop(db);
+        let mut db = open(dir.path());
+        for team in [OTHER, TEAM] {
+            let saved = db.read_sidebar(team).unwrap().unwrap();
+            assert_eq!(saved.member_orders[&id], order);
+            assert_eq!(saved.data.channels[0].last_viewed_at, Some(395));
+            assert_eq!(
+                saved.data.channels[0].total_msg_count,
+                data.channels[0].total_msg_count
+            );
+            assert_eq!(saved.data.channels[1], data.channels[1]);
+            if team == TEAM {
+                assert_eq!(saved.data.categories, data.categories);
+            }
+        }
+        let late = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        save(&mut db, OTHER, &data);
+        assert!(
+            db.store_channel_member_counts(late, counts())
+                .unwrap()
+                .is_none()
+        );
+        let archived = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        data.channels[0].delete_at = 400;
+        save(&mut db, TEAM, &data);
+        assert!(
+            db.store_channel_member_counts(archived, counts())
+                .unwrap()
+                .is_none()
+        );
+    }
 }

@@ -1250,6 +1250,22 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       }
       if (path === "channels/members/me/view")
         return send(await channelViewReceipt(req, url));
+      const viewed = [channel, otherChannel].find(
+        (id) => path === `channels/${id}/members/${member}`,
+      );
+      if (viewed) {
+        assert.equal(req.method, "GET");
+        return send({
+          channel_id: viewed,
+          user_id: member,
+          last_viewed_at: 100,
+          msg_count: 0,
+          msg_count_root: 0,
+          mention_count: 0,
+          mention_count_root: 0,
+          urgent_mention_count: 0,
+        });
+      }
       if (scenario === "emoji" && path.startsWith("emoji/")) {
         assert.equal(req.method, "GET");
         if (path.startsWith("emoji/name/")) {

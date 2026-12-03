@@ -1,5 +1,11 @@
+import { act, renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { channelVisitQueue } from "./channel-visit.ts";
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  channelVisitQueue,
+  useChannelVisit,
+  useVisitedSidebar,
+} from "./channel-visit.ts";
 
 test("orders receipt, departure and the next channel when the first server response is late", async () => {
   let release!: () => void;
@@ -56,4 +62,74 @@ test("clears the previous active channel on reconnect if the user left it offlin
       ["team", null],
     ]),
   );
+});
+
+test("a signed visit updates only its visible row until an equally recent catalog arrives", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const channel = {
+    id: "A",
+    kind: "D",
+    name: "a",
+    displayName: "A",
+    header: "",
+    purpose: "",
+    deleteAt: 0,
+    createAt: 0,
+    lastPostAt: 20,
+    lastRootPostAt: 20,
+    totalMsgCount: 4,
+    totalMsgCountRoot: 4,
+    lastViewedAt: 0,
+    msgCount: 0,
+    msgCountRoot: 0,
+    mentionCount: 2,
+    mentionCountRoot: 2,
+    urgentMentionCount: 0,
+    muted: false,
+  };
+  const sidebar: TeamSidebar = {
+    selectedChannel: "A",
+    memberOrders: { A: "9" },
+    data: { channels: [channel, { ...channel, id: "B" }], categories: [] },
+  };
+  const counts = {
+    lastViewedAt: 20,
+    msgCount: 4,
+    msgCountRoot: 4,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  };
+  const account = {
+    recordChannelVisit: vi.fn(async (_team: string, id: string | null) =>
+      id ? { channelId: id, order: "10", counts } : null,
+    ),
+  };
+  const foreign = { recordChannelVisit: vi.fn().mockResolvedValue(null) };
+  const hook = renderHook(
+    ({ snapshot, owner }) => {
+      useChannelVisit(owner, "team", "A", true, true, () => {});
+      return useVisitedSidebar(owner, snapshot);
+    },
+    { initialProps: { snapshot: sidebar, owner: account } },
+  );
+  try {
+    await act(async () => {});
+    expect(hook.result.current?.data.channels[0]).toEqual({
+      ...channel,
+      ...counts,
+    });
+    expect(hook.result.current?.data.channels[1]).toBe(
+      sidebar.data.channels[1],
+    );
+    expect(hook.result.current?.data.categories).toBe(sidebar.data.categories);
+    const fresh = { ...sidebar, memberOrders: { A: "11" } };
+    hook.rerender({ snapshot: fresh, owner: account });
+    expect(hook.result.current).toBe(fresh);
+    hook.rerender({ snapshot: sidebar, owner: foreign });
+    expect(hook.result.current).toBe(sidebar);
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
 });

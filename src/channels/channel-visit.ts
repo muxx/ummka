@@ -6,12 +6,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import type {
+  ChannelVisitReceipt,
+  TeamSidebar,
+} from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type View = Pick<WorkspaceConnection, "recordChannelVisit">;
-type Receipt = (sidebar: TeamSidebar | null, error?: unknown) => void;
+type Receipt = (receipt: ChannelVisitReceipt | null, error?: unknown) => void;
 
 // Mattermost records the current channel on the session. A delayed write for
 // the previous route must settle before the next write is dispatched.
@@ -20,7 +23,16 @@ export function channelVisitQueue(account: View) {
   let intended: string | null = null;
   let active: string | null = null;
   let generation = 0;
+  let marks = new Map<string, ChannelVisitReceipt>();
+  const listeners = new Set<() => void>();
   return {
+    snapshot: () => marks,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     select(
       teamId: string,
       channel: string | null,
@@ -42,9 +54,13 @@ export function channelVisitQueue(account: View) {
         // A lost response can still have changed the server's active channel.
         if (channel !== null) active = channel;
         try {
-          const sidebar = await account.recordChannelVisit(teamId, channel);
+          const mark = await account.recordChannelVisit(teamId, channel);
           active = channel;
-          if (generation === request && channel !== null) receipt(sidebar);
+          if (mark) {
+            marks = new Map(marks).set(mark.channelId, mark);
+            for (const listener of listeners) listener();
+          }
+          if (generation === request && channel !== null) receipt(mark);
         } catch (error) {
           if (generation === request) receipt(null, error);
         }
@@ -65,6 +81,29 @@ function visits(account: View) {
   }
   return queue;
 }
+// A receipt changes only member counters. A concurrent catalog read still owns
+// its categories, channel metadata, selection and access confirmation.
+export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
+  const queue = visits(account);
+  const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  return useMemo(() => {
+    if (!sidebar || !marks.size) return sidebar;
+    let changed = false;
+    const channels = sidebar.data.channels.map((channel) => {
+      const mark = marks.get(channel.id);
+      if (
+        !mark ||
+        BigInt(mark.order) <= BigInt(sidebar.memberOrders?.[channel.id] ?? 0)
+      )
+        return channel;
+      changed = true;
+      return { ...channel, ...mark.counts };
+    });
+    return changed
+      ? { ...sidebar, data: { ...sidebar.data, channels } }
+      : sidebar;
+  }, [sidebar, marks]);
+}
 function subscribeForeground(listener: () => void) {
   window.addEventListener("focus", listener);
   window.addEventListener("blur", listener);
@@ -84,7 +123,6 @@ export function useChannelVisit(
   channel: string | null,
   ready: boolean,
   online: boolean,
-  publish: (sidebar: TeamSidebar) => void,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
@@ -95,7 +133,7 @@ export function useChannelVisit(
     channel: string;
   } | null>(null);
   const receive = useEffectEvent(
-    (sidebar: TeamSidebar | null, error?: unknown) => {
+    (_mark: ChannelVisitReceipt | null, error?: unknown) => {
       if (error !== undefined) {
         const problem = workspaceFailure(error, "network");
         if (problem === "session" || problem === "unauthorized")
@@ -104,7 +142,6 @@ export function useChannelVisit(
         return;
       }
       setFailed(null);
-      if (sidebar) publish(sidebar);
     },
   );
   const selected =

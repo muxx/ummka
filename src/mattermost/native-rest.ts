@@ -249,6 +249,7 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
   type SidebarSelectionReceipt,
@@ -1897,9 +1898,38 @@ export async function openAccountRestConnection(
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
         await channelReads.viewChannel(channelId, signal);
-        if (!channelId || !(await refreshTeamSidebar(teamId, signal)))
-          return null;
-        return readTeamSidebar(teamId);
+        if (!channelId) return null;
+        const receipt = await refreshNavigation(
+          signal,
+          () =>
+            invoke<number | null>("begin_channel_member_load", {
+              rid,
+              teamId,
+              channelId,
+            }),
+          async () => {
+            const member = await channels.getChannelMember(
+              { userId, channelId },
+              { signal },
+            );
+            if (member.channelId !== channelId || member.userId !== userId)
+              throw new TypeError("Invalid Mattermost channel membership.");
+            return projectMemberCounts(member);
+          },
+          async (load, counts) => {
+            const order = await invoke<string | null>(
+              "store_channel_member_counts",
+              {
+                rid,
+                load,
+                data: { channelId, userId, ...counts },
+              },
+            );
+            return order === null ? null : { order, channelId, counts };
+          },
+          (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
+        );
+        return receipt || null;
       });
     },
     ...accountChannelJoinRequests(config, userId, readWhileOpen),

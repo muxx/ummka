@@ -2,7 +2,7 @@ use super::{AccountHistory, HistoryError, HistoryOwner};
 use crate::rest::is_mattermost_id;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,6 +59,7 @@ pub struct SidebarSnapshot {
     pub data: SidebarData,
     pub selected_channel: Option<String>,
     pub selection: SidebarSelection,
+    pub member_orders: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -105,6 +106,30 @@ pub struct SidebarLoad {
     id: [u8; 16],
     observation: i64,
 }
+
+pub struct ChannelMemberLoad {
+    owner: HistoryOwner,
+    team: String,
+    channel: String,
+    observation: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChannelMemberCounts {
+    user_id: String,
+    channel_id: String,
+    last_viewed_at: Option<i64>,
+    msg_count: Option<i64>,
+    msg_count_root: Option<i64>,
+    mention_count: Option<i64>,
+    mention_count_root: Option<i64>,
+    urgent_mention_count: Option<i64>,
+}
+
+const VISIBLE_CHANNEL: &str = "SELECT EXISTS(SELECT 1 FROM sidebar_channel
+    JOIN sidebar_team USING (team_id) JOIN joined_team USING (team_id)
+    WHERE team_id=?1 AND channel_id=?2 AND published=1 AND delete_at=0)";
 
 macro_rules! sidebar_channel_columns {
     () => {
@@ -353,7 +378,10 @@ impl AccountHistory {
                     None if explicit_list => SidebarSelection::List { version },
                     None => SidebarSelection::Initial { version },
                 };
-                Ok(SidebarSnapshot { data: SidebarData::read(tx, team)?, selected_channel, selection })
+                let member_orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT)
+                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?
+                    .query_map([team], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                Ok(SidebarSnapshot { member_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
             }).transpose()
         })
     }
@@ -404,6 +432,78 @@ impl AccountHistory {
                 WHERE team_id = ?1 AND selected_channel IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id = ?1 AND channel_id = sidebar_team.selected_channel)",[load.team])?;
             Ok(true)
+        })
+    }
+
+    pub fn begin_channel_member_load(
+        &mut self,
+        team: String,
+        channel: String,
+    ) -> Result<Option<ChannelMemberLoad>, HistoryError> {
+        if !is_mattermost_id(&team) || !is_mattermost_id(&channel) {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        let order = self.write(|tx| {
+            let visible: bool =
+                tx.query_row(VISIBLE_CHANNEL, [&team, &channel], |row| row.get(0))?;
+            visible
+                .then(|| super::posts::reserve_observation(tx))
+                .transpose()
+        })?;
+        Ok(order.map(|observation| ChannelMemberLoad {
+            owner: self.owner.clone(),
+            team,
+            channel,
+            observation,
+        }))
+    }
+
+    pub fn store_channel_member_counts(
+        &mut self,
+        load: ChannelMemberLoad,
+        counts: ChannelMemberCounts,
+    ) -> Result<Option<String>, HistoryError> {
+        if self.owner != load.owner {
+            return Err(HistoryError::StaleOwner);
+        }
+        if counts.user_id != self.owner.account.user_id()
+            || counts.channel_id != load.channel
+            || [
+                counts.last_viewed_at,
+                counts.msg_count,
+                counts.msg_count_root,
+                counts.mention_count,
+                counts.mention_count_root,
+                counts.urgent_mention_count,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|count| !(0..(1i64 << 53)).contains(&count))
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.write(|tx| {
+            let visible: bool =
+                tx.query_row(VISIBLE_CHANNEL, [&load.team, &load.channel], |row| {
+                    row.get(0)
+                })?;
+            if !visible {
+                return Ok(None);
+            }
+            let changed = tx.execute(
+                STORE_MEMBER_COUNTS,
+                params![
+                    load.channel,
+                    load.observation,
+                    counts.last_viewed_at,
+                    counts.msg_count,
+                    counts.msg_count_root,
+                    counts.mention_count,
+                    counts.mention_count_root,
+                    counts.urgent_mention_count
+                ],
+            )?;
+            Ok((changed == 1).then(|| load.observation.to_string()))
         })
     }
 
