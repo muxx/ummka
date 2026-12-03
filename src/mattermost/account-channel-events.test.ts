@@ -35,184 +35,204 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("offline cancels application and an earlier generation cannot acknowledge the next notice", async () => {
-  const started = deferred<void>(),
-    applied = deferred<void>(),
-    released = deferred<void>();
-  const received = deferred<(packet: unknown) => void>(),
-    stopped = deferred<void>();
-  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === "prepare_channel_observer") return "observer";
-    if (command === "run_channel_observer") {
-      received.resolve(
-        (args as { events: { onmessage: (packet: unknown) => void } }).events
-          .onmessage,
-      );
-      return stopped.promise;
-    }
-    if (command === "close_channel_observer") stopped.resolve();
-    if (command === "acknowledge_channel_notice") applied.resolve();
-    if (command === "send_channel_typing") return true;
-  });
-  const owner = new AbortController();
-  const attempts: AbortSignal[] = [];
-  const notices: ChannelEventNotice[] = [];
-  const audienceChanged = vi.fn();
-  const apply = async (notice: ChannelEventNotice, signal: AbortSignal) => {
-    attempts.push(signal);
-    notices.push(notice);
-    if (attempts.length === 1) {
-      started.resolve();
-      await released.promise;
-    }
-  };
-  const { observeChannelEvents: observe, sendTyping } = accountChannelEvents(7);
-  const socketChanged = vi.fn();
-  const done = observe(apply, owner.signal, socketChanged, audienceChanged);
-  const send = await received.promise;
-  const packet = {
-    kind: "notice",
-    receipt: "old",
-    generation: 0,
-    notice: {
+test.each([false, true])(
+  "offline cancels an earlier generation before the next notice (personal reads: %s)",
+  async (personal) => {
+    const started = deferred<void>(),
+      applied = deferred<void>(),
+      released = deferred<void>();
+    const received = deferred<(packet: unknown) => void>(),
+      stopped = deferred<void>();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "prepare_channel_observer") return "observer";
+      if (command === "run_channel_observer") {
+        received.resolve(
+          (args as { events: { onmessage: (packet: unknown) => void } }).events
+            .onmessage,
+        );
+        return stopped.promise;
+      }
+      if (command === "close_channel_observer") stopped.resolve();
+      if (command === "acknowledge_channel_notice") applied.resolve();
+      if (command === "send_channel_typing") return true;
+    });
+    const owner = new AbortController();
+    const attempts: AbortSignal[] = [];
+    const notices: ChannelEventNotice[] = [];
+    const audienceChanged = vi.fn();
+    const apply = async (notice: ChannelEventNotice, signal: AbortSignal) => {
+      attempts.push(signal);
+      notices.push(notice);
+      if (attempts.length === 1) {
+        started.resolve();
+        await released.promise;
+      }
+    };
+    const { observeChannelEvents: observe, sendTyping } =
+      accountChannelEvents(7);
+    const socketChanged = vi.fn();
+    const done = observe(apply, owner.signal, socketChanged, audienceChanged);
+    const send = await received.promise;
+    const typing = {
       kind: "typing",
       channelId: "c".repeat(26),
       userId: "u".repeat(26),
       rootId: "r".repeat(26),
       ageMs: 0,
-    } satisfies ChannelEventNotice,
-  };
-  const nextNotice = { ...packet.notice, rootId: null, ageMs: 1600 };
-  const channel = "a".repeat(26),
-    root = "b".repeat(26);
-  expect(await sendTyping(channel)).toBe(false);
-  send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
-  expect(await sendTyping(channel)).toBe(true);
-  send({ ...packet, notice: { ...packet.notice, decodedOffsetMs: 0 } });
-  await started.promise;
-  const audience = {
-    kind: "audience",
-    generation: 0,
-    socket: "first-physical-socket",
-    revision: 1,
-    change: { kind: "membership", channelId: channel },
-  };
-  send(audience);
-  expect(audienceChanged.mock.calls).toEqual([
-    [{ kind: "membership", channelId: channel }],
-  ]);
-  expect(invoke).not.toHaveBeenCalledWith(
-    "acknowledge_channel_notice",
-    expect.anything(),
-  );
-  online.mockReturnValue(false);
-  window.dispatchEvent(new Event("offline"));
-  expect(await sendTyping(channel, root)).toBe(false);
-  expect(attempts[0].aborted).toBe(true);
-  online.mockReturnValue(true);
-  window.dispatchEvent(new Event("online"));
-  send({ kind: "socket", generation: 0, socket: "late-old-socket" });
-  expect(await sendTyping(channel, root)).toBe(false);
-  send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
-  expect(await sendTyping(channel, root)).toBe(true);
-  send(packet);
-  send(audience);
-  send({ ...audience, generation: 2 });
-  expect(audienceChanged).toHaveBeenCalledTimes(1);
-  send({
-    ...audience,
-    generation: 2,
-    socket: "second-physical-socket",
-    change: { kind: "membership", channelId: channel, own: "left" },
-  });
-  expect(audienceChanged).toHaveBeenLastCalledWith({
-    kind: "membership",
-    channelId: channel,
-    own: "left",
-  });
-  send({ ...audience, generation: 2, socket: "second-physical-socket" });
-  expect(audienceChanged).toHaveBeenCalledTimes(2);
-  const direct = "d".repeat(26);
-  expect(await sendTyping(direct, root, null)).toBe(true);
-  clock.mockReturnValue(100);
-  send({
-    ...packet,
-    notice: { ...nextNotice, decodedOffsetMs: 0 },
-    receipt: "new",
-    generation: 2,
-  });
-  send({ kind: "cancel", receipt: "old" });
-  clock.mockReturnValue(1200);
-  released.resolve();
-  await applied.promise;
-  expect(attempts).toHaveLength(2);
-  expect(notices).toEqual([packet.notice, { ...nextNotice, ageMs: 2700 }]);
-  expect(attempts[1].aborted).toBe(false);
-  expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.filter(([cmd]) => cmd === "acknowledge_channel_notice"),
-  ).toEqual([
-    [
+    } satisfies ChannelEventNotice;
+    const packet = {
+      kind: "notice",
+      receipt: "old",
+      generation: 0,
+      notice: personal
+        ? ({
+            kind: "ownReadChange",
+            scope: "teamThreads",
+            teamId: "t".repeat(26),
+            timestamp: null,
+          } satisfies ChannelEventNotice)
+        : typing,
+    };
+    const nextNotice = personal
+      ? ({ kind: "reconcile" } as const)
+      : { ...typing, rootId: null, ageMs: 1600 };
+    const channel = "a".repeat(26),
+      root = "b".repeat(26);
+    expect(await sendTyping(channel)).toBe(false);
+    send({ kind: "socket", generation: 0, socket: "first-physical-socket" });
+    expect(await sendTyping(channel)).toBe(true);
+    send({
+      ...packet,
+      notice: personal ? packet.notice : { ...typing, decodedOffsetMs: 0 },
+    });
+    await started.promise;
+    const audience = {
+      kind: "audience",
+      generation: 0,
+      socket: "first-physical-socket",
+      revision: 1,
+      change: { kind: "membership", channelId: channel },
+    };
+    send(audience);
+    expect(audienceChanged.mock.calls).toEqual([
+      [{ kind: "membership", channelId: channel }],
+    ]);
+    expect(invoke).not.toHaveBeenCalledWith(
       "acknowledge_channel_notice",
-      { rid: 7, observer: "observer", receipt: "new" },
-    ],
-  ]);
-  owner.abort();
-  await done;
-  expect(socketChanged.mock.calls).toEqual([
-    ["first-physical-socket"],
-    [null],
-    ["second-physical-socket"],
-    [null],
-  ]);
-  expect(await sendTyping(channel, root)).toBe(false);
-  expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.filter(([cmd]) => cmd === "send_channel_typing"),
-  ).toEqual([
-    [
-      "send_channel_typing",
-      {
-        rid: 7,
-        socket: "first-physical-socket",
-        revision: 0,
-        channelId: channel,
-        teamId: null,
-        rootId: null,
-      },
-    ],
-    [
-      "send_channel_typing",
-      {
-        rid: 7,
-        socket: "second-physical-socket",
-        revision: 0,
-        channelId: channel,
-        teamId: null,
-        rootId: root,
-      },
-    ],
-    [
-      "send_channel_typing",
-      {
-        rid: 7,
-        socket: "second-physical-socket",
-        revision: 1,
-        channelId: direct,
-        teamId: null,
-        rootId: root,
-      },
-    ],
-  ]);
-  expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
-    rid: 7,
-    observer: "observer",
-  });
-});
+      expect.anything(),
+    );
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    expect(await sendTyping(channel, root)).toBe(false);
+    expect(attempts[0].aborted).toBe(true);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    send({ kind: "socket", generation: 0, socket: "late-old-socket" });
+    expect(await sendTyping(channel, root)).toBe(false);
+    send({ kind: "socket", generation: 2, socket: "second-physical-socket" });
+    expect(await sendTyping(channel, root)).toBe(true);
+    send(packet);
+    send(audience);
+    send({ ...audience, generation: 2 });
+    expect(audienceChanged).toHaveBeenCalledTimes(1);
+    send({
+      ...audience,
+      generation: 2,
+      socket: "second-physical-socket",
+      change: { kind: "membership", channelId: channel, own: "left" },
+    });
+    expect(audienceChanged).toHaveBeenLastCalledWith({
+      kind: "membership",
+      channelId: channel,
+      own: "left",
+    });
+    send({ ...audience, generation: 2, socket: "second-physical-socket" });
+    expect(audienceChanged).toHaveBeenCalledTimes(2);
+    const direct = "d".repeat(26);
+    expect(await sendTyping(direct, root, null)).toBe(true);
+    clock.mockReturnValue(100);
+    send({
+      ...packet,
+      notice: personal ? nextNotice : { ...nextNotice, decodedOffsetMs: 0 },
+      receipt: "new",
+      generation: 2,
+    });
+    send({ kind: "cancel", receipt: "old" });
+    clock.mockReturnValue(1200);
+    released.resolve();
+    await applied.promise;
+    expect(attempts).toHaveLength(2);
+    expect(notices).toEqual([
+      packet.notice,
+      personal ? nextNotice : { ...nextNotice, ageMs: 2700 },
+    ]);
+    expect(attempts[1].aborted).toBe(false);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "acknowledge_channel_notice"),
+    ).toEqual([
+      [
+        "acknowledge_channel_notice",
+        { rid: 7, observer: "observer", receipt: "new" },
+      ],
+    ]);
+    owner.abort();
+    await done;
+    expect(socketChanged.mock.calls).toEqual([
+      ["first-physical-socket"],
+      [null],
+      ["second-physical-socket"],
+      [null],
+    ]);
+    expect(await sendTyping(channel, root)).toBe(false);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "send_channel_typing"),
+    ).toEqual([
+      [
+        "send_channel_typing",
+        {
+          rid: 7,
+          socket: "first-physical-socket",
+          revision: 0,
+          channelId: channel,
+          teamId: null,
+          rootId: null,
+        },
+      ],
+      [
+        "send_channel_typing",
+        {
+          rid: 7,
+          socket: "second-physical-socket",
+          revision: 0,
+          channelId: channel,
+          teamId: null,
+          rootId: root,
+        },
+      ],
+      [
+        "send_channel_typing",
+        {
+          rid: 7,
+          socket: "second-physical-socket",
+          revision: 1,
+          channelId: direct,
+          teamId: null,
+          rootId: root,
+        },
+      ],
+    ]);
+    expect(invoke).toHaveBeenCalledWith("close_channel_observer", {
+      rid: 7,
+      observer: "observer",
+    });
+  },
+);
 
 test("remount waits for a cancelled native preparation to release its subscription", async () => {
   const prepared = deferred<string>(),

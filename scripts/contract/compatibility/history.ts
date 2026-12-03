@@ -124,6 +124,7 @@ import { checkPublishedPostDocument } from "./published-post-document.ts";
 import { checkReactionActions } from "./reaction-actions.ts";
 import { checkReactionLimit } from "./reaction-limit.ts";
 import { checkPostReactions } from "./reactions.ts";
+import { checkReadStateEvents } from "./read-state-events.ts";
 import { checkRecentMentions } from "./recent-mentions.ts";
 import { checkRecipientDirectory } from "./recipient-directory.ts";
 import { checkResultTraversal } from "./result-traversal.ts";
@@ -2377,6 +2378,17 @@ await checkThreadUnreadPost(
   [threadRoom.id, threadDirect.id],
   version,
   { teamId: team.id, seed: message },
+);
+
+await checkReadStateEvents(
+  base,
+  version,
+  token,
+  { id: reader.id, token: readerToken, secondToken: sidebarReadToken },
+  otherSaverToken,
+  emptyTeam.id,
+  threadRoom.id,
+  threadDirect.id,
 );
 
 const hiddenSaved = await (
