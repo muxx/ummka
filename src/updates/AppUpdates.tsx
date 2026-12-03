@@ -227,7 +227,7 @@ function UpdateProvider({
   children: ReactNode;
 }) {
   const [versionOffered, setVersionOffered] = useState("");
-  const [phase, setPhase] = useState<Phase>("checking");
+  const [phase, setPhase] = useState<Phase | null>("checking");
   const [visible, setVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
@@ -265,6 +265,8 @@ function UpdateProvider({
       if (manualCheck.current) {
         setPhase("failedCheck");
         setVisible(!dismissed.current);
+      } else {
+        setPhase((previous) => (previous === "current" ? null : previous));
       }
     } finally {
       busy.current = false;
@@ -346,8 +348,10 @@ function UpdateProvider({
     }
   };
   const w = words[language];
-  function notice(): Notice {
+  function notice(): Notice | null {
     switch (phase) {
+      case null:
+        return null;
       case "offer":
         return {
           text: w.offer(versionOffered),

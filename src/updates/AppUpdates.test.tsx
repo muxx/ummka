@@ -106,6 +106,30 @@ test("a daily refresh keeps keyboard focus on the existing offer", async () => {
   }
 });
 
+test("a failed daily check clears the previous manual up-to-date result", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  await act(async () => mount());
+  click("Проверить обновления");
+  await screen.findByText(/Установлена Ummka/);
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  vi.mocked(checkUpdate).mockRejectedValueOnce(new Error("offline"));
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    expect(checkUpdate).toHaveBeenCalledTimes(3);
+    expect(
+      screen.queryByRole("region", { name: "Обновления Ummka" }),
+    ).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(document.activeElement).toBe(editor);
+  } finally {
+    tomorrow.mockRestore();
+  }
+});
+
 test("downloading alone does not install, Android can resume after source settings and retry after cancel", async () => {
   vi.mocked(checkUpdate).mockResolvedValue(available);
   vi.mocked(installUpdate)
@@ -301,8 +325,7 @@ test("focus moves to Dismiss when a manual retry removes its action", async () =
           finish = () => resolve(null);
         }),
     );
-  mount();
-  await act(async () => {});
+  await act(async () => mount());
   click("Проверить обновления");
   const retry = await screen.findByRole("button", { name: "Повторить" });
   retry.focus();
