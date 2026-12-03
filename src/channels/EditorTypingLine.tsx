@@ -51,7 +51,7 @@ function TypingGroup({
         >
           {label}
         </span>
-        <span>: {people.length}</span>
+        <span>: {people.length}…</span>
       </>
     );
   }
@@ -80,7 +80,7 @@ function TypingGroup({
           </span>
         </Fragment>
       ))}
-      <span> {verb[single ? 0 : 1]}</span>
+      <span> {verb[single ? 0 : 1]}…</span>
     </>
   );
 }

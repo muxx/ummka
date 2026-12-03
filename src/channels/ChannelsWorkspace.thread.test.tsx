@@ -976,10 +976,10 @@ test("channel and thread composers show typing only in the addressed editor", as
         "5000",
       ),
     );
-    expect(await within(pane).findByText("is working")).toBeTruthy();
-    expect(screen.getAllByText("is working")).toHaveLength(1);
+    expect(await within(pane).findByText("is working…")).toBeTruthy();
+    expect(screen.getAllByText("is working…")).toHaveLength(1);
     act(() => typing.clear());
-    expect(screen.queryByText("is working")).toBeNull();
+    expect(screen.queryByText("is working…")).toBeNull();
   } finally {
     lifetime.abort();
   }

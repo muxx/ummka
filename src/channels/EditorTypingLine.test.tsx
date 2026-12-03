@@ -35,8 +35,8 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
       entry("human");
       entry("bot");
     });
-    expect(screen.getAllByText("работает")).toHaveLength(1);
-    expect(screen.getAllByText("печатает")).toHaveLength(1);
+    expect(screen.getAllByText("работает…")).toHaveLength(1);
+    expect(screen.getAllByText("печатает…")).toHaveLength(1);
     act(() =>
       state.apply(
         {
@@ -56,8 +56,8 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
         "5000",
       ),
     );
-    expect(screen.queryByText("работает")).toBeNull();
-    expect(screen.getByText("печатает")).toBeTruthy();
+    expect(screen.queryByText("работает…")).toBeNull();
+    expect(screen.getByText("печатает…")).toBeTruthy();
     const width = vi
       .spyOn(HTMLElement.prototype, "clientWidth", "get")
       .mockReturnValue(224);
@@ -80,7 +80,7 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
         />,
       );
       expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
-        "Печатают: 2 · Работают: 2",
+        "Печатают: 2… · Работают: 2…",
       );
       expect(
         screen
@@ -109,7 +109,7 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
         );
       }
       expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
-        "Работают: 2",
+        "Работают: 2…",
       );
       narrow.unmount();
     } finally {
