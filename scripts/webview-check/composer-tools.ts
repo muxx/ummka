@@ -69,11 +69,25 @@ export async function checkComposerTools({
       const cell = within(catalog).getByRole("gridcell", {
         name: "fixture_wave",
       });
-      const image = cell.querySelector("img");
-      if (image?.src !== confirmedImage || !image.getBoundingClientRect().width)
-        throw Error(
-          "Reopening the picker lost its painted image while refreshing",
-        );
+      cell.scrollIntoView({ block: "nearest" });
+      await waitFor(
+        () => {
+          const image = cell.querySelector("img");
+          if (image?.src !== confirmedImage)
+            throw Error(
+              "The visible reopened tile must reuse its confirmed image URL",
+            );
+          if (
+            !image.complete ||
+            !image.naturalWidth ||
+            !image.getBoundingClientRect().width
+          )
+            throw Error(
+              "The reopened emoji did not paint at its expected size",
+            );
+        },
+        { timeout: 8000 },
+      );
     }
     await waitFor(
       () => {
@@ -98,10 +112,10 @@ export async function checkComposerTools({
       if (
         !image?.complete ||
         !image.naturalWidth ||
-        !image.src.startsWith("blob:")
+        !image.src.includes("ummka-image")
       )
         throw Error(
-          `The signed catalog image has not loaded (node=${Boolean(image)}, complete=${image?.complete}, pixels=${image?.naturalWidth}, blob=${image?.src.startsWith("blob:")})`,
+          `The signed catalog image has not loaded (node=${Boolean(image)}, complete=${image?.complete}, pixels=${image?.naturalWidth}, internal=${image?.src.includes("ummka-image")})`,
         );
       const strip = dialog.querySelector(".composer-emoji-preview");
       const previewImage = strip?.querySelector("img");

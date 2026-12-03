@@ -28,13 +28,15 @@ import {
   hiddenFiles,
   type PublishedFile,
 } from "./post-attachment-cards.ts";
+import { useImageAddress } from "./use-image-address.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
 import "./pdf-reader.css";
 
 type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
   connection: Pick<TeamWorkspace["connection"], "readPostFiles"> &
-    ReaderConnection;
+    ReaderConnection &
+    Partial<Pick<TeamWorkspace["connection"], "imageSources" | "lifetime">>;
 };
 type Selection = {
   row: string;
@@ -107,6 +109,92 @@ function isReadablePdf(file: PublishedFile) {
   return !file.archived && file.extension?.trim().toLowerCase() === "pdf";
 }
 
+function FileImage({
+  file,
+  variant,
+  language,
+  authorized = true,
+}: {
+  file: PublishedFile;
+  variant: "thumbnail" | "preview";
+  language: EntryLanguage;
+  authorized?: boolean;
+}) {
+  const window = useContext(AttachmentWindow);
+  const online = Boolean(window?.online && authorized);
+  const [retry, setRetry] = useState(0);
+  const [cachedPreview, setCachedPreview] = useState<string>();
+  const obtain = online && cachedPreview !== file.id;
+  const request = useMemo(
+    () => ({
+      fileId: file.id,
+      variant,
+      access: obtain ? ("obtain" as const) : ("cache" as const),
+      maxWidth: variant === "thumbnail" ? 620 : 1024,
+      maxHeight: variant === "thumbnail" ? 312 : 1024,
+    }),
+    [file.id, variant, obtain],
+  );
+  const source = useMemo(
+    () => ({ kind: "attachment" as const, request, retry }),
+    [request, retry],
+  );
+  const { target, address, unavailable } = useImageAddress(
+    window?.connection.imageSources,
+    source,
+    window?.connection.lifetime,
+  );
+  const [failed, setFailed] = useState<typeof source>();
+  const failedPreview = unavailable || failed === source;
+  const text = attachmentCopy[language];
+  const knownSize = Boolean(file.width && file.height);
+  const width = (knownSize && file.width) || 310;
+  const height = (knownSize && file.height) || 156;
+  const thumbnailWidth = Math.min(width, 310, (156 * width) / height);
+  return (
+    <span
+      ref={target}
+      className={`file-image-${variant}`}
+      style={
+        variant === "thumbnail"
+          ? { width: thumbnailWidth, height: (thumbnailWidth * height) / width }
+          : undefined
+      }
+    >
+      {address && !failedPreview && (
+        <img
+          key={address.url}
+          alt=""
+          src={address.url}
+          onLoad={() => {
+            if (variant === "preview" && request.access === "cache")
+              setCachedPreview(file.id);
+          }}
+          onError={() => setFailed(source)}
+        />
+      )}
+      {variant === "preview" && failedPreview && (
+        <span className="attachment-status">
+          <span role="status">
+            {online ? text.previewFailure : text.previewOffline}
+          </span>
+          {online && (
+            <button
+              type="button"
+              onClick={() => {
+                setCachedPreview(undefined);
+                setRetry((count) => count + 1);
+              }}
+            >
+              {text.retry}
+            </button>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function FileDetails({
   postId,
   read,
@@ -138,22 +226,26 @@ function FileDetails({
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const { online, activeScope } = window;
   const known = postId !== undefined && hasDetails(file);
+  const [openedFromCache] = useState(
+    () => !online && !known && file.hasPreviewImage && !file.archived,
+  );
+  const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
   const load = useEffectEvent(read);
   const failedSession = useEffectEvent((issue: "session" | "unauthorized") =>
     window.sessionIssue(issue),
   );
   if (!online && attempt) setAttempt(0);
   useEffect(() => {
-    if (known || !attempt || !online) return;
+    if (known || (!attempt && !openedFromCache) || !online) return;
     const request = new AbortController();
     setState({ kind: "loading" });
     void load(request.signal).then(
       (found) => {
         if (request.signal.aborted) return;
+        const authorized = found && hasDetails(found.file);
+        setCachedAccessRevoked(!authorized);
         setState(
-          found && hasDetails(found.file)
-            ? { kind: "ready", ...found }
-            : { kind: "unavailable" },
+          authorized ? { kind: "ready", ...found } : { kind: "unavailable" },
         );
       },
       (error) => {
@@ -161,6 +253,12 @@ function FileDetails({
         const cause = workspaceFailure(error, "network");
         if (cause === "session" || cause === "unauthorized")
           failedSession(cause);
+        if (
+          cause === "forbidden" ||
+          cause === "session" ||
+          cause === "unauthorized"
+        )
+          setCachedAccessRevoked(true);
         setState({
           kind:
             cause === "forbidden"
@@ -174,7 +272,7 @@ function FileDetails({
       },
     );
     return () => request.abort();
-  }, [known, attempt, online]);
+  }, [known, attempt, online, openedFromCache]);
   useLayoutEffect(() => {
     const modal = dialog.current;
     if (!modal) return;
@@ -225,7 +323,12 @@ function FileDetails({
       });
     };
   }, [selection, postId, activeScope]);
-  const displayed = known ? file : state.kind === "ready" ? state.file : null;
+  const cachedImage =
+    openedFromCache &&
+    !cachedAccessRevoked &&
+    (state.kind === "loading" || state.kind === "failure");
+  const displayed =
+    known || cachedImage ? file : state.kind === "ready" ? state.file : null;
   const name = displayed?.name?.trim() || fallback;
   const extension =
     displayed?.extension?.trim() ||
@@ -234,7 +337,7 @@ function FileDetails({
   const inThread = Boolean(selection.button.closest(".thread-feed"));
   const status = !online
     ? "offline"
-    : !attempt
+    : !attempt && !openedFromCache
       ? state.kind === "idle"
         ? "idle"
         : "ready"
@@ -307,6 +410,25 @@ function FileDetails({
             </p>
             {displayed ? (
               <>
+                {!displayed.archived && displayed.hasPreviewImage && (
+                  <FileImage
+                    file={displayed}
+                    variant="preview"
+                    language={language}
+                    authorized={!cachedImage}
+                  />
+                )}
+                {cachedImage && online && state.kind === "failure" && (
+                  <div className="attachment-status">
+                    <p role="status">{text.failure}</p>
+                    <button
+                      type="button"
+                      onClick={() => setAttempt((n) => n + 1)}
+                    >
+                      {text.retry}
+                    </button>
+                  </div>
+                )}
                 <dl>
                   {displayed.name?.trim() && (
                     <>
@@ -521,6 +643,7 @@ function AttachmentButton({
     <button
       type="button"
       className="post-file"
+      data-thumbnail={(!item.archived && item.hasPreviewImage) || undefined}
       data-file-id={item.id}
       data-navigation-file={addressed || undefined}
       data-unnamed={!hasDetails(item) || undefined}
@@ -535,32 +658,37 @@ function AttachmentButton({
         .join(", ")}
       onClick={(event) => open(event.currentTarget)}
     >
-      <svg
-        aria-hidden="true"
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      >
-        {item.mimeType?.startsWith("image/") ? (
-          <>
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <circle cx="8" cy="9" r="1" />
-            <path d="m4 17 5-5 3 3 3-4 5 6" />
-          </>
-        ) : (
-          <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M8 13h8M8 17h5" />
-        )}
-      </svg>
-      <bdi className="post-file-name">{name}</bdi>
-      {item.size !== undefined && (
-        <small>{attachmentSize(item.size, language)}</small>
+      {!item.archived && item.hasPreviewImage && (
+        <FileImage file={item} variant="thumbnail" language={language} />
       )}
-      {!hasDetails(item) && <small>{text.onServer}</small>}
-      {item.archived && <small>{text.archived}</small>}
-      {cue && <small>{cue}</small>}
+      <span className="post-file-label">
+        <svg
+          aria-hidden="true"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        >
+          {item.mimeType?.startsWith("image/") ? (
+            <>
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <circle cx="8" cy="9" r="1" />
+              <path d="m4 17 5-5 3 3 3-4 5 6" />
+            </>
+          ) : (
+            <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M8 13h8M8 17h5" />
+          )}
+        </svg>
+        <bdi className="post-file-name">{name}</bdi>
+        {item.size !== undefined && (
+          <small>{attachmentSize(item.size, language)}</small>
+        )}
+        {!hasDetails(item) && <small>{text.onServer}</small>}
+        {item.archived && <small>{text.archived}</small>}
+        {cue && <small>{cue}</small>}
+      </span>
     </button>
   );
 }

@@ -2045,6 +2045,10 @@ export function webviewServers(
           visits.push(
             version === "27" ? "team-image-resource" : "signed-team-image",
           );
+        if (version === "23") {
+          // A new Android menu element can have the shared URL before it has pixels.
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
         res
           .writeHead(200, { "Content-Type": "image/png", ETag: version })
           .end(
@@ -4580,7 +4584,6 @@ export function webviewServers(
         "profile-image-cancel",
         "profile-image-retire",
         "profile-image-network",
-        "signed-team-image",
         "team-image-resource",
         "invalid-team-image-28",
         "invalid-team-image-29",
@@ -5119,8 +5122,23 @@ export function webviewServers(
         "composer-emoji-catalog",
         "composer-emoji-catalog",
         "composer-emoji-search",
-        "composer-emoji-image",
       );
+      // One sidebar mount and ten menu opens share the same URL. Android
+      // Wry may issue another GET per menu mount even while the sidebar is visible.
+      const teamGets = visits.filter(
+        (step) => step === "signed-team-image",
+      ).length;
+      assert(teamGets >= 1 && teamGets <= (platform === "android" ? 11 : 1));
+      expected.push(...Array<string>(teamGets).fill("signed-team-image"));
+      // Android Wry allows the WebView to refetch a previously unmounted image.
+      const emojiGets = visits.filter(
+        (step) => step === "composer-emoji-image",
+      ).length;
+      assert(
+        emojiGets >= 1 && emojiGets <= (platform === "android" ? 3 : 2),
+        "Unexpected number of signed picker image reads: " + emojiGets,
+      );
+      expected.push(...Array<string>(emojiGets).fill("composer-emoji-image"));
       recipientWindow.verify();
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,

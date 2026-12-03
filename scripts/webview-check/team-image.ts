@@ -116,14 +116,10 @@ export async function checkTeamImage(
     document.body.append(host);
     const root = createRoot(host);
     try {
-      flushSync(() =>
-        root.render(
-          createElement(TeamSidebarIcon, {
-            name: "Team",
-            source: { ...current, account, online: true },
-          }),
-        ),
-      );
+      const source = { ...current, account, online: true };
+      const icon = (key: string) =>
+        createElement(TeamSidebarIcon, { key, name: "Team", source });
+      flushSync(() => root.render([icon("sidebar")]));
       if (host.textContent !== "T")
         throw Error("Team picture lost its initial");
       await waitFor(
@@ -133,7 +129,7 @@ export async function checkTeamImage(
             image?.naturalWidth !== 48 ||
             !image.complete ||
             image.alt !== "" ||
-            !image.src.startsWith("blob:")
+            !image.src.includes("ummka-image")
           )
             throw Error("Displayed signed team PNG differs from fixture");
           const bounds = image.getBoundingClientRect();
@@ -142,6 +138,22 @@ export async function checkTeamImage(
         },
         { container: host, timeout: 5000 },
       );
+      for (let open = 0; open < 10; open++) {
+        const previous = host.querySelector("img")?.src;
+        flushSync(() => root.render([icon("sidebar"), icon("menu")]));
+        const copies = host.querySelectorAll("img");
+        if (copies.length !== 2 || copies[1]?.src !== previous)
+          throw Error(
+            "Opening the menu replaced a confirmed team picture with its initial",
+          );
+        if (
+          !copies[1].naturalWidth &&
+          copies[1].parentElement?.textContent !== "T"
+        )
+          throw Error("The new menu image lost its initial while pending");
+        await copies[1].decode();
+        flushSync(() => root.render([icon("sidebar")]));
+      }
     } finally {
       root.unmount();
       host.remove();

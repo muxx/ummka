@@ -87,9 +87,13 @@ function storage(rid = 1) {
     searchCustomEmoji: vi
       .fn<ComposerEmojiAccount["searchCustomEmoji"]>()
       .mockResolvedValue({ kind: "ready", emoji: [] }),
-    readCustomEmojiImage: vi
-      .fn<ComposerEmojiAccount["readCustomEmojiImage"]>()
-      .mockResolvedValue({ kind: "missing" }),
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi
+        .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
+        .mockRejectedValue(new Error("missing")),
+    },
   };
   return { rows, connection };
 }
@@ -552,9 +556,9 @@ test("picker artwork fits the loaded image area without resizing its preview", a
   const { connection } = storage();
   const wide = { kind: "custom" as const, name: "wide", id: "e".repeat(26) };
   connection.readRecentEmoji.mockResolvedValue([wide]);
-  connection.readCustomEmojiImage.mockResolvedValue({
-    kind: "found",
-    image: new Blob(["fixture artwork"]),
+  connection.imageSources.acquire.mockResolvedValue({
+    url: "ummka-image://localhost/wide",
+    result: async () => null,
   });
   render(<DraftComposer {...inputs(connection)} />);
   await field();
@@ -653,10 +657,13 @@ test("switching the signed editor revokes the old image even if the new catalog 
     kind: "ready",
     emoji: [{ ...sameEmoji, name: "account_only_new" }],
   });
-  connection.readCustomEmojiImage.mockResolvedValue({
-    kind: "found",
-    image: new Blob(["signed face"]),
-  });
+  connection.imageSources.acquire.mockImplementation(
+    async (_source, signal) => {
+      const url = createUrl();
+      signal.addEventListener("abort", () => revokeUrl(url));
+      return { url, result: async () => null };
+    },
+  );
   const view = render(<DraftComposer {...inputs(connection)} />);
   await field();
   const open = () =>
@@ -664,9 +671,9 @@ test("switching the signed editor revokes the old image even if the new catalog 
   open();
   const old = await screen.findByRole("gridcell", { name: "account_only_old" });
   const oldIntersection = await intersection(old);
-  expect(connection.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(connection.imageSources.acquire).not.toHaveBeenCalled();
   act(() => oldIntersection(false));
-  expect(connection.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(connection.imageSources.acquire).not.toHaveBeenCalled();
   await act(async () => oldIntersection(true));
   await waitFor(() =>
     expect(old.querySelector("img")?.src).toBe("blob:old-account-face"),
@@ -682,12 +689,12 @@ test("switching the signed editor revokes the old image even if the new catalog 
     name: "account_only_new",
   });
   const newIntersection = await intersection(replacement);
-  expect(next.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(next.imageSources.acquire).not.toHaveBeenCalled();
   act(() => newIntersection(false));
-  expect(next.readCustomEmojiImage).not.toHaveBeenCalled();
+  expect(next.imageSources.acquire).not.toHaveBeenCalled();
   await act(async () => newIntersection(true));
-  expect(next.readCustomEmojiImage).toHaveBeenCalledExactlyOnceWith(
-    sameEmoji.id,
+  expect(next.imageSources.acquire).toHaveBeenCalledExactlyOnceWith(
+    { kind: "emoji", id: sameEmoji.id },
     expect.any(AbortSignal),
   );
   expect(replacement.querySelector("img")).toBeNull();

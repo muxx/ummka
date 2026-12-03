@@ -7,6 +7,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { AvatarImage } from "./AvatarImage.tsx";
 import {
   avatarsFor,
   type ProfileAvatarConnection,
@@ -67,25 +68,51 @@ export function ProfileAvatar({
     identity.current = current;
     if (current) store?.project(current);
   }, [id, lastPictureUpdate, nameObservation, store]);
+  const displayed = useRef<string | undefined>(undefined);
   const subscribe = useCallback(
     (listener: () => void) => {
       const element = target.current;
       const current = identity.current;
-      return store && element && current && current.id === id
-        ? store.watch(current, listener, (visible) => track(element, visible))
-        : unsubscribe;
+      if (!store || !element || !current || current.id !== id)
+        return unsubscribe;
+      let inView = false;
+      const update = () => {
+        const profile = identity.current;
+        const url = profile && store.snapshot(profile);
+        if (inView || url !== displayed.current)
+          displayed.current = inView ? url : undefined;
+        listener();
+      };
+      return store.watch(current, update, (setVisible) =>
+        track(element, (visible) => {
+          inView = visible;
+          setVisible(visible);
+          update();
+        }),
+      );
     },
     [id, store],
   );
-  const snapshot = () =>
-    id && store
-      ? store.snapshot({ id, lastPictureUpdate, nameObservation })
-      : undefined;
+  const snapshot = () => {
+    const url =
+      id && store?.snapshot({ id, lastPictureUpdate, nameObservation });
+    return url === displayed.current ? url : undefined;
+  };
   const url = useSyncExternalStore(subscribe, snapshot);
   if (!id || !store) return children;
   return (
     <span className="profile-avatar-content" ref={target} aria-hidden="true">
-      {url ? <img src={url} alt="" draggable={false} /> : children}
+      {url ? (
+        <AvatarImage
+          key={url}
+          src={url}
+          onError={() => store.failedImage(id, url)}
+        >
+          {children}
+        </AvatarImage>
+      ) : (
+        children
+      )}
     </span>
   );
 }

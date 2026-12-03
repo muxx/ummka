@@ -16,7 +16,7 @@ import { PublishedPostCards } from "./PublishedPostBody.tsx";
 
 const observers = new Set<(visible: boolean) => void>();
 const layoutObservers = new Map<Element, ResizeObserverCallback>();
-const painted = vi.fn();
+
 const channelId = "c".repeat(26);
 const id = "p".repeat(26);
 const post = { channelId, id, updateAt: 400 };
@@ -29,9 +29,7 @@ const sample = (red: number) => ({
   sourceWidth: 24,
   sourceHeight: 48,
   format: "image/png" as const,
-  width: 1,
-  height: 1,
-  pixels: new Uint8ClampedArray([red, 0, 0, 128]),
+  url: `ummka-image://localhost/${red}`,
 });
 
 beforeEach(() => {
@@ -67,20 +65,11 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal(
-    "ImageData",
-    class {
-      constructor(readonly data: Uint8ClampedArray) {}
-    },
-  );
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    putImageData: painted,
-  } as unknown as CanvasRenderingContext2D);
 });
 afterEach(() => {
   observers.clear();
   layoutObservers.clear();
-  painted.mockReset();
+
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -175,9 +164,9 @@ test("removing an image above the live viewport does not pull the reader off the
   const delayed = new Promise<null>((resolve) => {
     remove = resolve;
   });
-  const readFrame = vi.fn().mockReturnValue(delayed);
+  const readImage = vi.fn().mockReturnValue(delayed);
   const connection = {
-    openCardImageView: vi.fn().mockResolvedValue({ readFrame, close: vi.fn() }),
+    openCardImageView: vi.fn().mockResolvedValue({ readImage, close: vi.fn() }),
   };
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
@@ -206,7 +195,7 @@ test("removing an image above the live viewport does not pull the reader off the
   });
   fireEvent.scroll(pane);
   show(true);
-  await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(readImage).toHaveBeenCalledTimes(1));
   expect(pane.scrollTop).toBe(1100);
   await act(async () => remove(null));
   expect(placeholder()).toBeNull();
@@ -302,13 +291,13 @@ test.each([
   }) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const replies: ((value: null) => void)[] = [];
-    const readFrame = vi.fn(
+    const readImage = vi.fn(
       () => new Promise<null>((resolve) => replies.push(resolve)),
     );
     const connection = {
       openCardImageView: vi
         .fn()
-        .mockResolvedValue({ readFrame, close: vi.fn() }),
+        .mockResolvedValue({ readImage, close: vi.fn() }),
     };
     let container: HTMLElement | undefined;
     const initialImageCount = thumbnail ? 1 : 2;
@@ -392,7 +381,7 @@ test.each([
     });
     fireEvent.scroll(pane);
     show(true);
-    await waitFor(() => expect(readFrame).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(readImage).toHaveBeenCalledTimes(2));
     await act(async () => {
       for (const answer of keepLower || thumbnail
         ? replies.slice(0, 1)
@@ -433,8 +422,8 @@ test("only visible cards open a view, and a reordered snapshot rejects old pixel
   const close = vi.fn();
   const connect = vi
     .fn()
-    .mockResolvedValueOnce({ readFrame: oldRead, close })
-    .mockResolvedValueOnce({ readFrame: currentRead, close });
+    .mockResolvedValueOnce({ readImage: oldRead, close })
+    .mockResolvedValueOnce({ readImage: currentRead, close });
   const art = picture("Result");
   const other = { title: "Text only", fields: [] };
   const connection = { openCardImageView: connect };
@@ -458,13 +447,10 @@ test("only visible cards open a view, and a reordered snapshot rejects old pixel
   await act(async () => {
     deliver(sample(255));
   });
-  expect(painted).toHaveBeenCalledTimes(1);
-  expect(painted.mock.calls[0][0].data[0]).toBe(32);
+  expect(result.container.querySelector("img")?.src).toBe(sample(32).url);
 
   show(false);
-  await waitFor(() =>
-    expect(result.container.querySelector("canvas")?.width).toBe(0),
-  );
+  await waitFor(() => expect(result.container.querySelector("img")).toBeNull());
   expect(connect.mock.calls[1][1].aborted).toBe(true);
   expect(
     screen.queryByRole("button", { name: "Open image: Result" }),
@@ -480,8 +466,8 @@ test("retry confirms only the failed role and retains the adjacent image", async
   const close = vi.fn().mockResolvedValue(undefined);
   const connect = vi
     .fn()
-    .mockResolvedValueOnce({ readFrame: initial, close })
-    .mockResolvedValueOnce({ readFrame: retry, close });
+    .mockResolvedValueOnce({ readImage: initial, close })
+    .mockResolvedValueOnce({ readImage: retry, close });
   const cards = [picture("First"), picture("Second")];
   render(view({ openCardImageView: connect }, cards));
   show(true);
@@ -492,8 +478,11 @@ test("retry confirms only the failed role and retains the adjacent image", async
   expect(initial).toHaveBeenCalledTimes(2);
   expect(retry).toHaveBeenCalledTimes(1);
   expect(retry.mock.calls[0][0]).toMatchObject({ card: 0, role: "image" });
-  expect(close).toHaveBeenCalledTimes(1);
-  expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([101, 38]);
+  expect(
+    [...document.querySelectorAll(".published-card-image img")].map((image) =>
+      image.getAttribute("src"),
+    ),
+  ).toEqual([sample(38).url, sample(101).url]);
 });
 
 test("returning to a visible post starts a fresh observation after a successful retry", async () => {
@@ -505,9 +494,9 @@ test("returning to a visible post starts a fresh observation after a successful 
   const close = vi.fn().mockResolvedValue(undefined);
   const connect = vi
     .fn()
-    .mockResolvedValueOnce({ readFrame: failed, close })
-    .mockResolvedValueOnce({ readFrame: retry, close })
-    .mockResolvedValueOnce({ readFrame: reopened, close });
+    .mockResolvedValueOnce({ readImage: failed, close })
+    .mockResolvedValueOnce({ readImage: retry, close })
+    .mockResolvedValueOnce({ readImage: reopened, close });
   const result = render(
     view({ openCardImageView: connect }, [picture("Result")]),
   );
@@ -516,11 +505,10 @@ test("returning to a visible post starts a fresh observation after a successful 
   const button = await screen.findByRole("button", {
     name: "Open image: Result",
   });
-  const canvas = result.container.querySelector("canvas");
-  expect(canvas?.width).toBe(1);
+  expect(result.container.querySelector("img")?.src).toBe(sample(38).url);
 
   show(false);
-  await waitFor(() => expect(canvas?.width).toBe(0));
+  await waitFor(() => expect(result.container.querySelector("img")).toBeNull());
   expect(connect.mock.calls[0][1].aborted).toBe(true);
   show(true);
   expect(
@@ -530,7 +518,7 @@ test("returning to a visible post starts a fresh observation after a successful 
   expect(failed).toHaveBeenCalledTimes(1);
   expect(retry).toHaveBeenCalledTimes(1);
   expect(reopened).toHaveBeenCalledTimes(1);
-  expect(painted.mock.calls.map(([image]) => image.data[0])).toEqual([38, 60]);
+  expect(result.container.querySelector("img")?.src).toBe(sample(60).url);
 });
 
 test.each(["pretext", "attachment"] as const)(
@@ -538,14 +526,14 @@ test.each(["pretext", "attachment"] as const)(
   async (part) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     let decode!: (frame: ReturnType<typeof sample>) => void;
-    const readFrame = vi.fn(
+    const readImage = vi.fn(
       () =>
         new Promise<ReturnType<typeof sample>>((resolve) => (decode = resolve)),
     );
     const connection = {
       openCardImageView: vi
         .fn()
-        .mockResolvedValue({ readFrame, close: vi.fn() }),
+        .mockResolvedValue({ readImage, close: vi.fn() }),
     };
     const target =
       part === "pretext" ? ".published-card-pretext" : ".attachment-hidden";
@@ -597,7 +585,7 @@ test.each(["pretext", "attachment"] as const)(
     });
     fireEvent.scroll(pane);
     show(true);
-    await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+    await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
     const card = container.querySelector("[data-published-card]");
     const anchor = container.querySelector(target);
     if (!card || !anchor)
@@ -616,13 +604,13 @@ test.each([false, true])(
   "anchors visible card text beside a thumbnail (decoded: %s)",
   async (decoded) => {
     vi.stubGlobal("CSS", { escape: (value: string) => value });
-    const readFrame = vi.fn(() =>
+    const readImage = vi.fn(() =>
       decoded ? Promise.resolve(sample(123)) : new Promise<never>(() => {}),
     );
     const connection = {
       openCardImageView: vi
         .fn()
-        .mockResolvedValue({ readFrame, close: vi.fn() }),
+        .mockResolvedValue({ readImage, close: vi.fn() }),
     };
     const initial = 600;
     let scroll = initial;
@@ -676,7 +664,7 @@ test.each([false, true])(
       },
     });
     show(true);
-    await waitFor(() => expect(readFrame).toHaveBeenCalledOnce());
+    await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
     await waitFor(() =>
       expect(thumbnail.hasAttribute("data-ready")).toBe(decoded),
     );
@@ -751,5 +739,49 @@ test.each([false, true])(
     }
     resize(400);
     expect(scroll).toBe(move ? 350 : 520);
+  },
+);
+
+test.each(["card", "viewer"])(
+  "retry after the displayed %s image fails",
+  async (surface) => {
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    const close = vi.fn().mockResolvedValue(undefined);
+    const connect = vi
+      .fn()
+      .mockResolvedValueOnce({
+        readImage: vi.fn().mockResolvedValue(sample(1)),
+        close,
+      })
+      .mockResolvedValueOnce({
+        readImage: vi.fn().mockResolvedValue(sample(2)),
+        close,
+      });
+    const slot = within(
+      render(view({ openCardImageView: connect }, [picture("Result")]))
+        .container,
+    );
+    show(true);
+    const opener = await slot.findByRole("button", {
+      name: "Open image: Result",
+    });
+    if (surface === "viewer") fireEvent.click(opener);
+    const image = (
+      surface === "viewer" ? screen.getByRole("dialog") : opener
+    ).querySelector("img");
+    if (!image) throw Error("The selected surface has no image");
+    fireEvent.error(image);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(await slot.findByRole("button", { name: "Retry" }));
+    const restored = await slot.findByRole("button", {
+      name: "Open image: Result",
+    });
+    expect(restored.querySelector("img")?.src).toBe(sample(2).url);
+    expect(screen.queryByRole("dialog")).toBeNull();
   },
 );

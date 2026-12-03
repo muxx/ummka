@@ -27,13 +27,13 @@ async function fixture(user: string) {
   const observeChannelEvents = vi
     .spyOn(account, "observeChannelEvents")
     .mockResolvedValue();
-  const readProfileImage = vi
-    .spyOn(account, "readProfileImage")
+  const prepareProfileImage = vi
+    .spyOn(account, "prepareProfileImage")
     .mockImplementation(() => new Promise(() => {}));
   return {
     account,
     observeChannelEvents,
-    readProfileImage,
+    prepareProfileImage,
     refreshSavedProfiles: vi.spyOn(account, "refreshSavedProfiles"),
   };
 }
@@ -151,7 +151,7 @@ test("signed picture delivery follows the open account and reconciles one batch 
   await send(picture("x".repeat(26), 14));
   expect(first.refreshSavedProfiles).not.toHaveBeenCalled();
   expect(authorsFor(first.account).knows(peer.id)).toBe(false);
-  expect(first.readProfileImage.mock.calls.map(([key]) => key)).toEqual([
+  expect(first.prepareProfileImage.mock.calls.map(([key]) => key)).toEqual([
     { id: peer.id, lastPictureUpdate: 11 },
     { id: own.id, lastPictureUpdate: 12 },
   ]);
@@ -182,16 +182,16 @@ test("signed picture delivery follows the open account and reconciles one batch 
   );
   expect(first.refreshSavedProfiles.mock.calls[0][0].ids).toHaveLength(2);
   expect(signedProfiles).toHaveBeenCalledOnce();
-  expect(first.readProfileImage).toHaveBeenCalledTimes(2);
-  expect(first.readProfileImage.mock.calls[0][1]?.aborted).toBe(true);
+  expect(first.prepareProfileImage).toHaveBeenCalledTimes(2);
+  expect(first.prepareProfileImage.mock.calls[0][1]?.aborted).toBe(true);
 
   rerender(<Scene account={second.account} />);
   expose();
   await expect(deliver(picture(peer.id, 16), signal)).rejects.toMatchObject({
     name: "AbortError",
   });
-  expect(second.readProfileImage).not.toHaveBeenCalled();
-  expect(first.readProfileImage).toHaveBeenCalledTimes(2);
+  expect(second.prepareProfileImage).not.toHaveBeenCalled();
+  expect(first.prepareProfileImage).toHaveBeenCalledTimes(2);
   await act(async () => {
     await Promise.all([first.account.close(), second.account.close()]);
   });

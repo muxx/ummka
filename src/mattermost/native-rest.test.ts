@@ -1394,7 +1394,6 @@ test("opens a native account by installation and user ID", async () => {
     "addOwnReaction",
     "applyChannelPostEvents",
     "basePath",
-    "borrowCustomEmojiImage",
     "changeOwnMembership",
     "changeTeamChannelArchive",
     "clearWorkingServerDraft",

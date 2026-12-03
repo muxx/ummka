@@ -397,7 +397,6 @@ test("an emoji URL miss clears a cached blob and cancels an older signed image r
     }
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     deliver(imageResponse("stale"));
-    expect(account.borrowCustomEmojiImage(firstId)).toBeUndefined();
     await account.readCustomEmojiImage(firstId);
     await account.readCustomEmojiImage(secondId);
     expect(imageReads.mock.calls.map(([request]) => request.emojiId)).toEqual([

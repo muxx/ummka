@@ -12,10 +12,12 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
+import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
 import {
   AttachmentWindow,
+  ChannelFileCard,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
 import type { PdfDocument } from "./pdf-layout.ts";
@@ -89,7 +91,10 @@ function setup(
   posts: LocalPost[],
   language: EntryLanguage = "en",
   online = true,
-  reader: ReaderConnection = {
+  reader: Omit<
+    Parameters<typeof useAttachmentWindow>[0]["connection"],
+    "readPostFiles"
+  > = {
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
   },
@@ -519,4 +524,382 @@ test("an Android viewer policy refusal leaves the cached document open", async (
   );
   expect(doc.isConnected).toBe(true);
   expect(r.doc.close).not.toHaveBeenCalled();
+});
+
+test.each([true, false])(
+  "image attachments open the selected preview and release it on close (online %s)",
+  async (online) => {
+    const sources: NonNullable<
+      Parameters<typeof useAttachmentWindow>[0]["connection"]["imageSources"]
+    > = {
+      peek: vi.fn((source) =>
+        source.kind === "attachment"
+          ? {
+              url: "ummka-image://localhost/" + source.request.variant,
+              result: async () => null,
+            }
+          : undefined,
+      ),
+      acquire: vi.fn(async (source) => {
+        const address = sources.peek(source);
+        if (!address) throw Error("Unexpected image target");
+        return address;
+      }),
+    };
+    setup(
+      [
+        message({
+          fileIds: [a],
+          files: [{ id: a, name: "sky.png", hasPreviewImage: true }],
+        }),
+      ],
+      "en",
+      online,
+      {
+        imageSources: sources,
+        lifetime: new AbortController().signal,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    const button = screen.getByRole("button", {
+      name: /Open attachment sky.png/,
+    });
+    expect(button.querySelector("img")?.src).toBe(
+      "ummka-image://localhost/thumbnail",
+    );
+    fireEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: "sky.png" });
+    expect(dialog.querySelector("img")?.src).toBe(
+      "ummka-image://localhost/preview",
+    );
+    const reads = vi.mocked(sources.acquire).mock.calls;
+    const preview = reads.find(
+      ([source]) =>
+        source.kind === "attachment" && source.request.variant === "preview",
+    );
+    expect(preview?.[0]).toMatchObject({
+      request: { fileId: a, access: online ? "obtain" : "cache" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(preview?.[1].aborted).toBe(true);
+  },
+);
+
+function FilesPanel({
+  connection,
+  read,
+  online = false,
+}: {
+  connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
+  read: React.ComponentProps<typeof ChannelFileCard>["read"];
+  online?: boolean;
+}) {
+  const files = useAttachmentWindow(
+    { connection, sessionIssue: vi.fn(), online },
+    "files",
+    "# General",
+  );
+  return (
+    <AttachmentWindow value={files}>
+      <ChannelFileCard
+        language="en"
+        file={{ id: a, name: "sky.png", hasPreviewImage: true }}
+        index={0}
+        read={read}
+      />
+    </AttachmentWindow>
+  );
+}
+
+test("opening an offline image in channel Files reads the cached preview", () => {
+  const address = {
+    url: "ummka-image://localhost/picture",
+    result: async () => null,
+  };
+  const imageSources = {
+    peek: vi.fn(() => address),
+    acquire: vi.fn(async () => address),
+  };
+  const read = vi.fn();
+  render(
+    <FilesPanel
+      connection={{
+        lifetime: new AbortController().signal,
+        readPostFiles: vi.fn(),
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+        imageSources,
+      }}
+      read={read}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  expect(
+    screen.getByRole("dialog", { name: "sky.png" }).querySelector("img")?.src,
+  ).toBe(address.url);
+  expect(imageSources.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({ access: "cache", variant: "preview" }),
+    }),
+    expect.any(AbortSignal),
+  );
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("an open Files preview stays cache-only on reconnect until its access is confirmed", async () => {
+  let denied!: (error: Error) => void;
+  const read = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        denied = reject;
+      }),
+  );
+  const address = {
+    url: "ummka-image://localhost/picture",
+    result: async () => null,
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    imageSources: {
+      peek: vi.fn(() => address),
+      acquire: vi.fn(async () => address),
+    },
+  };
+  const { rerender } = render(
+    <FilesPanel connection={connection} read={read} />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const dialog = screen.getByRole("dialog", { name: "sky.png" });
+  const preview = dialog.querySelector("img");
+  expect(preview).toBeTruthy();
+  rerender(<FilesPanel connection={connection} read={read} online />);
+  expect(read).toHaveBeenCalledOnce();
+  expect(dialog.querySelector("img")).toBe(preview);
+  expect(connection.imageSources.acquire).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({
+        access: "obtain",
+        variant: "preview",
+      }),
+    }),
+    expect.any(AbortSignal),
+  );
+  await act(async () =>
+    denied(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(dialog.querySelector("img")).toBeNull();
+  expect(
+    within(dialog).getByText("You don’t have access to this file."),
+  ).toBeTruthy();
+  rerender(<FilesPanel connection={connection} read={read} />);
+  rerender(<FilesPanel connection={connection} read={read} online />);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(dialog.querySelector("img")).toBeNull();
+});
+
+test.each([true, false])(
+  "a failed attachment preview reports its status (online %s)",
+  (online) => {
+    const address = {
+      url: "ummka-image://localhost/picture",
+      result: async () => null,
+    };
+    const imageSources = {
+      peek: vi.fn(() => address),
+      acquire: vi.fn(async () => address),
+    };
+    setup(
+      [
+        message({
+          fileIds: [a],
+          files: [{ id: a, name: "sky.png", hasPreviewImage: true }],
+        }),
+      ],
+      "en",
+      online,
+      {
+        imageSources,
+        lifetime: new AbortController().signal,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open attachment sky.png/ }),
+    );
+    const dialog = within(screen.getByRole("dialog", { name: "sky.png" }));
+    const image = dialog.getByAltText("");
+    fireEvent.error(image);
+    expect(dialog.getByRole("status").textContent).toBe(
+      online
+        ? "Couldn’t load the preview."
+        : "The preview isn’t saved on this device.",
+    );
+    const retry = dialog.queryByRole("button", { name: "Try again" });
+    if (online && retry) {
+      fireEvent.click(retry);
+      expect(dialog.getByAltText("")).toBeTruthy();
+    } else expect(retry).toBeNull();
+    expect(dialog.getByText("Name")).toBeTruthy();
+  },
+);
+
+test("reconnect retains a painted cached preview after the server authorizes it", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const read = vi.fn(async () => ({ file, postId: null }));
+  const address = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const imageSources = {
+    peek: vi.fn(() => address),
+    acquire: vi.fn(async () => address),
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    imageSources,
+  };
+  const { rerender } = render(
+    <FilesPanel connection={connection} read={read} />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const dialog = within(screen.getByRole("dialog", { name: "sky.png" }));
+  const image = dialog.getByAltText("");
+  fireEvent.load(image);
+  await act(async () =>
+    rerender(<FilesPanel connection={connection} read={read} online />),
+  );
+  expect(read).toHaveBeenCalledOnce();
+  expect(dialog.getByAltText("")).toBe(image);
+  expect(imageSources.acquire).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({
+        access: "obtain",
+        variant: "preview",
+      }),
+    }),
+    expect.any(AbortSignal),
+  );
+});
+
+type FilePanelProps = React.ComponentProps<typeof ChannelFilesPanel>;
+
+function ChannelFileListing({
+  connection,
+  account,
+  online,
+}: {
+  connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
+  account: FilePanelProps["account"];
+  online: boolean;
+}) {
+  const files = useAttachmentWindow(
+    { connection, sessionIssue: vi.fn(), online },
+    "files",
+    "# General",
+  );
+  return (
+    <AttachmentWindow value={files}>
+      <ChannelFilesPanel
+        account={account}
+        teamId={"t".repeat(26)}
+        channelId={room}
+        name="General"
+        language="en"
+        online={online}
+        hidden={false}
+        back={vi.fn()}
+        close={vi.fn()}
+        channelDenied={vi.fn()}
+        sessionIssue={vi.fn()}
+        showMessage={vi.fn()}
+      />
+    </AttachmentWindow>
+  );
+}
+
+test("channel Files keeps confirmed rows and a cached preview through reconnect", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const page = {
+    items: [{ ...file, channelId: room, postId: a }],
+    isEnd: true,
+    firstInaccessibleFileTime: 0,
+  };
+  const knownPage = page as Awaited<
+    ReturnType<FilePanelProps["account"]["readFileSearchPage"]>
+  >;
+  const account = {
+    readFileSearchPage: vi.fn(async () => knownPage),
+    readChannelIdentity: vi.fn(),
+    readChannelFile: vi.fn(async () => ({ file, postId: a })),
+  };
+  const address = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const imageSources = {
+    peek: vi.fn(() => address),
+    acquire: vi.fn(async () => address),
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    imageSources,
+  };
+  const { rerender } = render(
+    <ChannelFileListing connection={connection} account={account} online />,
+  );
+  const name = /Open attachment sky.png/;
+  await screen.findByRole("button", { name });
+  rerender(
+    <ChannelFileListing
+      connection={connection}
+      account={account}
+      online={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name }));
+  const dialog = screen.getByRole("dialog", { name: "sky.png" });
+  const image = within(dialog).getByAltText("");
+  fireEvent.load(image);
+  await act(async () =>
+    rerender(
+      <ChannelFileListing connection={connection} account={account} online />,
+    ),
+  );
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
+  expect(within(dialog).getByAltText("")).toBe(image);
+  rerender(
+    <ChannelFileListing
+      connection={connection}
+      account={account}
+      online={false}
+    />,
+  );
+  expect(screen.getByRole("dialog", { name: "sky.png" })).toBe(dialog);
+  account.readFileSearchPage.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 }), "Denied"),
+  );
+  await act(async () =>
+    rerender(
+      <ChannelFileListing connection={connection} account={account} online />,
+    ),
+  );
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

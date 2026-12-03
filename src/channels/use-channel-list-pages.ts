@@ -43,6 +43,8 @@ export function useChannelListPages<Row>({
   channelId,
   query = "",
   online,
+  keepRowsOffline = false,
+  owner,
   load,
   id,
   sessionIssue,
@@ -51,33 +53,61 @@ export function useChannelListPages<Row>({
   channelId: string;
   query?: string;
   online: boolean;
+  keepRowsOffline?: boolean;
+  owner?: object;
   load: (page: number, signal: AbortSignal) => Promise<ListPage<Row>>;
   id: (row: Row) => string;
   sessionIssue: (reason: "session" | "unauthorized") => void;
 }) {
   const [start, setStart] = useState(() =>
-    online ? history?.get(channelId) : undefined,
+    online || keepRowsOffline ? history?.get(channelId) : undefined,
   );
   const [state, setState] = useState(() => initial(start));
   const terminalRead = useRef<Read | null>(null);
-  const [scope, setScope] = useState({ online, query, history, channelId });
+  const [scope, setScope] = useState({
+    online,
+    query,
+    history,
+    channelId,
+    owner,
+  });
   if (
     scope.online !== online ||
     scope.query !== query ||
     scope.history !== history ||
-    scope.channelId !== channelId
+    scope.channelId !== channelId ||
+    scope.owner !== owner
   ) {
-    setScope({ online, query, history, channelId });
+    setScope({ online, query, history, channelId, owner });
     if (
       state.status !== "denied" ||
       scope.online !== online ||
       scope.history !== history ||
-      scope.channelId !== channelId
+      scope.channelId !== channelId ||
+      scope.owner !== owner
     ) {
-      const saved =
-        online && scope.query === query ? history?.get(channelId) : undefined;
-      setStart(saved);
-      setState(initial(saved));
+      const sameScope =
+        scope.query === query &&
+        scope.history === history &&
+        scope.channelId === channelId &&
+        scope.owner === owner;
+      if (keepRowsOffline && sameScope && state.pages.length) {
+        const pages = state.pages;
+        setState({
+          status: online ? "loading" : "ready",
+          pages,
+          request: { kind: "refresh", pages: pages.map(({ page }) => page) },
+        });
+      } else {
+        const saved =
+          (online || keepRowsOffline) &&
+          scope.query === query &&
+          scope.owner === owner
+            ? history?.get(channelId)
+            : undefined;
+        setStart(saved);
+        setState(initial(saved));
+      }
     }
   }
   const read = useEffectEvent(load);

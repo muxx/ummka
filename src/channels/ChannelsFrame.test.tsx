@@ -137,27 +137,24 @@ test("loads only the visible current team image and retires older versions and a
       decode = async () => {};
     },
   );
-  const newUrl = vi.fn(() => "blob:confirmed-team");
-  const clearUrl = vi.fn();
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = newUrl;
-      static revokeObjectURL = clearUrl;
-    },
-  );
-  const png = new Blob(["team"], { type: "image/png" });
+  const address = {
+    url: "ummka-image://localhost/confirmed-team",
+    result: async () => null,
+  };
   const lifetime = new AbortController();
-  let delayed!: (value: Blob) => void;
-  const old = new Promise<Blob>((resolve) => {
+  let delayed!: (value: typeof address) => void;
+  const old = new Promise<typeof address>((resolve) => {
     delayed = resolve;
   });
   const read = vi
-    .fn<(identity: { id: string }, signal?: AbortSignal) => Promise<Blob>>()
+    .fn<(_source: unknown, signal: AbortSignal) => Promise<typeof address>>()
     .mockReturnValueOnce(old)
-    .mockResolvedValue(png);
+    .mockResolvedValue(address);
   const source = {
-    account: { lifetime: lifetime.signal, readTeamImage: read },
+    account: {
+      lifetime: lifetime.signal,
+      imageSources: { peek: () => undefined, acquire: read },
+    },
     id: "a".repeat(26),
     lastTeamIconUpdate: 1,
     online: true,
@@ -182,14 +179,17 @@ test("loads only the visible current team image and retires older versions and a
   const version = { ...source, lastTeamIconUpdate: 2 };
   rerender(<ChannelsFrame {...props} teamIcon={version} />);
   expect(signal?.aborted).toBe(true);
-  await act(async () => delayed(png));
-  expect(newUrl).not.toHaveBeenCalled();
+  await act(async () => delayed(address));
+  expect(icon.querySelector("img")).toBeNull();
   await visibility(true);
   expect(read).toHaveBeenCalledTimes(2);
-  expect(icon.querySelector("img")?.getAttribute("src")).toBe(
-    "blob:confirmed-team",
-  );
-  expect(icon.querySelector("img")?.alt).toBe("");
+  expect(icon.querySelector("img")?.getAttribute("src")).toBe(address.url);
+  expect(icon.textContent).toBe("A");
+  const pending = icon.querySelector("img");
+  expect(pending?.alt).toBe("");
+  if (!pending) throw Error("Missing registered image");
+  fireEvent.load(pending);
+  expect(icon.textContent).toBe("");
 
   rerender(
     <ChannelsFrame
@@ -200,7 +200,7 @@ test("loads only the visible current team image and retires older versions and a
   );
   await visibility(true);
   expect(read).toHaveBeenCalledTimes(2);
-  expect(clearUrl).not.toHaveBeenCalled();
+  expect(read.mock.calls[1][1].aborted).toBe(false);
 
   rerender(
     <ChannelsFrame
@@ -211,12 +211,12 @@ test("loads only the visible current team image and retires older versions and a
   );
   expect(icon.querySelector("img")).toBeNull();
   expect(icon.textContent).toBe("A");
-  expect(clearUrl).toHaveBeenCalledWith("blob:confirmed-team");
+  expect(read.mock.calls[1][1].aborted).toBe(true);
   await visibility(true);
   expect(icon.querySelector("img")).toBeTruthy();
   await act(async () => lifetime.abort());
   expect(icon.querySelector("img")).toBeNull();
-  expect(clearUrl).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls[2][1].aborted).toBe(true);
 });
 
 test("restores the thread opener, or the heading after removal, and keeps the conversation mounted", () => {

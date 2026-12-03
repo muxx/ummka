@@ -1,4 +1,5 @@
 .profile-avatar-content {
+  position: relative;
   display: grid;
   place-items: center;
   inline-size: 100%;
@@ -11,6 +12,8 @@
 }
 
 .profile-avatar-content > img {
+  position: absolute;
+  inset: 0;
   display: block;
   inline-size: 100%;
   block-size: 100%;

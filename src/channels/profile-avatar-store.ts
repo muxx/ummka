@@ -14,7 +14,7 @@ export type ProfileAvatarIdentity = Pick<
 >;
 export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
-  "lifetime" | "readProfileImage"
+  "lifetime" | "prepareProfileImage"
 >;
 
 export type ProfileAvatarConnection = ProfileAvatarAccount &
@@ -42,35 +42,6 @@ const maxRequests = 4;
 const maxRetainedEntries = 96;
 const maxRetainedBytes = 12 * 1024 * 1024;
 
-async function prepareAvatar(
-  blob: Blob,
-  signal: AbortSignal,
-): Promise<PreparedAvatar> {
-  signal.throwIfAborted();
-  const url = URL.createObjectURL(blob);
-  const image = new Image();
-  let active = true;
-  const release = () => {
-    if (!active) return;
-    active = false;
-    URL.revokeObjectURL(url);
-  };
-  signal.addEventListener("abort", release, { once: true });
-  try {
-    image.src = url;
-    await image.decode();
-    signal.throwIfAborted();
-    const pixels = image.naturalWidth * image.naturalHeight;
-    return { url, weight: blob.size + pixels * 4, release };
-  } catch (error) {
-    release();
-    throw error;
-  } finally {
-    signal.removeEventListener("abort", release);
-    image.removeAttribute("src");
-  }
-}
-
 function pictureVersion(identity: ProfileAvatarIdentity) {
   const { id, lastPictureUpdate } = identity;
   if (!isMattermostId(id)) throw TypeError("Invalid profile avatar ID.");
@@ -85,10 +56,7 @@ function newer(next: number, prior: number) {
   return time > 0 || (time === 0 && next < prior);
 }
 
-export function createProfileAvatarStore(
-  account: ProfileAvatarAccount,
-  prepare = prepareAvatar,
-) {
+export function createProfileAvatarStore(account: ProfileAvatarAccount) {
   const entries = new Map<string, Entry>();
   const queued = new Set<Entry>();
   let active = 0;
@@ -149,12 +117,10 @@ export function createProfileAvatarStore(
   async function load(entry: Entry, request: AbortController) {
     const { signal } = request;
     try {
-      const blob = await account.readProfileImage(
+      const image = await account.prepareProfileImage(
         { id: entry.id, lastPictureUpdate: entry.version },
         signal,
       );
-      signal.throwIfAborted();
-      const image = await prepare(blob, signal);
       if (signal.aborted) image.release();
       else {
         entry.image = image;
@@ -346,6 +312,13 @@ export function createProfileAvatarStore(
       return [...entries.values()].flatMap((entry) =>
         entry.visible ? [entry.id] : [],
       );
+    },
+    failedImage(id: string, url: string) {
+      const entry = entries.get(id);
+      if (!entry || entry.image?.url !== url) return;
+      drop(entry);
+      entry.attempted = false;
+      changed(entry);
     },
     revoke(id: string) {
       const entry = entries.get(id);
