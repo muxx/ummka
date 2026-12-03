@@ -175,7 +175,9 @@ export function UpdateNotice({
         return;
       const feed = content.querySelector<HTMLElement>(".timeline-scroll");
       const distanceFromEnd =
-        feed && feed.scrollTop > 0 ? feed.scrollHeight - feed.scrollTop : null;
+        feed && feed.scrollHeight > feed.clientHeight
+          ? feed.scrollHeight - feed.scrollTop
+          : null;
       content.style.setProperty("--update-reading-inset", inset);
       if (feed && distanceFromEnd !== null) {
         feed.scrollTop = feed.scrollHeight - distanceFromEnd;
