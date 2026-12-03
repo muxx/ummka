@@ -43,6 +43,7 @@ test("only the topmost enabled composer receives the drop in window coordinates"
     <>
       <Box name="channel" enabled accept={channel} />
       <Box name="thread" enabled={enabled} accept={thread} />
+      <button type="button">Overlay</button>
     </>
   );
   const view = render(ui(true));
@@ -72,6 +73,12 @@ test("only the topmost enabled composer receives the drop in window coordinates"
   expect(channel).not.toHaveBeenCalled();
   hit = field; // A popup can extend outside the bounds of its composer.
   send({ kind: "drop", x: 703, y: 180, token: "suggestion" });
+  hit = screen.getByRole("button", { name: "Overlay" });
+  send({ kind: "hover", x: 703, y: 242 });
+  expect(box.dataset.hover).toBe("false");
+  send({ kind: "drop", x: 703, y: 242, token: "covered" });
+  expect(thread).toHaveBeenCalledTimes(1);
+  expect(channel).not.toHaveBeenCalled();
   hit = document.body;
   send({ kind: "drop", x: 50, y: 20, token: "outside" });
   hit = field;
