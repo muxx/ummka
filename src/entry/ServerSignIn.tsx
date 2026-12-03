@@ -8,6 +8,7 @@ import {
   InstallationAddressError,
   inspectInstallation,
 } from "../mattermost/inspect-installation";
+import { useInstallingUpdate } from "../updates/AppUpdates";
 import { EntryLinkOutcome } from "./EntryLinkOutcome";
 import { EntryWindow } from "./EntryWindow";
 import { type EntryLanguage, entryText } from "./language";
@@ -71,6 +72,7 @@ export function ServerSignIn({
     onBack: (signal: AbortSignal) => Promise<void>;
   };
 }) {
+  const installing = useInstallingUpdate();
   const text = entryText[language];
   const [address, setAddress] = useState(savedServer ?? "");
   const [step, setStep] = useState<Step>(
@@ -364,10 +366,11 @@ export function ServerSignIn({
             spellCheck={false}
             placeholder="chat.example.org/mattermost"
             value={address}
-            readOnly={busy}
+            readOnly={busy || installing}
             aria-invalid={fieldIssue || undefined}
             aria-describedby={issue ? "entry-hint entry-error" : "entry-hint"}
             onChange={(event) => {
+              if (installing) return;
               setAddress(event.target.value);
               if (issue) setStep({ name: "address", picker });
             }}

@@ -10332,8 +10332,14 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
     }),
   };
   mount(true, true, {
-    directoryPermissions: [...ownPostRights, "upload_file"],
+    directoryPermissions: [
+      ...ownPostRights,
+      "upload_file",
+      "add_reaction",
+      "remove_reaction",
+    ],
     updateReady: true,
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
     fileActions,
   });
   const row = (await screen.findByText(root.message)).closest("article");
@@ -10384,6 +10390,14 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   await waitFor(() =>
     expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),
   );
+  const badge = within(row).getByRole("button", { name: /^Reaction heart,/ });
+  expect(
+    fireEvent.pointerDown(badge, { pointerType: "touch", isPrimary: true }),
+  ).toBe(false);
+  expect(fireEvent.contextMenu(badge)).toBe(false);
+  expect(
+    screen.queryByRole("dialog", { name: "Reaction participants" }),
+  ).toBeNull();
   const shortcut = {
     key: "k",
     code: "KeyK",

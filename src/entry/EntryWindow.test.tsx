@@ -1,22 +1,26 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import * as platform from "../build-platform";
 import { isAndroid } from "../build-platform";
 import { AppUpdates } from "../updates/AppUpdates";
 import * as updates from "../updates/client";
 import { EntryWindow } from "./EntryWindow";
 import { SavedServerPicker } from "./SavedServerPicker";
+import { ServerSignIn } from "./ServerSignIn";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
 }));
+
+afterEach(cleanup);
 
 test("keeps content in one main landmark and Back outside the drag target", () => {
   const goBack = vi.fn();
@@ -76,7 +80,7 @@ test.skipIf(!isAndroid)(
   },
 );
 
-test("the saved server picker preserves its route until update handoff is complete", async () => {
+function holdInstaller() {
   let reject!: (error: Error) => void;
   const stubs = [
     vi.spyOn(platform, "updatesFromGitHub", "get").mockReturnValue(true),
@@ -95,6 +99,11 @@ test("the saved server picker preserves its route until update handoff is comple
   onTestFinished(() => {
     for (const stub of stubs) stub.mockRestore();
   });
+  return () => reject(new Error("installer unavailable"));
+}
+
+test("the saved server picker preserves its route until update handoff is complete", async () => {
+  const fail = holdInstaller();
   const close = vi.fn(),
     add = vi.fn();
   render(
@@ -123,10 +132,38 @@ test("the saved server picker preserves its route until update handoff is comple
   fireEvent.click(addServer);
   expect(close).not.toHaveBeenCalled();
   expect(add).not.toHaveBeenCalled();
-  await act(async () => reject(new Error("installer unavailable")));
+  await act(async () => fail());
   await screen.findByRole("button", { name: "Retry" });
   fireEvent.click(addServer);
   fireEvent.click(back);
   expect(add).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+test("the server address stays read-only until the update handoff ends", async () => {
+  const fail = holdInstaller();
+  render(
+    <AppUpdates language="en">
+      <ServerSignIn
+        language="en"
+        connect={vi.fn()}
+        onAccountChanged={vi.fn()}
+      />
+    </AppUpdates>,
+  );
+  const address = screen.getByRole<HTMLInputElement>("textbox");
+  fireEvent.change(address, { target: { value: "chat.example.test" } });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: isAndroid ? "Install" : "Restart",
+    }),
+  );
+  await waitFor(() => expect(updates.installUpdate).toHaveBeenCalledOnce());
+  expect(address.readOnly).toBe(true);
+  fireEvent.change(address, { target: { value: "unconfirmed.example.test" } });
+  expect(address.value).toBe("chat.example.test");
+  await act(async () => fail());
+  expect(address.readOnly).toBe(false);
+  fireEvent.change(address, { target: { value: "new.example.test" } });
+  expect(address.value).toBe("new.example.test");
 });

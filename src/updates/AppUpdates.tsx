@@ -152,6 +152,8 @@ export function useUpdateInteractionLock() {
     ? {
         inert: true,
         onClickCapture: preventInteraction,
+        onPointerDownCapture: preventInteraction,
+        onContextMenuCapture: preventInteraction,
         onKeyDownCapture: preventInteraction,
       }
     : {};
