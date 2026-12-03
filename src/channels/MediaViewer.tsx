@@ -4,6 +4,7 @@ import {
   type Ref,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -177,8 +178,12 @@ export function ImageStage({
   language: EntryLanguage;
 }) {
   const stage = useRef<HTMLDivElement>(null);
-  const previous = step?.previous,
-    next = step?.next;
+  const navigate = useEffectEvent((direction: "previous" | "next") => {
+    const change = step?.[direction];
+    if (!change) return false;
+    change();
+    return true;
+  });
   useEffect(() => {
     const box = stage.current;
     if (!box) return;
@@ -247,7 +252,7 @@ export function ImageStage({
       const dx = e.clientX - startX,
         dy = e.clientY - startY;
       if (scale === 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
-        (dx < 0 ? next : previous)?.();
+        navigate(dx < 0 ? "next" : "previous");
       } else if (Math.hypot(dx, dy) < 10) {
         const now = performance.now();
         if (now - lastTap < 350) {
@@ -262,16 +267,8 @@ export function ImageStage({
       pinched = true;
     };
     const key = (e: KeyboardEvent) => {
-      const go =
-        e.key === "ArrowLeft"
-          ? previous
-          : e.key === "ArrowRight"
-            ? next
-            : undefined;
-      if (go) {
-        e.preventDefault();
-        go();
-      }
+      if (e.key === "ArrowLeft" && navigate("previous")) e.preventDefault();
+      else if (e.key === "ArrowRight" && navigate("next")) e.preventDefault();
     };
     const dialog = box.closest("dialog");
     dialog?.addEventListener("keydown", key);
@@ -286,7 +283,7 @@ export function ImageStage({
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
     };
-  }, [next, previous]);
+  }, []);
   return (
     <>
       <div className="media-stage" ref={stage}>

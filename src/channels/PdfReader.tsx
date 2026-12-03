@@ -318,13 +318,7 @@ export function PdfReader({
           <h2 id={heading}>{name}</h2>
           {visible && systemButton(false)}
           {download && !save && (
-            <MediaSave
-              name={name}
-              language={language}
-              save={(signal) =>
-                saveObservedPdf(connection, fileId, online, signal, download)
-              }
-            />
+            <MediaSave name={name} language={language} save={download} />
           )}
           <button
             className="pdf-close"
@@ -464,7 +458,7 @@ export async function saveObservedPdf(
             if (online) {
               // Initial notification can run before observeOriginal returns.
               queueMicrotask(() => {
-                if (!signal.aborted) observer?.start();
+                if (!signal.aborted) observer?.start("whileObserved");
               });
             } else reject("missing");
             break;

@@ -1093,7 +1093,7 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
   );
 });
 
-test.each(["tile", "reader"])(
+test.each(["tile", "reader", "both"])(
   "saving a cold Android PDF from the %s shares acquisition",
   async (entry) => {
     const r = readerFixture(async () => false);
@@ -1110,7 +1110,7 @@ test.each(["tile", "reader"])(
       saveCachedAttachment: undefined,
       saveMessageFile: save,
     });
-    if (entry === "tile")
+    if (entry !== "reader")
       fireEvent.click(
         screen.getByRole("button", { name: "Download Roadmap.pdf" }),
       );
@@ -1119,7 +1119,7 @@ test.each(["tile", "reader"])(
     const button = within(screen.getByRole("dialog")).getByRole("button", {
       name: "Download Roadmap.pdf",
     });
-    if (entry === "reader") fireEvent.click(button);
+    if (entry !== "tile") fireEvent.click(button);
     expect(save).not.toHaveBeenCalled();
     await act(async () => ready({ status: "ready", size: 12n }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));

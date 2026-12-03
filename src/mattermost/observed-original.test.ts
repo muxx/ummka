@@ -250,3 +250,26 @@ test("an observer detached during retirement stops receiving, while another read
   expect(leaving).toHaveBeenLastCalledWith({ status: "missing" });
   expect(staying).toHaveBeenLastCalledWith({ status: "closed" });
 });
+
+test.each([true, false])(
+  "export acquisition stops when the last observer leaves (reader %s)",
+  async (reader) => {
+    const transfer = gate<{ status: "cancelled" }>();
+    const acquire = vi.fn(
+      (_id: string, _options: OriginalAcquisitionOptions) => transfer.promise,
+    );
+    const originals = createOriginalObservations(async () => false, acquire);
+    const save = originals.observe(file, sink());
+    await turn();
+    save.start("whileObserved");
+    const other = reader ? originals.observe(file, sink()) : undefined;
+    const signal = acquire.mock.calls[0][1].signal;
+    save.close();
+    expect(signal?.aborted).toBe(!reader);
+    other?.close();
+    expect(signal?.aborted).toBe(true);
+    transfer.resolve({ status: "cancelled" });
+    await turn();
+    originals.close();
+  },
+);

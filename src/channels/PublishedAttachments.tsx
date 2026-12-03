@@ -78,11 +78,20 @@ export function useAttachmentWindow(
   const places = useMemo(() => new Map<string, PdfPlace>(), [connection]);
   const [selected, setSelected] = useState<Selection | null>(null);
   const activeScope = useRef<
-    (Pick<Selection, "scope" | "owner"> & { signal: AbortSignal }) | null
+    | (Pick<Selection, "scope" | "owner"> & {
+        signal: AbortSignal;
+        saves: Map<string, { signal: AbortSignal; result: Promise<unknown> }>;
+      })
+    | null
   >(null);
   useLayoutEffect(() => {
     const pane = new AbortController();
-    activeScope.current = { scope, owner: connection, signal: pane.signal };
+    activeScope.current = {
+      scope,
+      owner: connection,
+      signal: pane.signal,
+      saves: new Map(),
+    };
     return () => {
       pane.abort();
       activeScope.current = null;
@@ -105,14 +114,34 @@ export function useAttachmentWindow(
       sessionIssue,
       selected,
       activeScope,
-      inScope<T>(
+      saveOriginal(
+        postId: string,
+        file: PublishedFile,
+        name: string,
         signal: AbortSignal,
-        read: (active: AbortSignal) => Promise<T>,
       ) {
         const current = activeScope.current;
-        if (!current || current.owner !== connection || current.scope !== scope)
+        const save = connection.saveMessageFile;
+        if (
+          !save ||
+          !current ||
+          current.owner !== connection ||
+          current.scope !== scope
+        )
           throw "cancelled";
-        return withAbortSignals([signal, current.signal], read);
+        const pending = current.saves.get(file.id);
+        if (pending && !pending.signal.aborted) return pending.result;
+        const result = withAbortSignals([signal, current.signal], (active) => {
+          const download = () => save(postId, file.id, name, online, active);
+          return isReadablePdf(file) && !connection.saveCachedAttachment
+            ? saveObservedPdf(connection, file.id, online, active, download)
+            : download();
+        }).finally(() => {
+          if (current.saves.get(file.id)?.result === result)
+            current.saves.delete(file.id);
+        });
+        current.saves.set(file.id, { signal, result });
+        return result;
       },
       close,
       open(row: string, fileId: string, button: HTMLButtonElement) {
@@ -260,6 +289,15 @@ function FileDetails({
   const text = attachmentCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const focusNewClose = useCallback((button: HTMLButtonElement | null) => {
+    closeButton.current = button;
+    if (
+      button &&
+      dialog.current?.open &&
+      document.activeElement === document.body
+    )
+      button.focus({ preventScroll: true });
+  }, []);
   const heading = useId();
   const [attempt, setAttempt] = useState(window.online ? 1 : 0);
   const [state, setState] = useState<DetailState>({ kind: "loading" });
@@ -391,9 +429,7 @@ function FileDetails({
   const save =
     resolvedPost && displayed && !displayed.archived && saveFile
       ? (signal: AbortSignal) =>
-          window.inScope(signal, (active) =>
-            saveFile(resolvedPost, file.id, name, online, active),
-          )
+          window.saveOriginal(resolvedPost, displayed, name, signal)
       : undefined;
   const context = inThread
     ? `${text.inThread} ${window.roomTitle}`
@@ -424,7 +460,7 @@ function FileDetails({
             heading={heading}
             language={language}
             close={() => window.close(selection.row)}
-            closeRef={closeButton}
+            closeRef={focusNewClose}
             save={save}
           >
             {step && (
@@ -450,7 +486,7 @@ function FileDetails({
             name={name}
             language={language}
             close={() => window.close(selection.row)}
-            closeRef={closeButton}
+            closeRef={focusNewClose}
             save={save}
           >
             <div className="media-modes">
@@ -499,7 +535,7 @@ function FileDetails({
           context={context}
           language={language}
           heading={heading}
-          closeButton={closeButton}
+          closeButton={focusNewClose}
           close={() => window.close(selection.row)}
         />
       ) : (
@@ -511,7 +547,7 @@ function FileDetails({
             {save && <MediaSave name={name} language={language} save={save} />}
             <button
               type="button"
-              ref={closeButton}
+              ref={focusNewClose}
               aria-label={text.close}
               onClick={() => window.close(selection.row)}
             >
@@ -734,20 +770,7 @@ export function PublishedAttachments({
           const save =
             saveFile && hasDetails(item) && !item.archived
               ? (signal: AbortSignal) =>
-                  window.inScope(signal, (active) => {
-                    const download = () =>
-                      saveFile(post.id, item.id, name, window.online, active);
-                    return isReadablePdf(item) &&
-                      !window.connection.saveCachedAttachment
-                      ? saveObservedPdf(
-                          window.connection,
-                          item.id,
-                          window.online,
-                          active,
-                          download,
-                        )
-                      : download();
-                  })
+                  window.saveOriginal(post.id, item, name, signal)
               : undefined;
           const width = item.width && item.height ? item.width : 310;
           const height = item.width && item.height ? item.height : 156;
