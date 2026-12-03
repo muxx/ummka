@@ -26,6 +26,9 @@ pub(crate) fn restore<R: Runtime>(
         native.zoom(None);
     }
     if fullscreen {
+        // AppKit can refuse the transition asynchronously. Only a completed
+        // entry records fullscreen again.
+        defaults.setBool_forKey(false, ns_string!("MainWindowFullscreen"));
         window.set_fullscreen(true)?;
     }
     let main = window.clone();
