@@ -932,7 +932,8 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       const badge = account.querySelector('[data-presence="ooo"]');
       if (
         !badge ||
-        getComputedStyle(badge, "::after").borderTopLeftRadius !== "50%" ||
+        getComputedStyle(badge, "::after").borderTopLeftRadius !== "2px" ||
+        getComputedStyle(badge, "::after").transform === "none" ||
         getComputedStyle(badge, "::after").width !== "7px"
       )
         throw Error(

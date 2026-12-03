@@ -2361,8 +2361,15 @@ test("opens the formatted saved topic and restores its opener before switching c
     name: `About this channel · ${topic}`,
   });
   expect(within(button).queryByRole("link")).toBeNull();
-  expect(button.querySelector("strong")?.textContent).toBe("Релиз");
-  expect(button.querySelector("code")?.textContent).toBe(":wave:");
+  expect(button.parentElement?.querySelector("strong")?.textContent).toBe(
+    "Релиз",
+  );
+  expect(screen.getByRole("link", { name: "Guide" }).getAttribute("href")).toBe(
+    address,
+  );
+  expect(button.parentElement?.querySelector("code")?.textContent).toBe(
+    ":wave:",
+  );
   fireEvent.click(button);
   const info = within(
     await screen.findByRole("complementary", { name: "About this channel" }),
@@ -2656,17 +2663,20 @@ test("losing access while reading channel details moves focus to the access noti
 });
 
 test("switching channels cancels both open detail reads and ignores their late results", async () => {
-  const { account } = fixture();
   let finishCount!: (count: number) => void;
+  const countCanceled = vi.fn();
+  const { account } = fixture({
+    readMemberCount(channelId, signal) {
+      if (channelId !== home) return Promise.resolve(7);
+      signal?.addEventListener("abort", countCanceled, { once: true });
+      return new Promise((resolve) => {
+        finishCount = resolve;
+      });
+    },
+  });
   let finishRule!: (
     rule: Awaited<ReturnType<typeof account.readChannelNotifications>>,
   ) => void;
-  account.readChannelMemberCount.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishCount = resolve;
-      }),
-  );
   account.readChannelNotifications.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -2677,12 +2687,13 @@ test("switching channels cancels both open detail reads and ignores their late r
   await waitFor(() =>
     expect(account.readChannelNotifications).toHaveBeenCalledOnce(),
   );
-  const oldCount = account.readChannelMemberCount.mock.calls[0][1];
   const oldRule = account.readChannelNotifications.mock.calls[0][1];
   fireEvent.click(screen.getByRole("button", { name: "Design" }));
   await screen.findByRole("heading", { level: 1, name: "Design" });
-  expect(oldCount?.aborted).toBe(true);
-  expect(oldRule?.aborted).toBe(true);
+  await waitFor(() => {
+    expect(countCanceled).toHaveBeenCalled();
+    expect(oldRule?.aborted).toBe(true);
+  });
   fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
   const panel = within(
     await screen.findByRole("complementary", { name: "About this channel" }),

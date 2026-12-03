@@ -12,6 +12,10 @@ import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
+import {
   CardBodyText,
   IntegrationCardDisclosure,
 } from "./IntegrationCardDisclosure.tsx";
@@ -137,11 +141,7 @@ function inlineNode(
     case "text":
       return bodyText(node.text, clipText);
     case "mention":
-      return clipText ? (
-        bodyText(node.text, true)
-      ) : (
-        <PublishedMention node={node} locale={locale} />
-      );
+      return <PublishedMention node={node} locale={locale} />;
     case "emoji":
       return <PublishedInlineEmoji name={node.name} literal={node.text} />;
     case "code":
@@ -242,6 +242,7 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     throw new Error("A mobile table requires its workspace and post");
   const { limit, open, table: viewport } = controls;
   const preview = useRef<HTMLDivElement>(null);
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const opener = useRef<HTMLButtonElement>(null);
   const target = viewport?.button === opener.current ? viewport : undefined;
   // A removed post must close its reader, even if the workspace route stays open.
@@ -263,32 +264,45 @@ function TablePreview({ table, locale, clipText }: TableProps) {
     const grid = area?.querySelector("table");
     if (!frame || !area || !grid) return;
     const measure = () => {
-      frame.toggleAttribute(
-        "data-more-columns",
-        hasMoreColumns || grid.offsetWidth > area.clientWidth,
-      );
-      frame.toggleAttribute(
-        "data-more-rows",
-        hasMoreRows || grid.offsetHeight > area.clientHeight,
+      const clipsWidth = grid.offsetWidth > area.clientWidth;
+      const clipsHeight = grid.offsetHeight > area.clientHeight;
+      frame.toggleAttribute("data-more-columns", hasMoreColumns || clipsWidth);
+      frame.toggleAttribute("data-more-rows", hasMoreRows || clipsHeight);
+      measureMentions(
+        grid,
+        clipsWidth || clipsHeight ? area.getBoundingClientRect() : undefined,
       );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
     observer.observe(grid);
-    return () => observer.disconnect();
-  }, [hasMoreColumns, hasMoreRows]);
+    // Edited cells and resolved names can move within an unchanged grid size.
+    const content = new MutationObserver(measure);
+    content.observe(grid, {
+      attributeFilter: ["class", "hidden", "style", "inert"],
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      content.disconnect();
+    };
+  }, [hasMoreColumns, hasMoreRows, measureMentions]);
   return (
     <div className="post-table post-table-preview" ref={preview}>
       <div className="post-table-preview-grid">
         <PublishedLinkNavigation.Provider value={null}>
           <PublishedMentionActions value={false}>
-            <TableGrid
-              table={table}
-              locale={locale}
-              limit={limit}
-              clipText={clipText}
-            />
+            <DisclosureMentionVisibility value={permits}>
+              <TableGrid
+                table={table}
+                locale={locale}
+                limit={limit}
+                clipText={clipText}
+              />
+            </DisclosureMentionVisibility>
           </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
       </div>
@@ -322,10 +336,12 @@ function TablePreview({ table, locale, clipText }: TableProps) {
           <path d="M14 5h5v5m0-5-6 6m-3 8H5v-5m0 5 6-6" />
         </svg>
       </button>
-      {/* The expanded cells keep the context of their originating message. */}
+      {/* The reader keeps the originating account and channel, with its own visible area. */}
       {target &&
         createPortal(
-          <TableGrid table={table} locale={locale} />,
+          <DisclosureMentionVisibility value={null}>
+            <TableGrid table={table} locale={locale} />
+          </DisclosureMentionVisibility>,
           target.element,
         )}
     </div>
@@ -615,20 +631,25 @@ function PublishedIntegrationCard({
 
 export const PublishedPostCards = memo(function PublishedPostCards({
   cards,
+  mentionProfiles,
   post,
   locale,
   authorName,
   inThread,
 }: {
   cards: readonly IntegrationCard[];
+  mentionProfiles?: MentionProfiles | null;
   post?: Parameters<typeof useVisibleCardImages>[1];
   locale: Locale;
 } & ReaderOrigin) {
   const host = useRef<HTMLDivElement>(null);
   const images = useVisibleCardImages(host, post, cards);
+  const inherited = useContext(PublishedMentionProfiles);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
-      <PublishedMentionProfiles value={null}>
+      <PublishedMentionProfiles
+        value={mentionProfiles === undefined ? inherited : mentionProfiles}
+      >
         <div className="published-post published-post-cards" ref={host}>
           {cards.map((card, index) => (
             <PublishedIntegrationCard
@@ -716,7 +737,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       {blocks(document, locale, { inlineBlocks })}
     </div>
   );
-  const profiles = source ? mentionProfiles : null;
+  const profiles = mentionProfiles;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
       {profiles === undefined ? (

@@ -1177,6 +1177,37 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
+test("an inaccessible thread leaves the visible channel mention active", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+  const person = channelProfile({
+    id: "v".repeat(26),
+    username: "visible-user",
+  });
+  const account = mount(true, true, {
+    contents: { message: "Ask @visible-user" },
+    additionalProfiles: [person],
+  });
+  const held = deferred<{
+    kind: "inaccessible";
+    firstInaccessiblePostTime: number;
+  }>();
+  account.readThreadPage.mockReturnValue(held.promise);
+  const mention = await screen.findByRole("button", { name: "@visible-user" });
+  const row = mention.closest("article");
+  if (!row) throw Error("Missing channel message");
+  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  await act(async () =>
+    held.resolve({ kind: "inaccessible", firstInaccessiblePostTime: 200 }),
+  );
+  expect((await within(pane).findByRole("alert")).textContent).toMatch(
+    /available history/i,
+  );
+  expect(
+    within(row).getByRole("button", { name: "@visible-user" }),
+  ).toBeTruthy();
+});
+
 test("a missing root keeps the reply editor closed and a later history limit overrides a local read", async () => {
   const connection = mount(false);
   let finishLocal!: (value: LocalPost | null) => void;
@@ -1884,7 +1915,66 @@ test("the selected platform owns Back only while its thread is open", async () =
   expect(document.activeElement).toBe(opener);
 });
 
+test("the composer preview batches names that occur only in a local draft", async () => {
+  const people = ["draft-first", "draft-second"].map((username, index) =>
+    channelProfile({ id: String(index + 1).repeat(26), username }),
+  );
+  const account = mount(true, true, { additionalProfiles: people });
+  const input = await screen.findByRole("textbox", { name: /Message #/ });
+  fireEvent.change(input, {
+    target: { value: "@draft-first @draft-second @draft-first `@code`" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  const preview = within(
+    await screen.findByRole("region", { name: "Message preview" }),
+  );
+  expect(
+    await preview.findByRole("button", { name: "@draft-second" }),
+  ).toBeTruthy();
+  expect(preview.getAllByRole("button", { name: "@draft-first" })).toHaveLength(
+    2,
+  );
+  expect(
+    account.refreshSavedProfiles.mock.calls
+      .map(([q]) => q.usernames)
+      .filter((q) => q.length),
+  ).toEqual([["draft-first", "draft-second"]]);
+});
+
+test("thread-only mentions resolve when the channel author batch fails", async () => {
+  const author = "v".repeat(26);
+  const target = channelProfile({
+    id: "t".repeat(26),
+    username: "visible-user",
+  });
+  const account = mount(true, true, {
+    rootAuthor: author,
+    threadRootText: "Review @visible-user",
+    additionalProfiles: [target],
+  });
+  account.refreshSavedProfiles.mockImplementation(
+    async ({ ids, usernames }) => {
+      if (ids.includes(author))
+        throw new ResponseError(new Response(null, { status: 503 }));
+      return usernames.includes(target.username) ? [target] : [];
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const pane = await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    await within(pane).findByRole("button", { name: "@visible-user" }),
+  ).toBeTruthy();
+  const queries = account.refreshSavedProfiles.mock.calls.map(
+    ([query]) => query,
+  );
+  expect(queries.some(({ ids }) => ids.includes(author))).toBe(true);
+  expect(queries).toContainEqual({ ids: [], usernames: ["visible-user"] });
+});
+
 test("published mentions batch signed identities before looking up a group and open the same profile in channel and thread", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
   const message =
     '**@vera**, @ops.team. @vera! @ops.team @here `@code` [@label](https://example.test) name@example.test "first :wave: a@b.test @hidden"@example.test';
@@ -2044,6 +2134,78 @@ test("a mention and the published author show the same literal bot description a
   ]);
 });
 
+test("a profile stays open when a resize folds its source and returns focus to the disclosure", async () => {
+  vi.stubGlobal("innerHeight", 1332);
+  vi.stubGlobal("innerWidth", 1500);
+  let height = 500;
+  const observed = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        observed.set(element, this.callback);
+      }
+      unobserve(element: Element) {
+        observed.delete(element);
+      }
+      disconnect() {}
+    },
+  );
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("post-body-disclosure-content"))
+        return new DOMRect(0, 0, 500, height);
+      if (this.classList.contains("post-body-disclosure-viewport"))
+        return new DOMRect(0, 0, 500, Math.min(720, height));
+      if (this.closest("[data-disclosure-mention]"))
+        return new DOMRect(1160, height - 25, 100, 18);
+      return original.call(this);
+    },
+  );
+  const bot = channelProfile({
+    id: foreign,
+    username: "release-helper",
+    isBot: true,
+  });
+  const account = mount(true, true, {
+    contents: { message: "Review @release-helper." },
+    rootAuthor: foreign,
+    directProfile: bot,
+  });
+  account.refreshVisiblePerson.mockResolvedValue(bot);
+  const mention = await screen.findByRole("button", {
+    name: "@release-helper",
+  });
+  const section = mention.closest<HTMLElement>(".post-body-disclosure");
+  const content = section?.querySelector(".post-body-disclosure-content");
+  if (!section || !content || !observed.has(content))
+    throw Error("Missing measured message");
+  fireEvent.click(mention);
+  const dialog = await screen.findByRole("dialog", { name: "Profile" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  height = 1200;
+  act(() => observed.get(content)?.());
+  const action = within(section).getByRole("button", {
+    name: "Show full message",
+  });
+  action.scrollIntoView = vi.fn();
+  expect(section.querySelector("[data-mention-clipped]")).toBeTruthy();
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  if (!isMobile) {
+    expect(parseFloat(dialog.style.left)).toBeGreaterThan(800);
+    vi.stubGlobal("innerWidth", 800);
+    fireEvent.resize(window);
+    expect(
+      parseFloat(dialog.style.left) + parseFloat(dialog.style.width),
+    ).toBeLessThanOrEqual(800);
+  }
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(dialog.isConnected).toBe(false);
+  expect(document.activeElement).toBe(action);
+});
+
 test.each(["dismiss", "change RID"] as const)(
   "a published mention clears a warm card after a confirmed denial, then %s",
   async (next) => {
@@ -2197,6 +2359,30 @@ test("a denied visit remains open when its confirmed account uses a different us
   ).toBeNull();
 });
 
+test("losing profile access while copying email keeps focus on the unavailable card", async () => {
+  const person = {
+    ...channelProfile({ id: foreign, username: "vera", firstName: "Vera" }),
+    cardDetails: {
+      email: "vera@example.org",
+      systemAdmin: false,
+      showLastActive: false,
+    },
+  };
+  const account = mount(true, true, {
+    contents: { message: "Review @vera." },
+    additionalProfiles: [person],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(person);
+  fireEvent.click(await screen.findByRole("button", { name: "@vera" }));
+  const card = within(await screen.findByRole("dialog", { name: "Profile" }));
+  (await card.findByRole("button", { name: "Copy email address" })).focus();
+  const read = accountProfilesFor(account.lifetime).begin([person.id]);
+  act(() => read.publish([person.id], () => undefined, "exact"));
+  read.stop();
+  expect(document.activeElement).toBe(
+    await card.findByRole("heading", { name: "Profile unavailable" }),
+  );
+});
 test("denying a confirmed mention cannot open a shorter username", async () => {
   const exact = channelProfile({
     id: foreign,
@@ -2662,6 +2848,7 @@ test.each(["refusal first", "restoration first"] as const)(
 );
 
 test("channel and thread wait for a punctuated username before treating it as a special mention", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const person = channelProfile({ id: "h".repeat(26), username: "here-" });
   const message = 'Ask @here- or @all_. Email "first last"@example.test';
   const pending = deferred<ReturnType<typeof channelProfile>[]>();
@@ -2703,6 +2890,7 @@ test("channel and thread wait for a punctuated username before treating it as a 
 });
 
 test("a reopened mention uses its signed current owner despite duplicate usernames in history", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const first = channelProfile({ id: "v".repeat(26), username: "vera" });
   const second = channelProfile({
     id: "w".repeat(26),
@@ -2735,8 +2923,7 @@ test("a reopened mention uses its signed current owner despite duplicate usernam
       ),
     ).toHaveLength(2),
   );
-  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
-  expect(screen.getByText("Ask @vera")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "@vera" })).toBeTruthy();
   // Both bodies survive; the alias belongs to the confirmed replacement.
   account.readSavedProfiles.mockImplementation(async ({ ids, usernames }) => ({
     profiles: Object.fromEntries(
@@ -2817,7 +3004,7 @@ test("an omitted username rechecks the signed owner by ID when two saved rows sh
   );
   fireEvent.click(screen.getByRole("button", { name: "General" }));
   await waitFor(() => expect(usernameReads()).toHaveLength(2));
-  expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+  expect(screen.getByRole("button", { name: "@vera" })).toBeTruthy();
   const preReadCount = account.readSavedProfiles.mock.calls.length;
   await act(async () => omission.resolve([]));
   expect(
@@ -2886,7 +3073,9 @@ test.each(["denied", "refused"] as const)(
     account.searchMentionGroups.mockRejectedValue(
       new ResponseError(new Response(null, { status: 403 })),
     );
-    const row = await screen.findByText("Ask @ops.");
+    const row = await screen.findByText(
+      (_, el) => el?.tagName === "P" && el.textContent === "Ask @ops.",
+    );
     await waitFor(() =>
       expect(
         account.refreshSavedProfiles.mock.calls.some(([query]) =>
@@ -2988,6 +3177,7 @@ test("a published mention opens only the account confirmed after reconnect", asy
 });
 
 test("an omitted shared-DM profile stays linked in the channel and thread until exact refusal", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   const bot = channelProfile({
     id: "v".repeat(26),
     username: "fixture-bot",
@@ -3039,7 +3229,9 @@ test("an omitted shared-DM profile stays linked in the channel and thread until 
     contents: { message },
     viewer: "w".repeat(26),
   });
-  await screen.findByText(message);
+  await screen.findByText(
+    (_, el) => el?.tagName === "P" && el.textContent === message,
+  );
   expect(screen.queryByRole("button", { name: "@fixture-bot" })).toBeNull();
   expect(next.refreshVisiblePerson).not.toHaveBeenCalled();
 });
@@ -3899,18 +4091,63 @@ test("a device policy change hides both copy actions while the channel thread ac
   }
 });
 
-function inboxRow(connection: ReturnType<typeof mount>, direct = false) {
-  const source = {
-    ...secondRoot,
-    channelId: design,
-    rootId: null,
-    messageSource: null,
-    message: "Review **this** build",
-    userId: foreign,
-  };
-  const thread = {
-    id: source.id,
-    post: source,
+test("opening an inbox thread on a compact screen suspends the retained list's mentions", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const account = mount(true);
+  const selected = inboxRow(account);
+  account.readFollowedThreads.mockResolvedValue({
+    items: [
+      inboxItem(selected),
+      inboxItem({
+        ...selected,
+        id: "q".repeat(26),
+        message: "Review @inbox_only",
+      }),
+    ],
+    nextBefore: null,
+  });
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+      query.usernames.includes("inbox_only"),
+    ).length;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(1));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector(".channels-panes")?.getAttribute("data-page"),
+    ).toBe("thread"),
+  );
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  expect(lookups()).toBe(1);
+});
+
+test("a retained hidden inbox drops its mention registrations until reopened", async () => {
+  const account = mount(true);
+  inboxRow(account, false, "Review @inbox_only");
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([query]) =>
+      query.usernames.includes("inbox_only"),
+    ).length;
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(1));
+  const row = await screen.findByRole("button", { name: /Review @inbox_only/ });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await waitFor(() => expect(row.closest("[hidden]")).toBeTruthy());
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  expect(lookups()).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+  await waitFor(() => expect(lookups()).toBe(2));
+});
+
+function inboxItem(post: LocalPost) {
+  return {
+    id: post.id,
+    post,
     participantIds: [],
     replyCount: 2,
     lastReplyAt: 202,
@@ -3919,8 +4156,23 @@ function inboxRow(connection: ReturnType<typeof mount>, direct = false) {
     unreadMentions: 0,
     isUrgent: false,
   };
+}
+
+function inboxRow(
+  connection: ReturnType<typeof mount>,
+  direct = false,
+  message = "Review **this** build",
+) {
+  const source = {
+    ...secondRoot,
+    channelId: design,
+    rootId: null,
+    messageSource: null,
+    message,
+    userId: foreign,
+  };
   connection.readFollowedThreads.mockResolvedValue({
-    items: [thread],
+    items: [inboxItem(source)],
     nextBefore: null,
   });
   connection.readPostDestination.mockResolvedValue(
@@ -9786,6 +10038,51 @@ function localRoot(): LocalPost {
     },
   };
 }
+
+test("a profile opened from an edit history mention can edit the signed-in user", async () => {
+  const own = channelProfile({
+    id: userId,
+    username: "reader",
+    firstName: "Morgan",
+  });
+  const edited = {
+    ...localRoot(),
+    id: secondRoot.id,
+    message: "An edited note",
+    editAt: 300,
+    updateAt: 300,
+  };
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    additionalProfiles: [own],
+    additionalPosts: [edited],
+  });
+  account.refreshVisiblePerson.mockResolvedValue(own);
+  account.readOwnProfileEditability.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readOwnProfileEditability"]>>>()
+      .promise,
+  );
+  account.readPostEditHistory.mockResolvedValue([
+    {
+      id: "1",
+      message: "Earlier note from @reader.",
+      timestamp: 100,
+      fileIds: [],
+    },
+  ]);
+  await invokeOwnAction(edited.message, "Edit history");
+  const history = await screen.findByRole("dialog", { name: "Edit history" });
+  fireEvent.click(
+    await within(history).findByRole("button", { name: "@reader" }),
+  );
+  const card = await screen.findByRole("dialog", { name: "Profile" });
+  const edit = within(card).getByRole("button", { name: "Edit profile" });
+  await waitFor(() => expect(edit.getAttribute("aria-disabled")).toBeNull());
+  fireEvent.click(edit);
+  expect(
+    await screen.findByRole("dialog", { name: "Edit profile" }),
+  ).toBeTruthy();
+});
 
 test("own post mutation follows its menu, accepts a single save and opens signed edit history", async () => {
   vi.stubGlobal(

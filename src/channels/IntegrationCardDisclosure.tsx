@@ -8,6 +8,10 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
+import {
   disclosureControls,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
@@ -141,6 +145,7 @@ export function IntegrationCardDisclosure({
   const button = useRef<HTMLButtonElement>(null);
   const focusAfterTrim = useRef(false);
   const [expanded, setExpanded] = useState(false);
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const [height, setHeight] = useState<number>();
   const [footerOverflows, setFooterOverflows] = useState(false);
   const folded = height !== undefined && !expanded;
@@ -155,6 +160,7 @@ export function IntegrationCardDisclosure({
     }
     if (!content) setHeight(undefined);
     if (!footerNode) setFooterOverflows(false);
+    const mutations = new MutationObserver(measure);
     function measure() {
       const bounds = content?.getBoundingClientRect();
       let limited: number | undefined;
@@ -168,14 +174,27 @@ export function IntegrationCardDisclosure({
           bounds.height > limit
             ? wholeLines(content, bounds.top, limit)
             : undefined;
-        if (limited !== undefined && !expanded)
+        if (limited !== undefined && !expanded) {
           clipContent(content, bounds.top + limited);
-        if (active?.closest(`[${clipped}]`)) {
+          // Ignore the line splits and inert markers applied by this measurement.
+          mutations.takeRecords();
+          mutations.observe(content, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributeFilter: ["class", "hidden", "style", "inert"],
+          });
+        } else mutations.disconnect();
+        const clippedMention = measureMentions(
+          content,
+          !expanded && limited !== undefined ? bounds.top + limited : undefined,
+        );
+        if (clippedMention || active?.closest(`[${clipped}]`)) {
           if (button.current) button.current.focus({ preventScroll: true });
           else focusAfterTrim.current = true;
         }
         setHeight(limited);
-      }
+      } else if (content) measureMentions(content);
       const footerOverflow = footerNode?.clientWidth
         ? expanded
           ? footerNode.scrollHeight >
@@ -211,9 +230,10 @@ export function IntegrationCardDisclosure({
     if (isAndroid && content) window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      mutations.disconnect();
       if (isAndroid && content) window.removeEventListener("resize", measure);
     };
-  }, [children, footer, expanded]);
+  }, [children, footer, expanded, measureMentions]);
 
   useLayoutEffect(() => {
     if (height !== undefined && focusAfterTrim.current && button.current) {
@@ -241,7 +261,9 @@ export function IntegrationCardDisclosure({
       style={folded ? { maxBlockSize: height } : undefined}
     >
       <div className="published-card-body" ref={body}>
-        {children}
+        <DisclosureMentionVisibility value={permits}>
+          {children}
+        </DisclosureMentionVisibility>
       </div>
     </div>
   );

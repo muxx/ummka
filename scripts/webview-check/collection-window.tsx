@@ -13,6 +13,10 @@ import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 
 import { androidFixtureStep } from "./fixture-step.ts";
 
+const isTownThreadReply = (_: string, element: Element | null) =>
+  element?.tagName === "P" &&
+  element.textContent === "Reply visible only inside Town’s thread for @reader";
+
 const click = (button: HTMLElement) => flushSync(() => fireEvent.click(button));
 
 function checkPixels(label: string, actual: number, expected: number) {
@@ -53,6 +57,16 @@ function checkOverviewRows(overview: HTMLElement, compact: boolean) {
       throw Error(`Wrong label or detail for overview row ${name}`);
     const bounds = row.getBoundingClientRect();
     const title = label.getBoundingClientRect();
+    const inlineCount = subtitle && /^\d+$/.test(subtitle.textContent.trim());
+    if (inlineCount) {
+      const count = subtitle.getBoundingClientRect();
+      if (
+        count.left < title.right ||
+        count.top >= title.bottom ||
+        title.top >= count.bottom
+      )
+        throw Error("The numeric member count must share the label’s line");
+    }
     const textHeight = subtitle
       ? subtitle.getBoundingClientRect().bottom - title.top
       : title.height;
@@ -64,7 +78,10 @@ function checkOverviewRows(overview: HTMLElement, compact: boolean) {
     checkPixels(
       `Height of the overview action ${name}`,
       bounds.height,
-      Math.max(compact || detail ? 44 : 32, contentHeight + 8),
+      Math.max(
+        compact || (detail && !inlineCount) ? 44 : 32,
+        contentHeight + 8,
+      ),
     );
     if (previous)
       checkPixels(
@@ -258,9 +275,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       );
     click(row);
     const thread = await findPane("Thread");
-    await thread.findByText(
-      "Reply visible only inside Town’s thread for @reader",
-    );
+    await thread.findByText(isTownThreadReply);
     const steps = await ui.findByRole("group", { name: "Saved messages" });
     const stepAction = within(steps);
     if (stepAction.getByRole("status").textContent !== "1 of 60+")
@@ -306,9 +321,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
         { name: "Previous in list" },
       ),
     );
-    await (await findPane("Thread")).findByText(
-      "Reply visible only inside Town’s thread for @reader",
-    );
+    await (await findPane("Thread")).findByText(isTownThreadReply);
     await back("saved-reply");
     saved = await findPane("Saved messages");
     const returned = await saved.findByRole("button", {
@@ -652,9 +665,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     );
     click(openedFile.getByRole("button", { name: "Go to message" }));
     const fileThread = await findPane("Thread");
-    await fileThread.findByText(
-      "Reply visible only inside Town’s thread for @reader",
-    );
+    await fileThread.findByText(isTownThreadReply);
     await ui.findByRole("button", { name: "Back to channel files" });
     await back("file-message");
     await waitFor(
@@ -827,9 +838,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     }
     await mentionPane.findByText(/# Outside releases/);
     click(mentioned);
-    await (await findPane("Thread")).findByText(
-      "Reply visible only inside Town’s thread for @reader",
-    );
+    await (await findPane("Thread")).findByText(isTownThreadReply);
     await back("mentioned-reply");
     const restoredMention = await (await findPane("Mentions")).findByRole(
       "button",

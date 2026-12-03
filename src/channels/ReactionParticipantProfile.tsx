@@ -273,7 +273,16 @@ export function ReactionParticipantProfile({
       username={name ? person?.username : undefined}
       note={note}
       language={language}
-      presence={presence}
+      presence={presence?.badge}
+      lastActiveTime={Boolean(
+        settings.workspace?.policy.server.value?.lastActiveTimeEnabled &&
+          name &&
+          !person?.isBot &&
+          person?.cardDetails?.showLastActive,
+      )}
+      lastActivityAt={
+        presence?.badge === "offline" ? presence.lastActivityAt : undefined
+      }
       description={
         name && !self
           ? person?.isBot
@@ -346,19 +355,27 @@ function useParticipantPresence(
   const [result, setResult] = useState<{
     store: typeof store;
     id: string;
-    value?: OwnPresence;
+    value?: { badge?: OwnPresence; lastActivityAt?: number };
   }>();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!id || !store || store.closed) return;
-    return store.watch([id], (issue) => {
-      const value = issue ? undefined : currentBadge(store.get(id));
+    const update = (
+      issue?: Parameters<Parameters<typeof store.watch>[1]>[0],
+    ) => {
+      const row = issue ? undefined : store.get(id);
+      const value = currentBadge(row);
       setResult({
         store,
         id,
-        value: !self && value === "invisible" ? "offline" : value,
+        value: {
+          badge: !self && value === "invisible" ? "offline" : value,
+          lastActivityAt: row?.lastActivityAt,
+        },
       });
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-    });
+    };
+    update();
+    return store.watch([id], update);
   }, [store, id, self, sessionIssue]);
   return result && result.store === store && result.id === id
     ? result.value

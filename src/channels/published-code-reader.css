@@ -127,7 +127,7 @@
   border-radius: 7px;
   overflow: clip;
   background: var(--surface);
-  font-size: 0.86rem;
+  font-size: inherit;
 }
 .post-code-reader-content code {
   font: inherit;
@@ -136,7 +136,6 @@
   display: block;
   padding: 0;
   border: 0;
-  font-size: 1em;
   white-space: pre;
   overflow-wrap: normal;
   tab-size: 4;
@@ -182,7 +181,8 @@
   overscroll-behavior: contain;
   background: var(--canvas);
   font:
-    0.82rem / 1.5 ui-monospace,
+    calc(var(--published-body-size) * var(--published-code-scale)) / 1.5
+    ui-monospace,
     "SF Mono",
     Menlo,
     monospace;

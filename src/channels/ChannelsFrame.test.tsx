@@ -11,6 +11,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { ChannelsFrame } from "./ChannelsFrame";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+  PublishedMentionText,
+} from "./PublishedMention.tsx";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -711,5 +716,68 @@ test.each(["confirmed logout cleanup", "401 while logout is pending"] as const)(
     } finally {
       visibility.mockRestore();
     }
+  },
+);
+
+test.each(["thread", "panel"])(
+  "the compact drawer releases and restores %s mention registrations",
+  (pane) => {
+    const release = vi.fn();
+    const register = vi.fn(() => release);
+    const scope: MentionProfiles = {
+      account: {
+        lifetime: new AbortController().signal,
+      } as MentionProfiles["account"],
+      route: "directory",
+      userId: "viewer",
+      online: true,
+      groupChannel: undefined,
+      dialog: vi.fn(),
+      destination: {
+        format: "username",
+        directory: { value: null, status: "loading" },
+        refresh: vi.fn(),
+        choose: vi.fn(),
+        sessionIssue: vi.fn(),
+      },
+      register,
+      person: () => undefined,
+      group: () => undefined,
+      unmatched: () => false,
+    };
+    const token = (
+      <PublishedMentionText
+        node={{ kind: "mention", handle: "only_here", text: "@only_here" }}
+      />
+    );
+    const location =
+      pane === "panel"
+        ? { sidePanel: token }
+        : {
+            thread: {
+              id: "post",
+              title: "Replies",
+              subtitle: "# General",
+              content: token,
+              close: vi.fn(),
+            },
+          };
+    const display = (drawerOpen: boolean) => (
+      <PublishedMentionProfiles value={scope}>
+        <ChannelsFrame
+          {...frame()}
+          compact
+          drawerOpen={drawerOpen}
+          {...location}
+        />
+      </PublishedMentionProfiles>
+    );
+    const { rerender } = render(display(false));
+    expect(register).toHaveBeenCalledExactlyOnceWith("only_here", undefined);
+    rerender(display(true));
+    expect(release).toHaveBeenCalledOnce();
+    expect(screen.getByText("@only_here")).toBeTruthy();
+    rerender(display(false));
+    expect(register).toHaveBeenCalledTimes(2);
   },
 );

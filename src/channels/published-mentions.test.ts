@@ -3,8 +3,29 @@ import { channelProfile } from "../mattermost/channel-profiles.ts";
 import * as markdown from "../mattermost/post-markdown-lexer.ts";
 import {
   publishedMentionTarget,
-  visibleMentionNames,
+  requestedMentionNames,
 } from "./published-mentions.ts";
+
+function visibleMentionNames(posts: { message: string }[]) {
+  const handles = new Set<string>();
+  function visit(value: unknown) {
+    if (!value || typeof value !== "object") return;
+    if (
+      "kind" in value &&
+      value.kind === "mention" &&
+      "handle" in value &&
+      typeof value.handle === "string"
+    ) {
+      if (requestedMentionNames([value.handle]).length)
+        handles.add(value.handle);
+    } else for (const child of Object.values(value)) visit(child);
+  }
+  for (const post of posts) visit(publishedPostDocument(post));
+  return {
+    usernames: requestedMentionNames(handles),
+    handles: [...handles].sort(),
+  };
+}
 
 test("a Unicode continuation cannot shorten the preceding authored username", () => {
   expect(

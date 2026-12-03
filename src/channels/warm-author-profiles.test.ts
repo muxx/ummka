@@ -39,6 +39,361 @@ test("keeps only 384 dormant IDs alongside the currently requested authors", () 
   expect(store.verified(a.id, receipt)).toBe(false);
 });
 
+test("only a newer confirmed username match restores a refused mention", () => {
+  const store = createWarmAuthorProfiles();
+  const select = store.selectMentionOwners(new Set([a.username]));
+  const older = store.begin(null);
+  const refusal = store.begin(null);
+  store.rememberMention(a.username, older.order, a, true);
+  store.rememberMention(a.username, refusal.order);
+  store.rememberMention(a.username, older.order, a, true);
+  const newer = store.begin(null);
+  store.rememberMention(a.username, newer.order, a);
+  expect(select().get(a.username)?.profile).toBeNull();
+  store.rememberMention(a.username, newer.order, a, true);
+  expect(select().get(a.username)?.profile).toBe(a);
+  for (const read of [older, refusal, newer]) read.stop();
+});
+
+test("bounds dormant mention owners while retaining names in mounted panes", () => {
+  const store = createWarmAuthorProfiles();
+  const owner = {};
+  store.pinMentionNames(owner, new Set([a.username]));
+  const names = new Set<string>();
+  for (let i = 1; i <= 386; i++) {
+    const row = profile(i);
+    names.add(row.username);
+    store.rememberMention(row.username, i, row, true);
+  }
+  expect(store.selectMentionOwners(names)().size).toBe(385);
+  expect(store.selectMentionOwners(names)().has(a.username)).toBe(true);
+  store.pinMentionNames(owner, new Set());
+  expect(store.selectMentionOwners(names)().size).toBe(384);
+  expect(store.selectMentionOwners(names)().has(a.username)).toBe(false);
+});
+
+test("keeps live card fields through bulk projections until an exact change or refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const select = store.select([a.id]);
+  const details = {
+    email: "author@example.org",
+    systemAdmin: true,
+    showLastActive: true,
+  };
+  const full = {
+    ...a,
+    updateAt: 1,
+    nameObservation: "1",
+  };
+  const first = store.begin([a.id]);
+  first.publish([a.id], () => full, "exact");
+  first.publishCard(a.id, details, 1n);
+  first.stop();
+  const batch = store.begin([a.id]);
+  batch.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 2, nameObservation: "5" }),
+    "server",
+  );
+  batch.stop();
+  expect(select().get(a.id)?.cardDetails).toEqual(details);
+  const restricted = { systemAdmin: false, showLastActive: false };
+  const exact = store.begin([a.id]);
+  exact.publishCard(a.id, restricted, 3n);
+  const stale = store.begin([a.id]);
+  stale.publishCard(a.id, details, 2n);
+  stale.stop();
+  exact.stop();
+  expect(select().get(a.id)?.cardDetails).toEqual(restricted);
+  const denied = store.begin([a.id]);
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  expect(select().get(a.id)).toBeNull();
+});
+
+test("a refusal between the card and the winning bulk body withdraws only the older fields", () => {
+  const store = createWarmAuthorProfiles();
+  const read = store.begin([a.id]);
+  const body = { ...a, updateAt: 1, nameObservation: "3" };
+  read.publish([a.id], () => body, "server");
+  const details = {
+    email: "a@example.org",
+    systemAdmin: true,
+    showLastActive: true,
+  };
+  read.publishCard(a.id, details, 1n);
+  const old = store.begin([a.id]);
+  const receipt = store.begin([a.id]);
+  receipt.observeVisibility({
+    [a.id]: { grantedThrough: "3", deniedThrough: "2" },
+  });
+  receipt.publish([a.id], () => body, "exact");
+  old.publishCard(a.id, details, 1n);
+  expect(store.confirmed(a.id)?.cardDetails).toBeUndefined();
+  expect(store.confirmed(a.id)?.username).toBe(a.username);
+  expect(store.deniedThrough(a.id)).toBe(2n);
+  for (const observation of [read, old, receipt]) observation.stop();
+});
+
+test.each([true, false])(
+  "a displaced username rejects a late saved snapshot (previously bound: %s)",
+  (previouslyBound) => {
+    const store = createWarmAuthorProfiles();
+    const first = { ...a, updateAt: 1, nameObservation: "1" };
+    const winner = {
+      ...b,
+      username: a.username,
+      updateAt: 2,
+      nameObservation: "3",
+    };
+    const names = store.selectMentionOwners(new Set([a.username]));
+    const older = store.begin(null);
+    older.publish([a.id], () => first, "server");
+    store.pinMentionNames({}, new Set([a.username]));
+    if (previouslyBound)
+      store.rememberMention(a.username, older.order, first, true);
+    const newer = store.begin([b.id]);
+    newer.publish([b.id], () => winner, "exact");
+    store.rememberMention(a.username, older.order, first);
+    expect(names().get(a.username)?.profile).toBeNull();
+    store.rememberMention(a.username, newer.order, winner, true);
+    expect(names().get(a.username)?.profile?.id).toBe(b.id);
+    older.stop();
+    newer.stop();
+  },
+);
+
+test("a crossed former owner's grant cannot displace the retained ID after a refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const grant = (profile: typeof a, order: number) => {
+    const row = {
+      ...profile,
+      username: a.username,
+      updateAt: order,
+      nameObservation: String(order),
+    };
+    const read = store.begin([row.id]);
+    read.publish([row.id], () => row, "exact");
+    read.stop();
+    return row;
+  };
+  store.rememberMention(a.username, 1, grant(a, 1), true);
+  grant(a, 3);
+  const denial = store.begin([a.id]);
+  denial.observeVisibility({
+    [a.id]: { deniedThrough: "4", grantedThrough: "3" },
+  });
+  denial.publish([a.id], () => undefined, "exact");
+  denial.stop();
+  expect(names().get(a.username)?.profile).toBeNull();
+  grant(b, 2);
+  grant(a, 5);
+  expect(names().get(a.username)?.profile?.id).toBe(a.id);
+});
+test("a committed replacement claim withdraws the alias even after its owner was refused", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const newer = {
+    ...b,
+    username: a.username,
+    updateAt: 2,
+    nameObservation: "2",
+  };
+  const read = store.begin([a.id]);
+  read.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, read.order, first, true);
+  const held = store.begin([b.id]);
+  const denied = store.begin([b.id]);
+  denied.observeVisibility({
+    [b.id]: { deniedThrough: "3", grantedThrough: "2" },
+  });
+  denied.publish([b.id], () => undefined, "exact");
+  denied.stop();
+  held.observeMentionClaims({ [a.username]: b.id }, 2n);
+  held.publish([b.id], () => newer, "exact");
+  expect(names().get(a.username)?.profile).toBeNull();
+  expect(store.confirmed(a.id)?.id).toBe(a.id);
+  expect(store.confirmed(b.id)).toBeNull();
+  held.stop();
+  read.stop();
+});
+test("a delayed committed reclaim restores the ID retained through an exact refusal", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const publish = (user: typeof a, ord: number) => {
+    const row = {
+      ...user,
+      username: a.username,
+      updateAt: ord,
+      nameObservation: String(ord),
+    };
+    const request = store.begin([row.id]);
+    request.observeMentionClaims({ [a.username]: row.id }, BigInt(ord));
+    request.publish([row.id], () => row, "exact");
+    request.stop();
+    return row;
+  };
+  store.rememberMention(a.username, 1, publish(a, 1), true);
+  const denied = store.begin([a.id]);
+  denied.observeVisibility({
+    [a.id]: { deniedThrough: "4", grantedThrough: "3" },
+  });
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  publish(b, 2);
+  publish(a, 3);
+  expect(names().get(a.username)?.profile).toBeNull();
+  publish(a, 5);
+  expect(names().get(a.username)?.profile?.id).toBe(a.id);
+});
+test("a committed body without the username claim restores only ID visibility", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const displaced = { ...a, updateAt: 3, nameObservation: "3" };
+  const winner = {
+    ...b,
+    username: a.username,
+    updateAt: 4,
+    nameObservation: "4",
+  };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 1n);
+  initial.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, initial.order, first, true);
+  initial.stop();
+  const denied = store.begin([a.id]);
+  denied.observeVisibility({
+    [a.id]: { deniedThrough: "2", grantedThrough: "1" },
+  });
+  denied.publish([a.id], () => undefined, "exact");
+  denied.stop();
+  const held = store.begin([b.id]);
+  const byId = store.begin([a.id]);
+  byId.observeMentionClaims({}, 3n);
+  byId.observeVisibility({
+    [a.id]: { deniedThrough: "2", grantedThrough: "3" },
+  });
+  byId.publish([a.id], () => displaced, "exact");
+  byId.stop();
+  expect(store.observed(a.id)?.id).toBe(a.id);
+  expect(names().get(a.username)?.profile).toBeNull();
+  const saved = store.begin([a.id]);
+  saved.publish([a.id], () => displaced, "saved");
+  saved.stop();
+  expect(names().get(a.username)?.profile).toBeNull();
+  held.observeMentionClaims({ [a.username]: b.id }, 4n);
+  held.publish([b.id], () => winner, "exact");
+  held.stop();
+  expect(names().get(a.username)?.profile?.id).toBe(b.id);
+});
+
+test("a held saved body cannot fill a refused username after SQLite confirms it has no owner", () => {
+  const store = createWarmAuthorProfiles();
+  const names = new Set([a.username]);
+  store.pinMentionNames({}, names);
+  const target = store.selectMentionOwners(names);
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 2n);
+  initial.publish([a.id], () => first, "exact");
+  initial.stop();
+  const denial = store.begin([a.id]);
+  denial.observeVisibility({
+    [a.id]: { grantedThrough: "1", deniedThrough: "3" },
+  });
+  denial.observeMentionClaims({ [a.username]: null }, 4n, [], a.id);
+  denial.publish([a.id], () => undefined, "exact");
+  denial.stop();
+  const delayed = store.begin(null);
+  store.observeSavedNames([a.username], {}, [], 8n);
+  store.observeSavedNames([a.username], { [a.username]: a.id }, [], 6n);
+  delayed.observeVisibility({
+    [a.id]: { grantedThrough: "5", deniedThrough: "3" },
+  });
+  delayed.publish(
+    [a.id],
+    () => ({ ...a, updateAt: 5, nameObservation: "5" }),
+    "saved",
+  );
+  delayed.stop();
+  expect(target().get(a.username)?.profile).toBeNull();
+  store.observeSavedNames([a.username], { [a.username]: a.id }, [], 10n);
+  expect(target().get(a.username)?.profile?.id).toBe(a.id);
+});
+
+test("a body-only receipt withdraws the warm alias even after the same body was echoed", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const displaced = { ...a, updateAt: 3, nameObservation: "3" };
+  const winner = {
+    ...b,
+    username: a.username,
+    updateAt: 4,
+    nameObservation: "4",
+  };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 1n);
+  initial.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, initial.order, first, true, "5");
+  initial.stop();
+  const echo = store.begin([a.id]);
+  const bodyOnly = store.begin([a.id]);
+  const winning = store.begin([b.id]);
+  for (const [read, revision] of [
+    [echo, 8n],
+    [bodyOnly, 7n],
+  ] as const) {
+    read.observeMentionClaims({ [a.username]: b.id }, revision);
+    read.publish([b.id], () => winner, "saved");
+    read.observeVisibility({
+      [a.id]: { deniedThrough: "0", grantedThrough: "3" },
+    });
+    read.publish([a.id], () => displaced, "exact");
+    read.stop();
+  }
+  expect(store.observed(a.id)?.nameObservation).toBe("3");
+  expect(names().get(a.username)?.profile?.id).toBe(b.id);
+  winning.observeMentionClaims({ [a.username]: b.id }, 6n);
+  winning.publish([b.id], () => winner, "exact");
+  winning.stop();
+  expect(names().get(a.username)?.profile?.id).toBe(b.id);
+});
+
+test("the winning username receipt joins the identical body already returned by an older write", () => {
+  const store = createWarmAuthorProfiles();
+  const names = store.selectMentionOwners(new Set([a.username]));
+  const first = { ...a, updateAt: 1, nameObservation: "1" };
+  const winner = { ...a, updateAt: 4, nameObservation: "4" };
+  const initial = store.begin([a.id]);
+  initial.observeMentionClaims({ [a.username]: a.id }, 1n);
+  initial.publish([a.id], () => first, "exact");
+  store.rememberMention(a.username, initial.order, first, true);
+  initial.stop();
+  const echo = store.begin([a.id]);
+  const refusal = store.begin([a.id]);
+  refusal.observeVisibility({
+    [a.id]: { deniedThrough: "3", grantedThrough: "1" },
+  });
+  refusal.publish([a.id], () => undefined, "exact");
+  refusal.stop();
+  const claim = store.begin([a.id]);
+  const visible = { [a.id]: { deniedThrough: "3", grantedThrough: "4" } };
+  echo.observeMentionClaims({}, 2n);
+  echo.observeVisibility(visible);
+  echo.publish([a.id], () => winner, "exact");
+  echo.stop();
+  expect(store.observed(a.id)?.nameObservation).toBe("4");
+  expect(names().get(a.username)?.profile).toBeNull();
+  claim.observeMentionClaims({ [a.username]: a.id }, 4n);
+  claim.observeVisibility(visible);
+  claim.publish([a.id], () => winner, "exact");
+  claim.stop();
+  expect(names().get(a.username)?.profile).toBe(store.observed(a.id));
+});
 test("blocks late overlapping observations even after the refusal entry is evicted", () => {
   const store = createWarmAuthorProfiles();
   const older = store.begin([a.id, b.id]);
@@ -432,3 +787,94 @@ test.each(["partial", "refused", "superseded", "stopped", "closed"])(
     );
   },
 );
+
+test.each([true, false])(
+  "an ambiguous registered name rejects an older alias snapshot (warm=%s)",
+  (warm) => {
+    const store = createWarmAuthorProfiles();
+    const visible = new Set([a.username]);
+    store.pinMentionNames({}, visible);
+    const names = store.selectMentionOwners(visible);
+    const order = store.nextMentionOrder();
+    if (warm) store.rememberMention(a.username, order, a, true);
+    const first = { ...a, nameObservation: "2" };
+    const second = { ...b, username: a.username, nameObservation: "2" };
+    const update = store.begin([a.id, b.id]);
+    update.observeMentionClaims({ [a.username]: null }, 2n);
+    update.publish(
+      [a.id, b.id],
+      (id) => (id === a.id ? first : second),
+      "server",
+    );
+    update.stop();
+    store.rememberMention(a.username, order, a);
+    expect(names().get(a.username)?.profile).toBeNull();
+    expect(store.observed(a.id)?.id).toBe(a.id);
+    expect(store.observed(b.id)?.id).toBe(b.id);
+  },
+);
+
+test.each([true, false])(
+  "crossed renames keep SQLite's last committed owner (delayed ambiguity: %s)",
+  (delayed) => {
+    const store = createWarmAuthorProfiles();
+    const names = new Set([a.username]);
+    store.pinMentionNames({}, names);
+    const target = store.selectMentionOwners(names);
+    const person = { ...a, nameObservation: "2" };
+    store.observeSavedNames([a.username], {}, [a.username], 2n);
+    const earlier = store.begin(null);
+    const later = store.begin(null);
+    const ambiguous = () =>
+      later.observeMentionClaims({ [a.username]: null }, 5n, [a.username]);
+    if (!delayed) ambiguous();
+    earlier.observeMentionClaims({ [a.username]: a.id }, 6n);
+    earlier.publish([a.id], () => person, "saved");
+    if (delayed) ambiguous();
+    store.observeSavedNames([a.username], {}, [a.username], 5n);
+    store.rememberMention(
+      a.username,
+      store.nextMentionOrder(),
+      { ...b, username: a.username },
+      true,
+      "5",
+    );
+    expect(target().get(a.username)?.profile?.id).toBe(a.id);
+    later.stop();
+    earlier.stop();
+  },
+);
+
+test("saved lookup revisions fence crossed empty and positive replies without granting a username", () => {
+  const store = createWarmAuthorProfiles();
+  const names = new Set([a.username]);
+  store.pinMentionNames({}, names);
+  const target = store.selectMentionOwners(names);
+  const snapshot = (id: string | null, revision: bigint) =>
+    store.observeSavedNames(
+      [a.username],
+      id ? { [a.username]: id } : {},
+      [],
+      revision,
+    );
+  const person = { ...a, nameObservation: "2" };
+  const lookup = store.nextMentionOrder();
+  snapshot(null, 5n);
+  snapshot(a.id, 3n);
+  store.rememberMention(a.username, lookup, person, false, "3");
+  expect(target().get(a.username)?.profile?.id).toBeUndefined();
+
+  snapshot(a.id, 7n);
+  store.rememberMention(
+    a.username,
+    store.nextMentionOrder(),
+    person,
+    true,
+    "7",
+  );
+  snapshot(a.id, 10n);
+  snapshot(null, 8n);
+  expect(target().get(a.username)?.profile?.id).toBe(a.id);
+  snapshot(null, 11n);
+  expect(target().get(a.username)?.profile?.id).toBeUndefined();
+});

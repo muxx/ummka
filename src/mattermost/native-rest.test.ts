@@ -18,6 +18,7 @@ import {
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import * as roles from "./channel-permissions.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import {
@@ -1093,6 +1094,9 @@ test("a late peer timezone from a retired account cannot reach another account's
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce(52)
       .mockResolvedValueOnce({
+        observation: "52",
+        ownershipRevision: "52",
+        nameClaims: { [saved.username]: saved.id },
         profiles: [saved],
         visibility: {
           [saved.id]: { grantedThrough: "52", deniedThrough: "0" },
@@ -1123,6 +1127,85 @@ test("a late peer timezone from a retired account cannot reach another account's
   }
 });
 
+test.each([true, false])(
+  "a rename receipt publishes the cold surviving mention when ambiguity arrives first: %s",
+  async (ambiguityFirst) => {
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    const names = new Set(["ops"]);
+    authors.pinMentionNames({}, names);
+    const select = authors.selectMentionOwners(names);
+    let finishSaved!: () => void;
+    ipc.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSaved = () =>
+            resolve({
+              profiles: {},
+              usernames: {},
+              ambiguousUsernames: ["ops"],
+              ownershipRevision: "2",
+            });
+        }),
+    );
+    const saved = account.readSavedProfiles({ ids: [], usernames: ["ops"] });
+    if (ambiguityFirst) {
+      finishSaved();
+      await saved;
+      expect(select().get("ops")?.blocksGroup).toBe(true);
+    }
+    const winner = {
+      ...channelProfile({ id: "a".repeat(26), username: "ops", updateAt: 2 }),
+      nameObservation: "2",
+    };
+    const renamed = {
+      ...channelProfile({
+        id: "b".repeat(26),
+        username: "renamed",
+        updateAt: 3,
+      }),
+      nameObservation: "3",
+    };
+    const getUsers = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockResolvedValue({
+        raw: new Response(),
+        value: async () => [
+          { id: renamed.id, username: renamed.username, updateAt: 3 },
+        ],
+      });
+    try {
+      ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+        observation: "3",
+        ownershipRevision: "3",
+        nameClaims: { ops: winner.id, renamed: renamed.id },
+        survivingProfiles: { [winner.id]: winner },
+        profiles: [renamed],
+        visibility: {
+          [renamed.id]: { grantedThrough: "3", deniedThrough: "0" },
+        },
+      });
+      const fetched = await account.refreshSavedProfiles({
+        ids: [renamed.id],
+        usernames: [],
+      });
+      expect(fetched.map(({ id }) => id)).toEqual([renamed.id]);
+      expect(select().get("ops")?.profile).toEqual(winner);
+      if (!ambiguityFirst) {
+        finishSaved();
+        await saved;
+      }
+      expect(select().get("ops")?.profile).toEqual(winner);
+    } finally {
+      getUsers.mockRestore();
+    }
+  },
+);
+
 test("reports a native write failure and cancellation after a committed profile write", async () => {
   ipc.mockResolvedValueOnce(9);
   const account = await openAccountRestConnection(
@@ -1138,6 +1221,9 @@ test("reports a native write failure and cancellation after a committed profile 
     .mockResolvedValue({ raw: new Response(), value: async () => [person] });
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      observation: "12",
+      ownershipRevision: "12",
+      nameClaims: { [confirmed.username]: confirmed.id },
       profiles: [confirmed],
       visibility: {
         [record.id]: { grantedThrough: "12", deniedThrough: "0" },
@@ -1157,6 +1243,9 @@ test("reports a native write failure and cancellation after a committed profile 
     ipc.mockResolvedValueOnce(12).mockImplementationOnce(async () => {
       controller.abort(reason);
       return {
+        observation: "12",
+        ownershipRevision: "12",
+        nameClaims: { [confirmed.username]: confirmed.id },
         profiles: [confirmed],
         visibility: {
           [record.id]: { grantedThrough: "12", deniedThrough: "0" },
@@ -4197,9 +4286,9 @@ test("publishes a complete profile batch against the requested ID scope, indepen
   ipc
     .mockResolvedValueOnce(9)
     .mockResolvedValueOnce(33)
-    .mockResolvedValueOnce({ profiles: [], visibility: {} })
+    .mockResolvedValueOnce({ observation: "33", profiles: [], visibility: {} })
     .mockResolvedValueOnce(34)
-    .mockResolvedValueOnce({ profiles: [], visibility: {} });
+    .mockResolvedValueOnce({ observation: "34", profiles: [], visibility: {} });
   const read = vi
     .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
     .mockResolvedValue({
@@ -4242,7 +4331,8 @@ test("only a committed signed username or an exact omission reaches the alias ob
     nameObservation: "13",
   };
   const lookup = vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw");
-  const observe = vi.fn();
+  const matched = vi.fn();
+  const observe = () => ({ matched, refused: vi.fn() });
   const controller = new AbortController();
   const query = { ids: [], usernames: ["previous", "absent"] };
   const retired = new Error("switched account");
@@ -4257,19 +4347,25 @@ test("only a committed signed username or an exact omission reaches the alias ob
   }));
   try {
     ipc.mockResolvedValueOnce(10).mockResolvedValueOnce({
+      observation: "12",
+      ownershipRevision: "12",
+      nameClaims: { [next.username]: next.id },
       profiles: [next],
       visibility: { [next.id]: { grantedThrough: "12", deniedThrough: "0" } },
     });
     await expect(
       account.refreshSavedProfiles(query, controller.signal, observe),
     ).resolves.toEqual([next]);
-    expect(observe).toHaveBeenCalledExactlyOnceWith(
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
       new Map([["absent", null]]),
     );
-    observe.mockClear();
+    matched.mockClear();
     ipc.mockResolvedValueOnce(11).mockImplementationOnce(async () => {
       controller.abort(retired);
       return {
+        observation: "13",
+        ownershipRevision: "13",
+        nameClaims: { [afterCancellation.username]: afterCancellation.id },
         profiles: [afterCancellation],
         visibility: {
           [person.id]: { grantedThrough: "13", deniedThrough: "0" },
@@ -4279,7 +4375,7 @@ test("only a committed signed username or an exact omission reaches the alias ob
     await expect(
       account.refreshSavedProfiles(query, controller.signal, observe),
     ).rejects.toBe(retired);
-    expect(observe).not.toHaveBeenCalled();
+    expect(matched).not.toHaveBeenCalled();
   } finally {
     lookup.mockRestore();
     ipc.mockResolvedValueOnce(undefined);

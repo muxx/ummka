@@ -4,9 +4,6 @@
 .published-post-cards:not(:empty) {
   margin-block-start: 4px;
 }
-.thread-feed .published-post-cards {
-  font-size: 0.89rem;
-}
 .published-post-cards > [data-published-card-origin] {
   display: contents;
 }

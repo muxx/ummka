@@ -2,15 +2,19 @@ import {
   createContext,
   type ReactNode,
   type Ref,
+  useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { CopyMark } from "./CopyMark.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
 import { firstGrapheme } from "./profile-initials.ts";
 import { profileLocalClock, profileTimeCopy } from "./profile-local-time.ts";
 import type { OwnPresence } from "./use-own-presence.ts";
@@ -23,8 +27,24 @@ export const ProfileCardSettings = createContext<{
 }>({});
 
 const labels = {
-  en: { bot: "Bot", guest: "Guest" },
-  ru: { bot: "Бот", guest: "Гость" },
+  en: {
+    bot: "Bot",
+    guest: "Guest",
+    admin: "System Admin",
+    copyEmail: "Copy email address",
+    copied: "Email address copied",
+    failed: "Couldn’t copy the email address",
+    lastSeen: "Last online",
+  },
+  ru: {
+    bot: "Бот",
+    guest: "Гость",
+    admin: "Сис. администратор",
+    copyEmail: "Скопировать почту",
+    copied: "Почта скопирована",
+    failed: "Не удалось скопировать почту",
+    lastSeen: "Был(а) в сети",
+  },
 };
 
 export function ProfileCard({
@@ -35,6 +55,8 @@ export function ProfileCard({
   note,
   language,
   presence,
+  lastActiveTime,
+  lastActivityAt,
   description,
   timeZone,
   readerZone,
@@ -49,6 +71,8 @@ export function ProfileCard({
   note?: string;
   language: EntryLanguage;
   presence?: OwnPresence;
+  lastActiveTime?: boolean;
+  lastActivityAt?: number;
   description?: string | null;
   timeZone?: string;
   readerZone?: string;
@@ -57,6 +81,26 @@ export function ProfileCard({
   children: ReactNode;
 }) {
   const text = labels[language];
+  const heading = useRef<HTMLHeadingElement>(null);
+  const retainFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button)
+        heading.current?.focus({ preventScroll: true });
+    };
+  }, []);
+  const hourCycle = useAccountHourCycle();
+  const lastSeen =
+    lastActiveTime &&
+    lastActivityAt &&
+    lastActivityAt > 0 &&
+    lastActivityAt < Date.now() - 60_000
+      ? new Intl.DateTimeFormat(language, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          hourCycle,
+        }).format(lastActivityAt)
+      : undefined;
   return (
     <div
       className={
@@ -65,17 +109,24 @@ export function ProfileCard({
       ref={body}
     >
       <div className="profile-card-identity">
-        <span
-          className="timeline-avatar profile-card-avatar"
-          aria-hidden="true"
-          data-empty={!name || undefined}
-        >
-          <ProfileAvatar profile={name ? profile : undefined}>
-            {name && firstGrapheme(name)}
-          </ProfileAvatar>
+        <span className="profile-card-portrait" data-presence={presence}>
+          {presence && (
+            <span className="profile-card-clock-description">
+              {workspaceCopy[language].presence[presence]}
+            </span>
+          )}
+          <span
+            className="timeline-avatar profile-card-avatar"
+            aria-hidden="true"
+            data-empty={!name || undefined}
+          >
+            <ProfileAvatar profile={name ? profile : undefined}>
+              {name && firstGrapheme(name)}
+            </ProfileAvatar>
+          </span>
         </span>
         <div>
-          <h3>
+          <h3 ref={heading} tabIndex={-1} title={title}>
             {title}
             {name && profile?.isBot && (
               <>
@@ -91,25 +142,100 @@ export function ProfileCard({
             )}
           </h3>
           {username && (
-            <p>
+            <p className="profile-card-username" title={`@${username}`}>
               <bdi>@{username}</bdi>
             </p>
           )}
-          {presence && <p>{workspaceCopy[language].presence[presence]}</p>}
-          {note && <p role="status">{note}</p>}
         </div>
       </div>
-      {description?.trim() && (
-        <p className="profile-card-description">{description}</p>
+      <div className="profile-card-details">
+        {lastActiveTime && (
+          <p className="profile-card-last-active">
+            {lastSeen && (
+              <>
+                {text.lastSeen}{" "}
+                <time dateTime={new Date(lastActivityAt ?? 0).toISOString()}>
+                  {lastSeen}
+                </time>
+              </>
+            )}
+          </p>
+        )}
+        {note && <p role="status">{note}</p>}
+        {name && profile?.cardDetails?.systemAdmin && (
+          <p className="profile-card-role">{text.admin}</p>
+        )}
+        {name && profile?.cardDetails?.email && (
+          <ProfileEmail
+            key={profile.cardDetails.email}
+            buttonRef={retainFocus}
+            address={profile.cardDetails.email}
+            language={language}
+          />
+        )}
+        {description?.trim() && (
+          <p className="profile-card-description">{description}</p>
+        )}
+        {timeZone && (
+          <ProfileLocalTime
+            language={language}
+            timeZone={timeZone}
+            readerZone={readerZone}
+          />
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ProfileEmail({
+  buttonRef,
+  address,
+  language,
+}: {
+  buttonRef: Ref<HTMLButtonElement>;
+  address: string;
+  language: EntryLanguage;
+}) {
+  const { allowed, clipboardGrant } = useClipboardGrant();
+  const [status, setStatus] = useState<"ready" | "copied" | "failed">("ready");
+  const text = labels[language];
+  useEffect(() => {
+    if (status === "ready") return;
+    const timer = setTimeout(() => setStatus("ready"), 2500);
+    return () => clearTimeout(timer);
+  }, [status]);
+  async function copy(button: HTMLButtonElement) {
+    const grant = clipboardGrant.current;
+    const current = () =>
+      grant !== null && clipboardGrant.current === grant && button.isConnected;
+    try {
+      if (await copyToClipboard(address, current)) {
+        if (current()) setStatus("copied");
+      }
+    } catch {
+      if (current()) setStatus("failed");
+    }
+  }
+  return (
+    <div className="profile-card-email">
+      <bdi>{address}</bdi>
+      {allowed && (
+        <button
+          type="button"
+          ref={buttonRef}
+          className="post-code-copy-button"
+          title={text.copyEmail}
+          aria-label={text.copyEmail}
+          onClick={(event) => void copy(event.currentTarget)}
+        >
+          <CopyMark status={status} />
+        </button>
       )}
-      {timeZone && (
-        <ProfileLocalTime
-          language={language}
-          timeZone={timeZone}
-          readerZone={readerZone}
-        />
-      )}
-      {children}
+      <span role="status" className="profile-card-clock-description">
+        {status === "ready" ? "" : text[status]}
+      </span>
     </div>
   );
 }

@@ -474,7 +474,7 @@ button.post-reaction:focus-visible {
   flex: none;
   font-size: 1.25rem;
 }
-.reaction-profile-body > [role="status"] {
+.reaction-profile-body .profile-card-details > [role="status"] {
   margin: 0;
   color: var(--muted);
   font-size: 0.86rem;

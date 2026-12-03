@@ -9,19 +9,21 @@ export function ContextPanelRow({
   icon,
   title,
   detail,
+  inlineDetail,
   onClick,
   ref,
 }: {
   icon: ReactNode;
   title: string;
   detail?: ReactNode;
+  inlineDetail?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
   ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
       className={
-        detail
+        detail && !inlineDetail
           ? "context-panel-group__row context-panel-group__row--with-detail"
           : "context-panel-group__row"
       }
@@ -30,7 +32,7 @@ export function ContextPanelRow({
       onClick={onClick}
     >
       {icon}
-      <span>
+      <span data-inline-detail={inlineDetail || undefined}>
         <strong>{title}</strong>
         {detail}
       </span>

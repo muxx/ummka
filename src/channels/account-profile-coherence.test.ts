@@ -98,6 +98,9 @@ function nativeBoundary(
           query.ids.includes(id) || names.get(username) === id,
       );
       const saved = {
+        ...(query.usernames.length
+          ? { ownershipRevision: String(resources) }
+          : {}),
         profiles: Object.fromEntries(matches.map((p) => [p.id, p])),
         usernames: Object.fromEntries(
           [...names].filter(([, id]) => id !== undefined),
@@ -164,9 +167,12 @@ function nativeBoundary(
         byId.set(profile.id, observed);
         accepted.push(observed);
       }
+      // SQLite reserves a new observation when a transaction settles name ownership.
+      if (exact || profiles.length) resources++;
       accounts.set(owner, [...byId.values()]);
       const found = exact ? [exact] : profiles.map(({ id }) => id);
       const result = {
+        observation: String(load),
         profiles: accepted,
         visibility: Object.fromEntries(
           found.map((id) => {
@@ -241,6 +247,7 @@ test.each([true, false])(
         }),
       ).toBeNull();
       expect(await account.readSavedProfiles(requested)).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: {},
         usernames: {},
       });
@@ -323,6 +330,7 @@ test("after reopening, a partial batch cannot hide the signed refusal of a saved
     );
     expect(changed).toHaveBeenCalledWith(bot.id, null);
     expect(await reopened.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });
@@ -573,6 +581,7 @@ test("a late accepted username row cannot republish a newer exact refusal", asyn
     await earlier;
     expect(card.getSnapshot()).toEqual({ status: "forbidden", value: null });
     expect(await account.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });
@@ -941,6 +950,162 @@ test("an earlier exact success delivered late returns the complete snapshot alre
   }
 });
 
+test("another connection's exact refusal withdraws the warm name when SQLite returns no username owner", async () => {
+  const { open, exact } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const names = vi
+    .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+    .mockResolvedValue(wire([bot]));
+  try {
+    const mounted = renderHook(() =>
+      useWorkspaceProfiles(first, query, true, issue),
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.mentionUsernames?.[bot.username]).toBe(
+        bot.id,
+      ),
+    );
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    await expect(second.refreshVisiblePerson(bot.id)).resolves.toBeNull();
+    names.mockResolvedValue(wire([]));
+    const later = renderHook(() =>
+      useWorkspaceProfiles(first, query, true, issue),
+    );
+    await waitFor(() => expect(names).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(
+        mounted.result.current.mentionUsernames?.[bot.username],
+      ).toBeUndefined();
+      expect(later.result.current.usernames[bot.username]).toBeUndefined();
+    });
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("a cold omitted username cannot use a saved owner delivered after a newer empty lookup", async () => {
+  const { open, exact, holdSavedRead } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const captured = deferred(),
+    release = deferred();
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockImplementation(
+    async () => {
+      holdSavedRead(async () => {
+        captured.resolve();
+        await release.promise;
+      });
+      return wire([]);
+    },
+  );
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(first, query, true, issue),
+  );
+  try {
+    await captured.promise;
+    exact.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+    expect(await second.refreshVisiblePerson(bot.id)).toBeNull();
+    await act(async () => {
+      expect((await first.readSavedProfiles(query)).usernames).toEqual({});
+    });
+    await act(async () => release.resolve());
+    expect(
+      pane.result.current.mentionUsernames?.[bot.username],
+    ).toBeUndefined();
+    expect(pane.result.current.usernames[bot.username]).toBeUndefined();
+  } finally {
+    release.resolve();
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("a delayed empty read cannot remove a warm username confirmed by a newer saved lookup", async () => {
+  const { open, exact, holdSavedRead } = nativeBoundary();
+  const first = await open("a");
+  const second = await open("a");
+  const query = {
+    ids: [],
+    usernames: [bot.username],
+    mentions: [bot.username],
+  };
+  const issue = vi.fn();
+  const denying = deferred(),
+    deny = deferred();
+  const restoring = deferred(),
+    restore = deferred();
+  const captured = deferred(),
+    release = deferred();
+  vi.spyOn(UsersApi.prototype, "getUsersByUsernamesRaw").mockResolvedValue(
+    wire([bot]),
+  );
+  const pane = renderHook(() =>
+    useWorkspaceProfiles(first, query, true, issue),
+  );
+  try {
+    await waitFor(() =>
+      expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(bot.id),
+    );
+    exact
+      .mockImplementationOnce(async () => {
+        denying.resolve();
+        await deny.promise;
+        throw new ResponseError(new Response(null, { status: 403 }));
+      })
+      .mockImplementationOnce(async () => {
+        restoring.resolve();
+        await restore.promise;
+        return wire(bot);
+      });
+    const refusal = second.refreshVisiblePerson(bot.id);
+    await denying.promise;
+    const grant = second.refreshVisiblePerson(bot.id);
+    await restoring.promise;
+    deny.resolve();
+    expect(await refusal).toBeNull();
+    holdSavedRead(async () => {
+      captured.resolve();
+      await release.promise;
+    });
+    const empty = first.readSavedProfiles(query);
+    await captured.promise;
+    restore.resolve();
+    await grant;
+    await act(async () => {
+      expect(
+        (await first.readSavedProfiles(query)).usernames[bot.username],
+      ).toBe(bot.id);
+    });
+    await act(async () => {
+      release.resolve();
+      await empty;
+    });
+    expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(bot.id);
+    expect(pane.result.current.usernames[bot.username]).toBe(bot.id);
+  } finally {
+    deny.resolve();
+    restore.resolve();
+    release.resolve();
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
 test.each([true, false])(
   "another connection's newer saved snapshot settles an earlier exact reply (explicit ID: %s)",
   async (includeId) => {
@@ -1285,6 +1450,82 @@ test("an omitted shared-DM profile stays visible after the restricted ID batch",
   }
 });
 
+test.each([false, true])(
+  "a newer saved owner reconciles a held exact commit (signed username refusal: %s)",
+  async (refused) => {
+    const replacement = {
+      ...bot,
+      id: "n".repeat(26),
+      firstName: "Replacement",
+    };
+    let owner = bot.id;
+    const { open, exact, holdPublication } = nativeBoundary(
+      [known],
+      (_, profile) => profile.id === owner,
+    );
+    const account = await open("a");
+    const query = {
+      ids: [],
+      usernames: [bot.username],
+      mentions: [bot.username],
+    };
+    const names = vi
+      .spyOn(UsersApi.prototype, "getUsersByUsernamesRaw")
+      .mockResolvedValueOnce(wire([bot]))
+      .mockRejectedValue(
+        refused
+          ? new ResponseError(new Response(null, { status: 403 }))
+          : new Error("offline"),
+      );
+    const issue = vi.fn();
+    const mount = () =>
+      renderHook(() => useWorkspaceProfiles(account, query, true, issue));
+    const warm = mount();
+    const committed = deferred(),
+      deliver = deferred();
+    try {
+      await waitFor(() =>
+        expect(warm.result.current.mentionUsernames?.[bot.username]).toBe(
+          bot.id,
+        ),
+      );
+      warm.unmount();
+      const pane = mount();
+      await waitFor(() => expect(names).toHaveBeenCalledTimes(2));
+      exact.mockResolvedValueOnce(wire(replacement));
+      holdPublication(async () => {
+        owner = replacement.id;
+        committed.resolve();
+        await deliver.promise;
+      });
+      const exactRead = account.refreshVisiblePerson(replacement.id);
+      await committed.promise;
+      await act(async () => {
+        expect(
+          (await account.readSavedProfiles(query)).usernames[bot.username],
+        ).toBe(replacement.id);
+      });
+      await act(async () => {
+        deliver.resolve();
+        expect((await exactRead)?.id).toBe(replacement.id);
+      });
+      expect(pane.result.current.mentionUsernames?.[bot.username]).toBe(
+        refused ? undefined : replacement.id,
+      );
+      expect(pane.result.current.usernames[bot.username]).toBe(
+        refused ? undefined : replacement.id,
+      );
+      expect(
+        (await account.readSavedProfiles({ ids: [bot.id], usernames: [] }))
+          .profiles[bot.id]?.id,
+      ).toBe(bot.id);
+    } finally {
+      deliver.resolve();
+      await account.close();
+    }
+  },
+);
+
 test("a committed alias owns online and cold mentions while displaced bodies remain readable by ID", async () => {
   const replacement = { ...bot, id: "n".repeat(26), firstName: "New owner" };
   let aliasA = known.id;
@@ -1546,6 +1787,7 @@ test.each([false, true])(
         await act(async () => release.resolve());
       }
       expect(await account.readSavedProfiles(requested)).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: {},
         usernames: {},
       });
@@ -1623,6 +1865,7 @@ test.each([100, 300])(
           usernames: [bot.username, "stale-alias", "current-alias"],
         }),
       ).toEqual({
+        ownershipRevision: expect.stringMatching(/^\d+$/u),
         profiles: { [bot.id]: latest },
         usernames: { "current-alias": bot.id },
       });
@@ -1817,6 +2060,7 @@ test("a later saved read still clears a profile removed by a confirmed refusal i
   try {
     await expect(otherWindow.refreshVisiblePerson(bot.id)).resolves.toBeNull();
     expect(await account.readSavedProfiles(requested)).toEqual({
+      ownershipRevision: expect.stringMatching(/^\d+$/u),
       profiles: {},
       usernames: {},
     });

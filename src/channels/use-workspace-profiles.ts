@@ -24,6 +24,9 @@ type ProfileConnection = Pick<
 type ProfileQuery = VisibleProfileQuery & { mentions?: readonly string[] };
 type AliasObservation = {
   outcome: "matched" | "omitted" | "refused";
+  order?: number;
+  ownershipAtRequest?: bigint;
+  matchedId?: string;
   id?: string;
 };
 export function useWorkspaceProfiles(
@@ -38,22 +41,39 @@ export function useWorkspaceProfiles(
     query.usernames,
     query.mentions ?? [],
   ]);
-  const { keys, labelNames, mentionNames } = useMemo(() => {
+  const { keys, labelNames, mentionNames, visibleNames } = useMemo(() => {
     const [ids, usernames, mentions]: [string[], string[], string[]] =
       JSON.parse(key);
+    const visibleNames = new Set([...usernames, ...mentions]);
     return {
-      keys: { ids, usernames: [...new Set([...usernames, ...mentions])] },
+      visibleNames,
+      keys: { ids, usernames: [...visibleNames] },
       labelNames: new Set(usernames),
       mentionNames: new Set(mentions),
     };
   }, [key]);
   const authors = authorsFor(connection);
+  const selectOwners = useMemo(
+    () => authors.selectMentionOwners(visibleNames),
+    [authors, visibleNames],
+  );
+  const knownOwners = useSyncExternalStore(authors.subscribe, selectOwners);
   const [owner] = useState(() => ({}));
-  useLayoutEffect(() => () => authors.pin(owner, []), [authors, owner]);
+  useLayoutEffect(
+    () => () => {
+      authors.pin(owner, []);
+      authors.pinMentionNames(owner, new Set());
+    },
+    [authors, owner],
+  );
+  useLayoutEffect(() => {
+    authors.pinMentionNames(owner, visibleNames);
+  }, [authors, owner, visibleNames]);
   const cycle = useMemo(() => ({ connection, online }), [connection, online]);
   const [result, setResult] = useState<{
     cycle: typeof cycle;
     aliases: ChannelProfile[];
+    aliasRevision?: bigint;
     observed: ReadonlyMap<string, AliasObservation>;
     confirmed: ReadonlySet<string>;
   } | null>(null);
@@ -66,8 +86,8 @@ export function useWorkspaceProfiles(
             const eligible =
               known?.outcome !== "refused" && (!known?.id || known.id === id);
             if (mentionNames.has(username)) {
-              // A batch can omit a previously confirmed owner. An in-flight
-              // lookup still cannot authorize a reopened online mention.
+              // An omitted result may retain the stored binding. The account
+              // supplies previously confirmed names while a new read is pending.
               const verified =
                 eligible &&
                 (!online ||
@@ -112,6 +132,8 @@ export function useWorkspaceProfiles(
   } | null>(null);
   useLayoutEffect(() => {
     const seen = checked.current;
+    if (!online && seen?.connection === connection && seen.online)
+      authors.clearWarmMentionProfiles();
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
     for (const name of seen.names)
@@ -132,7 +154,7 @@ export function useWorkspaceProfiles(
           }
         : current,
     );
-  }, [connection, online, keys, cycle, mentionNames]);
+  }, [authors, connection, online, keys, cycle, mentionNames]);
   useEffect(() => {
     const previous = checked.current;
     const seen =
@@ -181,21 +203,49 @@ export function useWorkspaceProfiles(
       if (order !== aliasRead) return;
       const aliases = usernames.flatMap((name) => {
         const match = seen.observed.get(name);
-        if (
-          match?.outcome === "refused" ||
-          !Object.hasOwn(rows.usernames, name)
-        )
+        if (match?.outcome === "refused") return [];
+        if (!Object.hasOwn(rows.usernames, name)) {
+          if (
+            match?.outcome === "omitted" &&
+            match.id !== undefined &&
+            match.ownershipAtRequest !== undefined &&
+            rows.ownershipRevision !== undefined &&
+            BigInt(rows.ownershipRevision) >= match.ownershipAtRequest
+          )
+            seen.observed.set(name, { ...match, id: undefined });
           return [];
+        }
         // A body read by ID can remain visible after its username binding is
         // displaced. The same saved lookup owns the published name mapping.
         const id = rows.usernames[name];
         const profile = rows.profiles[id];
         if (profile?.username !== name || profile.deleteAt) return [];
         if (match?.id !== id)
-          seen.observed.set(name, { outcome: match?.outcome ?? "matched", id });
+          seen.observed.set(name, {
+            ...match,
+            outcome: match?.outcome ?? "matched",
+            id,
+          });
+        const matched = seen.names.has(name) && match?.matchedId === id;
+        if (
+          online &&
+          match?.order !== undefined &&
+          (matched || seen.mentions.has(name))
+        )
+          authors.rememberMention(
+            name,
+            match.order,
+            profile,
+            matched,
+            rows.ownershipRevision,
+          );
         return [profile];
       });
-      setResult({ ...observation(), aliases });
+      setResult({
+        ...observation(),
+        aliases,
+        aliasRevision: BigInt(rows.ownershipRevision ?? "0"),
+      });
     }
 
     async function load() {
@@ -221,24 +271,69 @@ export function useWorkspaceProfiles(
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
       let observedAliases = false;
-      const rememberAliases: ObserveProfileAliases = (batch) => {
-        if (signal.aborted) return;
-        observedAliases = true;
-        for (const [name, id] of batch) {
-          seen.names.add(name);
-          if (mentionNames.has(name)) seen.mentions.add(name);
-          const previous = seen.observed.get(name);
-          seen.observed.delete(name);
-          seen.observed.set(name, {
-            outcome: id === null ? "omitted" : "matched",
-            id: id ?? previous?.id,
-          });
-        }
-        // Retain recent signed observations across reopening and reconnecting.
-        for (const name of seen.observed.keys()) {
-          if (seen.observed.size <= 384) break;
-          if (!names.has(name)) seen.observed.delete(name);
-        }
+      const rememberAliases: ObserveProfileAliases = () => {
+        const order = authors.nextMentionOrder();
+        const ownersAtRequest = selectOwners();
+        return {
+          refused(names) {
+            if (signal.aborted) return;
+            for (const name of names) authors.rememberMention(name, order);
+          },
+          async beforeNextChunk(batch) {
+            const names = [...batch.keys()].filter(
+              (name) => mentionNames.has(name) || batch.get(name) !== null,
+            );
+            if (!names.length || signal.aborted) return;
+            let rows: SavedProfiles;
+            try {
+              rows = await connection.readSavedProfiles({
+                ids: [],
+                usernames: names,
+              });
+            } catch (error) {
+              signal.throwIfAborted();
+              if (workspaceFailure(error, "network") === "storage") return;
+              throw error;
+            }
+            if (signal.aborted) return;
+            for (const name of names) {
+              const id = rows.usernames[name];
+              const profile = rows.profiles[id];
+              if (profile?.username === name && !profile.deleteAt)
+                authors.rememberMention(
+                  name,
+                  order,
+                  profile,
+                  batch.get(name) === id,
+                  rows.ownershipRevision,
+                );
+            }
+          },
+          matched(batch) {
+            if (signal.aborted) return;
+            observedAliases = true;
+            for (const [name, id] of batch) {
+              seen.names.add(name);
+              if (mentionNames.has(name)) seen.mentions.add(name);
+              if (id !== null) authors.observeMentionMatch(name, order);
+              const previous = seen.observed.get(name);
+              seen.observed.delete(name);
+              seen.observed.set(name, {
+                order,
+                outcome: id === null ? "omitted" : "matched",
+                ownershipAtRequest:
+                  ownersAtRequest.get(name)?.ownershipRevision ?? 0n,
+                matchedId: id ?? undefined,
+                id: id ?? previous?.id,
+              });
+            }
+            // Retain recent signed observations across reopening and reconnecting.
+            for (const name of seen.observed.keys()) {
+              if (seen.observed.size <= 384) break;
+              if (!names.has(name)) seen.observed.delete(name);
+            }
+          },
+        };
       };
       let returned: Map<string, ChannelProfile> | undefined;
       try {
@@ -278,6 +373,10 @@ export function useWorkspaceProfiles(
               confirmed: prior?.cycle === cycle ? prior.confirmed : new Set(),
               aliases:
                 prior?.cycle.connection === connection ? prior.aliases : [],
+              aliasRevision:
+                prior?.cycle.connection === connection
+                  ? prior.aliasRevision
+                  : undefined,
             }));
           }
         }
@@ -302,7 +401,8 @@ export function useWorkspaceProfiles(
         if (!profile?.nameObservation || !names.has(profile.username)) return;
         if (online && !seen.names.has(profile.username)) return;
         const previous = seen.observed.get(profile.username);
-        if (!previous?.id || previous.id === id) return;
+        if (!previous || previous.outcome === "refused" || previous.id === id)
+          return;
         // Exact reads in another view may displace a still-visible name. Drop
         // the old target while checking the committed SQLite binding.
         setResult(
@@ -359,6 +459,7 @@ export function useWorkspaceProfiles(
     savedAuthorsPrepared,
     cycle,
     mentionNames,
+    selectOwners,
   ]);
 
   return useMemo<
@@ -376,11 +477,42 @@ export function useWorkspaceProfiles(
       const profile = selected.get(id);
       if (profile) profiles[id] = profile;
     }
+    for (const [name, { profile }] of knownOwners) {
+      if (
+        !profile ||
+        !online ||
+        refused?.has(profile.id) ||
+        (result &&
+          result.cycle.connection === connection &&
+          result.cycle !== cycle)
+      )
+        continue;
+      profiles[profile.id] = profile;
+      usernames[name] = profile.id;
+      if (mentionNames.has(name)) {
+        mentionUsernames[name] = profile.id;
+        claimedMentions.add(name);
+      }
+    }
     for (const alias of aliases) {
+      const owner = knownOwners.get(alias.username);
+      if (
+        owner?.withholdsAlias ||
+        (owner?.lookup &&
+          owner.lookup.revision >= (result?.aliasRevision ?? 0n) &&
+          owner.lookup.id !== alias.id) ||
+        (owner && owner.ownershipRevision > (result?.aliasRevision ?? 0n)) ||
+        (owner?.profile && owner.profile.id !== alias.id)
+      )
+        continue;
       const selectedProfile = selected.get(alias.id);
       const profile = selectedProfile === undefined ? alias : selectedProfile;
       if (profile?.username !== alias.username || profile.deleteAt) continue;
-      const mentioned = mentionAliases.has(profile.username);
+      const mentioned =
+        mentionAliases.has(profile.username) &&
+        (!online
+          ? knownOwners.get(profile.username)?.profile !== null
+          : knownOwners.get(profile.username)?.profile?.id === profile.id);
       if (mentioned) claimedMentions.add(profile.username);
       if (refused?.has(alias.id)) continue;
       profiles[profile.id] = profile;
@@ -392,12 +524,18 @@ export function useWorkspaceProfiles(
         ? new Set(
             [...mentionNames].filter((name) => {
               const observation = result.observed.get(name);
-              // An omission cannot release a known exact claim after the
-              // selected account profile is denied, renamed, or deleted.
+              // A group lookup can use the omission only while the same
+              // username ownership snapshot is current.
+              const owner = knownOwners.get(name);
               return (
                 result.confirmed.has(name) &&
                 observation?.outcome === "omitted" &&
                 observation.id === undefined &&
+                observation.order !== undefined &&
+                !owner?.blocksGroup &&
+                observation.ownershipAtRequest ===
+                  (owner?.ownershipRevision ?? 0n) &&
+                observation.order >= (owner?.order ?? 0) &&
                 !claimedMentions.has(name)
               );
             }),
@@ -416,6 +554,8 @@ export function useWorkspaceProfiles(
     aliases,
     mentionAliases,
     selected,
+    knownOwners,
+    connection,
     online,
     mentionNames,
     result,

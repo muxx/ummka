@@ -7,17 +7,22 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
-import { ConversationTimeline } from "./ConversationTimeline.tsx";
+import {
+  ConversationTimeline,
+  useChannelSwitchFade,
+} from "./ConversationTimeline.tsx";
 import {
   conversationRows,
   type OutgoingPlacement,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
+import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { channelPageSize } from "./workspace-data.ts";
@@ -28,6 +33,71 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+function ReadingWorkspace({
+  denied,
+  ...props
+}: ComponentProps<typeof ConversationTimeline> & {
+  viewport: TimelineViewport;
+  denied?: boolean;
+}) {
+  useChannelSwitchFade(
+    props.channelId,
+    !denied && props.page !== null,
+    props.viewport,
+  );
+  return denied ? null : <ConversationTimeline {...props} />;
+}
+
+test.skipIf(isMobile)(
+  "a cold channel at a narrow desktop width fades once after its page arrives",
+  () => {
+    vi.stubGlobal("innerWidth", 650);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: no-preference)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const original = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      const props = {
+        ...view,
+        connection: account([]).connection,
+        viewport: { current: null },
+      };
+      const screen = render(<ReadingWorkspace {...props} />);
+      screen.rerender(<ReadingWorkspace {...props} denied />);
+      expect(props.viewport.current).toBeNull();
+      screen.rerender(
+        <ReadingWorkspace {...props} channelId="incoming" page={null} />,
+      );
+      expect(animate).not.toHaveBeenCalled();
+      screen.rerender(
+        <ReadingWorkspace {...props} channelId="incoming" page={page()} />,
+      );
+      expect(animate).toHaveBeenCalledExactlyOnceWith(
+        [{ opacity: 0.55 }, { opacity: 1 }],
+        { duration: 150, easing: "ease-out" },
+      );
+      screen.rerender(
+        <ReadingWorkspace {...props} channelId="incoming" page={page()} />,
+      );
+      expect(animate).toHaveBeenCalledOnce();
+    } finally {
+      if (original)
+        Object.defineProperty(HTMLElement.prototype, "animate", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
 function pending(n: number, extra: Partial<PendingPost> = {}): PendingPost {
   return {
     sequence: n,

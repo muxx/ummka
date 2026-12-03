@@ -123,7 +123,7 @@
   color: #061839;
   background: #faf2eb;
 }
-.channels-account-glyph[data-presence]::after {
+:is(.channels-account-glyph, .profile-card-portrait)[data-presence]::after {
   content: "";
   position: absolute;
   right: -2px;
@@ -131,25 +131,54 @@
   width: 7px;
   height: 7px;
   box-sizing: content-box;
-  border: 2px solid var(--topbar);
+  border: 2px solid var(--presence-edge, var(--topbar));
   border-radius: 50%;
   background: var(--presence);
   pointer-events: none;
 }
-.channels-account-glyph[data-presence="away"]::after {
-  background: #ddac42;
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="away"]::after {
+  background: conic-gradient(
+    var(--presence-edge, var(--topbar)) 0 25%,
+    var(--presence-away, #ddac42) 25% 100%
+  );
 }
-.channels-account-glyph[data-presence="dnd"]::after {
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="dnd"]::after {
   background: #d35768;
   border-radius: 2px;
 }
-.channels-account-glyph:is(
+:is(.channels-account-glyph, .profile-card-portrait):is(
   [data-presence="offline"],
   [data-presence="invisible"],
   [data-presence="ooo"]
 )::after {
-  background: var(--topbar);
-  border-color: var(--on-topbar);
+  background: var(--presence-edge, var(--topbar));
+  border-color: var(--presence-outline, var(--on-topbar));
+}
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="ooo"]::after {
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+:is(
+  .channels-account-glyph,
+  .profile-card-portrait
+)[data-presence="invisible"]::after {
+  background:
+    linear-gradient(
+      135deg,
+      transparent 40%,
+      var(--presence-outline, var(--on-topbar)) 40% 60%,
+      transparent 60%
+    ),
+    var(--presence-edge, var(--topbar));
 }
 .channels-account:hover {
   background: #ffffff1c;

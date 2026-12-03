@@ -10,6 +10,7 @@ type Run = {
   start: number;
   styles: readonly Style[];
   token?: InlineToken;
+  link?: Extract<PublishedInline, { kind: "linkLabel" }>;
 };
 export type CompactPostText = { text: string; runs: readonly Run[] };
 const plain: readonly Style[] = [];
@@ -31,6 +32,7 @@ export function compactPostText(
   const runs: Run[] = [];
   let length = 0;
   let space = false;
+  let link: Run["link"];
 
   function write(
     source: string,
@@ -41,8 +43,8 @@ export function compactPostText(
     const text = normalized.trim();
     if (text) {
       if (length && (space || normalized.startsWith(" ")))
-        runs.push({ text: " ", start: length++, styles: plain });
-      runs.push({ text, start: length, styles, token });
+        runs.push({ text: " ", start: length++, styles: plain, link });
+      runs.push({ text, start: length, styles, token, link });
       length += text.length;
       space = normalized.endsWith(" ");
     } else if (normalized) space = true;
@@ -68,7 +70,9 @@ export function compactPostText(
           space = true;
           break;
         case "linkLabel":
+          link = node;
           readInlines(node.children, styles);
+          link = undefined;
           break;
         default:
           readInlines(node.children, [...styles, node.kind]);

@@ -99,7 +99,7 @@
 .own-profile-card-body {
   justify-items: start;
 }
-.own-profile-card-body > .own-profile-saved:empty {
+.own-profile-card-body .own-profile-saved:empty {
   display: none;
 }
 @media (max-width: 740px) {
@@ -115,7 +115,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .own-profile-fields .own-profile-field input,
-  .own-profile-card-body > button {
+  .own-profile-card-body .profile-card-details > button {
     min-height: 44px;
   }
 }

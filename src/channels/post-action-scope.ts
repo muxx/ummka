@@ -89,6 +89,23 @@ const postActionText = {
   },
 };
 
+export function useClipboardGrant() {
+  const [allowed, setAllowed] = useState(!isAndroid);
+  const clipboardGrant = useRef<symbol | null>(isAndroid ? null : Symbol());
+  useEffect(
+    () =>
+      observeClipboardAllowed((next) => {
+        // A re-grant in the same render batch cannot authorize an earlier click.
+        clipboardGrant.current = next
+          ? (clipboardGrant.current ?? Symbol())
+          : null;
+        setAllowed(next);
+      }),
+    [],
+  );
+  return { allowed, clipboardGrant };
+}
+
 export async function copyToClipboard(value: string, isCurrent: () => boolean) {
   if (!isCurrent()) return false;
   const allowed = !isAndroid || (await readClipboardAllowed());
@@ -112,7 +129,7 @@ export function usePostActionScope(
 ) {
   const presentation = useMemo(() => ({ route }), [route]);
   const text = postActionText[locale];
-  const [allowed, setAllowed] = useState(!isAndroid);
+  const { allowed, clipboardGrant } = useClipboardGrant();
   const [menu, setMenu] = useState<{
     anchor: HTMLButtonElement;
     pointer?: PostMenuPointer;
@@ -120,7 +137,7 @@ export function usePostActionScope(
   } | null>(null);
   const active = useRef<typeof presentation | null>(null);
   const savingOwner = useRef<SavingConnection | null>(null);
-  const clipboardGrant = useRef<symbol | null>(isAndroid ? null : Symbol());
+
   useLayoutEffect(() => {
     active.current = presentation;
     return () => {
@@ -133,17 +150,6 @@ export function usePostActionScope(
       savingOwner.current = null;
     };
   }, [account]);
-  useEffect(
-    () =>
-      observeClipboardAllowed((next) => {
-        // A re-grant in the same render batch cannot authorize an earlier click.
-        clipboardGrant.current = next
-          ? (clipboardGrant.current ?? Symbol())
-          : null;
-        setAllowed(next);
-      }),
-    [],
-  );
   if (menu && menu.presentation !== presentation) setMenu(null);
   const ownsRoute = useCallback(
     () => active.current === presentation,

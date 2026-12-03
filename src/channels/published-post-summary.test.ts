@@ -24,7 +24,7 @@ test("uses authored text before the ordered card excerpt", () => {
   );
 });
 
-test("a card-only preview keeps mentions literal just as the full card does", () => {
+test("a card-only preview retains mention and emoji tokens from the full card", () => {
   const cards = [card({ text: "Ask **@vera** :wave:" })];
   const cardOnly = publishedPostPreview({ message: "", cards });
   expect(cardOnly?.text).toBe("Ask @vera :wave:");
@@ -32,6 +32,7 @@ test("a card-only preview keeps mentions literal just as the full card does", ()
     styles: ["strong"],
   });
   expect(cardOnly?.runs.flatMap(({ token }) => token?.kind ?? [])).toEqual([
+    "mention",
     "emoji",
   ]);
   const postBody = publishedPostPreview({ message: "Ask **@vera**", cards });
