@@ -297,6 +297,7 @@
   flex: none;
 }
 .composer-typing > .typing-name-list {
+  white-space: nowrap;
   flex: 0 1 auto;
   min-inline-size: 2ch;
   overflow: hidden;

@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import "./workspace-dom.test-utils.ts";
 import { act, render, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import { EditorTypingLine } from "./EditorTypingLine.tsx";
 
@@ -9,7 +10,7 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
   const state = createEditorTyping(life.signal);
   const channelId = "c".repeat(26);
   const person = (id: string) =>
-    id === "bot"
+    id.startsWith("bot")
       ? { name: "Сборщик", isBot: true }
       : { name: "Дарья", isBot: false };
   const entry = (userId: string) =>
@@ -54,6 +55,31 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
     );
     expect(screen.queryByText("работает")).toBeNull();
     expect(screen.getByText("печатает")).toBeTruthy();
+    const width = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(224);
+    try {
+      view.unmount();
+      act(() => {
+        entry("bot");
+        entry("bot2");
+        entry("human2");
+      });
+      const narrow = render(
+        <EditorTypingLine
+          read={state.view}
+          channelId={channelId}
+          author={person}
+          language="ru"
+        />,
+      );
+      expect(screen.getByRole("status").textContent).toBe(
+        "Печатают: 2 · Работают: 2",
+      );
+      narrow.unmount();
+    } finally {
+      width.mockRestore();
+    }
   } finally {
     view.unmount();
     life.abort();

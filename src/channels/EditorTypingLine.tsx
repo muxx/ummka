@@ -31,6 +31,20 @@ function TypingGroup({
     : bot
       ? ["is working", "are working"]
       : ["is typing", "are typing"];
+  if (limit === 0) {
+    const label = ru
+      ? bot
+        ? "Работают"
+        : "Печатают"
+      : bot
+        ? "Working"
+        : "Typing";
+    return (
+      <span>
+        {label}: {people.length}
+      </span>
+    );
+  }
   const visible = people.slice(0, limit);
   const extra = people.length - visible.length;
   const names = visible.map((person) => person.name);
@@ -83,13 +97,12 @@ export function EditorTypingLine({
   useLayoutEffect(() => {
     const node = row.current;
     if (!node) return;
-    const measure = () =>
-      setLimit(
-        node.clientWidth >
-          29 * parseFloat(getComputedStyle(document.documentElement).fontSize)
-          ? 3
-          : 1,
-      );
+    const measure = () => {
+      const rem =
+        parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const width = node.clientWidth / rem;
+      setLimit(width > 29 ? 3 : width > 0 && width <= 20 ? 0 : 1);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -105,11 +118,12 @@ export function EditorTypingLine({
   });
   const humans = people.filter((person) => !person.bot);
   const bots = people.filter((person) => person.bot);
+  const groupLimit = humans.length && bots.length ? limit : Math.max(1, limit);
   return (
     <div ref={row} role="status" aria-atomic="true" className="composer-typing">
-      <TypingGroup people={humans} language={language} limit={limit} />
+      <TypingGroup people={humans} language={language} limit={groupLimit} />
       {humans.length > 0 && bots.length > 0 && <span>{" · "}</span>}
-      <TypingGroup people={bots} language={language} limit={limit} />
+      <TypingGroup people={bots} language={language} limit={groupLimit} />
     </div>
   );
 }
