@@ -1160,12 +1160,12 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
-      let readSocket: string | null = null;
+      let readerActive = false;
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
             // The native reader drains old receipts before opening the next socket.
-            if (notice.kind !== "typing" || readSocket !== null)
+            if (notice.kind !== "typing" || readerActive)
               incomingTyping.apply(
                 notice,
                 liveTyping?.enabled ? liveTyping.intervalMs : null,
@@ -1173,11 +1173,7 @@ export async function openAccountRestConnection(
             return apply(notice, delivery);
           },
           accountSignal(signal),
-          (socket) => {
-            readSocket = socket;
-            if (socket === null) incomingTyping.clear();
-            onSocket?.(socket);
-          },
+          onSocket,
           (change) => {
             if (change.kind === "policyChanged") {
               if (change.policyGeneration < policyGeneration) return;
@@ -1188,6 +1184,10 @@ export async function openAccountRestConnection(
               }
             }
             onAudience?.(change);
+          },
+          (active) => {
+            readerActive = active;
+            if (!active) incomingTyping.clear();
           },
         ),
       );

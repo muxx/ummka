@@ -41,6 +41,10 @@ pub(crate) enum Notice {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum EventPacket {
+    Reader {
+        generation: u32,
+        active: bool,
+    },
     Notice {
         receipt: String,
         generation: u32,
@@ -492,13 +496,26 @@ impl crate::realtime::EventConsumer for WindowSink {
     const LIMIT: usize = 32;
     const PROBE_RESUME: bool = true;
     fn connection_id(&self, id: Option<&str>) {
-        let mut window = self.owner.events.lock().unwrap();
-        let allowed = window.allowed;
-        if let Some(listener) = window.current(&self.observer) {
+        let packet = {
+            let mut window = self.owner.events.lock().unwrap();
+            let allowed = window.allowed;
+            let Some(listener) = window.current(&self.observer) else {
+                return;
+            };
+            let was_active = listener.connection_id.is_some();
             listener.connection_id = id
                 .filter(|_| allowed && listener.available)
                 .map(str::to_owned);
-        }
+            let active = listener.connection_id.is_some();
+            if was_active == active {
+                return;
+            }
+            EventPacket::Reader {
+                generation: listener.generation,
+                active,
+            }
+        };
+        let _ = self.events.send(packet);
     }
     fn socket(&self, typing: Option<&TypingSlot>) {
         if typing.is_none() {

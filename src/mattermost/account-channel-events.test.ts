@@ -1106,6 +1106,7 @@ test("the signed account observer feeds exact editor addresses before history se
     await vi.waitFor(() => expect(acknowledged).toContain(receipt));
   }
   try {
+    send({ kind: "reader", active: true, generation: 0 });
     socket("socket1", 0);
     typing("unknown", null, 0);
     await ack("unknown");
@@ -1157,13 +1158,15 @@ test("the signed account observer feeds exact editor addresses before history se
     ]);
     expect(policy).toHaveBeenCalledOnce();
 
+    send({ kind: "reader", active: false, generation: 0 });
     socket(null, 0);
     typing("after-eof", rootId, 0);
     await ack("after-eof");
     expect(thread.snapshot()).toEqual([]);
-    socket("replacement", 0);
-    typing("new-socket", null, 0);
+    send({ kind: "reader", active: true, generation: 0 });
+    typing("new-socket", null, 0, 100);
     await ack("new-socket");
+    socket("replacement", 0);
     expect(main.snapshot()).toEqual([authorId]);
 
     visibility.mockReturnValue("hidden");
@@ -1171,6 +1174,7 @@ test("the signed account observer feeds exact editor addresses before history se
     expect([main.snapshot(), thread.snapshot()]).toEqual([[], []]);
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
+    send({ kind: "reader", active: true, generation: 2 });
     socket("socket2", 2);
     typing("stale", null, 0);
     typing("current", rootId, 2);

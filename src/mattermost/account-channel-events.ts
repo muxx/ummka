@@ -92,6 +92,7 @@ export type ChannelEventNotice =
     };
 
 type Packet =
+  | { kind: "reader"; generation: number; active: boolean }
   | {
       kind: "notice";
       receipt: string;
@@ -137,6 +138,7 @@ async function observe(
   reminderReceipts: Set<string>,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
+  onReader?: (active: boolean) => void,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -158,6 +160,7 @@ async function observe(
   let closed: Promise<void> | undefined;
   function close() {
     current?.attempt.abort();
+    onReader?.(false);
     publishSocket(null);
     closed ??= invoke<void>("close_channel_observer", owner).catch(
       (error: unknown) => {
@@ -181,6 +184,7 @@ async function observe(
     if (active === next || closed) return;
     active = next;
     current?.attempt.abort();
+    onReader?.(false);
     publishSocket(null);
     const args = { ...owner, active, generation: ++generation };
     transitions = transitions
@@ -196,6 +200,10 @@ async function observe(
     }
     if (closed || !active || signal.aborted || generation !== packet.generation)
       return;
+    if (packet.kind === "reader") {
+      onReader?.(packet.active);
+      return;
+    }
     if (packet.kind === "socket") {
       publishSocket(packet.socket);
       try {
@@ -321,6 +329,7 @@ export function accountChannelEvents(rid: number) {
     signal: AbortSignal,
     onSocket?: (socket: string | null) => void,
     onAudience?: (change: ChannelAudienceChange) => void,
+    onReader?: (active: boolean) => void,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -347,6 +356,7 @@ export function accountChannelEvents(rid: number) {
           onAudience?.(change);
           appliedAudienceRevision = revision;
         },
+        onReader,
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;
