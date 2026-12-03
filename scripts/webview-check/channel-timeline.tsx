@@ -364,6 +364,19 @@ export async function checkChannelTimeline() {
           newAuthorMenu.top < endOfGroupCode.bottom - 0.5
         )
           throw Error("A post menu crosses the preceding code box");
+        if (
+          !isAndroid &&
+          matchMedia("(hover: hover) and (pointer: fine)").matches
+        ) {
+          const copy = rows[2]
+            .querySelector(".post-code-copy-button")
+            ?.getBoundingClientRect();
+          const toolbar = rows[2]
+            .querySelector(".timeline-post-tools")
+            ?.getBoundingClientRect();
+          if (!copy || !toolbar || copy.right > toolbar.left + 0.5)
+            throw Error("The post toolbar crosses its Copy code button");
+        }
         if (isAndroid) {
           const button = rows[2]
             .querySelector(".post-code-preview")
