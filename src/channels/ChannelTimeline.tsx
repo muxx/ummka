@@ -580,10 +580,22 @@ class TimelineScroller extends Component<ScrollProps> {
     place: TimelinePlace | null,
     fragment?: ReadingFragment,
   ) {
-    this.userScrollTop = undefined;
+    const before = pane.scrollTop;
+    this.restorePosition(pane, place, fragment);
+    // Keep an ongoing drag, but exclude movement caused by layout itself.
+    if (this.userScrollTop !== undefined && before !== pane.scrollTop)
+      this.userScrollTop = pane.scrollTop;
+  }
+
+  private restorePosition(
+    pane: HTMLElement,
+    place: TimelinePlace | null,
+    fragment?: ReadingFragment,
+  ) {
     const restored = this.props.restoredPosition;
     const returning = restored && restored.requestId !== this.restoredRequest;
     if (returning) {
+      this.userScrollTop = undefined;
       this.restoredRequest = restored.requestId;
       place = restored.place;
       fragment = undefined;
@@ -701,9 +713,12 @@ class TimelineScroller extends Component<ScrollProps> {
               return;
             const target = event.target as HTMLElement;
             if (
+              target.isContentEditable ||
               target.closest(
-                "button, a, input, textarea, select, [contenteditable=true]",
-              )
+                "input, textarea, select, [contenteditable=true], audio[controls], video[controls]",
+              ) ||
+              (event.key === " " &&
+                target.closest("button, [role=button], summary"))
             )
               return;
             if (

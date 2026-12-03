@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
 import "./workspace-dom.test-utils.ts";
@@ -1105,3 +1106,62 @@ test.each(["released pointer", "pending wheel"])(
     expect(load).not.toHaveBeenCalled();
   },
 );
+
+test("scroll keys on message links and buttons page the channel without activating controls", () => {
+  const history = page({
+    ...post("first", 10),
+    message: "Read [docs](https://example.test/docs)",
+  });
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <ChannelTimeline {...base} page={history} onReadEdge={load} />
+    </PublishedLinkNavigation>,
+  );
+  const link = screen.getByRole("link", { name: "docs" });
+  link.focus();
+  fireEvent.keyDown(link, { key: "PageDown" });
+  const button = screen.getByRole("button", { name: "Show earlier messages" });
+  button.focus();
+  fireEvent.keyDown(button, { key: " " });
+  fireEvent.keyDown(button, { key: "Enter" });
+  fireEvent.keyDown(button, { key: "Home" });
+  expect(load.mock.calls).toEqual([
+    ["newer", "after"],
+    ["older", "before"],
+  ]);
+});
+
+test("a scrollbar drag continues through a live post edit", () => {
+  const before = post("before", 10),
+    after = post("after", 20);
+  const view = (message: string) => {
+    const history = page(after, { ...before, message });
+    history.older = { kind: "more", postId: before.id };
+    history.newer = { kind: "more", postId: after.id };
+    return <ChannelTimeline {...base} page={history} onReadEdge={load} />;
+  };
+  const load = vi.fn();
+  const { rerender } = render(view("Before"));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 300;
+  fireEvent.scroll(pane);
+  rerender(view("After edit"));
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([["older", before.id]]);
+  fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+});
