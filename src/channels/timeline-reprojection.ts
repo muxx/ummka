@@ -7,6 +7,7 @@ import type { ReadingPosition } from "./timeline-viewport.ts";
 import {
   channelPageSize,
   eventRootIds,
+  type RevisitedWindowObserver,
   refreshRevisitedHistory,
 } from "./workspace-data.ts";
 
@@ -64,6 +65,7 @@ export async function readRevisitedTimeline(
   position: ReadingPosition,
   signal: AbortSignal,
   online: boolean,
+  observer: RevisitedWindowObserver,
 ) {
   const read = () => readCommittedTimeline(account, scope, position, signal);
   const saved = await read();
@@ -71,6 +73,8 @@ export async function readRevisitedTimeline(
   if (!online || position === "latest" || !page) return saved;
   const events = eventRootIds(page.posts);
   if (!events.length) return saved;
+  signal.throwIfAborted();
+  observer.showSaved(page);
   // A known exterior neighbor includes the entire saved slice in one channel read.
   const cursor =
     page.newer.kind === "more"
@@ -85,6 +89,7 @@ export async function readRevisitedTimeline(
     { ...scope, ...cursor, perPage: page.posts.length },
     events,
     signal,
+    observer.restrict,
   );
   signal.throwIfAborted();
   return read();

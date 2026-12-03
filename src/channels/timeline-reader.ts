@@ -227,6 +227,7 @@ export function createTimelineReader(
   const listeners = new Set<() => void>();
   let online: boolean | undefined;
   let pending: AbortController | undefined;
+  let checkingSavedCounts: AbortController | undefined;
   let activeEdge: Edge | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
@@ -263,7 +264,7 @@ export function createTimelineReader(
       !changed ||
       needsProof ||
       projection ||
-      pending ||
+      (pending && pending !== checkingSavedCounts) ||
       online === undefined ||
       !channelId ||
       collapsedThreads === null ||
@@ -525,6 +526,35 @@ export function createTimelineReader(
     activeEdge = edge;
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
+    let savedWasShown = false;
+    const revisit = {
+      restrict: restrictHistory,
+      showSaved(page: LocalChannelWindow) {
+        if (signal.aborted || needsProof) return;
+        const edges = { ...state.edges };
+        if (edge) delete edges[edge.direction];
+        checkingSavedCounts = operation;
+        savedWasShown = true;
+        activeEdge = undefined;
+        paged = true;
+        publish({
+          ...state,
+          page,
+          edges,
+          latest: page.newer.kind === "end",
+          status: "ready",
+          notice: null,
+          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+        });
+      },
+    };
+    function reprojectVisiblePage() {
+      if (!savedWasShown || !pane?.clientHeight) return false;
+      // The reader can scroll or open another row during the count request.
+      // Let the ordinary committed-history observer resolve its current anchors.
+      changed = true;
+      return true;
+    }
     try {
       if (edge && state.page) {
         const page = state.page;
@@ -542,9 +572,11 @@ export function createTimelineReader(
           postId,
           online,
           signal,
+          revisit,
         );
         if (signal.aborted) return;
         if (result.status === "ready") {
+          if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[direction];
           paged = true;
@@ -639,8 +671,9 @@ export function createTimelineReader(
           before,
           signal,
           online,
+          revisit,
         );
-        if (signal.aborted) return;
+        if (signal.aborted || reprojectVisiblePage()) return;
         if (
           place &&
           pane?.clientHeight &&
@@ -671,8 +704,9 @@ export function createTimelineReader(
           restored,
           signal,
           online,
+          revisit,
         );
-        if (signal.aborted) return;
+        if (signal.aborted || reprojectVisiblePage()) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
           const { page } = result;
@@ -722,6 +756,7 @@ export function createTimelineReader(
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
+      if (checkingSavedCounts === operation) checkingSavedCounts = undefined;
       if (pending === operation) {
         pending = undefined;
         activeEdge = undefined;

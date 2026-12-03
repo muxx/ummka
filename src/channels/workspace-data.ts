@@ -3,8 +3,12 @@ import {
   eventProfileIds,
   isChannelSystemEvent,
 } from "../mattermost/channel-event-details.ts";
+import { isArchivedPostResponse } from "../mattermost/channel-post-event-history.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
-import type { LocalChannelWindow } from "../mattermost/local-history.ts";
+import type {
+  LiveHistoryAccess,
+  LocalChannelWindow,
+} from "../mattermost/local-history.ts";
 import {
   PostObservationSuperseded,
   retryPostObservation,
@@ -190,6 +194,10 @@ type TimelineConnection = Pick<
   Connection,
   "readChannelWindow" | "refreshChannelHistory" | "readPostAnchor"
 >;
+export type RevisitedWindowObserver = {
+  showSaved: (page: LocalChannelWindow) => void;
+  restrict: (access: LiveHistoryAccess) => void;
+};
 // A previously confirmed window remains readable during a temporary refusal.
 export async function refreshRevisitedHistory(
   connection: Pick<
@@ -199,6 +207,7 @@ export async function refreshRevisitedHistory(
   query: Parameters<TimelineConnection["refreshChannelHistory"]>[0],
   events: readonly string[],
   signal: AbortSignal,
+  restrict?: RevisitedWindowObserver["restrict"],
 ) {
   const unconfirmed = new Set(events);
   try {
@@ -209,11 +218,47 @@ export async function refreshRevisitedHistory(
     if (result.kind === "applied") {
       // Mattermost's before/after cursors exclude equal timestamps. Only a
       // confirmed count covers an event, even when its channel page succeeded.
-      for (const id of unconfirmed)
-        await retryPostObservation(
-          () => connection.readPostAnchor(id, signal),
-          signal,
-        );
+      let confirmedChannel = false;
+      for (const id of unconfirmed) {
+        try {
+          const anchor = await retryPostObservation(
+            () => connection.readPostAnchor(id, signal),
+            signal,
+          );
+          signal.throwIfAborted();
+          if (anchor.post === null)
+            restrict?.({ kind: "unavailable", postId: id });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (
+            !(error instanceof ResponseError) ||
+            ![403, 404].includes(error.response.status)
+          )
+            throw error;
+          const archived = isArchivedPostResponse(error);
+          void error.response.body?.cancel().catch(() => {});
+          restrict?.({ kind: archived ? "body" : "unavailable", postId: id });
+          if (!archived && !confirmedChannel) {
+            const proof = await connection.refreshChannelHistory(
+              {
+                kind: "latest",
+                channelId: query.channelId,
+                collapsedThreads: query.collapsedThreads,
+                perPage: 1,
+              },
+              signal,
+            );
+            signal.throwIfAborted();
+            if (proof.kind !== "applied") return proof;
+            if (proof.firstInaccessiblePostTime)
+              restrict?.({
+                kind: "cutoff",
+                time: proof.firstInaccessiblePostTime,
+              });
+            confirmedChannel = true;
+          }
+        }
+      }
     }
     return result;
   } catch (error) {
@@ -246,6 +291,7 @@ export async function readTimelineEdge(
   edgeId: string,
   online: boolean,
   signal: AbortSignal,
+  observer?: RevisitedWindowObserver,
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
   const edge = current[direction];
@@ -288,6 +334,7 @@ export async function readTimelineEdge(
         : saved.posts.slice(0, index);
     events = eventRootIds(entered);
     if (!online || !events.length) return { status: "ready", page: saved };
+    observer?.showSaved(saved);
   }
   if (!online) return { status: "offline" };
   const request = {
@@ -297,7 +344,13 @@ export async function readTimelineEdge(
     perPage: channelPageSize,
   };
   const write = saved
-    ? await refreshRevisitedHistory(connection, request, events, signal)
+    ? await refreshRevisitedHistory(
+        connection,
+        request,
+        events,
+        signal,
+        observer?.restrict,
+      )
     : await connection.refreshChannelHistory(request, signal);
   signal.throwIfAborted();
   if (!saved && write?.kind === "superseded") return { status: "superseded" };

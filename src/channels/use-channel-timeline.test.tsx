@@ -396,7 +396,9 @@ test("returning directly to a saved event position rechecks its channel page onl
   };
   let cached = page(first);
   native.readChannelWindow.mockImplementation(async () => cached);
+  const checking = deferred<void>();
   native.refreshChannelHistory.mockImplementation(async (_q, _s, confirmed) => {
+    await checking.promise;
     confirmed?.(first.id);
     cached = page(last);
     return { kind: "applied" };
@@ -413,12 +415,54 @@ test("returning directly to a saved event position rechecks its channel page onl
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
   view.unmount();
   const back = open(native, { request, online: true });
+  await waitFor(() =>
+    expect(back.result.current.page?.posts[0]).toEqual(first),
+  );
+  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  await act(async () => checking.resolve());
   await waitFor(() => expect(back.result.current.page?.posts[0]).toEqual(last));
   expect(native.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual([
     "before",
   ]);
 });
 
+test.each(["archived", "deleted", "lost channel"] as const)(
+  "a denied event count checks the correct scope (%s)",
+  async (mode) => {
+    const native = account();
+    const event = { ...old, type: "system_add_to_channel" };
+    const saved = page(root, event);
+    native.readChannelWindow.mockResolvedValue(saved);
+    native.readPostAnchor.mockRejectedValue(
+      new ResponseError(
+        new Response(
+          null,
+          mode === "archived"
+            ? { status: 403, headers: { "First-Inaccessible-Post-Time": "1" } }
+            : { status: 404 },
+        ),
+      ),
+    );
+    native.refreshChannelHistory.mockImplementation(async (q) => {
+      if (q.kind === "latest" && mode === "lost channel")
+        throw new ResponseError(new Response(null, { status: 403 }));
+      return { kind: "applied" };
+    });
+    const view = open(native, {
+      request: { kind: "restore", requestId: 1, position: [root.id] },
+    });
+    await waitFor(() => expect(native.readPostAnchor).toHaveBeenCalledOnce());
+    if (mode === "lost channel")
+      await waitFor(() => expect(view.result.current.status).toBe("forbidden"));
+    else
+      await waitFor(() =>
+        expect(view.result.current.page?.posts).toEqual([root]),
+      );
+    expect(
+      native.refreshChannelHistory.mock.calls.map(([q]) => q.kind),
+    ).toEqual(mode === "archived" ? ["before"] : ["before", "latest"]);
+  },
+);
 test("a superseded count read opens the surviving cache and rechecks the boundary", async () => {
   const native = account();
   const event = { ...old, type: "system_add_to_channel" };
