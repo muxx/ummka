@@ -102,6 +102,12 @@ static id accessibility_app(NSRunningApplication *app) {
     return CFBridgingRelease(AXUIElementCreateApplication(app.processIdentifier));
 }
 
+static BOOL saved_fullscreen(NSString *domain, Boolean *valid) {
+    CFStringRef bundleId = (__bridge CFStringRef)domain;
+    CFPreferencesAppSynchronize(bundleId);
+    return CFPreferencesGetAppBooleanValue(CFSTR("MainWindowFullscreen"), bundleId, valid);
+}
+
 static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
     __block id window;
     wait_for(@"a completed fullscreen transition", ^BOOL{
@@ -109,9 +115,7 @@ static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
         if (![attribute(window, CFSTR("AXFullScreen")) boolValue]) return NO;
         CGRect current = frame(window);
         if (CGRectIsNull(current) || current.size.width <= ordinaryWidth) return NO;
-        CFStringRef bundleId = (__bridge CFStringRef)domain;
-        CFPreferencesAppSynchronize(bundleId);
-        return CFPreferencesGetAppBooleanValue(CFSTR("MainWindowFullscreen"), bundleId, NULL);
+        return saved_fullscreen(domain, NULL);
     });
     return window;
 }
@@ -168,6 +172,22 @@ int main(int argc, char **argv) {
             window = expect_fullscreen(app, domain, ordinary.size.width);
             set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after restoring and leaving fullscreen");
+            // AppKit restores the frame before it posts the completion notification.
+            wait_for(@"the fullscreen exit to be recorded", ^BOOL{
+                Boolean valid = false;
+                BOOL fullscreen = saved_fullscreen(domain, &valid);
+                return valid && !fullscreen;
+            });
+            quit(process);
+
+            Boolean valid = false;
+            BOOL fullscreen = saved_fullscreen(domain, &valid);
+            require(valid && !fullscreen, @"Leaving fullscreen must save the ordinary mode before relaunch");
+            process = launch(bundle);
+            app = accessibility_app(process);
+            expect_frame(app, ordinary, @"Restored the ordinary frame after leaving fullscreen and relaunching");
+            require(![attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen")) boolValue],
+                @"The relaunched window must stay in ordinary mode");
             quit(process);
         } @catch (NSException *error) {
             fprintf(stderr, "%s\n", error.reason.UTF8String);
