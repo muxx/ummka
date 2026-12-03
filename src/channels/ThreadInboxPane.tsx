@@ -236,7 +236,7 @@ export function ThreadInboxPane({
   author: TimelineAuthor;
   channel: (id: string) => string | undefined;
 }) {
-  const { tab, page, totals } = state;
+  const { tab, page, totals, awaitingEarlier } = state;
   const text = threadInboxCopy[locale],
     workspace = workspaceCopy[locale];
   const prefix = useId();
@@ -414,6 +414,7 @@ export function ThreadInboxPane({
       !visible ||
       !node ||
       !rows.length ||
+      awaitingEarlier ||
       !page.nextBefore ||
       page.status !== "ready"
     )
@@ -430,14 +431,28 @@ export function ThreadInboxPane({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [model, tab, page.nextBefore, page.status, rows.length, visible]);
+  }, [
+    model,
+    tab,
+    page.nextBefore,
+    page.status,
+    rows.length,
+    visible,
+    awaitingEarlier,
+  ]);
   useLayoutEffect(() => {
     const saved = restore.current;
     if (!visible) {
       restore.current = null;
       return;
     }
-    if (!saved || saved.tab !== tab || page.status === "loading") return;
+    if (
+      !saved ||
+      saved.tab !== tab ||
+      page.status === "loading" ||
+      (page.status === "ready" && awaitingEarlier)
+    )
+      return;
     restore.current = null;
     const panel = scroller.current;
     if (
@@ -473,6 +488,7 @@ export function ThreadInboxPane({
     page.status,
     page.nextBefore,
     page.earlierThan,
+    awaitingEarlier,
     rows,
     tab,
     error,

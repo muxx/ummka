@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { createReadStateChecks } from "./read-state-checks.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -64,4 +65,46 @@ test("a rate-limited read waits for the server's retry time", async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(read).toHaveBeenCalledTimes(2);
   owner.abort();
+});
+
+test("a replacement reconnect acquires the same team queue while the retired retry is in flight", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const report = vi.fn();
+  const check = createReadStateChecks(owner.signal, (work) => work(), report);
+  const queue = sidebarReadsFor(owner.signal, "team");
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  let retrySignal: AbortSignal | undefined;
+  const old = vi
+    .fn<(signal: AbortSignal) => Promise<void>>()
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockImplementationOnce(async (active) => {
+      retrySignal = active;
+      await held;
+    });
+  await check("team", (signal) => queue.passive(signal, old), owner.signal);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(retrySignal?.aborted).toBe(false);
+  const fresh = vi.fn().mockResolvedValue(undefined);
+  const reconnect = check(
+    "team",
+    (signal) => queue.passive(signal, fresh),
+    owner.signal,
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fresh).toHaveBeenCalledOnce();
+    expect(retrySignal?.aborted).toBe(true);
+    await reconnect;
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    release();
+    owner.abort();
+    await reconnect.catch(() => {});
+  }
 });

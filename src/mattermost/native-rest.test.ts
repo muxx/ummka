@@ -2559,12 +2559,10 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc
-      .mockResolvedValueOnce(39)
-      .mockResolvedValueOnce({
-        memberOrder: "12",
-        channel: { id: channelId, ...counts },
-      });
+    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce({
+      memberOrder: "12",
+      channel: { id: channelId, ...counts },
+    });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
@@ -3016,12 +3014,10 @@ test("a visit stores only its signed membership while departure and an absent ca
     .spyOn(ChannelsApi.prototype, "getChannelMember")
     .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
   try {
-    ipc
-      .mockResolvedValueOnce(23)
-      .mockResolvedValueOnce({
-        memberOrder: "13",
-        channel: { id: channelId, ...counts },
-      });
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce({
+      memberOrder: "13",
+      channel: { id: channelId, ...counts },
+    });
     expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
       channelId,
       order: "13",

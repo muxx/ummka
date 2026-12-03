@@ -1,6 +1,7 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
+import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
 import { temporaryHistoryFailure } from "./workspace-data.ts";
 
 function retryDelay(error: unknown, delay: number) {
@@ -22,7 +23,10 @@ export function createReadStateChecks(
   afterPending: (read: () => Promise<void>) => Promise<void>,
   report: (error: unknown) => void,
 ): ReadStateCheck {
-  type Attempt = { timer?: ReturnType<typeof setTimeout> };
+  type Attempt = {
+    controller: AbortController;
+    timer?: ReturnType<typeof setTimeout>;
+  };
   const pending = new Map<string, Attempt>();
   owner.addEventListener(
     "abort",
@@ -33,26 +37,35 @@ export function createReadStateChecks(
     { once: true },
   );
   return async (key, read, delivery) => {
-    const active = AbortSignal.any([owner, delivery]);
-    active.throwIfAborted();
-    clearTimeout(pending.get(key)?.timer);
-    const attempt: Attempt = {};
+    owner.throwIfAborted();
+    delivery.throwIfAborted();
+    const previous = pending.get(key);
+    if (previous) {
+      clearTimeout(previous.timer);
+      previous.controller.abort();
+    }
+    const attempt: Attempt = { controller: new AbortController() };
+    const active = AbortSignal.any([owner, attempt.controller.signal]);
     pending.set(key, attempt);
     async function check(signal: AbortSignal, delay: number): Promise<void> {
       if (pending.get(key) !== attempt) return;
       try {
         signal.throwIfAborted();
-        await read(signal);
+        await waitForActiveRead(signal, read(signal));
       } catch (error) {
+        if (attempt.controller.signal.aborted) {
+          if (error instanceof ResponseError) releaseErrorBody(error);
+          return;
+        }
         if (!signal.aborted && temporaryHistoryFailure(error)) {
           if (error instanceof ResponseError) releaseErrorBody(error);
           if (pending.get(key) !== attempt) return;
           attempt.timer = setTimeout(
             () => {
               void afterPending(() =>
-                check(owner, Math.min(30_000, delay * 2)),
+                check(active, Math.min(30_000, delay * 2)),
               ).catch((cause) => {
-                if (!owner.aborted) report(cause);
+                if (!active.aborted) report(cause);
               });
             },
             retryDelay(error, delay),
@@ -72,6 +85,6 @@ export function createReadStateChecks(
       }
       if (pending.get(key) === attempt) pending.delete(key);
     }
-    await check(active, 1000);
+    await check(AbortSignal.any([active, delivery]), 1000);
   };
 }

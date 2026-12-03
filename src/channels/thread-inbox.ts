@@ -175,6 +175,7 @@ export function openThreadInbox(
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
   const snapshot = () => ({
     tab,
+    awaitingEarlier: requestedEarlier.has(tab),
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -998,6 +999,8 @@ export function openThreadInbox(
       const page = pages[tab];
       const active = pending.get(tab);
       if (active) return active.request;
+      if (requestedEarlier.has(tab) && refreshNeeded.delete(tab))
+        return fetchPage(tab, undefined, true);
       return page.status === "ready" && page.nextBefore
         ? fetchPage(tab, page.nextBefore)
         : Promise.resolve();

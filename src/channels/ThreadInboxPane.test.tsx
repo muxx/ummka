@@ -296,6 +296,46 @@ test("keyboard pagination passes newer pages until an older available discussion
   }
 });
 
+test("keyboard pagination retains the focus transfer when the refreshing socket retires", async () => {
+  const { model, read } = setup();
+  const first = { ...item("a", "First"), lastReplyAt: 40 };
+  const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  const heldPage = async () => {
+    await held;
+    return { items: [first], nextBefore: null };
+  };
+  read
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(heldPage)
+    .mockImplementationOnce(heldPage)
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+  await act(() => model.show("followed"));
+  const button = screen.getByRole("button", {
+    name: "Show earlier discussions",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const delivery = new AbortController();
+  try {
+    await act(async () => {
+      void model.refreshReadState(delivery.signal);
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => delivery.abort());
+    await act(() => model.refreshReadState());
+    const row = screen.getByRole("button", { name: /Earlier discussion/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  } finally {
+    await act(async () => release());
+  }
+});
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },
