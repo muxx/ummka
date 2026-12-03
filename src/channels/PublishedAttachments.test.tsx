@@ -53,10 +53,12 @@ function Timeline({
   scope,
   owner,
   language,
+  resultFile,
 }: {
   rows: LocalPost[];
   connected: boolean;
   scope: string;
+  resultFile?: string;
   owner: Pick<
     Parameters<typeof useAttachmentWindow>[0],
     "connection" | "sessionIssue"
@@ -67,6 +69,7 @@ function Timeline({
     { ...owner, online: connected },
     scope,
     "# General",
+    resultFile,
   );
   useWorkspaceBack(Boolean(files.selected), null);
   return (
@@ -98,6 +101,7 @@ function setup(
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
   },
+  resultFile?: string,
 ) {
   const readPostFiles =
     vi.fn<
@@ -116,6 +120,7 @@ function setup(
       language={language}
       rows={posts}
       connected={online}
+      resultFile={resultFile}
       scope="first"
     />,
   );
@@ -947,7 +952,63 @@ test("a plain file tile and its download button both save exactly one original",
     expect(screen.queryByRole("dialog")).toBeNull();
   }
   expect(save.mock.calls).toEqual([
-    [post.id, a, "index.html", true],
-    [post.id, a, "index.html", true],
+    [post.id, a, "index.html", true, expect.any(AbortSignal)],
+    [post.id, a, "index.html", true, expect.any(AbortSignal)],
   ]);
+});
+
+test("an addressed fifth photo is visible and marked inside the four-item grid", () => {
+  const ids = [a, b, c, "d".repeat(26), "e".repeat(26)];
+  setup(
+    [
+      message({
+        files: ids.map((id, i) => ({
+          id,
+          name: "photo-" + i + ".png",
+          mimeType: "image/png",
+        })),
+      }),
+    ],
+    "en",
+    true,
+    undefined,
+    ids[4],
+  );
+  const match = screen.getByRole("button", {
+    name: "Open attachment photo-4.png",
+  });
+  expect(match.hasAttribute("data-navigation-file")).toBe(true);
+  fireEvent.click(match);
+  expect(screen.getByRole("dialog", { name: "photo-4.png" })).toBeTruthy();
+});
+
+test("resolving a bare attachment ID offers download and closing the viewer cancels it", async () => {
+  const save = vi
+    .fn()
+    .mockImplementation(
+      (_post, _file, _name, _online, signal: AbortSignal) =>
+        new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        ),
+    );
+  const post = message({ fileIds: [a] });
+  const fixture = setup([post], "en", true, {
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    saveMessageFile: save,
+  });
+  fixture.readPostFiles.mockResolvedValue([
+    { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  const download = await screen.findByRole("button", {
+    name: "Download notes.txt",
+  });
+  fireEvent.click(download);
+  const signal = save.mock.calls[0][4] as AbortSignal;
+  expect(signal.aborted).toBe(false);
+  await act(async () =>
+    fireEvent.click(screen.getByRole("button", { name: "Close" })),
+  );
+  expect(signal.aborted).toBe(true);
 });

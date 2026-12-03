@@ -2,7 +2,7 @@ use super::{image_resource, session};
 use serde::Deserialize;
 use std::io::Cursor;
 use tauri::Manager;
-use tauri::{Runtime, Webview};
+use tauri::{Resource, ResourceId, Runtime, Webview};
 use tokio::io::AsyncRead;
 use tokio_util::sync::CancellationToken;
 
@@ -38,20 +38,60 @@ pub(crate) enum Error {
 
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 
+struct MediaAction(CancellationToken);
+impl Resource for MediaAction {}
+
+#[tauri::command]
+pub(crate) fn prepare_message_media<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<ResourceId, Error> {
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let cancel = owner.lifetime.child_token();
+    Ok(owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .add(MediaAction(cancel)))
+}
+
+#[tauri::command]
+pub(crate) fn close_message_media<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    operation: ResourceId,
+) -> Result<(), Error> {
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    if let Ok(action) = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .take::<MediaAction>(operation)
+    {
+        action.0.cancel();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn save_message_media<R: Runtime>(
     webview: Webview<R>,
     rid: u32,
+    operation: ResourceId,
     source: Source,
 ) -> Result<(), Error> {
     if webview.label() != "main" {
         return Err(Error::Unavailable);
     }
     let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(operation)
+        .map_err(|_| Error::Cancelled)?;
+    let cancel = &action.0;
     #[cfg(target_os = "android")]
     if !owner
         .http
-        .mobile_file_download_allowed(&owner.lifetime)
+        .mobile_file_download_allowed(cancel)
         .await
         .map_err(|_| Error::Unavailable)?
     {
@@ -59,10 +99,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
     }
     let (reader, name, mime, lifetime): (Reader, String, String, CancellationToken) = match source {
         Source::Image { path } => {
-            let (bytes, format, lifetime) =
-                image_resource::original_for_save(&webview, &owner, &path)
-                    .await
-                    .ok_or(Error::Unavailable)?;
+            let (bytes, format, lifetime) = tokio::select! { biased; _ = cancel.cancelled() => return Err(Error::Cancelled), result = image_resource::original_for_save(&webview, &owner, &path) => result.ok_or(Error::Unavailable)? };
             let (extension, mime) = match format {
                 1 => ("png", "image/png"),
                 2 => ("jpg", "image/jpeg"),
@@ -82,7 +119,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         Source::Attachment { file_id, post_id } => {
             let info = owner
                 .http
-                .viewer_file(&post_id, &file_id, &owner.lifetime)
+                .viewer_file(&post_id, &file_id, cancel)
                 .await
                 .map_err(|_| Error::Unavailable)?;
             let cache = owner
@@ -91,31 +128,38 @@ pub(crate) async fn save_message_media<R: Runtime>(
                 .await
                 .map_err(|_| Error::Unavailable)?;
             let original = cache
-                .obtain(&file_id, &owner.lifetime)
+                .obtain(&file_id, cancel)
                 .await
                 .map_err(|_| Error::Unavailable)?;
             (
                 Box::new(tokio::fs::File::from_std(original)),
                 info.name,
                 info.mime,
-                owner.lifetime.clone(),
+                cancel.clone(),
             )
         }
     };
+    let saving = cancel.child_token();
     #[cfg(target_os = "macos")]
     let save = {
         let _ = mime;
-        super::file_export::save_media(webview.window(), reader, name, &lifetime, &owner.http)
+        super::file_export::save_media(webview.window(), reader, name, &saving, &owner.http)
     };
     #[cfg(target_os = "android")]
-    let save = android::save(&webview, reader, name, mime, &lifetime);
-    save.await
+    let save = android::save(&webview, reader, name, mime, &saving);
+    tokio::pin!(save);
+    tokio::select! {
+        biased;
+        () = lifetime.cancelled() => {saving.cancel(); save.await}
+        result = &mut save => result,
+    }
 }
 
 #[tauri::command]
 pub(crate) async fn read_message_document<R: Runtime>(
     webview: Webview<R>,
     rid: u32,
+    operation: ResourceId,
     post_id: String,
     file_id: String,
     online: bool,
@@ -127,6 +171,12 @@ pub(crate) async fn read_message_document<R: Runtime>(
         return Err(Error::Unavailable);
     }
     let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(operation)
+        .map_err(|_| Error::Cancelled)?;
+    let cancel = &action.0;
     let accounts = webview.state::<AccountSessions>();
     let authorize = || {
         let post = post_id.clone();
@@ -151,7 +201,7 @@ pub(crate) async fn read_message_document<R: Runtime>(
         .map_err(|_| Error::Unavailable)?;
     let file = if online {
         cache
-            .obtain(&file_id, &owner.lifetime)
+            .obtain_text_preview(&file_id, cancel, MAX_TEXT)
             .await
             .map_err(|_| Error::Unavailable)?
     } else {
@@ -167,6 +217,9 @@ pub(crate) async fn read_message_document<R: Runtime>(
         .read_to_string(&mut content)
         .await
         .map_err(|_| Error::Unavailable)?;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
     if content.len() as u64 > MAX_TEXT
         || content.contains('\0')
         || !authorize().await.map_err(|_| Error::Unavailable)?

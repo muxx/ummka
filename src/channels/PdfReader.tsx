@@ -28,7 +28,7 @@ export type ReaderConnection = Pick<
 >;
 type Props = {
   connection: ReaderConnection;
-  download?: () => Promise<unknown>;
+  download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
   fileId: string;
   postId: string;

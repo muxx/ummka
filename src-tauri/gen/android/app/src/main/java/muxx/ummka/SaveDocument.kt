@@ -3,7 +3,10 @@ package muxx.ummka
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
+import java.util.concurrent.ConcurrentHashMap
 import androidx.annotation.Keep
 import java.io.IOException
 
@@ -36,10 +39,14 @@ internal class SaveDocument(private val activity: Activity) {
         if (request != REQUEST_CODE) return false
         val id = pending ?: return true
         pending = null
-        if (!nativeWaiting(id)) return true
         val uri = intent?.data
         if (result != Activity.RESULT_OK || uri?.scheme != "content") {
             nativeResult(id, if (result == Activity.RESULT_CANCELED) -1 else -2)
+            return true
+        }
+        created[id] = uri
+        if (!nativeWaiting(id)) {
+            finish(id, false)
             return true
         }
         Thread {
@@ -49,6 +56,23 @@ internal class SaveDocument(private val activity: Activity) {
             nativeResult(id, fd)
         }.start()
         return true
+    }
+
+    fun finish(id: String, keep: Boolean) {
+        dismiss(id)
+        val uri = created.remove(id) ?: return
+        if (!keep) {
+            val resolver = activity.applicationContext.contentResolver
+            Thread {
+                try {
+                    DocumentsContract.deleteDocument(resolver, uri)
+                } catch (_: IOException) {
+                    // Providers can revoke access or omit SUPPORTS_DELETE.
+                } catch (_: SecurityException) {
+                } catch (_: UnsupportedOperationException) {
+                }
+            }.start()
+        }
     }
 
     fun save(state: Bundle) = state.putString(STATE, pending)
@@ -64,6 +88,7 @@ internal class SaveDocument(private val activity: Activity) {
         pending = null
     }
     companion object {
+        private val created = ConcurrentHashMap<String, Uri>()
         private const val REQUEST_CODE = 0x554E
         private const val STATE = "ummka.save-document.request"
     }

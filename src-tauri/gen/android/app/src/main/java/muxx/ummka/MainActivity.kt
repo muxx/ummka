@@ -94,7 +94,7 @@ class MainActivity : TauriActivity() {
   @androidx.annotation.Keep
   fun presentSaveDocument(id: String, name: String, mime: String) = runOnUiThread { saveDocument.show(id, name, mime) }
   @androidx.annotation.Keep
-  fun dismissSaveDocument(id: String) = runOnUiThread { saveDocument.dismiss(id) }
+  fun finishSaveDocument(id: String, keep: Boolean) = runOnUiThread { saveDocument.finish(id, keep) }
 
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     if (!saveDocument.receive(requestCode, resultCode, data) && !documents.receive(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)

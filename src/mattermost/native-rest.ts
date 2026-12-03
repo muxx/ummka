@@ -185,6 +185,7 @@ import {
   readPostAnchor,
   retryPostObservation,
 } from "./message-anchors.ts";
+import { messageMediaOperation } from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
@@ -1465,14 +1466,19 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
-    readMessageDocument(postId: string, fileId: string, online: boolean) {
+    readMessageDocument(
+      postId: string,
+      fileId: string,
+      online: boolean,
+      signal: AbortSignal,
+    ) {
       accountLifetime.signal.throwIfAborted();
-      return invoke<string>("read_message_document", {
+      return messageMediaOperation<string>(
         rid,
-        postId,
-        fileId,
-        online,
-      });
+        "read_message_document",
+        { postId, fileId, online },
+        AbortSignal.any([signal, accountLifetime.signal]),
+      );
     },
     saveMessageFile(
       postId: string,
@@ -1486,10 +1492,12 @@ export async function openAccountRestConnection(
         : accountLifetime.signal;
       active.throwIfAborted();
       if (isAndroid)
-        return invoke<void>("save_message_media", {
+        return messageMediaOperation<void>(
           rid,
-          source: { kind: "attachment", postId, fileId },
-        });
+          "save_message_media",
+          { source: { kind: "attachment", postId, fileId } },
+          active,
+        );
       return online
         ? saveDesktopAttachment("server", rid, fileId, name, active)
         : saveDesktopAttachment("cache", rid, fileId, name, active);

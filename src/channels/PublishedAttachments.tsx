@@ -23,6 +23,7 @@ import {
   MediaDownloads,
   MediaHeader,
   MediaSave,
+  useMediaAction,
 } from "./MediaViewer.tsx";
 import { PdfReader, type ReaderConnection } from "./PdfReader.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
@@ -71,10 +72,14 @@ export function useAttachmentWindow(
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reading places belong to the signed workspace connection.
   const places = useMemo(() => new Map<string, PdfPlace>(), [connection]);
   const [selected, setSelected] = useState<Selection | null>(null);
-  const activeScope = useRef<Pick<Selection, "scope" | "owner"> | null>(null);
+  const activeScope = useRef<
+    (Pick<Selection, "scope" | "owner"> & { signal: AbortSignal }) | null
+  >(null);
   useLayoutEffect(() => {
-    activeScope.current = { scope, owner: connection };
+    const pane = new AbortController();
+    activeScope.current = { scope, owner: connection, signal: pane.signal };
     return () => {
+      pane.abort();
       activeScope.current = null;
     };
   }, [scope, connection]);
@@ -95,6 +100,12 @@ export function useAttachmentWindow(
       sessionIssue,
       selected,
       activeScope,
+      forScope(signal: AbortSignal) {
+        const current = activeScope.current;
+        if (!current || current.owner !== connection || current.scope !== scope)
+          throw "cancelled";
+        return AbortSignal.any([signal, current.signal]);
+      },
       close,
       open(row: string, fileId: string, button: HTMLButtonElement) {
         setSelected({ row, fileId, button, scope, owner: connection });
@@ -364,9 +375,11 @@ function FileDetails({
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
+  const resolvedPost = postId ?? (state.kind === "ready" ? state.postId : null);
   const save =
-    postId && displayed && saveFile
-      ? () => saveFile(postId, file.id, name, online)
+    resolvedPost && displayed && !displayed.archived && saveFile
+      ? (signal: AbortSignal) =>
+          saveFile(resolvedPost, file.id, name, online, window.forScope(signal))
       : undefined;
   const context = inThread
     ? `${text.inThread} ${window.roomTitle}`
@@ -481,6 +494,7 @@ function FileDetails({
             <div>
               <h2 id={heading}>{name}</h2>
             </div>
+            {save && <MediaSave name={name} language={language} save={save} />}
             <button
               type="button"
               ref={closeButton}
@@ -669,6 +683,14 @@ export function PublishedAttachments({
   const pictures = files.filter(isPicture);
   const onlyPictures = pictures.length === files.length;
   const gallery = onlyPictures && files.length > 1;
+  const visible = gallery ? files.slice(0, 4) : files;
+  if (gallery && window.resultFile) {
+    const addressed = files.findIndex(
+      (entry) => entry.id === window.resultFile,
+    );
+    if (addressed >= visible.length)
+      visible[visible.length - 1] = files[addressed];
+  }
   const index = file ? pictures.indexOf(file) : -1;
   const step =
     selected && index >= 0 && pictures.length > 1
@@ -691,11 +713,18 @@ export function PublishedAttachments({
       <ul
         className={`post-files ${gallery ? "media-grid" : onlyPictures ? "single-picture" : "media-tiles"}`}
       >
-        {(gallery ? files.slice(0, 4) : files).map((item, i) => {
+        {visible.map((item, i) => {
           const name = attachmentName(item, i + 1, language);
           const save =
             saveFile && hasDetails(item) && !item.archived
-              ? () => saveFile(post.id, item.id, name, window.online)
+              ? (signal: AbortSignal) =>
+                  saveFile(
+                    post.id,
+                    item.id,
+                    name,
+                    window.online,
+                    window.forScope(signal),
+                  )
               : undefined;
           const downloadOnly =
             save &&
@@ -794,7 +823,7 @@ function AttachmentButton({
   addressed?: boolean;
   offlineOwner?: ReaderConnection;
   compact?: boolean;
-  download?: () => Promise<unknown>;
+  download?: (signal: AbortSignal) => Promise<unknown>;
   open: (button: HTMLButtonElement) => void;
 }) {
   const allowed = useContext(MediaDownloads);
@@ -813,6 +842,7 @@ function AttachmentButton({
       setMissing(undefined);
     }
   }, [item.id, offlineOwner, pdf]);
+  const start = useMediaAction(item.id);
   const cue =
     pdf && missing && missing === offlineOwner
       ? pdfCopy[language].offlineCard
@@ -845,7 +875,7 @@ function AttachmentButton({
         }
         setError(false);
         try {
-          if ((await download()) === "missing") setError(true);
+          if ((await download(start())) === "missing") setError(true);
         } catch (e) {
           if (e !== "cancelled") setError(true);
         }

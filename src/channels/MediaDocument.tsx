@@ -113,7 +113,12 @@ export function MediaDocument({
   format,
   raw,
 }: {
-  read: (postId: string, fileId: string, online: boolean) => Promise<string>;
+  read: (
+    postId: string,
+    fileId: string,
+    online: boolean,
+    signal: AbortSignal,
+  ) => Promise<string>;
   postId: string;
   fileId: string;
   online: boolean;
@@ -123,19 +128,17 @@ export function MediaDocument({
 }) {
   const [result, setResult] = useState<{ text: string } | { error: true }>();
   useEffect(() => {
-    let active = true;
+    const owner = new AbortController();
     setResult(undefined);
-    void read(postId, fileId, online).then(
+    void read(postId, fileId, online, owner.signal).then(
       (text) => {
-        if (active) setResult({ text });
+        if (!owner.signal.aborted) setResult({ text });
       },
       () => {
-        if (active) setResult({ error: true });
+        if (!owner.signal.aborted) setResult({ error: true });
       },
     );
-    return () => {
-      active = false;
-    };
+    return () => owner.abort();
   }, [read, postId, fileId, online]);
   return (
     <section key={String(raw)} className="media-doc-body">

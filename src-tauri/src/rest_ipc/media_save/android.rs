@@ -68,21 +68,20 @@ pub(super) async fn save<R: Runtime>(
         result = outcome => result,
     };
     ACTIVE.release(id);
-    if cancel.is_cancelled() {
-        let _ = view.with_webview(move |webview| {
-            webview.jni_handle().exec(move |env, activity, _| {
-                if let Ok(request) = env.new_string(id.to_string()) {
-                    let _ = env.call_method(
-                        activity,
-                        "dismissSaveDocument",
-                        "(Ljava/lang/String;)V",
-                        &[(&request).into()],
-                    );
-                    let _ = env.exception_clear();
-                }
-            })
+    let keep = saved.is_ok();
+    let _ = view.with_webview(move |webview| {
+        webview.jni_handle().exec(move |env, activity, _| {
+            if let Ok(request) = env.new_string(id.to_string()) {
+                let _ = env.call_method(
+                    activity,
+                    "finishSaveDocument",
+                    "(Ljava/lang/String;Z)V",
+                    &[(&request).into(), keep.into()],
+                );
+                let _ = env.exception_clear();
+            }
         });
-    }
+    });
     saved
 }
 

@@ -135,7 +135,7 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
-        self.obtain_with_progress(file_id, representation, cancel, |_, _| {})
+        self.obtain_with_progress(file_id, representation, cancel, None, |_, _| {})
             .await
     }
 
@@ -145,8 +145,30 @@ impl OriginalCache<'_> {
         cancel: &CancellationToken,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
-        self.obtain_with_progress(file_id, FileRepresentation::Original, cancel, progress)
-            .await
+        self.obtain_with_progress(
+            file_id,
+            FileRepresentation::Original,
+            cancel,
+            None,
+            progress,
+        )
+        .await
+    }
+
+    pub(crate) async fn obtain_text_preview(
+        &self,
+        file_id: &str,
+        cancel: &CancellationToken,
+        max_bytes: u64,
+    ) -> Result<File, OriginalError> {
+        self.obtain_with_progress(
+            file_id,
+            FileRepresentation::Original,
+            cancel,
+            Some(max_bytes),
+            |_, _| {},
+        )
+        .await
     }
 
     async fn obtain_with_progress(
@@ -154,6 +176,7 @@ impl OriginalCache<'_> {
         file_id: &str,
         representation: FileRepresentation,
         cancel: &CancellationToken,
+        max_bytes: Option<u64>,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
         let key = cache_key(file_id, representation)?;
@@ -207,6 +230,7 @@ impl OriginalCache<'_> {
                 representation,
                 tokio::fs::File::from_std(file),
                 cancel,
+                max_bytes,
                 progress,
             )
             .await

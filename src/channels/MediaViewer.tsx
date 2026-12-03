@@ -4,6 +4,7 @@ import {
   type Ref,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -37,18 +38,34 @@ function Mark({ icon }: { icon: Icon }) {
   );
 }
 
+export function useMediaAction(identity?: string) {
+  const request = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (identity === undefined) return;
+    return () => {
+      request.current?.abort();
+    };
+  }, [identity]);
+  return () => {
+    request.current?.abort();
+    request.current = new AbortController();
+    return request.current.signal;
+  };
+}
+
 export function MediaSave({
   save,
   language,
   name,
 }: {
-  save: () => Promise<unknown>;
+  save: (signal: AbortSignal) => Promise<unknown>;
   language: EntryLanguage;
   name: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const allowed = useContext(MediaDownloads);
+  const start = useMediaAction(allowed ? name : undefined);
   if (!allowed) return null;
   const label = (language === "ru" ? "Скачать " : "Download ") + name;
   return (
@@ -60,12 +77,14 @@ export function MediaSave({
         title={label}
         disabled={busy}
         onClick={async () => {
+          const signal = start();
           setBusy(true);
           setError("");
           try {
-            if ((await save()) === "missing") throw new Error("Missing file");
+            if ((await save(signal)) === "missing")
+              throw new Error("Missing file");
           } catch (cause) {
-            if (cause !== "cancelled")
+            if (!signal.aborted && cause !== "cancelled")
               setError(
                 cause === "disabled"
                   ? language === "ru"
@@ -76,7 +95,7 @@ export function MediaSave({
                     : "Couldn’t download the file",
               );
           } finally {
-            setBusy(false);
+            if (!signal.aborted) setBusy(false);
           }
         }}
       >
@@ -106,7 +125,7 @@ export function MediaHeader({
   heading: string;
   children?: ReactNode;
   language: EntryLanguage;
-  save?: () => Promise<unknown>;
+  save?: (signal: AbortSignal) => Promise<unknown>;
   close: () => void;
   closeRef?: Ref<HTMLButtonElement>;
   closeLabel?: string;

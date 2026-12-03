@@ -185,7 +185,7 @@ function CardImageViewer({
   size,
   save,
 }: {
-  save?: () => Promise<void>;
+  save?: (signal: AbortSignal) => Promise<void>;
   source: string;
   onError: () => void;
   origin: HTMLButtonElement;
@@ -269,7 +269,7 @@ type ImageState =
       read: ReadFrame;
       size: Size;
       url: string;
-      save?: () => Promise<void>;
+      save?: (signal: AbortSignal) => Promise<void>;
       format: Frame["format"];
     };
 
