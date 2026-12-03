@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -239,6 +240,19 @@ function UpdateProvider({
   const manualCheck = useRef(false);
   const dismissed = useRef(false);
   const last = useRef(0);
+  const installing = phase === "applying";
+  useLayoutEffect(() => {
+    if (!installing) return;
+    // The update strip sits outside the inert workspace. Its keys must not navigate underneath it.
+    function keepWorkspacePosition(event: KeyboardEvent) {
+      if (event.key === "Tab") return;
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") event.preventDefault();
+    }
+    window.addEventListener("keydown", keepWorkspacePosition, true);
+    return () =>
+      window.removeEventListener("keydown", keepWorkspacePosition, true);
+  }, [installing]);
   const check = useCallback(async (manual: boolean) => {
     if (manual) {
       manualCheck.current = true;
@@ -400,7 +414,7 @@ function UpdateProvider({
       value={{
         manual,
         dismiss,
-        installing: phase === "applying",
+        installing,
         notice: currentNotice,
         language,
       }}
