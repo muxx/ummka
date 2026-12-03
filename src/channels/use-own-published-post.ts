@@ -18,7 +18,10 @@ import type {
   SidebarPreferences,
 } from "../mattermost/workspace-preferences.ts";
 import type { channelUploadCapability } from "./channel-upload-policy.ts";
-import type { ComposerFiles } from "./composer-file-workspace.ts";
+import type {
+  ComposerDraftFiles,
+  ComposerFiles,
+} from "./composer-file-workspace.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
   checkedOwnPostAnchor,
@@ -26,6 +29,7 @@ import {
   ownPostActions,
   type PostContent,
   postContent,
+  postFileIds,
   samePostContent,
 } from "./own-post-presentation.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -795,6 +799,33 @@ export function useOwnPublishedPost(settings: Settings) {
   }, [form, settings.server]);
 
   const presented = form?.route === route ? form : null;
+  const editPost =
+    presented &&
+    (presented.kind === "edit" || presented.fromEdit) &&
+    presented.problem !== "deleted" &&
+    presented.problem !== "unavailable"
+      ? presented.post
+      : undefined;
+  const editKey = editPost ? presented?.key : undefined;
+  const workspace = settings.files;
+  const [attachments, setAttachments] = useState<{
+    key: number;
+    workspace: ComposerFiles;
+    files: ComposerDraftFiles;
+  }>();
+  useLayoutEffect(() => {
+    if (!editPost || editKey === undefined || !workspace) {
+      setAttachments(undefined);
+      return;
+    }
+    const files = workspace.edit(
+      { channelId: editPost.channelId, rootId: editPost.rootId ?? undefined },
+      editPost.id,
+      postFileIds(editPost),
+    );
+    setAttachments({ key: editKey, workspace, files });
+    return files.close;
+  }, [editPost, editKey, workspace]);
   function availablePost(original: LocalPost) {
     const reading = observed.current.get(original.id);
     if (!reading) return original;
@@ -821,7 +852,12 @@ export function useOwnPublishedPost(settings: Settings) {
     online,
     keys: settings.keys,
     emojiAccount: connection,
-    files: settings.files,
+    editFiles:
+      attachments &&
+      attachments.key === editKey &&
+      attachments.workspace === workspace
+        ? attachments.files
+        : undefined,
     upload: settings.upload,
     readFiles: connection.readPostFiles,
     seconds: settings.server?.postEditLimitSeconds,

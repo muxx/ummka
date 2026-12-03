@@ -208,9 +208,11 @@ function mount(
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
     incomingTyping?: Connection["incomingTyping"];
-    fileActions?: Pick<
-      DraftFileOwner,
-      "choose" | "read" | "startUpload" | "remove"
+    fileActions?: Partial<
+      Pick<
+        DraftFileOwner,
+        "choose" | "read" | "startUpload" | "remove" | "openEdit"
+      >
     >;
     workingDrafts?: Pick<
       DraftFileOwner,
@@ -10421,6 +10423,131 @@ async function invokeOwnAction(
   fireEvent.click(within(menu).getByRole("button", { name }));
   return opener;
 }
+
+test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  onTestFinished(() => overlay.mockRestore());
+  const close = vi.fn(async () => {});
+  const file = {
+    id: "local-id",
+    document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+    upload: {
+      kind: "ready",
+      id: "a".repeat(26),
+      name: "notes.txt",
+      size: "16",
+    },
+  } as const;
+  const openEdit = vi.fn<DraftFileOwner["openEdit"]>(async () => {
+    let attached = false;
+    return {
+      choose: async () => {
+        attached = true;
+        return [{ kind: "added" as const, file }];
+      },
+      read: async () => ({
+        files: attached ? [file] : [],
+        retainedFileIds: [],
+        channelDenial: null,
+      }),
+      startUpload: async () => file,
+      remove: async () => {
+        attached = false;
+      },
+      confirmUploadPolicy: async () => true,
+      close,
+    };
+  });
+  const account = mount(true, true, {
+    directoryPermissions: [...ownPostRights, "upload_file"],
+    fileActions: { openEdit },
+  });
+  const edited = localRoot();
+  const pivot = {
+    ...edited,
+    id: "p".repeat(26),
+    message: "Overlap",
+    createAt: 50,
+  };
+  const old = {
+    ...pivot,
+    id: "v".repeat(26),
+    message: "Earlier part",
+    createAt: 20,
+  };
+  const latest = {
+    posts: [edited, pivot],
+    older: { kind: "more" as const, postId: pivot.id },
+    newer: { kind: "end" as const },
+    firstInaccessiblePostTime: 0,
+  };
+  const previous = {
+    ...latest,
+    posts: [pivot, old],
+    newer: { kind: "more" as const, postId: pivot.id },
+    older: { kind: "end" as const },
+  };
+  let moved = false;
+  account.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "around" && (q.older === 60 || q.newer === 60))
+      moved = q.older === 60;
+    return moved ? previous : latest;
+  });
+  await screen.findByText(edited.message);
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await screen.findByText(pivot.message);
+  await invokeOwnAction(edited.message, "Edit");
+  const input = await screen.findByRole("textbox", { name: "Edit message" });
+  fireEvent.change(input, { target: { value: "Unfinished edit" } });
+  const form = input.closest("form");
+  const pane = input.closest<HTMLElement>(".timeline-scroll");
+  const overlap = screen.getByText(pivot.message).closest("article");
+  if (!form || !pane || !overlap)
+    throw Error("Missing editor or reading position");
+  fireEvent.click(within(form).getByRole("button", { name: "Attach a file" }));
+  await within(form).findByRole("button", { name: "Remove notes.txt" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 200),
+  );
+  vi.spyOn(overlap, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 10, 390, 40),
+  );
+  setTimelineScrollTop(pane, 0);
+  fireEvent.wheel(pane, { deltaY: -72 });
+  await screen.findByText(old.message);
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show later messages" }),
+  );
+  const restored = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(restored.value).toBe("Unfinished edit");
+  const restoredForm = restored.closest("form");
+  if (!restoredForm) throw Error("Missing reopened editor");
+  await within(restoredForm).findByRole("button", {
+    name: "Remove notes.txt",
+  });
+  expect(openEdit).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(restoredForm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  await invokeOwnAction(edited.message, "Edit");
+  expect(
+    (
+      await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      })
+    ).value,
+  ).toBe(edited.message);
+  expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+});
 
 function localRoot(): LocalPost {
   return {

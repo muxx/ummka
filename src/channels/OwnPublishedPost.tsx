@@ -33,10 +33,7 @@ import {
   draftFileName,
   draftFileSize,
 } from "./composer-file-copy.ts";
-import type {
-  ComposerDraftFiles,
-  ComposerFiles,
-} from "./composer-file-workspace.ts";
+import type { ComposerDraftFiles } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
@@ -146,49 +143,6 @@ export function OwnPostDeleteUpdates({
 }
 
 export function OwnPostInlineEditor({
-  form,
-  language,
-  actions,
-  formattingKey,
-  workspace,
-  upload,
-  readFiles,
-}: {
-  form: PostForm;
-  language: EntryLanguage;
-  actions: Actions;
-  formattingKey: FormattingBarContext;
-  workspace: ComposerFiles | null;
-  upload: Upload;
-  readFiles: WorkspaceConnection["readPostFiles"];
-}) {
-  const [files, setFiles] = useState<ComposerDraftFiles>();
-  const { post } = form;
-  const copyOnly = form.problem === "deleted" || form.problem === "unavailable";
-  useLayoutEffect(() => {
-    if (!workspace || copyOnly) return;
-    const placed = workspace.edit(
-      { channelId: post.channelId, rootId: post.rootId ?? undefined },
-      post.id,
-      postFileIds(post),
-    );
-    setFiles(placed);
-    return () => placed.close();
-  }, [post, workspace, copyOnly]);
-  return (
-    <OwnPostEditor
-      form={form}
-      language={language}
-      actions={actions}
-      formattingKey={formattingKey}
-      files={copyOnly ? undefined : files}
-      upload={upload}
-      readFiles={readFiles}
-    />
-  );
-}
-
-function OwnPostEditor({
   form,
   language,
   actions,
