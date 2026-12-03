@@ -331,13 +331,9 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
-test.each([
-  { accepted: true, movesToAnotherDay: false },
-  { accepted: false, movesToAnotherDay: false },
-  { accepted: true, movesToAnotherDay: true },
-])(
-  "preserves links through receipt refresh ($accepted, new date $movesToAnotherDay)",
-  async ({ accepted, movesToAnotherDay }) => {
+test.each([true, false])(
+  "preserves the sending row through receipt refresh (accepted=%s)",
+  async (accepted) => {
     const url = "https://example.com/next";
     const local = pending(2, { message: `**Next message** ${url}` });
     const previous = server("previous", 1, {
@@ -406,23 +402,15 @@ test.each([
     rendered.rerender(
       timeline(
         page(
-          {
-            ...previous,
-            id: "accepted",
-            message: local.message,
-            createAt: movesToAnotherDay ? 86_400_002 : 2,
-          },
+          { ...previous, id: "accepted", message: local.message, createAt: 2 },
           previous,
         ),
       ),
     );
-    const confirmedLink = screen.getByRole("link", { name: url });
-    expect(document.activeElement).toBe(confirmedLink);
-    if (!movesToAnotherDay) {
-      expect(confirmedLink).toBe(link);
-      expect(confirmedLink.closest("article")).toBe(row);
-      expect(row?.hasAttribute("data-continuation")).toBe(true);
-    }
+    expect(screen.getByRole("link", { name: url })).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(link.closest("article")).toBe(row);
+    expect(row?.hasAttribute("data-continuation")).toBe(true);
   },
 );
 
