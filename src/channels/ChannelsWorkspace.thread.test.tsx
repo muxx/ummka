@@ -10500,6 +10500,7 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
   await screen.findByText(pivot.message);
   await invokeOwnAction(edited.message, "Edit");
   const input = await screen.findByRole("textbox", { name: "Edit message" });
+  expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: "Unfinished edit" } });
   const form = input.closest("form");
   const pane = input.closest<HTMLElement>(".timeline-scroll");
@@ -10523,12 +10524,15 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
   await screen.findByText(old.message);
   expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
   expect(close).not.toHaveBeenCalled();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Show later messages" }),
-  );
+  const composer = screen.getByRole("textbox", { name: "Message #General…" });
+  composer.focus();
+  expect(document.activeElement).toBe(composer);
+  setTimelineScrollTop(pane, 600);
+  fireEvent.wheel(pane, { deltaY: 72 });
   const restored = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
   });
+  expect(document.activeElement).toBe(composer);
   expect(restored.value).toBe("Unfinished edit");
   const restoredForm = restored.closest("form");
   if (!restoredForm) throw Error("Missing reopened editor");

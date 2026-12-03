@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -132,6 +133,12 @@ export function useOwnPublishedPost(settings: Settings) {
   const [form, setForm] = useState<PostForm | null>(null);
   const foreground = useRef<PostForm | null>(null);
   const draft = useRef("");
+  const lastEditFocus = useRef(0);
+  const takeEditFocus = useCallback((request: PostForm["focus"]) => {
+    if (request.sequence <= lastEditFocus.current) return false;
+    lastEditFocus.current = request.sequence;
+    return true;
+  }, []);
   const focusReturnRequest = useRef<{
     opening: PostOpening;
     route: string;
@@ -834,6 +841,7 @@ export function useOwnPublishedPost(settings: Settings) {
   }
   return {
     form: presented,
+    takeEditFocus,
     verifications,
     readings,
     availablePost,

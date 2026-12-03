@@ -188,6 +188,7 @@ export function OwnPostInlineEditor({
   const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
   const hidden = form.kind === "delete";
   const { focus, post } = form;
+  const { takeEditFocus } = actions;
   const mentions = composerPostMentions(message);
   const quiet = Boolean(
     mentions.channel.length || mentions.groupCandidates.length,
@@ -197,10 +198,11 @@ export function OwnPostInlineEditor({
     if (hidden) return;
     const control = { field, confirm: save, cancel, check }[focus.target]
       .current;
-    control?.focus({ preventScroll: true });
+    if (!control || !takeEditFocus(focus)) return;
+    control.focus({ preventScroll: true });
     if (control instanceof HTMLTextAreaElement)
       control.setSelectionRange(control.value.length, control.value.length);
-  }, [focus, hidden]);
+  }, [focus, hidden, takeEditFocus]);
   useEffect(() => {
     const known = new Set(post.attachments?.files?.map(({ id }) => id));
     if (postFileIds(post).every((id) => known.has(id))) return;
