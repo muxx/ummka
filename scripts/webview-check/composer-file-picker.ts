@@ -95,7 +95,7 @@ export async function checkChannelFilePicker(
     const list = within(await ui.findByRole("list", { name: "Message files" }));
     await list.findByText(/Uploaded/);
     const progress = list.getByRole("progressbar", {
-      name: "Uploading composer-slow.txt",
+      name: "Uploading composer-slow.png",
     });
     await waitFor(() =>
       check(
@@ -112,12 +112,32 @@ export async function checkChannelFilePicker(
     );
     check(field.value === sentText, "A pending upload changed the draft text");
     const cancel = list.getByRole("button", {
-      name: "Cancel uploading composer-slow.txt",
+      name: "Cancel uploading composer-slow.png",
     });
+    for (const action of [
+      cancel,
+      list.getByRole("button", { name: "composer-ready.png" }),
+    ]) {
+      await waitFor(
+        async () => {
+          const tile = action.closest("li");
+          const image = tile?.querySelector<HTMLImageElement>(
+            ".draft-attachment__thumbnail img",
+          );
+          check(image, "The visible composer tile has no thumbnail");
+          await image.decode();
+          check(
+            image.naturalWidth === 2 && image.naturalHeight === 1,
+            "The composer did not decode the selected image",
+          );
+        },
+        { timeout: 8000 },
+      );
+    }
     cancel.focus();
     cancel.click();
     await receipt(control, "closed", "composer-slow-1");
-    const ready = list.getByRole("button", { name: "composer-ready.txt" });
+    const ready = list.getByRole("button", { name: "composer-ready.png" });
     await waitFor(() => {
       check(
         !list.queryByRole("progressbar") && !send.disabled,
@@ -130,7 +150,7 @@ export async function checkChannelFilePicker(
     });
     ready.click();
     const details = await ui.findByRole("dialog", {
-      name: "composer-ready.txt",
+      name: "composer-ready.png",
     });
     within(details).getByText("14 B");
     within(details).getByRole("button", { name: "Close" }).click();

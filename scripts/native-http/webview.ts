@@ -4702,6 +4702,7 @@ export function webviewServers(
         "bridge-hold-3",
         "composer-slow-1",
         "composer-ready-1",
+        "composer-ready-thumbnail",
         "composer-reply-1",
         "composer-reply-2",
         "composer-send-post",

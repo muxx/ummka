@@ -172,14 +172,15 @@ function AttachmentTile({
       : retained?.size == null
         ? ""
         : draftFileSize(String(retained.size), language);
+  const image =
+    selected?.document.mimeType?.startsWith("image/") ||
+    /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name);
   const content = (
     <>
-      {imageAccount &&
-      (selected?.document.mimeType?.startsWith("image/") ||
-        /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name)) ? (
+      {imageAccount && image ? (
         <DraftThumbnail account={imageAccount} file={file} online={online} />
       ) : (
-        <DraftFileIcon name="document" />
+        <DraftFileIcon name={image ? "image" : "document"} />
       )}
       <span>{name}</span>
     </>

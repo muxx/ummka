@@ -223,7 +223,7 @@ button.draft-attachment__name:hover span,
   }
 }
 @media (max-width: 740px), (pointer: coarse) {
-  .draft-attachment {
+  .draft-attachment[data-draft-file] {
     grid-template-columns: minmax(0, 1fr) 44px;
     min-height: 46px;
   }
@@ -255,7 +255,7 @@ button.draft-attachment__name:hover span,
   .draft-box .draft-attachment__retry {
     padding-inline: 2px;
   }
-  .draft-attachment__remove {
+  .draft-attachment[data-draft-file] .draft-attachment__remove {
     position: absolute;
     inset: 2px 2px auto auto;
     padding: 0 0 16px 16px;

@@ -16,6 +16,19 @@ export function composerFilePickerFixture(
   const attempts = new Map<string, number>();
   const requestIds = new Set<string>();
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    const pixels = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    if (
+      url.pathname ===
+      `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/thumbnail`
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, { "Content-Type": "image/png" }).end(pixels);
+      return "composer-ready-thumbnail";
+    }
     if (url.pathname !== "/browser-action-check/api/v4/files") return;
     assert.equal(req.method, "POST");
     assert.equal(url.search, "");
@@ -27,11 +40,15 @@ export function composerFilePickerFixture(
     assert.deepEqual([...form.keys()], ["channel_id", "client_ids", "files"]);
     assert.equal(form.get("channel_id"), town);
     const file = form.get("files");
-    assert(file instanceof File && file.name.endsWith(".txt"));
+    assert(file instanceof File);
     const name = file.name.slice(0, -4);
     assert(Object.hasOwn(composerFileIds, name));
     const id = composerFileIds[name as keyof typeof composerFileIds];
-    assert.equal(await file.text(), name);
+    if (name === "composer-reply") assert.equal(await file.text(), name);
+    else {
+      assert.equal(file.name, name + ".png");
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), pixels);
+    }
     const requestId = form.get("client_ids");
     assert(typeof requestId === "string" && /^[a-f0-9-]{36}$/u.test(requestId));
     assert(!requestIds.has(requestId));

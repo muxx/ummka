@@ -112,15 +112,16 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     let certificate = PathBuf::from(
         std::env::var_os("UMMKA_HTTP_TEST_CA").ok_or(PresentationError::Unavailable)?,
     );
+    let image = matches!(name, "draft-photo" | "composer-slow" | "composer-ready");
     let path = certificate
         .parent()
         .ok_or(PresentationError::Unavailable)?
-        .join(if name == "draft-photo" {
-            "draft-photo.png".to_owned()
+        .join(if image {
+            format!("{name}.png")
         } else {
             format!("{name}.txt")
         });
-    let content: &[u8] = if name == "draft-photo" {
+    let content: &[u8] = if image {
         &[
             137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
             8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207,
