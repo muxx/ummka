@@ -2,6 +2,10 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { mentionableText } from "../mattermost/post-mentions.ts";
 import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
+import {
+  emailAfterLocalPart,
+  insideQuotedSourceEmail,
+} from "./mention-email.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
@@ -17,13 +21,22 @@ export function composerMentionTerm(
   const before = message.slice(0, caret);
   const match = termPattern.exec(before);
   if (!match || match[1] !== match[1].trim()) return null;
+  const from = caret - match[0].length;
+  if (insideQuotedSourceEmail(message, from)) return null;
   // ASCII letters preserve Markdown email and URL autolinks when the caret
   // is inside their domain. The marker must be absent from the source.
   let caretMark = "ummkacaret";
   while (message.includes(caretMark)) caretMark += "x";
   const marked = before + caretMark + message.slice(caret);
-  if (!mentionableText(marked).includes(match[0] + caretMark)) return null;
-  return { from: caret - match[0].length, term: match[1].toLowerCase() };
+  const visible = mentionableText(marked);
+  const position = visible.indexOf(match[0] + caretMark);
+  if (position === -1) return null;
+  if (
+    message[from] === "@" &&
+    emailAfterLocalPart(visible.slice(0, position), message.slice(from + 1))
+  )
+    return null;
+  return { from, term: match[1].toLowerCase() };
 }
 
 const specialMentions = ["here", "channel", "all"] as const;

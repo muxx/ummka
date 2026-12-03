@@ -6,6 +6,11 @@ import {
   lexPostMarkdown,
 } from "../mattermost/post-markdown-lexer.ts";
 
+import {
+  followsEmailLocalPart,
+  possibleEmailQuote,
+  quotedEmailSpans,
+} from "./mention-email.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
@@ -74,27 +79,6 @@ function adjacentToWord(text: string) {
   let end = text.length;
   while (text[end - 1] === "_") end--;
   return /[\p{L}\p{N}\p{M}@]$/u.test(text.slice(Math.max(0, end - 2), end));
-}
-
-// A visible dot-atom can span decoded references and Markdown escape tokens.
-// Terminal periods belong to the surrounding prose, including an ellipsis.
-const emailDomain =
-  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
-const emailLocalPart =
-  /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
-const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
-const addressLiteral = String.raw`\[(?:(?:\d{1,3}\.){3}\d{1,3}|IPv6:[a-f0-9:.]+)\]`;
-const possibleEmailQuote = new RegExp(emailQuote, "iu");
-const quotedEmail = new RegExp(
-  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|[a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
-  "giu",
-);
-
-function followsEmailLocalPart(prefix: string, handle: string) {
-  if (!emailDomain.test(handle)) return false;
-  // An email local part is at most 64 octets.
-  const suffix = prefix.slice(-64);
-  return emailLocalPart.test(suffix);
 }
 
 function continuesMention(
@@ -209,19 +193,15 @@ function quotedEmailAt(inlines: readonly Token[]) {
     visible += text;
   }
   rawOffsets.push(raw.length);
-  const addresses = visible.matchAll(quotedEmail);
+  const addresses = quotedEmailSpans(visible);
   let address = addresses.next().value;
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
     if (offset === undefined) return false;
     const start = offset + index;
-    while (address && start >= rawOffsets[address.index + address[0].length])
+    while (address && start >= rawOffsets[address.end])
       address = addresses.next().value;
-    return (
-      !!address &&
-      start >= rawOffsets[address.index] &&
-      (address[1].startsWith("[") || emailDomain.test(address[1]))
-    );
+    return !!address && start >= rawOffsets[address.start];
   };
 }
 
