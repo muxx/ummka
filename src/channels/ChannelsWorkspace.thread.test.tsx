@@ -1,3 +1,4 @@
+import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
@@ -203,6 +204,7 @@ function mount(
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
+    incomingTyping?: Connection["incomingTyping"];
     fileActions?: Pick<
       DraftFileOwner,
       "choose" | "read" | "startUpload" | "remove"
@@ -369,6 +371,7 @@ function mount(
       matches: null,
     })),
     rid: 1,
+    incomingTyping: options.incomingTyping,
     composerTyping: {
       enabled: () => options.typing === true,
       signal: vi
@@ -926,6 +929,38 @@ test("Back from a thread opened by its message body focuses the originating row"
     const pane = await screen.findByRole("complementary", { name: "Thread" });
     fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
     expect(document.activeElement).toBe(row);
+  }
+});
+
+test("channel and thread composers show typing only in the addressed editor", async () => {
+  const lifetime = new AbortController();
+  const typing = createEditorTyping(lifetime.signal);
+  try {
+    mount(true, true, { incomingTyping: typing.view });
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    await within(pane).findByRole("textbox");
+    act(() =>
+      typing.apply(
+        {
+          kind: "typing",
+          channelId: general,
+          rootId: root.id,
+          userId: "z".repeat(26),
+          ageMs: 0,
+        },
+        "5000",
+      ),
+    );
+    expect(await within(pane).findByText("is typing")).toBeTruthy();
+    expect(screen.getAllByText("is typing")).toHaveLength(1);
+    act(() => typing.clear());
+    expect(screen.queryByText("is typing")).toBeNull();
+  } finally {
+    lifetime.abort();
   }
 });
 

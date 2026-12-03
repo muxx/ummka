@@ -281,3 +281,42 @@
   box-sizing: border-box;
   min-block-size: var(--retained-channel-composer-height, 0);
 }
+
+.composer-typing {
+  block-size: 1.25rem;
+  padding-inline: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: var(--muted);
+}
+
+.composer-typing {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  container-type: inline-size;
+}
+.typing-group {
+  min-width: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+}
+.typing-names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.typing-compact {
+  display: none;
+}
+@container (max-width: 29rem) {
+  .typing-group > .typing-names {
+    display: none;
+  }
+  .typing-group > .typing-compact {
+    display: inline;
+  }
+}
