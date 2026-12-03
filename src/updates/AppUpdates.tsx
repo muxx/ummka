@@ -182,10 +182,6 @@ export function UpdateNotice({
       if (content) {
         const rect = content.getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
-        card.style.setProperty(
-          "--update-anchor",
-          `${rect.top - outer.top + 8}px`,
-        );
         // A pane can be sliding into view. Its layout position already points to its destination.
         let left = 8;
         let node: HTMLElement = content;
@@ -201,6 +197,11 @@ export function UpdateNotice({
           "--update-room",
           `${Math.max(0, rect.width - 16)}px`,
         );
+        const top = Math.min(
+          rect.top - outer.top + 8,
+          outer.height - card.offsetHeight - 8,
+        );
+        card.style.setProperty("--update-anchor", `${Math.max(8, top)}px`);
         card.style.setProperty("--update-visibility", "visible");
       }
     };
@@ -216,6 +217,7 @@ export function UpdateNotice({
       size.observe(card);
       content = anchor ? panes.querySelector<HTMLElement>(anchor) : null;
       if (anchor) {
+        size.observe(frame);
         card.style.removeProperty("--update-anchor");
         card.style.removeProperty("--update-visibility");
         // Details panes can mount lazily or replace a retained, hidden panel.

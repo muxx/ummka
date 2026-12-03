@@ -398,7 +398,7 @@ test("the compact card follows the reading surface past fixed controls and a lat
         : this.matches(".channels-conversation-body")
           ? 142
           : 0;
-      return DOMRect.fromRect({ y: top });
+      return DOMRect.fromRect({ y: top, height: 800 });
     });
   const pane = createRef<HTMLElement>();
   function frame(details?: "loading" | "ready") {

@@ -112,6 +112,8 @@
   bottom: auto;
   left: max(var(--update-left), env(safe-area-inset-left));
   width: min(250px, var(--update-room));
+  max-height: calc(100% - 16px);
+  overflow: auto;
   border-color: var(--field-border);
   border-radius: 12px;
   box-shadow: 0 2px 8px #06183923;
