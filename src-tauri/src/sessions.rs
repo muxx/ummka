@@ -97,7 +97,7 @@ impl SessionToken {
 }
 
 pub(crate) struct AccountSession {
-    image_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     token: RwLock<Option<SessionToken>>,
     end: CancellationToken,
@@ -110,8 +110,8 @@ impl AccountSession {
         (guard.is_some() && !self.end.is_cancelled()).then_some(guard)
     }
 
-    pub(crate) fn image_transfer(&self, key: String) -> Arc<tokio::sync::Mutex<()>> {
-        let mut transfers = self.image_transfers.lock().unwrap();
+    pub(crate) fn representation_transfer(&self, key: String) -> Arc<tokio::sync::Mutex<()>> {
+        let mut transfers = self.representation_transfers.lock().unwrap();
         transfers.retain(|_, lock| lock.strong_count() > 0);
         let entry = transfers.entry(key).or_default();
         if let Some(lock) = entry.upgrade() {
@@ -199,7 +199,7 @@ impl AccountSession {
     fn new(account: Account, token: SessionToken) -> Arc<Self> {
         Arc::new(Self {
             account,
-            image_transfers: Mutex::default(),
+            representation_transfers: Mutex::default(),
             token: RwLock::new(Some(token)),
             end: CancellationToken::new(),
         })

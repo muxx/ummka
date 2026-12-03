@@ -727,13 +727,14 @@ export function PublishedAttachments({
                     window.forScope(signal),
                   )
               : undefined;
-          const photoSize =
-            !gallery && item.width && item.height
-              ? ({
-                  width: Math.min(item.width, (320 * item.width) / item.height),
-                  "--photo-height": (100 * item.height) / item.width + "%",
-                } as CSSProperties)
-              : undefined;
+          const width = item.width && item.height ? item.width : 310;
+          const height = item.width && item.height ? item.height : 156;
+          const photoSize = gallery
+            ? undefined
+            : ({
+                width: Math.min(width, (320 * width) / height),
+                "--photo-height": (100 * height) / width + "%",
+              } as CSSProperties);
           const downloadOnly =
             save &&
             !isPicture(item) &&
@@ -764,7 +765,7 @@ export function PublishedAttachments({
                     file={item}
                     language={language}
                     compact
-                    variant={gallery ? "thumbnail" : "preview"}
+                    variant="thumbnail"
                   />
                   {gallery && i === 3 && files.length > 4 && (
                     <span className="media-more">+{files.length - 4}</span>

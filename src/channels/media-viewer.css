@@ -149,6 +149,11 @@
   font-size: 13px;
   cursor: pointer;
 }
+@media (pointer: coarse) {
+  .media-modes button {
+    min-height: 44px;
+  }
+}
 .media-modes button[aria-pressed="true"] {
   background: var(--canvas);
   color: var(--text);
@@ -420,12 +425,6 @@
   width: 44px;
   height: 44px;
 }
-.single-picture
-  .media-photo:not([data-sized-photo]):has(.file-image-preview:empty) {
-  min-width: 64px;
-  min-height: 40px;
-}
-
 .media-photo[data-sized-photo]::before {
   display: block;
   padding-bottom: var(--photo-height);

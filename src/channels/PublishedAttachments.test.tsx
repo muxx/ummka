@@ -570,8 +570,12 @@ test.each([true, false])(
     const button = screen.getByRole("button", {
       name: /Open attachment sky.png/,
     });
+    expect(button.style.width).toBe("310px");
+    expect(
+      parseFloat(button.style.getPropertyValue("--photo-height")),
+    ).toBeCloseTo((100 * 156) / 310);
     expect(button.querySelector("img")?.src).toBe(
-      "ummka-image://localhost/preview",
+      "ummka-image://localhost/thumbnail",
     );
     fireEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "sky.png" });
