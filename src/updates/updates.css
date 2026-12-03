@@ -108,40 +108,48 @@
     align-self: start;
   }
 }
-@container channels-frame (width > 740px) {
-  .channels-frame:has(> .app-update-card) .workspace-categories::after {
-    content: "";
-    display: block;
-    height: var(--update-clearance, 78px);
-  }
+/* Scroll the last sidebar contact above the card, including a wrapped status. */
+.channels-frame:has(> .app-update-card:not([data-reading-overlay]))
+  .workspace-categories::after,
+.channels-frame:has(> .app-update-card[data-reading-overlay])
+  :is(
+    .channels-panes[data-page="navigation"]
+      > .channels-sidebar
+      > .channels-pane-body,
+    .channels-panes[data-page="details"] [data-update-content]
+  )::before {
+  content: "";
+  display: block;
+  flex: none;
+  height: var(--update-clearance);
+}
+.app-update-card[data-reading-overlay] {
+  visibility: var(--update-visibility, hidden);
+  inset: var(--update-anchor) auto auto
+    max(var(--update-left), env(safe-area-inset-left));
+  width: min(250px, var(--update-room));
+  border-color: var(--field-border);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px #06183923;
 }
 @container channels-frame (width <= 740px) {
-  .app-update-card {
-    visibility: var(--update-visibility, hidden);
-    inset: var(--update-anchor) auto auto max(8px, env(safe-area-inset-left));
-    width: min(
-      250px,
-      calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))
-    );
-    border-color: var(--field-border);
-    border-radius: 12px;
-    box-shadow: 0 2px 8px #06183923;
-  }
-  .update-card-body {
-    min-height: 46px;
-    gap: 4px;
-    padding: 0 2px 0 10px;
-  }
-  .update-card-body button {
-    min-height: 46px;
-    min-width: 44px;
-  }
-  .update-card-body .update-dismiss {
-    width: 46px;
-    font-size: 20px;
+  .app-update-card[data-reading-overlay] {
+    left: max(8px, env(safe-area-inset-left));
   }
 }
-
+[data-reading-overlay] .update-card-body {
+  min-height: 46px;
+  gap: 4px;
+  padding: 0 2px 0 10px;
+}
+[data-reading-overlay] .update-card-body button {
+  min-height: 46px;
+  min-width: 44px;
+}
+[data-reading-overlay] .update-card-body .update-dismiss {
+  width: 46px;
+  font-size: 20px;
+}
 .update-visually-hidden {
   position: absolute;
   width: 1px;

@@ -164,20 +164,30 @@ export function UpdateNotice({
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
     if (!card || !frame || !showing) return;
-    const panes = frame.querySelector(".channels-panes");
+    const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
     let content: HTMLElement | null = null;
     const measure = () => {
       if (content) {
-        const top =
-          content.getBoundingClientRect().top -
-          frame.getBoundingClientRect().top;
-        card.style.setProperty("--update-anchor", top + 8 + "px");
+        const rect = content.getBoundingClientRect();
+        const outer = frame.getBoundingClientRect();
+        card.style.setProperty(
+          "--update-anchor",
+          `${rect.top - outer.top + 8}px`,
+        );
+        card.style.setProperty(
+          "--update-left",
+          `${rect.left - outer.left + 8}px`,
+        );
+        card.style.setProperty(
+          "--update-room",
+          `${Math.max(0, rect.width - 16)}px`,
+        );
         card.style.setProperty("--update-visibility", "visible");
       }
       frame.style.setProperty(
         "--update-clearance",
-        card.offsetHeight + 18 + "px",
+        `${card.offsetHeight + 18}px`,
       );
     };
     const size = new ResizeObserver(measure);
@@ -206,7 +216,30 @@ export function UpdateNotice({
       measure();
     };
     bind();
+    // Native focus scrolling does not account for a floating card covering a row.
+    const revealFocusedRow = (event: FocusEvent) => {
+      const row = event.target;
+      if (!(row instanceof HTMLElement)) return;
+      const list = row.closest<HTMLElement>(
+        ".channels-sidebar > .channels-pane-body, [data-update-content]",
+      );
+      if (!list || list === row || (anchor && !content)) return;
+      const item = row.getBoundingClientRect();
+      const overlay = card.getBoundingClientRect();
+      if (
+        item.right <= overlay.left ||
+        item.left >= overlay.right ||
+        item.bottom <= overlay.top ||
+        item.top >= overlay.bottom
+      )
+        return;
+      list.scrollTop += anchor
+        ? item.top - overlay.bottom - 4
+        : item.bottom - overlay.top + 4;
+    };
+    panes.addEventListener("focusin", revealFocusedRow);
     return () => {
+      panes.removeEventListener("focusin", revealFocusedRow);
       layout.disconnect();
       size.disconnect();
       card.style.removeProperty("--update-anchor");
@@ -254,6 +287,7 @@ export function UpdateNotice({
         }
       }}
       className={notice ? "app-update-card" : "app-update-idle"}
+      data-reading-overlay={Boolean(anchor) || undefined}
       data-android={isAndroid || undefined}
       aria-label={notice ? w.area : undefined}
     >

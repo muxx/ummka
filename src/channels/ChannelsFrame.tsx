@@ -673,7 +673,7 @@ export function ChannelsFrame({
       <UpdateNotice
         saveDrafts={saveDrafts}
         anchor={
-          compact
+          compact || isAndroid
             ? {
                 navigation: ".channels-sidebar > .channels-pane-body",
                 conversation:
