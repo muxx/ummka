@@ -72,8 +72,10 @@
 .timeline-post[data-continuation] {
   padding-block: var(--timeline-group-start) var(--timeline-group-end);
 }
-.timeline-post[data-has-continuation] {
-  padding-block-end: var(--timeline-group-end);
+@media not all and (min-width: 741px) and (pointer: coarse) {
+  .timeline-post[data-has-continuation] {
+    padding-block-end: var(--timeline-group-end);
+  }
 }
 .timeline-post[data-continuation]:focus-within:not([data-post-arrival]) {
   background: var(--message-hover);
@@ -195,31 +197,8 @@
   display: none;
 }
 @media (min-width: 741px) and (pointer: coarse) {
-  .timeline-post {
-    --timeline-touch-size: 44px;
-    --timeline-group-start: max(
-      1px,
-      (var(--timeline-touch-size) - var(--published-body-size) * 1.48) /
-      2
-    );
-    --timeline-group-end: var(--timeline-group-start);
-  }
   .timeline-post > .timeline-post-body > header {
     align-items: center;
-  }
-  .timeline-post[data-continuation] {
-    box-sizing: border-box;
-    min-block-size: var(--timeline-touch-size);
-  }
-  /* The action column still reserves width without adding height to the text. */
-  .timeline-post[data-continuation] > .timeline-post-body > header {
-    position: relative;
-    inset-block-start: calc(-1 * var(--timeline-group-start));
-    block-size: 0;
-    align-items: start;
-  }
-  .timeline-post[data-continuation] > .timeline-post-body > :not(header) {
-    grid-column: 1;
   }
   .timeline-pending-tools {
     display: flex;

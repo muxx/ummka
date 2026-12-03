@@ -1,7 +1,9 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isAndroid } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 
 export async function checkChannelTimeline() {
@@ -234,7 +236,7 @@ export async function checkChannelTimeline() {
       isPinned: false,
       type: "",
       hashtags: "",
-      message: "Short message",
+      message: index === 4 ? "```sh\nnpm test\n```" : "Short message",
       messageSource: null,
       displayPriority,
       aiAttribution: { kind: "none" },
@@ -248,19 +250,21 @@ export async function checkChannelTimeline() {
             <DisplayPreferences
               value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
             >
-              <ChannelTimeline
-                channelId="groups"
-                locale="en"
-                timeZone="UTC"
-                offline={false}
-                author={() => ({ name: "Ada Example", isBot: false })}
-                page={{
-                  posts: [...grouped].reverse(),
-                  older: { kind: "end" },
-                  newer: { kind: "end" },
-                  firstInaccessiblePostTime: 0,
-                }}
-              />
+              <PublishedReaderWindow value={{ limit: 3, open: () => {} }}>
+                <ChannelTimeline
+                  channelId="groups"
+                  locale="en"
+                  timeZone="UTC"
+                  offline={false}
+                  author={() => ({ name: "Ada Example", isBot: false })}
+                  page={{
+                    posts: [...grouped].reverse(),
+                    older: { kind: "end" },
+                    newer: { kind: "end" },
+                    firstInaccessiblePostTime: 0,
+                  }}
+                />
+              </PublishedReaderWindow>
             </DisplayPreferences>,
           ),
         );
@@ -287,6 +291,22 @@ export async function checkChannelTimeline() {
           throw Error(
             "Grouped channel changed its aligned body or priority headings",
           );
+        if (isAndroid) {
+          const button = rows[4]
+            .querySelector(".post-code-preview")
+            ?.getBoundingClientRect();
+          const code = rows[4]
+            .querySelector(".post-code-preview-box")
+            ?.getBoundingClientRect();
+          if (
+            !button ||
+            !code ||
+            button.height < 44 ||
+            Math.abs(code.top - button.top) > 0.5 ||
+            Math.abs(code.bottom - button.bottom) > 0.5
+          )
+            throw Error("A single-line code box should fill its touch target");
+        }
         const clock = rows[1].querySelector(".timeline-continuation-time");
         if (!clock || !second) throw Error("Missing grouped channel clock");
         const glyphs = document.createRange();
