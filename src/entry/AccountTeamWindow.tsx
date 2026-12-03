@@ -994,7 +994,8 @@ function AccountWindow({
       )}
       {systemPost &&
         (needsTeam === systemPost ||
-          (!loading && ((directory && !selected) || (!handle && notice)))) && (
+          (directory && !selected) ||
+          (!loading && !handle && notice)) && (
           <button
             type="button"
             className="entry-secondary"

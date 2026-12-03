@@ -1520,8 +1520,12 @@ test("a startup directory error lets a user decline the queued link", async () =
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
 });
 
-test.each(["empty directory", "no selected team"] as const)(
-  "a settled startup with $0 lets a pending lookup release the next link",
+test.each([
+  "empty directory",
+  "no selected team",
+  "cached teams refreshing",
+] as const)(
+  "startup with $0 lets a pending lookup release the next link",
   async (state) => {
     queue.push({ id: "first", href: href(root.id) });
     const { account } = boot({ initialTeam: null });
@@ -1530,9 +1534,18 @@ test.each(["empty directory", "no selected team"] as const)(
         teams: [],
         selectedTeam: null,
       });
+    if (state === "cached teams refreshing") {
+      account.refreshJoinedTeams.mockImplementationOnce(
+        () => new Promise<never>(() => undefined),
+      );
+    }
     account.readPostDestination.mockImplementationOnce(
       () => new Promise<never>(() => undefined),
     );
+    if (state === "cached teams refreshing")
+      await waitFor(() =>
+        expect(account.refreshJoinedTeams).toHaveBeenCalledOnce(),
+      );
     if (state === "empty directory") {
       await screen.findByText(
         "You haven’t joined any teams on this server yet.",
