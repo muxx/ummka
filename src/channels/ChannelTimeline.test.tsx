@@ -1081,6 +1081,71 @@ test.each(["track click", "diagonal wheel"])(
   },
 );
 
+test("growing the viewport to the older edge only pages on the next gesture", () => {
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  history.newer = { kind: "more", postId: "last" };
+  const load = vi.fn();
+  render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+  const pane = screen.getByRole("region");
+  const frame = pane.parentElement;
+  const row = pane.querySelector("article");
+  if (!frame || !row) throw Error("Missing mounted timeline");
+  let offset = 0;
+  Object.defineProperties(pane, {
+    clientHeight: { get: () => Number.parseInt(pane.style.height) || 250 },
+    scrollHeight: { value: 720 },
+    scrollTop: {
+      get: () => Math.min(offset, Math.max(0, 720 - pane.clientHeight)),
+      set: (value: number) => {
+        offset = value;
+      },
+    },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, pane.clientHeight),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 36),
+  );
+  const fit = (height: number) =>
+    resize(
+      [
+        {
+          target: frame,
+          contentRect: new DOMRect(0, 0, 390, height),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+  fit(250);
+  setTimelineScrollTop(pane, 470);
+  fireEvent.scroll(pane);
+  for (const height of [550, 950]) {
+    fit(height);
+    fireEvent.scroll(pane);
+    expect(load).not.toHaveBeenCalled();
+  }
+  expect(pane.scrollTop).toBe(0);
+  fireEvent.wheel(pane, { deltaY: -72 });
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+});
+
 test("an outward gesture loads a short window without a scroll event", () => {
   const history = page(post("only", 10));
   history.older = { kind: "more", postId: "before" };

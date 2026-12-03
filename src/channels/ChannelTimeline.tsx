@@ -490,6 +490,8 @@ class TimelineScroller extends Component<ScrollProps> {
       height: window.innerHeight,
     };
     this.restore(pane, reading.place, reading.fragment);
+    // A taller pane can clamp scrollTop even when the anchor needs no write.
+    observeTimelineOffset(pane);
   }
 
   componentWillUnmount() {
