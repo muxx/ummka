@@ -1068,7 +1068,10 @@ fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
     teams(&mut db, &[TEAM, OTHER]);
     let data = sidebar(2);
     save(&mut db, TEAM, &data);
-    save(&mut db, OTHER, &data);
+    let mut other_data = sidebar(2);
+    other_data.channels[1].id = USER.into();
+    other_data.categories[0].channel_ids[0] = USER.into();
+    save(&mut db, OTHER, &other_data);
     let mark = SidebarUnreadMark {
         team_id: TEAM.into(),
         channel_id: data.channels[1].id.clone(),
@@ -1091,10 +1094,52 @@ fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
     assert_eq!(saved.categories, data.categories);
     assert_eq!(saved.channels[1].msg_count_root, Some(4));
     assert_eq!(saved.channels[1].last_viewed_at, Some(20));
-    assert_eq!(db.read_sidebar(OTHER).unwrap().unwrap().data, data);
+    assert_eq!(db.read_sidebar(OTHER).unwrap().unwrap().data, other_data);
     let foreign = db.begin_sidebar_load(OTHER).unwrap().unwrap();
     assert!(matches!(
         db.store_sidebar_unread(foreign, &mark),
         Err(HistoryError::InvalidDirectory)
     ));
+}
+
+#[test]
+fn manually_moving_a_shared_read_mark_back_reaches_both_offline_catalogs() {
+    for kind in ["D", "G"] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(1);
+        data.channels[0].kind = kind.into();
+        let id = data.channels[0].id.clone();
+        save(&mut db, TEAM, &data);
+        save(&mut db, OTHER, &data);
+        let older = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let mark = SidebarUnreadMark {
+            team_id: String::new(),
+            channel_id: id,
+            user_id: USER.into(),
+            last_viewed_at: 20,
+            msg_count: 7,
+            msg_count_root: 4,
+            mention_count: 1,
+            mention_count_root: 0,
+            urgent_mention_count: 0,
+        };
+        let load = db.begin_sidebar_load(OTHER).unwrap().unwrap();
+        assert!(db.store_sidebar_unread(load, &mark).unwrap());
+        assert!(db.store_sidebar(older, &data).unwrap());
+        drop(db);
+        let mut db = open(root.path());
+        for team in [TEAM, OTHER] {
+            let row = db
+                .read_sidebar(team)
+                .unwrap()
+                .unwrap()
+                .data
+                .channels
+                .remove(0);
+            assert_eq!(row.last_viewed_at, Some(mark.last_viewed_at));
+            assert_eq!(row.mention_count, Some(mark.mention_count));
+        }
+    }
 }
