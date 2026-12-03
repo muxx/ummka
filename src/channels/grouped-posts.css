@@ -247,6 +247,9 @@
     opacity: var(--timeline-tools-opacity, 0);
     pointer-events: var(--timeline-tools-pointer, none);
   }
+  .timeline-post[data-continuation] .timeline-post-tools:not(:empty) {
+    inset-block-start: calc(-1 * var(--timeline-group-end));
+  }
   /* An open message menu or palette owns its source. Keyboard focus and the
      pointer regain ownership as soon as the dialog closes. */
   .timeline-post:has([data-post-tools-open]),

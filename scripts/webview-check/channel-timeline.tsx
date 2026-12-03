@@ -1,13 +1,45 @@
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { isAndroid } from "../../src/build-platform.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
 import { PublishedReaderWindow } from "../../src/channels/PublishedReaderWindow.tsx";
+import {
+  PostActionScope,
+  usePostActionScope,
+} from "../../src/channels/post-action-scope.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
+
+const groupedChannel = "b".repeat(26);
+const noChange = () => {};
+const savedPosts: Parameters<typeof usePostActionScope>[6] = {
+  getSavedPostState: () => false,
+  getSavedPostPresentation: () => "unsaved",
+  isSavedPostPending: () => false,
+  subscribeToSavedPostState: () => noChange,
+  setPostSaved: async () => {},
+};
+
+function GroupedMessageActions({ children }: { children: ReactNode }) {
+  const actions = usePostActionScope(
+    groupedChannel,
+    "https://example.test",
+    "fixture",
+    "a".repeat(26),
+    "en",
+    true,
+    savedPosts,
+    true,
+    noChange,
+    noChange,
+  );
+  return <PostActionScope value={actions}>{children}</PostActionScope>;
+}
 
 export async function checkChannelTimeline() {
   const fixture = document.createElement("div");
+  if (isAndroid) fixture.dataset.android = "";
   // A simulated wide channel must not widen the mobile WebView's viewport.
   fixture.style.overflow = "clip";
   const host = document.createElement("div");
@@ -234,8 +266,8 @@ export async function checkChannelTimeline() {
         "standard",
       ] as const
     ).map((displayPriority, index) => ({
-      id: String(index),
-      channelId: "groups",
+      id: String(index).padStart(26, "0"),
+      channelId: groupedChannel,
       userId: "ada",
       rootId: null,
       createAt: stamp + index * 60_000,
@@ -259,19 +291,21 @@ export async function checkChannelTimeline() {
               value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
             >
               <PublishedReaderWindow value={{ limit: 3, open: () => {} }}>
-                <ChannelTimeline
-                  channelId="groups"
-                  locale="en"
-                  timeZone="UTC"
-                  offline={false}
-                  author={() => ({ name: "Ada Example", isBot: false })}
-                  page={{
-                    posts: [...grouped].reverse(),
-                    older: { kind: "end" },
-                    newer: { kind: "end" },
-                    firstInaccessiblePostTime: 0,
-                  }}
-                />
+                <GroupedMessageActions>
+                  <ChannelTimeline
+                    channelId={groupedChannel}
+                    locale="en"
+                    timeZone="UTC"
+                    offline={false}
+                    author={() => ({ name: "Ada Example", isBot: false })}
+                    page={{
+                      posts: [...grouped].reverse(),
+                      older: { kind: "end" },
+                      newer: { kind: "end" },
+                      firstInaccessiblePostTime: 0,
+                    }}
+                  />
+                </GroupedMessageActions>
               </PublishedReaderWindow>
             </DisplayPreferences>,
           ),
@@ -279,14 +313,14 @@ export async function checkChannelTimeline() {
         const rows = [...host.querySelectorAll(".timeline-post")];
         const continued = rows
           .filter((row) => row.hasAttribute("data-continuation"))
-          .map((row) => row.getAttribute("data-post-id"))
-          .join(",");
+          .map((row) => row.getAttribute("data-post-id"));
         const body = (row: Element) =>
           row.querySelector(".published-post")?.getBoundingClientRect();
         const first = body(rows[0]);
         const second = body(rows[1]);
         if (
-          continued !== "1,2,3,6" ||
+          continued.join(",") !==
+            [1, 2, 3, 6].map((i) => grouped[i].id).join(",") ||
           !first ||
           !second ||
           Math.abs(first.left - second.left) > 0.5 ||
@@ -303,7 +337,16 @@ export async function checkChannelTimeline() {
           .querySelector(".post-code-preview-box, .post-code-desktop > pre")
           ?.getBoundingClientRect();
         const fourth = body(rows[3]);
-        if (!code || !fourth) throw Error("Missing grouped code or text");
+        const codeMenu = rows[2].querySelector(".timeline-post-actions");
+        const nextMenu = rows[3]
+          .querySelector(".timeline-post-actions")
+          ?.getBoundingClientRect();
+        if (!code || !fourth || !codeMenu || !nextMenu)
+          throw Error("Missing grouped code, text or post menu");
+        if (nextMenu.top < code.bottom - 0.5)
+          throw Error(
+            "The continuation's post menu crosses the preceding code box",
+          );
         if (isAndroid) {
           const button = rows[2]
             .querySelector(".post-code-preview")
