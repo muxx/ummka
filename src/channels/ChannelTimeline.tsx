@@ -143,6 +143,7 @@ type ReadingSnapshot = {
   fragment?: ReadingFragment;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  focusedPostControl?: HTMLElement;
   edge?: TimelineDirection;
 };
 
@@ -177,6 +178,7 @@ function chainsToChannel(
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private userScrollTop?: number;
+  private scrollKeyEnd?: "Home" | "End";
   private touchPoint?: { x: number; y: number; scrolling: boolean };
 
   private scrollbarDrag?: AbortController;
@@ -199,10 +201,15 @@ class TimelineScroller extends Component<ScrollProps> {
     this.startUserScroll(pane);
   }
 
-  private startUserScroll(target: EventTarget | null, delta = 0) {
+  private startUserScroll(
+    target: EventTarget | null,
+    delta = 0,
+    end?: "Home" | "End",
+  ) {
     const pane = this.pane.current;
     // A React portal shares its owner's event chain but scrolls a different surface.
     if (!pane || !(target instanceof Node) || !pane.contains(target)) return;
+    this.scrollKeyEnd = end;
     // The compositor can move the pane before the input event reaches React.
     this.userScrollTop = this.readingPlace?.top ?? pane.scrollTop;
     // At a physical edge, input toward the next page cannot generate a scroll event.
@@ -533,6 +540,13 @@ class TimelineScroller extends Component<ScrollProps> {
           edgeLoading(previous.edgeReads) ||
           edgeLoading(this.props.edgeReads),
       ),
+      focusedPostControl:
+        previous.page !== this.props.page &&
+        focused instanceof HTMLElement &&
+        pane.contains(focused) &&
+        focused.closest("[data-post-id]")
+          ? focused
+          : undefined,
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -590,6 +604,13 @@ class TimelineScroller extends Component<ScrollProps> {
       this.userScrollTop = pane.scrollTop;
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
+    else if (
+      snapshot !== "hidden" &&
+      snapshot.focusedPostControl &&
+      !snapshot.focusedPostControl.isConnected &&
+      document.activeElement === document.body
+    )
+      pane.focus({ preventScroll: true });
     this.rememberReading(pane);
     this.observeUnread();
   }
@@ -722,18 +743,20 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
+          onFocusCapture={() => {
+            // Moving focus may scroll the pane independently of the last gesture.
+            if (!this.scrollbarDrag) this.userScrollTop = undefined;
+          }}
           onWheel={(event) => {
             if (
               !event.defaultPrevented &&
               !event.ctrlKey &&
               !event.metaKey &&
               !event.altKey &&
+              !event.shiftKey &&
               Math.abs(event.deltaY) > Math.abs(event.deltaX)
             )
-              this.startUserScroll(
-                event.target,
-                event.shiftKey ? 0 : event.deltaY,
-              );
+              this.startUserScroll(event.target, event.deltaY);
           }}
           onTouchStartCapture={({ touches }) => {
             const finger = touches[0];
@@ -795,12 +818,29 @@ class TimelineScroller extends Component<ScrollProps> {
               ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
               (event.key === " " && event.shiftKey)
             )
-              this.startUserScroll(target, -1);
+              this.startUserScroll(
+                target,
+                -1,
+                event.key === "Home" ? "Home" : undefined,
+              );
             else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
-              this.startUserScroll(target, 1);
+              this.startUserScroll(
+                target,
+                1,
+                event.key === "End" ? "End" : undefined,
+              );
           }}
-          onScrollEnd={() => {
-            if (!this.scrollbarDrag) this.userScrollTop = undefined;
+          onScrollEnd={({ currentTarget: pane }) => {
+            // Interrupting an older scroll animation can deliver its scrollend
+            // while a new Home/End movement is still crossing the viewport.
+            if (this.scrollbarDrag) return;
+            if (this.scrollKeyEnd === "Home" && pane.scrollTop > 1) return;
+            if (
+              this.scrollKeyEnd === "End" &&
+              pane.scrollHeight - pane.clientHeight - pane.scrollTop > 1
+            )
+              return;
+            this.userScrollTop = undefined;
           }}
           onScroll={() => {
             const pane = this.pane.current;

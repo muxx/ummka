@@ -1279,6 +1279,86 @@ test("scrolling an inline editor or horizontally scrolling code keeps the channe
   expect(load.mock.calls).toEqual([["older", "first"]]);
 });
 
+test("moving focus after horizontal scrolling does not read channel history", () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={<pre>Wide code</pre>}
+    />,
+  );
+  const pane = screen.getByRole("region");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  pane.focus();
+  pane.scrollTop = 300;
+  fireEvent.scroll(pane);
+  fireEvent.wheel(screen.getByText("Wide code"), {
+    deltaY: -100,
+    shiftKey: true,
+  });
+  screen.getByRole("button", { name: "Show earlier messages" }).focus();
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(["trimmed", "retained", "left"] as const)(
+  "a newer history page preserves keyboard navigation when the focused post is %s",
+  (where) => {
+    const load = vi.fn();
+    const view = (start: number, end: number) => {
+      const rows = Array.from({ length: end - start + 1 }, (_, i) => ({
+        ...post(String(end - i), end - i),
+        message: `[docs ${end - i}](https://example.test/docs)`,
+      }));
+      const history = page(...rows);
+      history.newer = { kind: "more", postId: String(end) };
+      return (
+        <>
+          <button type="button">Elsewhere</button>
+          <PublishedLinkNavigation
+            value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+          >
+            <ChannelTimeline {...base} page={history} onReadEdge={load} />
+          </PublishedLinkNavigation>
+        </>
+      );
+    };
+    const { rerender } = render(view(1, 40));
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 1000 },
+    });
+    const link = screen.getByRole("link", {
+      name: where === "retained" ? "docs 35" : "docs 5",
+    });
+    link.focus();
+    fireEvent.keyDown(link, { key: "End" });
+    // A previous native animation can finish while this End key is in flight.
+    pane.dispatchEvent(new Event("scrollend"));
+    pane.scrollTop = 700;
+    fireEvent.scroll(pane);
+    expect(load.mock.calls).toEqual([["newer", "40"]]);
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    if (where === "left") elsewhere.focus();
+    rerender(view(20, 80));
+    const active =
+      where === "left" ? elsewhere : where === "trimmed" ? pane : link;
+    expect(document.activeElement).toBe(active);
+    pane.scrollTop = 700;
+    fireEvent.keyDown(active, { key: "End" });
+    expect(load.mock.calls.length).toBe(where === "left" ? 1 : 2);
+  },
+);
+
 test("a held scrollbar can reverse after a failed page and leaves the failed edge for retry", () => {
   const history = page(post("last", 50), post("first", 10));
   history.older = { kind: "more", postId: "first" };
