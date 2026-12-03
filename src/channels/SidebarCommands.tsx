@@ -1,3 +1,5 @@
+import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
+import { channelVisitsFor } from "./channel-visit.ts";
 import {
   type ComponentProps,
   type ReactNode,
@@ -47,6 +49,7 @@ export type SidebarCommandContext = {
   online: boolean;
   catalogReady: boolean;
   collapsedThreads: boolean;
+  separateUnreads: boolean;
   actions: SidebarActions;
   categoryNameTaken: (name: string, exceptId?: string) => boolean;
   snapshot: TeamSidebar | null;
@@ -84,6 +87,7 @@ export function SidebarCommands({
   const [page, setPage] = useState<Page>();
   const [focus, setFocus] = useState<string>();
   const [name, setName] = useState(category?.displayName ?? "");
+  if (!online && page === "readAll") setPage(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const confirming = page === "leave" || page === "readAll";
   const safeAction = useRef<HTMLButtonElement>(null);
@@ -274,11 +278,32 @@ export function SidebarCommands({
   const readTarget = sharedRead ? "conversation" : "team";
   const readBlocked = !context.catalogReady || !online;
   function markRead() {
+    let confirmed: number | undefined;
     save({
       target: readTarget,
       keys: readKeys,
       preview: previewRead(rooms.filter((row) => readIds.includes(row.id))),
-      write: (signal) => connection.markChannelsRead(readIds, signal),
+      write: (signal) =>
+        channelVisitsFor(connection).enqueue(async () => {
+          signal.throwIfAborted();
+          const receipt = await connection.markChannelsRead(readIds, signal);
+          confirmed = Object.keys(receipt).length;
+        }),
+      async verify(signal, { catalog, report, language }) {
+        const updated = await channelVisitsFor(connection).enqueue(() => {
+          signal.throwIfAborted();
+          return catalog.refresh(signal);
+        });
+        if (!updated) return false;
+        if (category && confirmed !== undefined && confirmed < readIds.length) {
+          const message = bulkReadCopy[language].partial(
+            confirmed,
+            readIds.length,
+          );
+          return () => report(message);
+        }
+        return true;
+      },
     });
   }
   const blocked = !online;
@@ -475,6 +500,7 @@ export function SidebarCommands({
     actions = (
       <>
         {!direct &&
+          (!context.separateUnreads || pendingRead?.phase === "retry") &&
           (pendingRead?.phase === "retry" ? (
             <SidebarMenuItem
               icon="check"

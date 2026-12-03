@@ -208,6 +208,8 @@ function mount(
     accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
+    unreadCategory?: boolean;
+    separateUnreads?: boolean;
     direct?: "D" | "G";
     directProfile?: ReturnType<typeof channelProfile>;
     additionalProfiles?: ReturnType<typeof channelProfile>[];
@@ -264,6 +266,7 @@ function mount(
               ? [userId, "v".repeat(26)].join("__")
               : name,
         displayName: name,
+        totalMsgCountRoot: options.unreadCategory ? 3 : undefined,
         type:
           options.directDesign && id === design
             ? "D"
@@ -272,7 +275,12 @@ function mount(
               : "O",
         deleteAt: options.archived && id === general ? 300 : 0,
       },
-      membership: { channelId: id, userId, roles: "writer" },
+      membership: {
+        channelId: id,
+        userId,
+        roles: "writer",
+        msgCountRoot: options.unreadCategory ? 0 : undefined,
+      },
     })),
     categories: [
       {
@@ -280,9 +288,11 @@ function mount(
         type: "channels",
         displayName: "Channels",
         sorting: "manual",
-        collapsed: false,
+        collapsed: Boolean(options.unreadCategory),
         muted: false,
-        channelIds: [general, design],
+        channelIds: options.unreadCategory
+          ? [general, design, design]
+          : [general, design],
       },
     ],
   });
@@ -417,6 +427,10 @@ function mount(
         .fn<Connection["composerTyping"]["signal"]>()
         .mockResolvedValue(),
     },
+    markChannelsRead: vi.fn<Connection["markChannelsRead"]>(),
+    markTeamThreadsRead: vi
+      .fn<Connection["markTeamThreadsRead"]>()
+      .mockResolvedValue(),
     readFollowedThreadTotals: vi
       .fn<Connection["readFollowedThreadTotals"]>()
       .mockResolvedValue({
@@ -730,6 +744,9 @@ function mount(
             EnableUserStatuses: String(
               options.presenceEnabled ?? Boolean(options.presence),
             ),
+            ...(options.separateUnreads && {
+              ExperimentalGroupUnreadChannels: "default_on",
+            }),
             CollapsedThreads: collapsed ? "always_on" : "disabled",
             UniqueEmojiReactionLimitPerPost: options.reactionLimit ?? "8",
             PostEditTimeLimit: options.editWindowSeconds,
@@ -15136,5 +15153,200 @@ test.each([403, 404])(
     }
     expect(commit).toHaveBeenCalledOnce();
     expect(account.refreshReadSidebars).toHaveBeenCalledOnce();
+  },
+);
+
+test("bulk thread reading names its scope, handles a lost receipt and only checks on retry", async () => {
+  const account = mount(true);
+  const post = unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  const all = await screen.findByRole("button", {
+    name: "Mark all discussions as read",
+  });
+  fireEvent.click(all);
+  const prompt = within(
+    await screen.findByRole("dialog", {
+      name: "Mark all discussions as read?",
+    }),
+  );
+  expect(
+    prompt.getByText(/direct and group messages across all teams/),
+  ).toBeTruthy();
+  fireEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  expect(account.markTeamThreadsRead).not.toHaveBeenCalled();
+  fireEvent.click(all);
+  account.markTeamThreadsRead.mockRejectedValueOnce(Error("Lost receipt"));
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Mark as read",
+    }),
+  );
+  const check = await screen.findByRole("button", {
+    name: "Check read status",
+  });
+  expect(account.markTeamThreadsRead).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    expect.any(AbortSignal),
+  );
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  const reads = account.readFollowedThreadTotals.mock.calls.length;
+  fireEvent.click(check);
+  await waitFor(() =>
+    expect(account.readFollowedThreadTotals.mock.calls.length).toBeGreaterThan(
+      reads,
+    ),
+  );
+  await screen.findByRole("button", { name: "Mark all discussions as read" });
+  expect(account.markTeamThreadsRead).toHaveBeenCalledTimes(1);
+  expect(
+    screen
+      .getByRole("button", { name: /Review this build/ })
+      .closest("[data-unread]"),
+  ).toBeNull();
+});
+
+test("bulk category reading deduplicates members and keeps new mentions after a partial receipt", async () => {
+  const account = mount(true, true, { unreadCategory: true });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  );
+  expect(prompt.getByText("Channels")).toBeTruthy();
+  const saved = await account.readTeamSidebar();
+  account.markChannelsRead.mockResolvedValueOnce({ [general]: 125 });
+  account.refreshTeamSidebar.mockImplementationOnce(async () => {
+    account.readTeamSidebar.mockResolvedValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        channels: saved.data.channels.map(
+          (
+            room: ReturnType<typeof projectTeamSidebar>["channels"][number],
+          ) => ({
+            ...room,
+            msgCountRoot: room.id === general ? 3 : 0,
+            mentionCountRoot: room.id === design ? 1 : 0,
+          }),
+        ),
+      },
+    });
+    return true;
+  });
+  fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  await screen.findByText("Confirmed 1 of 2 channels.");
+  expect(account.markChannelsRead).toHaveBeenCalledExactlyOnceWith(
+    [general, design],
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", {
+        name: "Mark this category as read?",
+      }),
+    ).getByRole("button", { name: "Mark read" }),
+  );
+  await waitFor(() =>
+    expect(account.markChannelsRead).toHaveBeenLastCalledWith(
+      [design],
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+test("an empty category leaves its bulk command disabled", async () => {
+  const account = mount(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Actions for Channels" }),
+  );
+  const action = await screen.findByRole("button", {
+    name: "Mark all as read",
+  });
+  expect((action as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(action);
+  expect(
+    screen.queryByRole("dialog", { name: "Mark this category as read?" }),
+  ).toBeNull();
+  expect(account.markChannelsRead).not.toHaveBeenCalled();
+});
+
+test("a category with a lost write receipt checks the sidebar without repeating the write", async () => {
+  const account = mount(true, true, { unreadCategory: true });
+  const origin = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  fireEvent.click(origin);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  account.markChannelsRead.mockRejectedValueOnce(Error("Lost response"));
+  fireEvent.click(
+    within(
+      await screen.findByRole("dialog", {
+        name: "Mark this category as read?",
+      }),
+    ).getByRole("button", { name: "Mark read" }),
+  );
+  await screen.findByText("Could not confirm the change.");
+  account.refreshTeamSidebar.mockResolvedValueOnce(true);
+  fireEvent.click(origin);
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Channels" })).getByRole(
+      "button",
+      { name: "Check the list" },
+    ),
+  );
+  await waitFor(() => expect(account.refreshTeamSidebar).toHaveBeenCalled());
+  expect(account.markChannelsRead).toHaveBeenCalledTimes(1);
+});
+
+test("separately grouped unreads are outside the ordinary category command", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    separateUnreads: true,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Actions for Channels" }),
+  );
+  const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+  expect(menu.queryByRole("button", { name: "Mark all as read" })).toBeNull();
+  expect(account.markChannelsRead).not.toHaveBeenCalled();
+});
+
+test.each(["offline", "other team"])(
+  "a bulk confirmation closes on %s and cannot submit the former scope",
+  async (change) => {
+    const account = mount(true, true, { unreadCategory: true });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Actions for Channels" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark all as read" }),
+    );
+    await screen.findByRole("dialog", { name: "Mark this category as read?" });
+    if (change === "offline") {
+      await act(async () => account.setOnline(false));
+      await act(async () => account.setOnline(true));
+    } else {
+      await act(async () => account.setDirectoryScope({ teamId: foreign }));
+      await act(async () => account.setDirectoryScope({ teamId: team.id }));
+    }
+    expect(
+      screen.queryByRole("dialog", { name: "Mark this category as read?" }),
+    ).toBeNull();
+    expect(account.markChannelsRead).not.toHaveBeenCalled();
   },
 );
