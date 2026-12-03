@@ -393,6 +393,7 @@ export function ThreadPane(props: Props) {
           surface: "thread" as const,
           channelId: post.channelId,
           busy:
+            read.actionState === "pending" ||
             read.manual?.status === "writing" ||
             read.manual?.status === "unknown",
           mark(target: LocalPost) {

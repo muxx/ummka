@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
@@ -16,6 +8,7 @@ import type {
 } from "../mattermost/thread-read-coordination.ts";
 import { SidebarActionIcon, SidebarActionMenu } from "./SidebarActionMenu.tsx";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { useThreadActionState } from "./use-thread-pane-read.ts";
 import type {
   ThreadInboxModel,
   ThreadInboxRow,
@@ -68,14 +61,10 @@ export function ThreadReadAction({
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [menu, setMenu] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const needsCheck = useSyncExternalStore(
-    useCallback(
-      (listener) => reads.subscribeCheck(row.id, listener),
-      [reads, row.id],
-    ),
-    () => reads.needsCheck(row.id),
-  );
+  const [working, setWorking] = useState(false);
+  const state = useThreadActionState(reads, row.id);
+  const needsCheck = state === "check";
+  const busy = working || state === "pending";
   const [feedback, setFeedback] = useState<{
     value: string;
     transient?: boolean;
@@ -132,7 +121,12 @@ export function ThreadReadAction({
     return null;
   }
   async function run(button: HTMLButtonElement) {
-    if (busy || (empty && !needsCheck)) return;
+    if (
+      busy ||
+      reads.actionState(row.id) === "pending" ||
+      (empty && !needsCheck)
+    )
+      return;
     button.closest("dialog")?.close();
     setMenu(false);
     anchor.current?.focus({ preventScroll: true });
@@ -141,7 +135,7 @@ export function ThreadReadAction({
       return;
     }
     if (!available()) return;
-    setBusy(true);
+    setWorking(true);
     try {
       await reads.withManualTarget(target, async (command) => {
         const unknown = command.getUncertainty();
@@ -153,7 +147,7 @@ export function ThreadReadAction({
           report(text.markChecked, true);
           return;
         }
-        if (reads.needsCheck(row.id)) {
+        if (reads.actionState(row.id) === "check") {
           report(text.markUnknown);
           return;
         }
@@ -171,6 +165,8 @@ export function ThreadReadAction({
           (result.kind === "not-sent" && result.reason === "previous-unknown")
         ) {
           report(text.markUnknown);
+        } else if (result.kind === "not-sent" && result.reason === "busy") {
+          setFeedback(undefined);
         } else if (result.kind === "not-sent" && result.reason === "empty") {
           report(text.noReplies);
         } else if ("error" in result && result.error) {
@@ -188,7 +184,7 @@ export function ThreadReadAction({
         sessionIssue(failure);
       report(text.markFailed);
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
   return (

@@ -162,6 +162,7 @@ export function useChannelVisit(
     status: "writing" | "confirmed" | "unknown" | "checking";
     postId?: string;
     checkedAt?: number | null;
+    attempted?: { id: string; createAt: number };
   }>();
   const ownManual = manual?.scope === scope ? manual : undefined;
   const [failed, setFailed] = useState<{
@@ -196,7 +197,10 @@ export function useChannelVisit(
     () => () => queue.select(teamId, null, connected.current, () => {}),
     [queue, teamId],
   );
-  async function markUnread(postId: string, collapsedThreads: boolean) {
+  async function markUnread(
+    { id: postId, createAt }: { id: string; createAt: number },
+    collapsedThreads: boolean,
+  ) {
     if (
       !channel ||
       current.current !== scope ||
@@ -208,6 +212,12 @@ export function useChannelVisit(
     scope.pending = true;
     scope.held = true;
     setManual({ scope, status: "writing", postId: ownManual?.postId });
+    const uncertain = {
+      scope,
+      status: "unknown" as const,
+      postId: ownManual?.postId,
+      attempted: { id: postId, createAt },
+    };
     queue.select(teamId, null, true, receive);
     try {
       return await queue.enqueue(async () => {
@@ -222,7 +232,7 @@ export function useChannelVisit(
           if (mark) queue.publishMark(mark);
           if (current.current !== scope) return;
           if (!mark) {
-            setManual({ scope, status: "unknown", postId: ownManual?.postId });
+            setManual(uncertain);
             return;
           }
           setManual({ scope, status: "confirmed", postId });
@@ -235,8 +245,7 @@ export function useChannelVisit(
           else if (cause === "forbidden") {
             scope.held = Boolean(ownManual?.postId);
             setManual(ownManual);
-          } else
-            setManual({ scope, status: "unknown", postId: ownManual?.postId });
+          } else setManual(uncertain);
           throw error;
         }
       });
@@ -261,14 +270,19 @@ export function useChannelVisit(
       queue.publishMark(mark);
       const sidebar = await account.readTeamSidebar(teamId);
       if (current.current !== scope || !sidebar) return;
-      setManual({
-        scope,
-        status: "confirmed",
-        checkedAt: unreadVisitTime(
-          sidebar.data.channels.find((row) => row.id === channel),
-          collapsed,
-        ),
-      });
+      const row = sidebar.data.channels.find((row) => row.id === channel);
+      const effective =
+        row &&
+        BigInt(mark.order) >= BigInt(sidebar.memberOrders?.[channel] ?? 0)
+          ? { ...row, ...mark.counts }
+          : row;
+      const checkedAt = unreadVisitTime(effective, collapsed);
+      const target = ownManual.attempted;
+      setManual(
+        target && checkedAt === target.createAt - 1
+          ? { scope, status: "confirmed", postId: target.id }
+          : { scope, status: "confirmed", checkedAt },
+      );
     } finally {
       scope.pending = false;
       setManual((value) =>

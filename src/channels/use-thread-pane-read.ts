@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type {
@@ -19,6 +20,19 @@ import { workspaceFailure } from "./workspace-data.ts";
 
 type Mark = Pick<ThreadInboxRow, "unreadReplies" | "lastViewedAt">;
 
+export function useThreadActionState(
+  reads: AccountThreadReads | undefined,
+  rootId: string,
+) {
+  return useSyncExternalStore(
+    useCallback(
+      (listener) => reads?.subscribeActions(rootId, listener) ?? (() => {}),
+      [reads, rootId],
+    ),
+    () => reads?.actionState(rootId) ?? "ready",
+  );
+}
+
 export function useThreadPaneRead(
   reads: AccountThreadReads | undefined,
   inbox: ThreadInboxModel | null | undefined,
@@ -29,6 +43,7 @@ export function useThreadPaneRead(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
+  const actionState = useThreadActionState(reads, rootId);
   const [visit, setVisit] = useState<ThreadReadVisit>();
   const [listed] = useState(
     () =>
@@ -140,6 +155,7 @@ export function useThreadPaneRead(
       !visit ||
       !inbox ||
       manualPending.current ||
+      reads?.actionState(rootId) === "pending" ||
       inbox.isRootUnavailable(rootId)
     )
       return;
@@ -166,6 +182,10 @@ export function useThreadPaneRead(
       if (inbox.isRootUnavailable(rootId)) return;
       if (result.kind === "confirmed") {
         await inbox.confirmRead(result.mark);
+        return;
+      }
+      if (result.kind === "not-sent" && result.reason === "busy") {
+        setManual(manual);
         return;
       }
       if (
@@ -224,6 +244,7 @@ export function useThreadPaneRead(
   return {
     visit,
     action,
+    actionState,
     denied,
     manual,
     markFromPost,

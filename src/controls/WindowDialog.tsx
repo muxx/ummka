@@ -12,8 +12,12 @@ import "./window-dialog.css";
 type Presentation = "task" | "actions" | "alert" | "screen";
 type DialogProps = ComponentProps<"dialog">;
 
-export function prefersActionSheet() {
-  return isMobile && window.innerWidth <= 740;
+export function prefersActionSheet(compact = window.innerWidth <= 740) {
+  return (
+    isMobile &&
+    (compact ||
+      (window.innerWidth > window.innerHeight && window.innerHeight <= 740))
+  );
 }
 
 export function WindowDialog({

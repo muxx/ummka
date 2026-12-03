@@ -1,6 +1,5 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
-import { isMobile } from "../build-platform.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
@@ -122,10 +121,7 @@ export function SidebarActionMenu({
     const box = dialog.current;
     if (!box) return;
     const position = () => {
-      // Rotation changes the long edge of a phone, not its action surface.
-      const phoneLandscape =
-        window.innerHeight <= 740 && window.innerWidth > window.innerHeight;
-      if (isMobile && (compact || phoneLandscape)) {
+      if (prefersActionSheet(compact)) {
         box.style.removeProperty("left");
         box.style.removeProperty("top");
         return;

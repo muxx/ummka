@@ -3886,7 +3886,7 @@ export function ChannelsWorkspace({
               return;
             }
             void channelVisit
-              .markUnread(post.id, settings?.collapsedThreads === true)
+              .markUnread(post, settings?.collapsedThreads === true)
               .then(
                 (applied) => {
                   if (applied)

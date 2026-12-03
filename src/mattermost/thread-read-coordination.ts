@@ -86,10 +86,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
       const account = JSON.stringify([canonicalServerUrl(serverUrl), userId]);
       connections.get(account)?.();
       const lifetime = new AbortController();
-      const checkListeners = new Map<string, Set<() => void>>();
+      const actionListeners = new Map<string, Set<() => void>>();
       const keyFor = (rootId: string) => JSON.stringify([account, rootId]);
-      function notifyCheck(rootId: string) {
-        for (const listener of checkListeners.get(rootId) ?? []) listener();
+      function notifyActions(rootId: string) {
+        for (const listener of actionListeners.get(rootId) ?? []) listener();
       }
       const visits = new Map<
         string,
@@ -118,17 +118,21 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
       }
       const binding = {
         close,
-        needsCheck(rootId: string) {
+        actionState(rootId: string): "pending" | "check" | "ready" {
           const root = roots.get(keyFor(rootId));
-          return !!root?.unknown && root.checked !== root.unknown;
+          if (root?.waiting || (root?.active && root.active.action !== "auto"))
+            return "pending";
+          return root?.unknown && root.checked !== root.unknown
+            ? "check"
+            : "ready";
         },
-        subscribeCheck(rootId: string, listener: () => void) {
-          const listeners = checkListeners.get(rootId) ?? new Set();
-          checkListeners.set(rootId, listeners);
+        subscribeActions(rootId: string, listener: () => void) {
+          const listeners = actionListeners.get(rootId) ?? new Set();
+          actionListeners.set(rootId, listeners);
           listeners.add(listener);
           return () => {
             listeners.delete(listener);
-            if (!listeners.size) checkListeners.delete(rootId);
+            if (!listeners.size) actionListeners.delete(rootId);
           };
         },
         visit(
@@ -182,7 +186,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           function setUncertainty(unknown?: Unknown) {
             root.unknown = unknown;
             root.checked = undefined;
-            notifyCheck(rootId);
+            notifyActions(rootId);
             publishAutoReview(
               unknown?.action === "auto" ? { kind: "unconfirmed" } : undefined,
             );
@@ -200,6 +204,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               cancel: () => controller.abort(cancelled),
             };
             root.active = operation;
+            if (command.kind !== "auto") notifyActions(rootId);
             if (command.kind === "auto") runningAuto = operation;
             const deadline = setTimeout(
               () =>
@@ -300,6 +305,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               root.revision = Symbol();
             }
             root.waiting?.settle(outcome);
+            if (command.kind !== "auto") notifyActions(rootId);
             releaseRoot();
             return outcome;
           }
@@ -362,7 +368,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                       : undefined;
                   visits.get(rootId)?.accept(state, selected, true);
                 }
-                notifyCheck(rootId);
+                notifyActions(rootId);
               }
               return state;
             },
@@ -395,6 +401,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   root.waiting = undefined;
                   lifetime.signal.removeEventListener("abort", ownerClosed);
                   resolve(outcome);
+                  notifyActions(rootId);
                   releaseRoot();
                 }
                 function ownerClosed() {
@@ -421,6 +428,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 lifetime.signal.addEventListener("abort", ownerClosed, {
                   once: true,
                 });
+                notifyActions(rootId);
                 if (!pendingAuto.sent) pendingAuto.cancel();
               });
             },

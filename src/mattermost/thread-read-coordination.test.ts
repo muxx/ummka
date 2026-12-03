@@ -518,19 +518,22 @@ test("opening a list row during its write delivers the receipt and holds automat
 test("checking an uncertain manual receipt publishes the signed state to the pane and unlocks all actions", async () => {
   const proof = fixture();
   proof.visit.detach();
-  const notify = vi.fn(),
-    changed = vi.fn();
-  const unsubscribe = proof.account.subscribeCheck(root, changed);
+  const notify = vi.fn();
+  const states: string[] = [];
+  const unsubscribe = proof.account.subscribeActions(root, () => {
+    const state = proof.account.actionState(root);
+    if (states.at(-1) !== state) states.push(state);
+  });
   const pane = proof.account.visit(target, notify);
   proof.request.mockRejectedValueOnce(new Error("lost receipt"));
   expect((await pane.manual(unreadCommand())).kind).toBe("unknown");
-  expect(proof.account.needsCheck(root)).toBe(true);
+  expect(proof.account.actionState(root)).toBe("check");
   const state = await proof.account.withManualTarget(target, (commands) =>
     commands.observe(),
   );
   expect(notify).toHaveBeenCalledWith(state, undefined, true);
-  expect(proof.account.needsCheck(root)).toBe(false);
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(proof.account.actionState(root)).toBe("ready");
+  expect(states).toEqual(["pending", "check", "ready"]);
   expect(proof.writes).toHaveLength(1);
   unsubscribe();
 });

@@ -14031,45 +14031,63 @@ test("a manual mark from the channel menu waits for confirmation and survives a 
   expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
 });
 
-test("checking an unconfirmed channel mark reads the membership without resending the write", async () => {
-  const account = mount(true);
-  account.recordChannelUnread.mockRejectedValueOnce(Error("response lost"));
-  fireEvent.click(await rowActions(root.message));
-  fireEvent.click(
-    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
-  );
-  const check = await screen.findByRole("button", {
-    name: "Check unread mark",
-  });
-  expect(
-    screen.queryByRole("separator", { name: "Unread messages" }),
-  ).toBeNull();
-  account.checkChannelMember.mockResolvedValueOnce({
-    channelId: general,
-    order: "13",
-    counts: {
-      lastViewedAt: 123,
-      msgCount: 0,
-      msgCountRoot: 0,
-      mentionCount: 1,
-      mentionCountRoot: 0,
-      urgentMentionCount: 0,
-    },
-  });
-  const before = account.refreshTeamSidebar.mock.calls.length;
-  fireEvent.click(check);
-  await waitFor(() =>
+test.each([true, false])(
+  "checking an unconfirmed channel mark uses the signed boundary for an own post (matches: %s)",
+  async (matches) => {
+    const later = {
+      ...root,
+      id: "l".repeat(26),
+      rootId: null,
+      createAt: 180,
+      message: "Later incoming post",
+      userId: foreign,
+      messageSource: null,
+    };
+    const account = mount(true, true, { additionalPosts: [later] });
+    account.recordChannelUnread.mockRejectedValueOnce(Error("response lost"));
+    fireEvent.click(await rowActions(root.message));
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+    );
+    const check = await screen.findByRole("button", {
+      name: "Check unread mark",
+    });
     expect(
-      screen.queryByRole("button", { name: "Check unread mark" }),
-    ).toBeNull(),
-  );
-  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before);
-  expect(account.checkChannelMember).toHaveBeenCalledExactlyOnceWith(
-    team.id,
-    general,
-  );
-  expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
-});
+      screen.queryByRole("separator", { name: "Unread messages" }),
+    ).toBeNull();
+    account.checkChannelMember.mockResolvedValueOnce({
+      channelId: general,
+      order: "13",
+      counts: {
+        lastViewedAt: matches ? root.createAt - 1 : 123,
+        msgCount: 0,
+        msgCountRoot: 0,
+        mentionCount: 1,
+        mentionCountRoot: 1,
+        urgentMentionCount: 0,
+      },
+    });
+    const before = account.refreshTeamSidebar.mock.calls.length;
+    fireEvent.click(check);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Check unread mark" }),
+      ).toBeNull(),
+    );
+    const divider = screen.getByRole("separator", { name: "Unread messages" });
+    expect(
+      divider
+        .closest("[data-live-unread]")
+        ?.nextElementSibling?.getAttribute("data-post-id"),
+    ).toBe(matches ? root.id : later.id);
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(before);
+    expect(account.checkChannelMember).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      general,
+    );
+    expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("marking a reply in its mounted thread waits for its own receipt and preserves the channel", async () => {
   const account = mount(true);
@@ -14099,6 +14117,14 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
   );
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
+  fireEvent.click(pane.getByRole("button", { name: "Discussion actions" }));
+  const header = within(
+    await screen.findByRole("dialog", { name: "Discussion actions" }),
+  );
+  const repeated = header.getByRole("button", { name: "Mark as unread" });
+  expect(repeated.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(repeated);
+  expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
   await act(async () =>
     held.resolve({
       id: root.id,
@@ -14114,6 +14140,12 @@ test("marking a reply in its mounted thread waits for its own receipt and preser
       ?.querySelector("[data-post-id]")
       ?.getAttribute("data-post-id"),
   ).toBe(reply.id);
+  expect(
+    header
+      .getByRole("button", { name: "Mark as read" })
+      .getAttribute("aria-disabled"),
+  ).toBe("false");
+  expect(screen.queryByText("Couldn’t update the read status.")).toBeNull();
   fireEvent(window, new Event("focus"));
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(
@@ -14467,3 +14499,43 @@ test("checking a lost header mark updates the open divider and next command with
   expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
+
+test.each(["channel", "thread"])(
+  "the %s message menu stays in the phone sheet after rotation",
+  async (surface) => {
+    const mobile = vi
+      .spyOn(buildPlatform, "isMobile", "get")
+      .mockReturnValue(true);
+    try {
+      vi.stubGlobal("innerWidth", 390);
+      vi.stubGlobal("innerHeight", 844);
+      mount(true);
+      let pane: HTMLElement | undefined;
+      if (surface === "thread") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+        );
+        pane = await screen.findByRole("complementary", { name: "Thread" });
+      }
+      const opener = await rowActions(
+        pane ? reply.message : root.message,
+        pane,
+      );
+      fireEvent.click(opener);
+      const menu = await savingMenu();
+      const box = menu
+        .getByRole("button", { name: "Mark as unread" })
+        .closest("dialog");
+      expect(box?.dataset.presentation).toBe("actions");
+      vi.stubGlobal("innerWidth", 844);
+      vi.stubGlobal("innerHeight", 390);
+      fireEvent(window, new Event("resize"));
+      expect(box?.style.top).toBe("");
+      expect(box?.style.left).toBe("");
+      fireEvent.click(menu.getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    } finally {
+      mobile.mockRestore();
+    }
+  },
+);
