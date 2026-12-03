@@ -1520,6 +1520,29 @@ test("a startup directory error lets a user decline the queued link", async () =
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
 });
 
+test("the empty team screen lets a pending lookup release the next link", async () => {
+  queue.push({ id: "first", href: href(root.id) });
+  const { account } = boot();
+  account.readJoinedTeams.mockResolvedValue({ teams: [], selectedTeam: null });
+  account.readPostDestination.mockImplementationOnce(
+    () => new Promise<never>(() => undefined),
+  );
+  await screen.findByText("You haven’t joined any teams on this server yet.");
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledOnce(),
+  );
+  act(() => enqueue("next", href(reply.id)));
+  expect(acks).toEqual([]);
+  closeLink();
+  await waitFor(() =>
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      root.id,
+      reply.id,
+    ]),
+  );
+  expect(acks.map(({ id }) => id)).toEqual(["first"]);
+});
+
 test.skipIf(isMobile)(
   "copy feedback gets space while a link error is open",
   async () => {
