@@ -541,7 +541,12 @@ class TimelineScroller extends Component<ScrollProps> {
           edgeLoading(previous.edgeReads) ||
           edgeLoading(this.props.edgeReads),
       ),
-      focused,
+      // Post actions manage their own focus during local edits and reactions.
+      focused:
+        previous.page !== this.props.page ||
+        edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
+          ? focused
+          : undefined,
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
