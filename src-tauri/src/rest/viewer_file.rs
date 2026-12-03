@@ -8,6 +8,8 @@ struct Descriptor {
     channel_id: String,
     name: String,
     #[serde(default)]
+    archived: bool,
+    #[serde(default)]
     mime_type: String,
 }
 
@@ -21,7 +23,8 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
         return None;
     }
     let parsed: Descriptor = serde_json::from_slice(raw).ok()?;
-    if parsed.id != file
+    if parsed.archived
+        || parsed.id != file
         || parsed.post_id != post
         || !super::is_mattermost_id(&parsed.channel_id)
         || parsed.name.trim().is_empty()
@@ -49,7 +52,6 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
     })
 }
 
-#[cfg(target_os = "android")]
 pub(crate) enum ViewerFileError {
     Transport(super::TransportError),
     Server {
@@ -60,14 +62,33 @@ pub(crate) enum ViewerFileError {
     InvalidFile,
     Cancelled,
 }
-#[cfg(target_os = "android")]
+impl std::fmt::Display for ViewerFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transport(error) => error.fmt(f),
+            Self::Server {
+                error,
+                history_limited,
+            } => write!(
+                f,
+                "File information refused (HTTP {}, history limited: {history_limited})",
+                error.status_code
+            ),
+            Self::UnexpectedStatus(status) => {
+                write!(f, "Unexpected file information status {status}")
+            }
+            Self::InvalidFile => f.write_str("Invalid file information"),
+            Self::Cancelled => f.write_str("File information read cancelled"),
+        }
+    }
+}
+
 impl From<super::TransportError> for ViewerFileError {
     fn from(cause: super::TransportError) -> Self {
         Self::Transport(cause)
     }
 }
 
-#[cfg(target_os = "android")]
 async fn read(
     mut response: reqwest::Response,
     token: &crate::sessions::SessionToken,
@@ -100,7 +121,6 @@ async fn read(
         .ok_or(ViewerFileError::InvalidFile)
 }
 
-#[cfg(target_os = "android")]
 impl super::RestConnection {
     pub(crate) async fn viewer_file(
         &self,

@@ -57,49 +57,57 @@ type MediaSaveProps = {
   save: (signal: AbortSignal) => Promise<unknown>;
   language: EntryLanguage;
   name: string;
+  tile?: (activate: () => void, disabled: boolean) => ReactNode;
 };
 
 export function MediaSave(props: MediaSaveProps) {
   return useContext(MediaDownloads) ? (
     <MediaSaveButton key={props.name} {...props} />
-  ) : null;
+  ) : (
+    (props.tile?.(() => {}, true) ?? null)
+  );
 }
 
-function MediaSaveButton({ save, language, name }: MediaSaveProps) {
+function MediaSaveButton({ save, language, name, tile }: MediaSaveProps) {
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const [error, setError] = useState("");
   const start = useMediaAction(name);
   const label = (language === "ru" ? "Скачать " : "Download ") + name;
+  async function activate() {
+    if (pending.current) return;
+    pending.current = true;
+    const signal = start();
+    setBusy(true);
+    setError("");
+    try {
+      if ((await save(signal)) === "missing") throw new Error("Missing file");
+    } catch (cause) {
+      if (!signal.aborted && cause !== "cancelled")
+        setError(
+          cause === "disabled"
+            ? language === "ru"
+              ? "Скачивание запрещено сервером"
+              : "Downloads are disabled by the server"
+            : language === "ru"
+              ? "Не удалось скачать файл"
+              : "Couldn’t download the file",
+        );
+    } finally {
+      pending.current = false;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
   return (
     <>
+      {tile?.(activate, busy)}
       <button
         className="media-action"
         type="button"
         aria-label={label}
         title={label}
         disabled={busy}
-        onClick={async () => {
-          const signal = start();
-          setBusy(true);
-          setError("");
-          try {
-            if ((await save(signal)) === "missing")
-              throw new Error("Missing file");
-          } catch (cause) {
-            if (!signal.aborted && cause !== "cancelled")
-              setError(
-                cause === "disabled"
-                  ? language === "ru"
-                    ? "Скачивание запрещено сервером"
-                    : "Downloads are disabled by the server"
-                  : language === "ru"
-                    ? "Не удалось скачать файл"
-                    : "Couldn’t download the file",
-              );
-          } finally {
-            if (!signal.aborted) setBusy(false);
-          }
-        }}
+        onClick={activate}
       >
         <Mark icon="download" />
       </button>

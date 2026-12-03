@@ -15,6 +15,7 @@ mod visibility;
 pub(crate) use visibility::VisibilityWrite;
 pub use visibility::{ConversationVisibility, VisibilityObservation, VisibilityVersion};
 mod attachments;
+pub(crate) use attachments::text_document;
 mod attempts;
 mod cards;
 mod command_catalog;

@@ -938,7 +938,16 @@ test("gallery navigation reaches a fifth image and returns focus to the tile tha
 });
 
 test("a plain file tile and its download button both save exactly one original", async () => {
-  const save = vi.fn().mockResolvedValue("saved");
+  let finish!: (value: string) => void;
+  const save = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue("saved");
   const post = message({
     files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
   });
@@ -951,10 +960,15 @@ test("a plain file tile and its download button both save exactly one original",
     name: /Download index.html/,
   });
   expect(actions).toHaveLength(2);
-  for (const action of actions) {
-    await act(async () => fireEvent.click(action));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  }
+  fireEvent.click(actions[0]);
+  fireEvent.click(actions[1]);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(
+    actions.every((button) => (button as HTMLButtonElement).disabled),
+  ).toBe(true);
+  await act(async () => finish("saved"));
+  await act(async () => fireEvent.click(actions[1]));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(save.mock.calls).toEqual([
     [post.id, a, "index.html", true, expect.any(AbortSignal)],
     [post.id, a, "index.html", true, expect.any(AbortSignal)],
@@ -1015,6 +1029,29 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
     fireEvent.click(screen.getByRole("button", { name: "Close" })),
   );
   expect(signal.aborted).toBe(true);
+});
+
+test("a bare file ID resolved to Markdown opens the document from its tile", async () => {
+  const post = message({ fileIds: [a] });
+  const readMessageDocument = vi.fn().mockResolvedValue("# Resolved document");
+  const fixture = setup([post], "en", true, {
+    readMessageDocument,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  });
+  fixture.readPostFiles.mockResolvedValue([
+    { id: a, name: "notes.md", mimeType: "text/markdown", size: 19 },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Resolved document" }),
+  ).toBeTruthy();
+  expect(readMessageDocument).toHaveBeenCalledWith(
+    post.id,
+    a,
+    true,
+    expect.any(AbortSignal),
+  );
 });
 
 test("saving a cold Android PDF waits for the reader's existing acquisition", async () => {

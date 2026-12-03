@@ -21,10 +21,8 @@ import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
   ImageStage,
-  MediaDownloads,
   MediaHeader,
   MediaSave,
-  useMediaAction,
 } from "./MediaViewer.tsx";
 import { PdfReader, type ReaderConnection } from "./PdfReader.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
@@ -743,6 +741,19 @@ export function PublishedAttachments({
             !isPicture(item) &&
             !isReadablePdf(item) &&
             !textFormat(item);
+          const tile = (activate?: () => void, disabled = false) => (
+            <AttachmentButton
+              compact
+              item={item}
+              index={i}
+              language={language}
+              addressed={window.resultFile === item.id}
+              offlineOwner={window.online ? undefined : window.connection}
+              open={(button) => window.open(row, item.id, button)}
+              download={activate}
+              disabled={disabled}
+            />
+          );
           return (
             <li key={item.id}>
               {onlyPictures ? (
@@ -777,18 +788,14 @@ export function PublishedAttachments({
                 </button>
               ) : (
                 <>
-                  <AttachmentButton
-                    compact
-                    item={item}
-                    index={i}
-                    language={language}
-                    addressed={window.resultFile === item.id}
-                    offlineOwner={window.online ? undefined : window.connection}
-                    open={(button) => window.open(row, item.id, button)}
-                    download={downloadOnly ? save : undefined}
-                  />
+                  {!downloadOnly && tile()}
                   {save && (
-                    <MediaSave save={save} language={language} name={name} />
+                    <MediaSave
+                      save={save}
+                      language={language}
+                      name={name}
+                      tile={downloadOnly ? tile : undefined}
+                    />
                   )}
                 </>
               )}
@@ -830,6 +837,7 @@ function AttachmentButton({
   offlineOwner,
   compact = false,
   download,
+  disabled,
   open,
 }: {
   item: PublishedFile;
@@ -838,14 +846,13 @@ function AttachmentButton({
   addressed?: boolean;
   offlineOwner?: ReaderConnection;
   compact?: boolean;
-  download?: (signal: AbortSignal) => Promise<unknown>;
+  download?: () => void;
+  disabled?: boolean;
   open: (button: HTMLButtonElement) => void;
 }) {
-  const allowed = useContext(MediaDownloads);
   const text = attachmentCopy[language];
   const name = attachmentName(item, index + 1, language);
   const [missing, setMissing] = useState<ReaderConnection>();
-  const [error, setError] = useState(false);
   const pdf = isReadablePdf(item);
   useEffect(() => {
     if (!offlineOwner || !pdf) return;
@@ -857,7 +864,6 @@ function AttachmentButton({
       setMissing(undefined);
     }
   }, [item.id, offlineOwner, pdf]);
-  const start = useMediaAction(item.id);
   const cue =
     pdf && missing && missing === offlineOwner
       ? pdfCopy[language].offlineCard
@@ -865,7 +871,7 @@ function AttachmentButton({
   return (
     <button
       type="button"
-      disabled={Boolean(download) && !allowed}
+      disabled={disabled}
       className="post-file"
       data-thumbnail={
         (compact ? isPicture(item) : !item.archived && item.hasPreviewImage) ||
@@ -883,18 +889,7 @@ function AttachmentButton({
       ]
         .filter(Boolean)
         .join(", ")}
-      onClick={async (event) => {
-        if (!download) {
-          open(event.currentTarget);
-          return;
-        }
-        setError(false);
-        try {
-          if ((await download(start())) === "missing") setError(true);
-        } catch (e) {
-          if (e !== "cancelled") setError(true);
-        }
-      }}
+      onClick={(event) => (download ? download() : open(event.currentTarget))}
     >
       {(compact ? isPicture(item) : !item.archived && item.hasPreviewImage) && (
         <FileImage
@@ -936,13 +931,6 @@ function AttachmentButton({
         {!hasDetails(item) && <small>{text.onServer}</small>}
         {item.archived && <small>{text.archived}</small>}
         {cue && <small>{cue}</small>}
-        {error && (
-          <small role="alert">
-            {language === "ru"
-              ? "Не удалось скачать файл"
-              : "Couldn’t download the file"}
-          </small>
-        )}
       </span>
     </button>
   );

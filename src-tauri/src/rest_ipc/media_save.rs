@@ -107,6 +107,8 @@ pub(crate) async fn save_message_media<R: Runtime>(
                 4 => ("webp", "image/webp"),
                 5 => ("avif", "image/avif"),
                 6 => ("heif", "image/heif"),
+                7 => ("bmp", "image/bmp"),
+                8 => ("tiff", "image/tiff"),
                 _ => return Err(Error::Unavailable),
             };
             (
@@ -184,17 +186,36 @@ pub(crate) async fn read_message_document<R: Runtime>(
         let file = file_id.clone();
         owner.with_history(&accounts, move |history| {
             let Some(visible) = history.read_post(&post)? else {
-                return Ok(false);
+                return Ok(Some(false));
             };
-            Ok(visible.has_text_attachment(&file)
-                && !history
-                    .card_image_visibility(&visible.channel_id, &post)?
-                    .departed)
+            if history
+                .card_image_visibility(&visible.channel_id, &post)?
+                .departed
+            {
+                return Ok(Some(false));
+            }
+            Ok(visible.text_attachment(&file))
         })
     };
-    if !authorize().await.map_err(|_| Error::Unavailable)? {
-        return Err(Error::Unavailable);
-    }
+    let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
+        Some(true) => false,
+        Some(false) => return Err(Error::Unavailable),
+        None if online => {
+            let info = owner
+                .http
+                .viewer_file(&post_id, &file_id, cancel)
+                .await
+                .map_err(|e| match e {
+                    crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
+                    _ => Error::Unavailable,
+                })?;
+            if !crate::history::text_document(Some(&info.mime), None, Some(&info.name)) {
+                return Err(Error::Unavailable);
+            }
+            true
+        }
+        None => return Err(Error::Unavailable),
+    };
     let cache = owner
         .http
         .original_cache(&accounts)
@@ -223,7 +244,10 @@ pub(crate) async fn read_message_document<R: Runtime>(
     }
     if content.len() as u64 > MAX_TEXT
         || content.contains('\0')
-        || !authorize().await.map_err(|_| Error::Unavailable)?
+        || !authorize()
+            .await
+            .map_err(|_| Error::Unavailable)?
+            .unwrap_or(confirmed)
     {
         return Err(Error::Unavailable);
     }
