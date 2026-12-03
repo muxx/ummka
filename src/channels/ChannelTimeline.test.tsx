@@ -1081,7 +1081,11 @@ test.each(["track click", "diagonal wheel"])(
   },
 );
 
-test("growing the viewport to the older edge only pages on the next gesture", () => {
+test.each(["viewport grows", "message shrinks"] as const)(
+  "a clamped offset only pages on the next gesture when the %s",
+  checkClampedOffset,
+);
+function checkClampedOffset(change: "viewport grows" | "message shrinks") {
   let resize!: ResizeObserverCallback;
   vi.stubGlobal(
     "ResizeObserver",
@@ -1104,11 +1108,13 @@ test("growing the viewport to the older edge only pages on the next gesture", ()
   const row = pane.querySelector("article");
   if (!frame || !row) throw Error("Missing mounted timeline");
   let offset = 0;
+  let contentHeight = 720;
   Object.defineProperties(pane, {
     clientHeight: { get: () => Number.parseInt(pane.style.height) || 250 },
-    scrollHeight: { value: 720 },
+    scrollHeight: { get: () => contentHeight },
     scrollTop: {
-      get: () => Math.min(offset, Math.max(0, 720 - pane.clientHeight)),
+      get: () =>
+        Math.min(offset, Math.max(0, contentHeight - pane.clientHeight)),
       set: (value: number) => {
         offset = value;
       },
@@ -1120,11 +1126,11 @@ test("growing the viewport to the older edge only pages on the next gesture", ()
   vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 390, 36),
   );
-  const fit = (height: number) =>
+  const resized = (target: Element, height: number) =>
     resize(
       [
         {
-          target: frame,
+          target,
           contentRect: new DOMRect(0, 0, 390, height),
           borderBoxSize: [],
           contentBoxSize: [],
@@ -1133,18 +1139,22 @@ test("growing the viewport to the older edge only pages on the next gesture", ()
       ],
       {} as ResizeObserver,
     );
-  fit(250);
+  resized(frame, 250);
   setTimelineScrollTop(pane, 470);
   fireEvent.scroll(pane);
-  for (const height of [550, 950]) {
-    fit(height);
+  for (const end of [90, 0]) {
+    if (change === "viewport grows") resized(frame, contentHeight - end);
+    else {
+      contentHeight = pane.clientHeight + end;
+      resized(row, 36);
+    }
     fireEvent.scroll(pane);
     expect(load).not.toHaveBeenCalled();
   }
   expect(pane.scrollTop).toBe(0);
   fireEvent.wheel(pane, { deltaY: -72 });
   expect(load.mock.calls).toEqual([["older", "first"]]);
-});
+}
 
 test("an outward gesture loads a short window without a scroll event", () => {
   const history = page(post("only", 10));

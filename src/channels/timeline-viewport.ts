@@ -11,12 +11,16 @@ export function observeTimelineOffset(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane) ?? top;
   scrollOffsets.set(pane, top);
-  return top - previous;
+  if (top === previous) return 0;
+  // Layout can shorten the scroll range before either observer sees it.
+  // Only movement within the range that still exists belongs to the reader.
+  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  return Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   pane.scrollTop = top;
-  observeTimelineOffset(pane);
+  scrollOffsets.set(pane, pane.scrollTop);
 }
 
 export function isReadingVisible(pane: HTMLElement) {
