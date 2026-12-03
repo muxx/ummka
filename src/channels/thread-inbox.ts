@@ -5,7 +5,10 @@ import {
   type ChannelPostChange,
   mergePostObservation,
 } from "../mattermost/channel-post-records.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LiveHistoryAccess,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import type {
   RemovedThreadRoot,
   RetainedThreadReplies,
@@ -311,9 +314,21 @@ export function openThreadInbox(
         channelId,
         subscribeToHistory(
           channelId,
-          (_source, changes, _order, signedReadStartedAt) => {
-            if (changes?.length)
-              observeParkedPosts(channelId, changes, signedReadStartedAt);
+          (
+            _source,
+            changes,
+            _order,
+            signedReadStartedAt,
+            _reaction,
+            access,
+          ) => {
+            if (changes?.length || access?.length)
+              observeParkedPosts(
+                channelId,
+                changes ?? [],
+                signedReadStartedAt,
+                access,
+              );
           },
         ),
       );
@@ -323,6 +338,7 @@ export function openThreadInbox(
     channelId: string,
     changes: readonly ChannelPostChange[],
     signedReadStartedAt?: number,
+    access: readonly LiveHistoryAccess[] = [],
   ) {
     function update(prior: LocalPost, change: ChannelPostChange | undefined) {
       const priorRead =
@@ -349,15 +365,23 @@ export function openThreadInbox(
     for (const [key, window] of parked) {
       const { root, replies, cardRevisions } = window.replies;
       if (root.channelId !== channelId) continue;
+      const withheld = (post: LocalPost) =>
+        access.some((restriction) =>
+          restriction.kind === "cutoff"
+            ? post.createAt <= restriction.time
+            : post.id === restriction.postId,
+        );
+      const removed = (post: LocalPost) =>
+        withheld(post) || byId.get(post.id)?.kind === "remove";
       const rootChange = byId.get(root.id);
-      if (rootChange?.kind === "remove") {
+      if (removed(root)) {
         revokeRoot(root.id);
         continue;
       }
       const nextRoot = update(root, rootChange);
       const nextReplies = replies.flatMap((reply) => {
         const change = byId.get(reply.id);
-        return change?.kind === "remove" ? [] : [update(reply, change)];
+        return removed(reply) ? [] : [update(reply, change)];
       });
       if (
         nextRoot === root &&
@@ -367,24 +391,22 @@ export function openThreadInbox(
         continue;
       const nextCardRevisions = new Map(cardRevisions);
       for (const reply of replies) {
-        if (byId.get(reply.id)?.kind === "remove")
-          nextCardRevisions.delete(reply.id);
+        if (removed(reply)) nextCardRevisions.delete(reply.id);
       }
       const place = window.place;
       const id = place.id;
       const index = replies.findIndex((reply) => reply.id === id);
       const newId =
-        index >= 0 && id && byId.get(id)?.kind === "remove"
+        index >= 0 && removed(replies[index])
           ? (
-              replies
-                .slice(index + 1)
-                .find((reply) => byId.get(reply.id)?.kind !== "remove") ??
+              replies.slice(index + 1).find((reply) => !removed(reply)) ??
               nextReplies.at(-1)
             )?.id
           : id;
+      const focused = place.focus;
       const focus =
-        place.focus?.kind === "reply" &&
-        byId.get(place.focus.id)?.kind === "remove"
+        focused?.kind === "reply" &&
+        replies.some((reply) => reply.id === focused.id && removed(reply))
           ? { kind: "feed" as const }
           : place.focus;
       parked.set(key, {

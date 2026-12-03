@@ -317,7 +317,7 @@ test("a focused thread denial restricts only that root above the channel cutoff"
   );
   expect(onHistoryAccess.mock.calls).toEqual([
     [{ kind: "cutoff", time: 30 }],
-    [{ kind: "unavailable", postId: rootId }],
+    [{ kind: "body", postId: rootId }],
   ]);
 });
 

@@ -4781,6 +4781,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   const second = {
     ...first,
     id: "y".repeat(26),
+    channelId: general,
     message: "Second inbox discussion",
   };
   const fixture = (
@@ -4805,6 +4806,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
     [second.id, second],
   ]);
   const destination = await account.readPostDestination(first.id);
+  if (!destination.team) throw Error("Expected a team channel");
   account.readPostDestination.mockClear();
   let selectFirst = 0;
   account.readPostDestination.mockImplementation(async (id) => {
@@ -4817,12 +4819,18 @@ test("shows the cold root and returns to retained replies while the inbox revali
         throw new ResponseError(new Response(null, { status: 403 }), "Revoked");
       }
     }
-    return { ...destination, postId: id };
+    const post = byId.get(id);
+    if (!post) throw Error("Unknown fixture destination");
+    return {
+      ...destination,
+      postId: id,
+      channel: { ...destination.channel, id: post.channelId },
+    };
   });
   account.readPostAnchor.mockImplementation(async (id) => {
     const post = byId.get(id);
     if (!post) throw Error("Unknown fixture post");
-    return { postId: id, channelId: design, rootId: null, post };
+    return { postId: id, channelId: post.channelId, rootId: null, post };
   });
   const originalA = {
     ...reply,
@@ -4846,6 +4854,11 @@ test("shows the cold root and returns to retained replies while the inbox revali
     createAt: deletedA.createAt - 1,
     updateAt: deletedA.updateAt - 1,
   };
+  const archivedA = {
+    ...deletedA,
+    id: "v".repeat(26),
+    message: "Archived while in General",
+  };
   const freshA = {
     ...originalA,
     id: "l".repeat(26),
@@ -4861,12 +4874,13 @@ test("shows the cold root and returns to retained replies while the inbox revali
       query.rootId === first.id
         ? query.cursor
           ? [freshA]
-          : [originalA, deletedA, unobservedA]
+          : [originalA, deletedA, unobservedA, archivedA]
         : [
             {
               ...originalA,
               id: "q".repeat(26),
               rootId: second.id,
+              channelId: general,
               message: "Answer from second discussion",
             },
           ];
@@ -4897,8 +4911,19 @@ test("shows the cold root and returns to retained replies while the inbox revali
   });
   fireEvent.change(editor, { target: { value: "Keep this thread draft" } });
   await waitFor(() => expect(account.saveDraft).toHaveBeenCalled());
+  expect(pane.getByText(archivedA.message)).toBeTruthy();
   pane = await select(/Second inbox discussion/);
   await pane.findByText("Answer from second discussion");
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      design,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      [{ kind: "body", postId: archivedA.id }],
+    ),
+  );
   const editedA = {
     ...originalA,
     updateAt: originalA.updateAt + 1,
@@ -4921,6 +4946,7 @@ test("shows the cold root and returns to retained replies while the inbox revali
   const originalLine = await pane.findByText("Confirmed edit while parked");
   expect(pane.queryByText("Original cached answer")).toBeNull();
   expect(pane.queryByText("Reply awaiting deletion")).toBeNull();
+  expect(pane.queryByText(archivedA.message)).toBeNull();
   expect(pane.getByText("Reply outside the partial update")).toBeTruthy();
   expect(pane.queryByText("Loading messages…")).toBeNull();
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
@@ -8284,6 +8310,63 @@ test("a refused focused CRT refresh clears the channel after a signed channel re
     screen.queryByRole("textbox", { name: "Message #General…" }),
   ).toBeNull();
 });
+
+test.each(["focused", "exact"] as const)(
+  "a %s thread cutoff with a readable channel lets the same pane recover its root",
+  async (source) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    const element = await openThread();
+    const pane = within(element);
+    await pane.findByText(reply.message);
+    const limited = {
+      kind: "inaccessible" as const,
+      firstInaccessiblePostTime: root.createAt,
+    };
+    const receipt = () =>
+      account.notifyChannelHistoryChanged(
+        general,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      );
+    if (source === "focused") {
+      account.refreshChannelHistory.mockImplementationOnce(async () => {
+        receipt();
+        return { ...limited, channelCutoff: 0 };
+      });
+    } else {
+      account.refreshChannelHistory
+        .mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 404 })),
+        )
+        .mockResolvedValueOnce({ kind: "applied" });
+      account.readThreadPage.mockImplementationOnce(async () => {
+        receipt();
+        return limited;
+      });
+    }
+    await deliver(liveReply);
+    expect(pane.queryByText(root.message)).toBeNull();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    account.readThreadPage.mockReturnValue(deferred<typeof page>().promise);
+    const confirmed = {
+      ...root,
+      kind: "save" as const,
+      rootId: null,
+      messageSource: null,
+      message: "Signed root after the limit",
+      updateAt: 500,
+    };
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [confirmed]),
+    );
+    expect(await pane.findByText(confirmed.message)).toBeTruthy();
+    expect(pane.queryByText(reply.message)).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(element);
+  },
+);
 
 test("the sole focused CRT root can disappear while the channel stays accessible", async () => {
   const { account, openThread, deliver } = liveWorkspace();

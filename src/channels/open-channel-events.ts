@@ -133,8 +133,8 @@ export async function applyOpenChannelEvents(
     channelProof ??= readLatest();
     return channelProof;
   }
-  function hide(postId: string) {
-    scope.onHistoryAccess?.({ kind: "unavailable", postId });
+  function hide(postId: string, kind: "body" | "unavailable") {
+    scope.onHistoryAccess?.({ kind, postId });
   }
   signal.throwIfAborted();
   // A deleted root can no longer prove access to its channel on an inbox
@@ -177,7 +177,7 @@ export async function applyOpenChannelEvents(
         perPage: 1,
       });
       if (result.kind === "inaccessible" && result.channelCutoff !== undefined)
-        hide(postId);
+        hide(postId, "body");
       if (result.kind === "inaccessible" && thread?.rootId === postId)
         thread.unavailable("limited", result.firstInaccessiblePostTime);
     } catch (error) {
@@ -198,12 +198,12 @@ export async function applyOpenChannelEvents(
         signal.throwIfAborted();
       } catch (cause) {
         if (!(await isUnavailable(cause, signal))) throw cause;
-        hide(postId);
+        hide(postId, "unavailable");
         if (thread?.rootId === postId) thread.unavailable("forbidden");
         continue;
       }
       if (exact.kind === "page") throw error;
-      hide(postId);
+      hide(postId, "body");
       if (thread?.rootId === postId)
         thread.unavailable("limited", exact.firstInaccessiblePostTime);
     }
@@ -238,7 +238,7 @@ export async function applyOpenChannelEvents(
     }, signal);
     for (const postId of applied.archived ?? [])
       scope.onHistoryAccess?.({ kind: "body", postId });
-    for (const id of applied.refused ?? []) hide(id);
+    for (const id of applied.refused ?? []) hide(id, "unavailable");
     if (applied.refused?.length && !(await confirmChannelRead()))
       return "forbidden";
   }
