@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -35,6 +36,7 @@ import {
   type ComposerDraftFiles,
   isFileTransferring,
 } from "./composer-file-workspace.ts";
+import { composerPostMentions } from "./composer-mentions.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
@@ -46,6 +48,7 @@ import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
+import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import {
   type ComposerCommandSource,
   useComposerCommandSuggestions,
@@ -217,13 +220,6 @@ function DraftField({
     keys,
   } = editing;
   const typingTeam = sendContext?.post.team?.id ?? null;
-  useLiveChannelAudience(
-    typing,
-    online && typing?.composerTyping?.enabled() ? channelId : null,
-    online,
-    typingTeam,
-    sessionIssue,
-  );
   const inactiveField = useRef<HTMLTextAreaElement>(null);
   // Edit actions keep the writable ref. React clears it when the same node
   // becomes read-only, so a completion from the old editor loses ownership.
@@ -306,6 +302,34 @@ function DraftField({
   const resultText =
     feedback && (!pending || answer?.kind === "answered")
       ? draftActionFeedback(feedback, language)
+  const wide = useMemo(
+    () =>
+      !deletedRoot && (!state.message.startsWith("/") || textRevision)
+        ? composerPostMentions(state.message).channel
+        : [],
+    [deletedRoot, state.message, textRevision],
+  );
+  const postContext = sendContext?.post;
+  const needsAudience =
+    wide.length > 0 &&
+    postContext?.channelPermission === "allowed" &&
+    postContext.settings !== undefined;
+  const audience = useLiveChannelAudience(
+    typing,
+    online && (typing?.composerTyping?.enabled() || needsAudience)
+      ? channelId
+      : null,
+    online,
+    typingTeam,
+    sessionIssue,
+  ).value;
+  const quiet = quietMentionNotice(
+    language,
+    wide,
+    postContext,
+    audience.status === "ready" ? audience.value : undefined,
+  );
+  const quietId = quiet ? `${id}-quiet-mention` : undefined;
       : "";
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
@@ -738,9 +762,14 @@ function DraftField({
           readOnly={installing || sending.runningCommand || Boolean(pending)}
           {...suggestions.fieldProps}
           aria-describedby={
-            state.conflict
-              ? id + "-hint"
-              : suggestions.fieldProps["aria-describedby"]
+            [
+              state.conflict
+                ? id + "-hint"
+                : suggestions.fieldProps["aria-describedby"],
+              quietId,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
           }
           value={state.message}
           onKeyDown={(event) => {
@@ -888,6 +917,11 @@ function DraftField({
           <ComposerToolButtons
             language={language}
             tools={tools}
+        {quiet && (
+          <p className="draft-quiet-mention" id={quietId} role="status">
+            {quiet}
+          </p>
+        )}
             disabled={toolsDisabled}
             attachment={
               attachments &&
@@ -935,7 +969,11 @@ function DraftField({
             className="draft-send"
             type="button"
             aria-label={labelSend}
-            aria-describedby={blockedByFiles ? fileStateId : undefined}
+            aria-describedby={
+              [blockedByFiles && fileStateId, quietId]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             aria-disabled={Boolean(holdId) || undefined}
             data-tooltip={labelSend}
             disabled={

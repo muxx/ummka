@@ -2049,3 +2049,35 @@ test("removing a retained tile waits for its own text save and keeps later typin
     workspace.close();
   }
 });
+
+test("the composer describes a suppressed broadcast before send and removes the notice for code or a command", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  const post = {
+    ...props.sendContext.post,
+    channelPermission: "denied" as const,
+  };
+  render(
+    <DraftComposer {...props} sendContext={{ ...props.sendContext, post }} />,
+  );
+  const input = await field();
+  for (const token of ["@all", "@channel", "@here"]) {
+    fireEvent.change(input, { target: { value: token } });
+    const text = screen.getByText(
+      `${token} никого не уведомит: нет права упоминать весь канал.`,
+    );
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+      text.id,
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Отправить сообщение" })
+        .getAttribute("aria-describedby"),
+    ).toContain(text.id);
+  }
+  for (const value of ["`@all`", "/me @here", "https://example.org/@channel"]) {
+    fireEvent.change(input, { target: { value } });
+    expect(screen.queryByText(/никого не уведомит/)).toBeNull();
+  }
+  expect(post.account.readChannelMemberCount).not.toHaveBeenCalled();
+});

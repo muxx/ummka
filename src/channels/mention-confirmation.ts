@@ -20,6 +20,17 @@ export type MentionPolicy = {
 
 const confirmationThreshold = 5;
 
+export function channelMentionSuppression(
+  canMention: boolean,
+  members: number | undefined,
+  maximum: bigint | undefined,
+) {
+  if (!canMention) return "permission";
+  if (members !== undefined && maximum !== undefined && members >= maximum)
+    return "limit";
+  return null;
+}
+
 /** Decide from the server's channel counts. A group count is its overlap with this channel. */
 export function mentionConfirmation(
   mentions: Mentions,
@@ -29,10 +40,13 @@ export function mentionConfirmation(
   let channelSuppression: "permission" | "limit" | null = null;
   let confirmation: Confirmation | null = null;
   if (mentions.channel.length) {
-    if (!policy.canMentionChannel) channelSuppression = "permission";
-    else if (audience.members >= policy.maxNotificationsPerChannel)
-      channelSuppression = "limit";
-    else if (
+    channelSuppression = channelMentionSuppression(
+      policy.canMentionChannel,
+      audience.members,
+      policy.maxNotificationsPerChannel,
+    );
+    if (
+      !channelSuppression &&
       policy.confirmNotifications &&
       audience.members > confirmationThreshold
     ) {

@@ -34,7 +34,7 @@ function describe({
         : conversation.direct
           ? "всю беседу"
           : "весь канал";
-    const location = conversation.direct ? "беседы" : "канала";
+    const location = conversation.direct ? "Беседа" : "Канал";
     const people = new Intl.PluralRules("ru").select(members);
     const crowd =
       kind === "channel"
@@ -48,13 +48,8 @@ function describe({
       timezones > 1
         ? ` в ${timezones} ${new Intl.PluralRules("ru").select(timezones) === "one" ? "часовом поясе" : "часовых поясах"}`
         : "";
-    const number = `${members} ${crowd}${zones}.`;
-    const place = `${location} «${conversation.name}»`;
-    const description = group
-      ? `Уведомление получат участники ${many ? "групп" : "группы"} ${conversation.direct ? "в беседе" : "в канале"} «${conversation.name}». Не меньше ${number}`
-      : kind === "here"
-        ? `Уведомление получат участники ${place}, которые сейчас в сети. До ${number}`
-        : `Уведомление получат все участники ${place}. ${number}`;
+    const bound = group ? "не меньше " : kind === "here" ? "до " : "";
+    const description = `${location} «${conversation.name}» · ${bound}${members} ${crowd}${zones}`;
     return {
       title: `${list} ${verb} ${title}`,
       description,
@@ -62,7 +57,7 @@ function describe({
       cancel: "Отмена",
     };
   }
-  const place = `${conversation.direct ? "conversation" : "channel"} “${conversation.name}”`;
+  const place = `${conversation.direct ? "Conversation" : "Channel"} “${conversation.name}”`;
   const title = group
     ? many
       ? "the groups"
@@ -74,11 +69,8 @@ function describe({
         : "the whole channel";
   const count = `${members} ${members === 1 ? "person" : "people"}`;
   const zones = timezones > 1 ? ` across ${timezones} time zones` : "";
-  const description = group
-    ? `At least ${count} in the ${place} will be notified${zones}.`
-    : kind === "here"
-      ? `Up to ${count} who are online in the ${place} will be notified${zones}.`
-      : `Everyone else in the ${place} will be notified. That’s ${count}${zones}.`;
+  const bound = group ? "at least " : kind === "here" ? "up to " : "";
+  const description = `${place} · ${bound}${count}${zones}`;
   return {
     title: `${list} will notify ${title}`,
     description,
@@ -100,17 +92,23 @@ export function DraftPostConfirmation(props: Props) {
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-description`}
       onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) {
+          event.preventDefault();
+          return;
+        }
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.preventDefault();
         event.stopPropagation();
         props.cancel();
       }}
     >
-      <legend id={`${id}-title`}>{text.title}</legend>
-      <p id={`${id}-description`}>{text.description}</p>
+      <div className="draft-mention-summary">
+        <strong id={`${id}-title`}>{text.title}</strong>
+        <p id={`${id}-description`}>{text.description}</p>
+      </div>
       <div className="draft-mention-actions">
         <button type="button" onClick={props.cancel}>
-          {text.cancel}
+          <span>{text.cancel}</span>
         </button>
         <button
           type="button"
@@ -118,7 +116,7 @@ export function DraftPostConfirmation(props: Props) {
           onClick={props.confirm}
           aria-describedby={`${id}-description`}
         >
-          {text.confirm}
+          <span>{text.confirm}</span>
         </button>
       </div>
     </fieldset>

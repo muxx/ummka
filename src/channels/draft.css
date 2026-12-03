@@ -101,56 +101,76 @@
 }
 
 .draft-mention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
   min-inline-size: 0;
-  margin: 0 0 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--divider);
-  border-radius: 8px;
+  margin: 0 0 5px;
+  padding: 5px 8px;
+  border: 0;
+  border-inline-start: 2px solid var(--accent);
+  border-radius: 3px;
   background: var(--surface);
   color: var(--text);
-  font-size: 0.85rem;
-  line-height: 1.45;
+  font-size: 0.8125rem;
+  line-height: 1.4;
 }
-.draft-mention legend {
-  float: inline-start;
-  width: 100%;
-  margin-bottom: 4px;
-  padding: 0;
+.draft-mention-summary {
+  flex: 1 1 11rem;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
-  font-weight: 650;
 }
 .draft-mention p {
-  clear: both;
   margin: 0;
+}
+.draft-mention-summary p:last-child {
   color: var(--muted);
-  overflow-wrap: anywhere;
+  font-size: 0.78rem;
 }
 .draft-mention-actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 2px;
+  margin-inline-start: auto;
 }
 .draft-mention-actions button {
-  min-height: 36px;
-  border: 1px solid var(--divider);
-  border-radius: 7px;
-  padding: 0 12px;
-  background: var(--canvas);
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 30px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--text);
   font: inherit;
+  font-size: 0.78rem;
   cursor: pointer;
 }
-.draft-mention-actions button:last-child {
-  border-color: var(--accent);
+:where(.draft-mention-actions button) > span {
+  display: inline-grid;
+  align-items: center;
+  min-height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+}
+:where(.draft-mention-actions button:first-child:hover) > span {
+  background: var(--row-hover);
+}
+:where(.draft-mention-actions button:last-child) > span {
   background: var(--accent);
   color: var(--on-accent);
+  font-weight: 600;
 }
-@media (max-width: 400px), (pointer: coarse) {
+@media (max-width: 740px), (pointer: coarse) {
   .draft-mention-actions button {
     min-height: 44px;
   }
+}
+.draft-quiet-mention {
+  margin: 2px 12px 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 .draft-send-row {
   display: flex;
