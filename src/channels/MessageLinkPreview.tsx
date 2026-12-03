@@ -134,6 +134,7 @@ function Permalink({
           setQuoted(undefined);
         } else if (
           change.kind === "joined" ||
+          change.kind === "reconcile" ||
           (change.kind === "edited" && change.postId === reference.postId)
         ) {
           void read(online);

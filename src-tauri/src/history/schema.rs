@@ -203,6 +203,9 @@ macro_rules! card_objects {
         card_objects!(@channel SIDEBAR_CHANNEL_V19; $owner $(, $windows)?; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@channel $channel:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@channel $channel, CHANNEL_MEMBERSHIP_CHANGE; $owner $(, $windows)?; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@channel $channel:expr, $membership:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
             @owner $owner $(, $windows)?; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
@@ -212,7 +215,7 @@ macro_rules! card_objects {
             TEAM_SEARCH_ORDER,
             THREAD_SUMMARY,
             POST_ATTACHMENT,
-            CHANNEL_MEMBERSHIP_CHANGE,
+            $membership,
             DEPARTED_BY_TEAM,
             POSTS_BY_CHANNEL,
             WINDOWS_BY_CHANNEL,
@@ -237,9 +240,9 @@ macro_rules! reaction_event_objects {
     (@owner $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         reaction_event_objects!(@channel SIDEBAR_CHANNEL_V19; $owner $(, $windows)?; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
-    (@channel $channel:expr; $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+    (@channel $channel:expr $(, $membership:expr)?; $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @channel $channel; $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @channel $channel $(, $membership)?; $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1298,7 +1301,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         objects: NORMALIZED_SIDEBAR_OBJECTS,
     },
     Migration {
-        statements: &[PERMALINK_RESTRICTIONS],
+        statements: &[PERMALINK_RESTRICTIONS, ADD_MEMBERSHIP_OBSERVATION],
         objects: PERMALINK_OBJECTS,
     },
 ];
@@ -1386,8 +1389,11 @@ const NORMALIZED_SIDEBAR_OBJECTS: &[&str] = &reaction_event_objects!(
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE
 );
 const PERMALINK_RESTRICTIONS: &str = include_str!("migrations/0080_permalink_restrictions.sql");
+const ADD_MEMBERSHIP_OBSERVATION: &str = "ALTER TABLE channel_membership_change ADD COLUMN observed_member INTEGER CHECK (observed_member IN (0, 1))";
+const MEMBERSHIP_WITH_OBSERVATION: &str =
+    include_str!("migrations/0080_channel_membership_schema.sql");
 const PERMALINK_OBJECTS: &[&str] = &reaction_event_objects!(
-    @channel SIDEBAR_CHANNEL_V79; OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V76; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    @channel SIDEBAR_CHANNEL_V79, MEMBERSHIP_WITH_OBSERVATION; OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V76; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE, PERMALINK_RESTRICTIONS
 );

@@ -30,6 +30,15 @@
   text-decoration: none;
   color: inherit;
 }
+.message-quote .quote-text {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.message-quote > a:hover .quote-text,
+.message-quote > a:focus-visible .quote-text {
+  text-decoration-thickness: 2px;
+}
 .quote-avatar {
   display: grid;
   place-items: center;

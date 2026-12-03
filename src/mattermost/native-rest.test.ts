@@ -164,6 +164,9 @@ test("the signed account observer publishes closed-channel revocations and confi
     );
     expect(sourceChanged).toHaveBeenCalledTimes(2);
     expect(otherChanged).not.toHaveBeenCalled();
+    await listener({ kind: "reconcile" }, account.lifetime);
+    expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
+    expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     setting.toggle(true);
     await listener(
       { kind: "collapsePreference", collapsed: true },

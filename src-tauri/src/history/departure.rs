@@ -14,11 +14,11 @@ const BEGIN: &str = "INSERT INTO channel_membership_change(channel_id,team_id,pe
     SELECT ?2,?1,randomblob(16) WHERE
         EXISTS(SELECT 1 FROM sidebar_channel WHERE team_id=?1 AND channel_id=?2 AND kind IN ('O','P'))
         OR EXISTS(SELECT 1 FROM channel_membership_change WHERE team_id=?1 AND channel_id=?2)
-    ON CONFLICT(channel_id) DO UPDATE SET pending=excluded.pending
+    ON CONFLICT(channel_id) DO UPDATE SET pending=excluded.pending, observed_member=NULL
     WHERE team_id=excluded.team_id RETURNING pending";
 
 const TAKE_UPDATE: &str = "UPDATE channel_membership_change SET pending=NULL
-    WHERE channel_id=?1 AND team_id=?2 AND pending=?3 RETURNING departed";
+    WHERE channel_id=?1 AND team_id=?2 AND pending=?3 AND (observed_member IS NULL OR observed_member=?4) RETURNING departed";
 const SET_DEPARTED: &str = "UPDATE channel_membership_change
     SET departed=?2, empty_revision=lower(hex(randomblob(16))) WHERE channel_id=?1";
 const INVALIDATE_SIDEBAR: &str = "UPDATE sidebar_team SET pending=NULL,
@@ -72,9 +72,11 @@ impl AccountHistory {
         let team = &update.team;
         self.write(|tx| {
             let prior = tx
-                .query_row(TAKE_UPDATE, params![channel, team, update.attempt], |row| {
-                    row.get::<_, bool>(0)
-                })
+                .query_row(
+                    TAKE_UPDATE,
+                    params![channel, team, update.attempt, member],
+                    |row| row.get::<_, bool>(0),
+                )
                 .optional()?;
             let Some(was_departed) = prior else {
                 return Ok(false);

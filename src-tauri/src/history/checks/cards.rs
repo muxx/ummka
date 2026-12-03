@@ -493,7 +493,17 @@ fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reo
         assert!(view.read_post_for_channel(REPLY, Some(CHANNEL))?.is_some());
         let in_flight = view.begin_channel_load(CHANNEL)?;
         if membership_loss {
+            view.write(|tx| {
+                tx.execute(
+                    "INSERT INTO channel_membership_change(channel_id,team_id) VALUES(?1,?2)",
+                    [CHANNEL, TEAM],
+                )
+            })?;
+            let older_member = view
+                .begin_channel_membership_update(TEAM, CHANNEL)?
+                .unwrap();
             view.set_permalink_membership(CHANNEL, false)?;
+            assert!(!view.finish_channel_membership_update(&older_member, true)?);
         } else {
             view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])?;
         }

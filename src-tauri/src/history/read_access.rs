@@ -41,6 +41,10 @@ impl super::AccountHistory {
         member: bool,
     ) -> Result<(), super::HistoryError> {
         self.write(|tx| {
+            tx.execute(
+                "UPDATE channel_membership_change SET observed_member=?2 WHERE channel_id=?1 AND pending IS NOT NULL",
+                params![channel, member],
+            )?;
             if member {
                 tx.execute(
                     "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",

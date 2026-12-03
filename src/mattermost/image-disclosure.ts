@@ -2,13 +2,14 @@ const changed = "ummka-image-disclosure";
 export function disclosureScope(server: string, user: string) {
   return "ummka:images:" + JSON.stringify([server, user]) + ":";
 }
-// A command takes effect immediately, while the signed preference refresh is in flight.
-const pendingDefaults = new Map<string, { expanded: boolean }>();
+// Keep a confirmed command until a later server preference read commits.
+const defaultKey = (scope: string) => scope + "default";
 export function observeImageDefault(scope: string) {
-  const started = pendingDefaults.get(scope);
+  const key = defaultKey(scope);
+  const started = localStorage.getItem(key);
   return () => {
-    if (started && pendingDefaults.get(scope) === started) {
-      pendingDefaults.delete(scope);
+    if (started && localStorage.getItem(key) === started) {
+      localStorage.removeItem(key);
       window.dispatchEvent(new Event(changed));
     }
   };
@@ -17,8 +18,11 @@ export function clearImageDisclosure(scope: string, collapsed?: boolean) {
   for (const key of Object.keys(localStorage))
     if (key.startsWith(scope)) localStorage.removeItem(key);
   if (collapsed !== undefined)
-    pendingDefaults.set(scope, { expanded: !collapsed });
-  else pendingDefaults.delete(scope);
+    localStorage.setItem(
+      defaultKey(scope),
+      (collapsed ? "collapsed:" : "expanded:") +
+        crypto.getRandomValues(new Uint32Array(2)).join("-"),
+    );
   window.dispatchEvent(new Event(changed));
 }
 export function imageDisclosure(
@@ -31,9 +35,11 @@ export function imageDisclosure(
   return {
     read() {
       const saved = localStorage.getItem(key);
-      return saved !== null
-        ? saved === "true"
-        : (pendingDefaults.get(scope)?.expanded ?? !collapsed);
+      if (saved !== null) return saved === "true";
+      const confirmed = localStorage.getItem(defaultKey(scope));
+      return confirmed === null
+        ? !collapsed
+        : confirmed.startsWith("expanded:");
     },
     toggle(visible: boolean) {
       localStorage.setItem(key, String(visible));

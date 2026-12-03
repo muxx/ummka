@@ -22,7 +22,7 @@ type PreviewObserver = {
 };
 type SourceChange =
   | { kind: "deleted" | "edited"; postId: string }
-  | { kind: "joined" | "left" };
+  | { kind: "joined" | "left" | "reconcile" };
 type Subscription = {
   previews?: PreviewObserver;
   sourceChanged?: (change: SourceChange) => void;
@@ -91,6 +91,11 @@ export function createChannelHistoryChanges(account?: string) {
     sourceChanged(channelId: string, change: SourceChange) {
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
+    },
+    reconcileSources() {
+      for (const listeners of channels.values())
+        for (const listener of listeners.values())
+          listener.sourceChanged?.({ kind: "reconcile" });
     },
     mountedPreviews(channelId: string) {
       const byId = new Map<string, Preview>();

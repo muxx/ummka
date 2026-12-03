@@ -1421,6 +1421,8 @@ export async function openAccountRestConnection(
                 disclosureScope(canonicalServerUrl(serverUrl), userId),
                 notice.collapsed,
               );
+            } else if (notice.kind === "reconcile") {
+              historyChanges.reconcileSources();
             } else if (notice.kind === "ownChannelMembership") {
               historyChanges.sourceChanged(notice.channelId, {
                 kind: notice.change,
