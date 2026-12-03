@@ -21,7 +21,8 @@ export type ChannelRefreshRequest = {
 } & (
   | { kind: "latest"; perPage?: number }
   | { kind: "unread"; newer: number; older: number }
-  | { kind: "before" | "after" | "focused"; postId: string; perPage?: number }
+  | { kind: "focused"; postId: string; parentId?: string; perPage?: number }
+  | { kind: "before" | "after"; postId: string; perPage?: number }
   | { kind: "since"; since: number }
 );
 
@@ -73,6 +74,12 @@ function checkRequest(request: ChannelRefreshRequest) {
     throw new TypeError("Invalid history operation.");
   if (request.kind !== "latest" && !isMattermostId(request.postId))
     throw new TypeError("Invalid history anchor.");
+  if (
+    request.kind === "focused" &&
+    request.parentId !== undefined &&
+    (!isMattermostId(request.parentId) || request.parentId === request.postId)
+  )
+    throw new TypeError("Invalid parent of focused reply.");
   const size = request.perPage ?? 60;
   if (!Number.isInteger(size) || size < 1 || size > 200)
     throw new RangeError("Expected a channel page size between 1 and 200.");
@@ -118,6 +125,7 @@ async function fetchPage(
       channelId,
       collapsedThreads,
       anchorId,
+      parentId: request.parentId,
       thread,
       ...neighbors,
     });

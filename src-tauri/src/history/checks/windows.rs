@@ -64,6 +64,7 @@ pub(super) fn page(source: WindowSource, posts: &[(&str, i64)]) -> ChannelHistor
 fn focus(id: &str) -> WindowSource {
     WindowSource::Focused {
         post_id: id.into(),
+        thread_root_id: None,
         thread_cutoff: 0,
     }
 }
@@ -666,6 +667,7 @@ fn scoped_focus_and_point_read(root: &Path) -> Result<(), HistoryError> {
     let mut denied = page(
         WindowSource::Focused {
             post_id: A.into(),
+            thread_root_id: Some(B.into()),
             thread_cutoff: 120,
         },
         &[],
@@ -1717,5 +1719,75 @@ fn a_new_exact_denial_filters_only_its_reply_from_a_held_thread_page() -> Result
     assert!(view.read_post(A)?.is_some());
     assert!(view.read_post(B)?.is_some());
     assert!(view.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn held_thread_pagination_checks_the_signed_root_against_intervening_limits()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for cutoff in [50, 100] {
+        let path = dir.path().join(cutoff.to_string());
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let held = store.begin_channel_load(CHANNEL)?;
+        let mut limit = page(WindowSource::Unread, &[]);
+        limit.first_inaccessible_post_time = Some(cutoff);
+        apply(&mut store, &limit)?;
+        let mut batch = page(
+            WindowSource::Thread { root_id: A.into() },
+            &[(A, 100), (B, 110)],
+        );
+        batch.order.clear();
+        if let PostChange::Save(reply) = &mut batch.changes[1] {
+            reply.root_id = Some(A.into());
+        }
+        let receipt = store.commit_channel_window(held, &batch)?;
+        assert_eq!(
+            matches!(receipt.window, PageWrite::Thread { .. }),
+            cutoff < 100
+        );
+        assert_eq!(receipt.confirmed.contains(&A.to_owned()), cutoff < 100);
+        drop(store);
+        let mut store = AccountHistory::open(&path, &owner)?;
+        assert_eq!(store.read_post(A)?.is_some(), cutoff < 100);
+        assert!(store.read_post(B)?.is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn flat_focus_on_a_first_seen_reply_denies_its_known_root_and_siblings_after_restart()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let mut cached = page(WindowSource::Latest, &[(D, 200), (C, 115), (A, 100)]);
+    if let PostChange::Save(reply) = &mut cached.changes[1] {
+        reply.root_id = Some(A.into());
+    }
+    apply(&mut store, &cached)?;
+    let ticket = store.begin_cached_post_observation(B.into())?;
+    let observed = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"rootId":A,"createAt":110,"updateAt":110}),
+    )
+    .unwrap();
+    assert!(matches!(
+        store.observe_cached_post(ticket, observed)?,
+        crate::history::CachedPostRead::Uncached
+    ));
+    let blocked = page(
+        WindowSource::Focused {
+            post_id: B.into(),
+            thread_root_id: Some(A.into()),
+            thread_cutoff: 105,
+        },
+        &[],
+    );
+    apply(&mut store, &blocked)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert!(store.read_post(A)?.is_none() && store.read_post(C)?.is_none());
+    assert!(store.read_post(D)?.is_some());
     Ok(())
 }

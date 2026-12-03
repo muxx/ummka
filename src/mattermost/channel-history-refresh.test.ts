@@ -95,9 +95,12 @@ test("waits for the native revision before HTTP and snapshots the requested chan
   expect(writer.cancel).not.toHaveBeenCalled();
 });
 
-test.each([0, 30])(
-  "publishes the channel's own cutoff %i when the focused thread is limited",
-  async (channelCutoff) => {
+test.each([
+  { channelCutoff: 0, parentId: "r".repeat(26) },
+  { channelCutoff: 30, parentId: undefined },
+])(
+  "publishes the resolved thread scope and channel cutoff $channelCutoff for a limited focus",
+  async ({ channelCutoff, parentId }) => {
     const { api, writer } = setup(async (url) =>
       Response.json({
         order: [],
@@ -119,6 +122,7 @@ test.each([0, 30])(
         ...request,
         kind: "focused",
         postId: id,
+        parentId,
       }),
     ).resolves.toEqual({
       kind: "inaccessible",
@@ -129,7 +133,12 @@ test.each([0, 30])(
       17,
       expect.objectContaining({
         firstInaccessiblePostTime: channelCutoff,
-        source: { kind: "focused", postId: id, threadCutoff: 120 },
+        source: {
+          kind: "focused",
+          postId: id,
+          threadRootId: parentId ?? id,
+          threadCutoff: 120,
+        },
       }),
     );
   },

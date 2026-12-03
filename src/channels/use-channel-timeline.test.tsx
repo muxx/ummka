@@ -135,6 +135,7 @@ test.each([
         channelId,
         collapsedThreads: collapsed,
         postId: anchor.id,
+        ...(anchor.rootId && { parentId: anchor.rootId }),
         perPage: 30,
       },
     ]);

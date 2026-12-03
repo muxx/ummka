@@ -107,7 +107,12 @@ test("an archived focus keeps channel and thread evidence separate", () => {
   ).toMatchObject({
     channelId,
     collapsedThreads: false,
-    source: { kind: "focused", postId: anchorId, threadCutoff: 80 },
+    source: {
+      kind: "focused",
+      postId: anchorId,
+      threadRootId: anchorId,
+      threadCutoff: 80,
+    },
     order: [],
     changes: [{ id: newer }, { id: older }],
     nextPostId: "",

@@ -77,6 +77,8 @@ export async function checkFocusedConversation(
             channelId,
             collapsedThreads,
             postId: anchor,
+            ...(target.id === anchor &&
+              target.rootId && { parentId: target.rootId }),
             perPage: 30,
           });
           return refreshChannelHistory(

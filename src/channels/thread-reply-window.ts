@@ -258,7 +258,12 @@ export function openThreadReplyWindow(
   const confirmedBelowCutoff = new Set<string>();
   let cutoff = 0;
   let inaccessibleRootAt = removedRoot?.createAt;
-  let observedUnavailable: "missing" | "deleted" | "archived" | undefined;
+  let observedUnavailable:
+    | "missing"
+    | "deleted"
+    | "archived"
+    | "limited"
+    | undefined;
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
     !deleted.has(post.id) &&
@@ -314,6 +319,7 @@ export function openThreadReplyWindow(
   function stop(
     unavailable?: ReplyWindow["unavailable"] | "missing",
     firstInaccessiblePostTime?: number,
+    deletedWhileHidden = false,
   ) {
     if (
       lifetime.signal.aborted &&
@@ -322,18 +328,20 @@ export function openThreadReplyWindow(
         unavailable === observedUnavailable)
     )
       return;
+    const recoverable =
+      (unavailable === "archived" || unavailable === "limited") &&
+      observedUnavailable !== "deleted" &&
+      !deletedWhileHidden;
     observedUnavailable =
-      unavailable === "missing" ||
-      unavailable === "deleted" ||
-      unavailable === "archived"
+      recoverable || unavailable === "missing" || unavailable === "deleted"
         ? unavailable
         : undefined;
     if (observedUnavailable) inaccessibleRootAt ??= state.root?.createAt;
-    archived.clear();
-    if (unavailable === "archived") {
+    if (recoverable) {
+      // A cutoff and an exact denial may cover the same root in one refresh.
       for (const id of awaitingBody) archived.set(id, null);
       for (const id of seen) archived.set(id, null);
-    }
+    } else archived.clear();
     lifetime.abort();
     awaitingBody.clear();
     seen.clear();
@@ -398,7 +406,7 @@ export function openThreadReplyWindow(
       cutoff > 0 &&
       (inaccessibleRootAt ?? 0) <= cutoff
     )
-      stop("limited", cutoff);
+      stop("limited", cutoff, true);
     else stop("deleted");
     return observedUnavailable === "deleted";
   }
@@ -856,7 +864,11 @@ export function openThreadReplyWindow(
     restoredWindow(
       changes: readonly HistoryChange[],
     ): RestoredThread | undefined {
-      if (observedUnavailable !== "archived") return;
+      if (
+        observedUnavailable !== "archived" &&
+        observedUnavailable !== "limited"
+      )
+        return;
       let root: LocalPost | undefined;
       for (const change of changes) {
         if (

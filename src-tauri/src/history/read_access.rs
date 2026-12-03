@@ -240,27 +240,17 @@ pub(super) fn observe(
 ) -> rusqlite::Result<bool> {
     let mut scopes = HashMap::<&str, Evidence>::new();
     let boundary = page.first_inaccessible_post_time.unwrap_or(0);
-    let known_root: String;
+    let mut source = Observation::Page;
     match &page.source {
         WindowSource::Thread { root_id } => {
             scopes.entry(root_id).or_default().denied = boundary;
         }
         WindowSource::Focused {
-            post_id,
+            thread_root_id: Some(root),
             thread_cutoff,
+            ..
         } if *thread_cutoff > 0 => {
-            // A permalink may identify a reply. Resolve its root from the signed
-            // page or the retained row, even when that row is currently hidden.
-            let signed = page.changes.iter().find_map(|c| match c {
-                PostChange::Save(p) if p.id == *post_id => p.root_id.as_deref(),
-                _ => None,
-            });
-            known_root = match signed {
-                Some(root) => root.to_owned(),
-                None => tx.prepare_cached("SELECT coalesce(root_id,id) FROM history_post WHERE channel_id=?1 AND id=?2")?
-                    .query_row(params![page.channel_id,post_id], |r| r.get(0)).optional()?.unwrap_or_else(|| post_id.clone()),
-            };
-            scopes.entry(&known_root).or_default().denied = *thread_cutoff;
+            scopes.entry(root.as_str()).or_default().denied = *thread_cutoff;
             scopes.entry("").or_default().denied = boundary;
         }
         _ => scopes.entry("").or_default().denied = boundary,
@@ -274,16 +264,13 @@ pub(super) fn observe(
             if matches!(&page.source, WindowSource::Thread { root_id } if &p.id != root_id) {
                 continue;
             }
+            if boundary == 0 && matches!(page.source, WindowSource::Thread { .. }) {
+                source = Observation::Body(p);
+            }
             confirm_post(&mut scopes, &p.id, p.root_id.as_deref(), p.create_at);
         }
     }
-    apply(
-        tx,
-        &page.channel_id,
-        observation,
-        &scopes,
-        Observation::Page,
-    )
+    apply(tx, &page.channel_id, observation, &scopes, source)
 }
 
 pub(super) fn confirm_bodies<'a>(

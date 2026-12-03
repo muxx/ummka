@@ -14,6 +14,7 @@ interface FocusedRead {
   collapsedThreads: boolean;
   focusedPostId: string;
   threadCutoff?: number;
+  threadRootId?: string;
 }
 
 type ChannelPageRequest =
@@ -32,13 +33,17 @@ function channelReadSource(request: ChannelPageRequest) {
       throw new TypeError("Invalid focused post ID.");
     if (
       request.threadCutoff !== undefined &&
-      !isMattermostTime(request.threadCutoff, 0)
+      (!isMattermostTime(request.threadCutoff, 0) ||
+        (request.threadCutoff > 0 && !isMattermostId(request.threadRootId)))
     )
       throw new TypeError("Invalid thread history access boundary.");
     return {
       kind: "focused" as const,
       postId: request.focusedPostId,
-      ...(request.threadCutoff && { threadCutoff: request.threadCutoff }),
+      ...(request.threadCutoff && {
+        threadCutoff: request.threadCutoff,
+        threadRootId: request.threadRootId,
+      }),
     };
   }
   if (request.includeDeleted)

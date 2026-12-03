@@ -26,6 +26,7 @@ pub enum WindowSource {
     },
     Focused {
         post_id: String,
+        thread_root_id: Option<String>,
         #[serde(default)]
         thread_cutoff: i64,
     },
@@ -121,7 +122,11 @@ impl ChannelHistoryPage {
             WindowSource::Focused {
                 post_id,
                 thread_cutoff,
-            } if *thread_cutoff < 0
+                thread_root_id,
+            } if (*thread_cutoff > 0
+                && (!thread_root_id.as_deref().is_some_and(is_mattermost_id)
+                || self.changes.iter().any(|change| matches!(change, PostChange::Save(post) if &post.id == post_id && thread_root_id.as_ref() != Some(post.root_id.as_ref().unwrap_or(&post.id))))))
+                || *thread_cutoff < 0
                 || !is_mattermost_id(post_id)
                 || !(seen.contains(post_id)
                     || (self.order.is_empty()

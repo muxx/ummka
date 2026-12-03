@@ -8324,9 +8324,16 @@ test.each(["inaccessible", "applied"] as const)(
     if (!pane) throw Error("Missing timeline viewport");
     Object.defineProperty(pane, "clientHeight", { value: 120 });
     account.refreshChannelHistory.mockClear();
-    account.refreshChannelHistory.mockResolvedValueOnce({
-      kind,
-      firstInaccessiblePostTime: root.createAt,
+    account.refreshChannelHistory.mockImplementationOnce(async (_, active) => {
+      account.notifyChannelHistoryChanged(
+        general,
+        active,
+        [],
+        undefined,
+        undefined,
+        [{ kind: "body", postId: root.id }],
+      );
+      return { kind, firstInaccessiblePostTime: root.createAt };
     });
     await deliver(liveReply);
     expect(screen.queryByText(root.message)).toBeNull();
@@ -8360,6 +8367,28 @@ test.each(["inaccessible", "applied"] as const)(
     expect(
       screen.getByRole("textbox", { name: "Message #General…" }),
     ).toBeTruthy();
+    const revised = {
+      ...root,
+      kind: "save" as const,
+      rootId: null,
+      messageSource: null,
+      updateAt: 400,
+      message: "Thread restored after channel cutoff",
+    };
+    const loading = deferred<typeof page>();
+    account.readThreadPage.mockReturnValue(loading.promise);
+    await act(async () =>
+      account.notifyChannelHistoryChanged(general, undefined, [revised]),
+    );
+    expect(await within(threadPane).findByText(revised.message)).toBeTruthy();
+    expect(within(threadPane).queryByText(reply.message)).toBeNull();
+    await act(async () =>
+      loading.resolve({
+        ...page,
+        root: { ...root, message: revised.message, updateAt: 400 },
+        replies: [],
+      }),
+    );
   },
 );
 

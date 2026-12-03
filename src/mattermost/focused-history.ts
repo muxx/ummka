@@ -53,6 +53,7 @@ export async function readFocusedNeighbors(
 }
 
 interface FocusedHistoryParts {
+  parentId?: string;
   channelId: string;
   collapsedThreads: boolean;
   anchorId: string;
@@ -66,16 +67,24 @@ export function assembleFocusedHistory({
   channelId,
   collapsedThreads,
   anchorId,
+  parentId,
   after,
   thread,
   before,
 }: FocusedHistoryParts) {
   const threadCutoff = thread.firstInaccessiblePostTime ?? 0;
+  const signedAnchor = thread.posts?.[anchorId];
+  const threadRootId = signedAnchor
+    ? signedAnchor.rootId || anchorId
+    : (parentId ?? anchorId);
+  if (parentId && parentId !== threadRootId)
+    throw new TypeError("Focused reply has an unexpected parent.");
   const request = {
     channelId,
     collapsedThreads,
     focusedPostId: anchorId,
     threadCutoff,
+    threadRootId,
   };
   const missing = !thread.posts || !Object.hasOwn(thread.posts, anchorId);
   if (missing && !(thread.order?.length === 0 && threadCutoff > 0))
