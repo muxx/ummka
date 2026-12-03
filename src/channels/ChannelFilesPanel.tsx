@@ -165,6 +165,7 @@ export function ChannelFilesPanel(props: Props) {
         remember={reading.remember}
       >
         <div
+          data-update-content
           className="channel-files-body"
           ref={body}
           data-channel-files=""

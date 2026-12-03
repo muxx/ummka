@@ -675,11 +675,12 @@ export function ChannelsFrame({
         anchor={
           compact
             ? {
-                navigation: ".channels-sidebar .channels-team",
-                conversation: ".channels-conversation > .channels-pane-head",
-                thread: ".channels-thread:not([hidden]) > .channels-pane-head",
+                navigation: ".channels-sidebar > .channels-pane-body",
+                conversation:
+                  ".channels-conversation > .channels-conversation-body",
+                thread: ".channels-thread:not([hidden]) > .channels-pane-body",
                 details:
-                  ".channels-panes > aside:not([hidden]) .context-panel-header",
+                  ".channels-panes > aside:not([hidden]) [data-update-content]",
               }[visiblePage]
             : undefined
         }

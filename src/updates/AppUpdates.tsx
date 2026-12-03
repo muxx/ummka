@@ -164,28 +164,53 @@ export function UpdateNotice({
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
     if (!card || !frame || !showing) return;
-    const observer = new ResizeObserver(measure);
-    const header = anchor && frame.querySelector<HTMLElement>(anchor);
-    function measure() {
-      if (header && frame && card) {
-        const offset =
-          header.getBoundingClientRect().bottom -
-          frame.getBoundingClientRect().top +
-          8;
-        card.style.setProperty("--update-anchor", offset + "px");
+    const panes = frame.querySelector(".channels-panes");
+    if (!panes) return;
+    let content: HTMLElement | null = null;
+    const measure = () => {
+      if (content) {
+        const top =
+          content.getBoundingClientRect().top -
+          frame.getBoundingClientRect().top;
+        card.style.setProperty("--update-anchor", top + 8 + "px");
+        card.style.setProperty("--update-visibility", "visible");
       }
-      frame?.style.setProperty(
+      frame.style.setProperty(
         "--update-clearance",
-        (card?.offsetHeight ?? 0) + 18 + "px",
+        card.offsetHeight + 18 + "px",
       );
-    }
-    if (header) observer.observe(header);
-    const bar = frame.querySelector(".channels-bar");
-    if (bar) observer.observe(bar);
-    observer.observe(card);
-    measure();
+    };
+    const size = new ResizeObserver(measure);
+    const layout = new MutationObserver(() => bind());
+    const bind = () => {
+      size.disconnect();
+      layout.disconnect();
+      size.observe(card);
+      content = anchor ? panes.querySelector<HTMLElement>(anchor) : null;
+      if (anchor) {
+        card.style.removeProperty("--update-anchor");
+        card.style.removeProperty("--update-visibility");
+        // Details panes can mount lazily or replace a retained, hidden panel.
+        layout.observe(panes, { childList: true });
+        for (const pane of panes.children) {
+          layout.observe(pane, {
+            childList: true,
+            attributes: true,
+            attributeFilter: ["hidden"],
+          });
+        }
+        if (content) size.observe(content);
+        const bar = frame.querySelector(".channels-bar");
+        if (bar) size.observe(bar);
+      }
+      measure();
+    };
+    bind();
     return () => {
-      observer.disconnect();
+      layout.disconnect();
+      size.disconnect();
+      card.style.removeProperty("--update-anchor");
+      card.style.removeProperty("--update-visibility");
       frame.style.removeProperty("--update-clearance");
     };
   }, [showing, anchor]);

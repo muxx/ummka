@@ -314,6 +314,7 @@ export function SearchResultsPanel({
       </div>
       <div
         ref={list}
+        data-update-content
         className="channels-pane-body search-result-list"
         aria-busy={loading}
       >

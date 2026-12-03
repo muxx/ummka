@@ -277,6 +277,7 @@ export class CollectionScroll extends Component<Props> {
     return (
       <section
         ref={this.props.pane}
+        data-update-content
         className="channels-pane-body collection-rows"
         aria-label={this.props.label}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can scroll the results even when there are no row buttons.

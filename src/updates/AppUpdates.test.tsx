@@ -6,7 +6,10 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ChannelsFrame } from "../channels/ChannelsFrame";
+import { CollectionScroll } from "../channels/CollectionScroll";
 import {
   flushVisibleDrafts,
   openVisibleDraft,
@@ -27,6 +30,7 @@ import {
 
 vi.mock("../build-platform", () => ({
   isAndroid: true,
+  isMobile: true,
   usesMacOSOverlay: false,
   updatesFromGitHub: true,
 }));
@@ -375,4 +379,84 @@ test("keyboard dismissal restores the editor or the visible manual check control
   nextClose.focus();
   fireEvent.click(nextClose);
   expect(document.activeElement).toBe(editor);
+});
+
+test("the compact card follows the reading surface past fixed controls and a late-loading panel", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const top = this.matches("[data-update-content]")
+        ? 180
+        : this.matches(".channels-conversation-body")
+          ? 142
+          : 0;
+      return DOMRect.fromRect({ y: top });
+    });
+  const pane = createRef<HTMLElement>();
+  function frame(details?: "loading" | "ready") {
+    return (
+      <AppUpdates language="ru">
+        <ChannelsFrame
+          compact
+          language="ru"
+          teamName="Север"
+          accountName="Ирина"
+          labels={{
+            account: "Профиль",
+            navigation: "Каналы",
+            chooseTeam: "Команда",
+            closeThread: "Закрыть тред",
+          }}
+          channel={{ id: "c", title: "Релизы" }}
+          emptyTitle="Каналы"
+          page="conversation"
+          onAccount={() => {}}
+          onNavigation={() => {}}
+          onTeam={() => {}}
+          navigation={null}
+          resultReturn={<button type="button">Назад к файлам канала</button>}
+          sidePanel={
+            details && (
+              <aside>
+                {details === "ready" && (
+                  <>
+                    <header>Упоминания</header>
+                    <CollectionScroll pane={pane} label="Результаты">
+                      Отчёт
+                    </CollectionScroll>
+                  </>
+                )}
+              </aside>
+            )
+          }
+        >
+          Переписка
+        </ChannelsFrame>
+      </AppUpdates>
+    );
+  }
+  try {
+    const view = render(frame());
+    const card = await screen.findByRole("region", {
+      name: "Обновления Ummka",
+    });
+    const anchor = () => card.style.getPropertyValue("--update-anchor");
+    await waitFor(() => expect(anchor()).toBe("150px"));
+    view.rerender(frame("loading"));
+    expect(anchor()).toBe("");
+    view.rerender(frame("ready"));
+    await waitFor(() => expect(anchor()).toBe("188px"));
+  } finally {
+    cleanup();
+    bounds.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

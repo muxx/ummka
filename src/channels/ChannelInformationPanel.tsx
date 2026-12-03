@@ -256,7 +256,7 @@ export function ChannelInformationPanel({
         close={{ label: t.close, run: close }}
         actions={<PaneSizeToggle />}
       />
-      <div className="channel-information-body">
+      <div data-update-content className="channel-information-body">
         {[
           [t.name, name],
           [t.header, channel.header],

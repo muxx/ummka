@@ -117,8 +117,8 @@
 }
 @container channels-frame (width <= 740px) {
   .app-update-card {
-    inset: var(--update-anchor, calc(52px + env(safe-area-inset-top))) auto auto
-      max(8px, env(safe-area-inset-left));
+    visibility: var(--update-visibility, hidden);
+    inset: var(--update-anchor) auto auto max(8px, env(safe-area-inset-left));
     width: min(
       250px,
       calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))
