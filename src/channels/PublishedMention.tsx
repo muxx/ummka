@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   createContext,
   type PointerEvent,
   type ReactNode,
@@ -225,23 +226,31 @@ function MentionButton({
 }) {
   const display = mentionDisplayName(profile, scope.destination.format);
   return (
-    <button
-      type="button"
+    <PersonReference
       ref={rememberSource}
-      className="published-mention"
-      data-kind="person"
       data-self={profile.id === scope.userId || undefined}
-      aria-haspopup="dialog"
       aria-description={literal !== display ? literal : undefined}
       data-tooltip={literal !== display ? literal : undefined}
+      onClick={(event) => onOpen(event.currentTarget)}
+    >
+      <MentionLabel display={display} literal={literal} />
+    </PersonReference>
+  );
+}
+
+export function PersonReference(props: ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className="published-mention"
+      data-kind="person"
+      aria-haspopup="dialog"
       onPointerDown={updateMentionPress}
       onPointerUp={updateMentionPress}
       onPointerCancel={updateMentionPress}
       onLostPointerCapture={updateMentionPress}
-      onClick={(event) => onOpen(event.currentTarget)}
-    >
-      <MentionLabel display={display} literal={literal} />
-    </button>
+      {...props}
+    />
   );
 }
 

@@ -1262,6 +1262,40 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
+test("a system event shares the inline profile control and keeps its time in the sentence", async () => {
+  const profile = channelProfile({ id: userId, username: "reader" });
+  mount(true, true, {
+    additionalProfiles: [profile],
+    contents: { message: "Hello @reader" },
+    additionalPosts: [
+      {
+        ...root,
+        id: "e".repeat(26),
+        rootId: null,
+        messageSource: null,
+        createAt: 300,
+        type: "system_join_channel",
+        channelEvent: {
+          kind: "member",
+          memberId: userId,
+          memberName: "reader",
+          actorName: "reader",
+        },
+      },
+    ],
+  });
+  const message = await screen.findByText("Hello");
+  const mention = within(message).getByRole("button", { name: "@reader" });
+  const event = await screen.findByRole("article", { name: "System event" });
+  const person = within(event).getByRole("button", { name: "@reader" });
+  expect(person.className).toBe(mention.className);
+  expect(person.dataset.self).toBe(mention.dataset.self);
+  expect(person.dataset.self).toBeDefined();
+  expect(person.closest(".system-event__text")?.querySelector("time")).toBe(
+    event.querySelector("time"),
+  );
+});
+
 test.each(["third addition", "pin", "group split"] as const)(
   "an event profile and keyboard focus survive a %s in the live history",
   async (change) => {
@@ -1303,7 +1337,9 @@ test.each(["third addition", "pin", "group split"] as const)(
           name: `and ${people.length - 1} others`,
         }),
       );
-    const name = await screen.findByRole("button", { name: profile.username });
+    const name = await screen.findByRole("button", {
+      name: `@${profile.username}`,
+    });
     fireEvent.click(name);
     const dialog = await screen.findByRole("dialog");
     const close = within(dialog).getByRole("button", { name: "Close" });
@@ -1339,7 +1375,7 @@ test.each(["third addition", "pin", "group split"] as const)(
     }
     if (change === "pin") {
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "bob" }),
+        screen.getByRole("button", { name: "@bob" }),
       );
       return;
     }

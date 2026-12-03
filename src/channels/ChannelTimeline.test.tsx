@@ -90,7 +90,7 @@ test.each([true, false])(
         channelEvent: {
           kind: "member" as const,
           memberId: id,
-          memberName: id,
+          memberName: id === "second" ? "@second" : id,
           actorName: "ada",
         },
         threadSummary: { replyCount: 0, participantIds: null, lastReplyAt: 0 },
@@ -113,17 +113,17 @@ test.each([true, false])(
     ).toHaveLength(2);
     const group = toggle.closest("article");
     expect(group?.textContent).toContain(
-      "Ada Lovelace added @first and 3 others to the channel.",
+      "@Ada Lovelace added @first and 3 others to the channel.",
     );
     expect(
       screen.getByText("@fifth").closest("article")?.textContent,
-    ).toContain("Ada Lovelace added @fifth to the channel.");
+    ).toContain("@Ada Lovelace added @fifth to the channel.");
     expect(screen.queryByText("@third")).toBeNull();
     fireEvent.click(toggle);
     expect(group?.textContent).toContain(
-      "Ada Lovelace added @first, @second, @third, and @fourth to the channel. Show less",
+      "@Ada Lovelace added @first, @second, @third, and @fourth to the channel.",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(group?.querySelector("[aria-expanded]")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: /Open thread, 1 reply/ }),
     );
