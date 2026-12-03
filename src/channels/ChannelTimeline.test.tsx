@@ -6,6 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
@@ -609,9 +610,14 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   expect(screen.getByRole("cell", { name: "Visible table" })).toBeTruthy();
 });
 
-test.each(["older", "newer"] as const)(
-  "keeps the %s request focus through a failure and moves it to the nearest result",
-  (direction) => {
+test.each([
+  ["older", "activate"],
+  ["newer", "activate"],
+  ["older", "page"],
+  ["newer", "page"],
+] as const)(
+  "keeps the %s request focus after %s through a failure and moves it to the nearest result",
+  (direction, input) => {
     const first = post("loaded-first", 100);
     const last = post("loaded-last", 200);
     const adjacent =
@@ -634,7 +640,11 @@ test.each(["older", "newer"] as const)(
         direction === "older" ? "Show earlier messages" : "Show later messages",
     });
     action.focus();
-    fireEvent.click(action, { detail: 0 });
+    if (input === "page")
+      fireEvent.keyDown(action, {
+        key: direction === "older" ? "PageUp" : "PageDown",
+      });
+    else fireEvent.click(action, { detail: 0 });
     expect(read).toHaveBeenLastCalledWith(direction, edge.id);
     const loading = (
       <ChannelTimeline
@@ -1164,4 +1174,71 @@ test("a scrollbar drag continues through a live post edit", () => {
   fireEvent.scroll(pane);
   expect(load.mock.calls).toEqual([["older", before.id]]);
   fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+});
+
+test("a dialog rendered into the document cannot drive its channel's history", () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={createPortal(
+        <dialog open aria-label="Message actions">
+          <button type="button">Action</button>
+        </dialog>,
+        document.body,
+      )}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Action" });
+  fireEvent.wheel(button, { deltaY: -80 });
+  fireEvent.touchStart(button, { touches: [{ clientX: 10, clientY: 20 }] });
+  fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 140 }] });
+  fireEvent.keyDown(button, { key: "PageUp" });
+  expect(load).not.toHaveBeenCalled();
+});
+
+test("a held scrollbar can page again after the first page restores its position", () => {
+  const load = vi.fn();
+  const view = (older: string) => (
+    <ChannelTimeline
+      {...base}
+      onReadEdge={load}
+      page={{
+        ...page(post("last", 50), post(older, 10)),
+        older: { kind: "more", postId: older },
+        newer: { kind: "more", postId: "last" },
+      }}
+    />
+  );
+  const { rerender } = render(view("first"));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1100 },
+  });
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+  fireEvent(pane, new Event("scrollend"));
+  rerender(view("previous"));
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledTimes(1);
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([
+    ["older", "first"],
+    ["older", "previous"],
+  ]);
+  fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 });
+  rerender(view("oldest"));
+  pane.scrollTop = 60;
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledTimes(2);
 });
