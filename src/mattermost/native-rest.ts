@@ -1161,11 +1161,18 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
       let readerActive = false;
+      const visibilityChanged = () => {
+        if (document.visibilityState === "hidden") incomingTyping.clear();
+      };
+      document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
             // The native reader drains old receipts before opening the next socket.
-            if (notice.kind !== "typing" || readerActive)
+            if (
+              notice.kind !== "typing" ||
+              (readerActive && document.visibilityState !== "hidden")
+            )
               incomingTyping.apply(
                 notice,
                 liveTyping?.enabled ? liveTyping.intervalMs : null,
@@ -1190,6 +1197,8 @@ export async function openAccountRestConnection(
             if (!active) incomingTyping.clear();
           },
         ),
+      ).finally(() =>
+        document.removeEventListener("visibilitychange", visibilityChanged),
       );
     },
     incomingTyping: incomingTyping.view,
