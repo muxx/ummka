@@ -285,12 +285,12 @@
 .composer-typing {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  block-size: 1.25rem;
+  block-size: 1.666667em;
   padding-inline: 2px;
   overflow: hidden;
   white-space: pre;
   font-size: 0.75rem;
-  line-height: 1.25rem;
+  line-height: 1.666667em;
   color: var(--muted);
 }
 .typing-line {
@@ -308,7 +308,8 @@
 }
 .typing-line > .typing-name-list {
   white-space: nowrap;
-  flex: 0 1 auto;
+  flex: 1 1 0;
+  max-inline-size: max-content;
   min-inline-size: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;

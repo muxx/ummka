@@ -95,28 +95,6 @@ export function EditorTypingLine({
     [read, channelId, rootId],
   );
   const ids = useSyncExternalStore(view.subscribe, view.snapshot);
-  const row = useRef<HTMLDivElement>(null);
-  const [limit, setLimit] = useState(1);
-  const names = useRef<HTMLDivElement>(null);
-  const [totals, setTotals] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reobserve the rendered names and translated labels when their inputs change.
-  useLayoutEffect(() => {
-    const node = row.current;
-    const namedLine = names.current;
-    if (!node || !namedLine) return;
-    const measure = () => {
-      const rem =
-        parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setLimit(node.clientWidth > 29 * rem ? 3 : 1);
-      setTotals(namedLine.scrollWidth > namedLine.clientWidth);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    // Text-only scaling changes the labels even when the editor width stays fixed.
-    for (const part of namedLine.children) observer.observe(part);
-    return () => observer.disconnect();
-  }, [ids, author, language, limit]);
   const people = ids.map((id) => {
     const person = author(id);
     return {
@@ -128,18 +106,49 @@ export function EditorTypingLine({
   const humans = people.filter((person) => !person.bot);
   const bots = people.filter((person) => person.bot);
   const mixed = humans.length > 0 && bots.length > 0;
+  const multiple = humans.length > 1 || bots.length > 1;
+  const row = useRef<HTMLDivElement>(null);
+  const [limit, setLimit] = useState(1);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reobserve the names and translated labels when their inputs change.
+  useLayoutEffect(() => {
+    const node = row.current;
+    if (!node) return;
+    const measure = () => {
+      const rem =
+        parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const lines = node.querySelectorAll<HTMLElement>("[data-names]");
+      for (const line of lines) {
+        const count = Number(line.dataset.names);
+        if (count === 3 && node.clientWidth <= 29 * rem) continue;
+        if (line.scrollWidth <= line.clientWidth) {
+          setLimit(count);
+          return;
+        }
+      }
+      setLimit(0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    for (const part of node.querySelectorAll("[data-names] > span"))
+      observer.observe(part);
+    return () => observer.disconnect();
+  }, [ids, author, language]);
   return (
     <div ref={row} role="status" aria-atomic="true" className="composer-typing">
-      <div
-        ref={names}
-        className="typing-line"
-        aria-hidden={totals || undefined}
-      >
-        <TypingGroup people={humans} language={language} limit={limit} />
-        {mixed && <span>{" · "}</span>}
-        <TypingGroup people={bots} language={language} limit={limit} />
-      </div>
-      {totals && (
+      {(multiple ? [3, 1] : [1]).map((count) => (
+        <div
+          key={count}
+          data-names={count}
+          className="typing-line"
+          aria-hidden={limit !== count || undefined}
+        >
+          <TypingGroup people={humans} language={language} limit={count} />
+          {mixed && <span>{" · "}</span>}
+          <TypingGroup people={bots} language={language} limit={count} />
+        </div>
+      ))}
+      {limit === 0 && (
         <div className="typing-line">
           <TypingGroup people={humans} language={language} limit={0} />
           {mixed && <span>{" · "}</span>}
