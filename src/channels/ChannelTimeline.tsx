@@ -43,7 +43,9 @@ import type {
 import {
   isReadingVisible,
   measureTimeline,
+  observeTimelineOffset,
   restoreTimelineAnchor,
+  setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
@@ -128,6 +130,7 @@ type ScrollProps = {
   historical: boolean;
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
+  onAutoPage?: TimelineProps["onReadEdge"];
   hasRows: boolean;
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
@@ -142,12 +145,92 @@ type ReadingSnapshot = {
   fragment?: ReadingFragment;
 };
 type ScrollSnapshot = ReadingSnapshot & {
+  focused?: HTMLElement;
   focusedEventId?: string;
   edge?: TimelineDirection;
 };
 
+// A stationary channel edge receives no native scroll event. Honor scroll
+// chaining from the input target before interpreting the gesture there.
+function chainsToChannel(
+  pane: HTMLElement,
+  target: Node,
+  direction: TimelineDirection,
+) {
+  let item = target instanceof Element ? target : target.parentElement;
+  while (item && item !== pane) {
+    if (item instanceof HTMLElement && item.clientHeight > 0) {
+      const style = getComputedStyle(item);
+      if (["auto", "scroll", "overlay"].includes(style.overflowY)) {
+        const remaining =
+          direction === "older"
+            ? item.scrollTop
+            : item.scrollHeight - item.clientHeight - item.scrollTop;
+        if (
+          remaining > 0 ||
+          ["contain", "none"].includes(style.overscrollBehaviorY)
+        )
+          return false;
+      }
+    }
+    item = item.parentElement;
+  }
+  return true;
+}
+
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
+  private lastScrollEdge?: { direction: TimelineDirection; postId: string };
+  private touchPoint?: { x: number; y: number; scrolling: boolean };
+
+  private focusFrame?: number;
+
+  private finishFocusScroll = () => {
+    if (this.focusFrame === undefined) return;
+    cancelAnimationFrame(this.focusFrame);
+    this.focusFrame = undefined;
+    if (this.pane.current) observeTimelineOffset(this.pane.current);
+  };
+
+  private readAtRest(target: EventTarget | null, delta: number) {
+    const pane = this.pane.current;
+    if (!pane || !(target instanceof Node) || !pane.contains(target)) return;
+    this.finishFocusScroll();
+    this.requestNearEdge(pane, delta < 0 ? "older" : "newer", 1, target);
+  }
+
+  private requestNearEdge(
+    pane: HTMLElement,
+    direction: TimelineDirection,
+    threshold: number,
+    inputTarget?: Node,
+  ) {
+    const distance =
+      direction === "older"
+        ? pane.scrollTop
+        : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+    const edge = this.props.page?.[direction];
+    if (distance > threshold || edge?.kind !== "more") {
+      if (!inputTarget) this.lastScrollEdge = undefined;
+      return;
+    }
+    if (
+      this.props.edgeReads[direction] ||
+      edgeLoading(this.props.edgeReads) ||
+      (inputTarget
+        ? !chainsToChannel(pane, inputTarget, direction)
+        : this.lastScrollEdge?.direction === direction &&
+          this.lastScrollEdge.postId === edge.postId)
+    )
+      return;
+    this.lastScrollEdge = { direction, postId: edge.postId };
+    const focusedEdge = document.activeElement?.closest<HTMLElement>(
+      `[data-channel-edge="${direction}"]`,
+    );
+    if (focusedEdge && pane.contains(focusedEdge))
+      focusedEdge.focus({ preventScroll: true });
+    this.props.onAutoPage?.(direction, edge.postId);
+  }
   private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
@@ -170,10 +253,13 @@ class TimelineScroller extends Component<ScrollProps> {
       preventScroll: true,
     });
     const bounds = row.getBoundingClientRect();
-    pane.scrollTop +=
-      bounds.top -
-      pane.getBoundingClientRect().top -
-      (pane.clientHeight - bounds.height) / 2;
+    setTimelineScrollTop(
+      pane,
+      pane.scrollTop +
+        bounds.top -
+        pane.getBoundingClientRect().top -
+        (pane.clientHeight - bounds.height) / 2,
+    );
     this.clearArrival = showPostArrival(row);
     return true;
   }
@@ -199,7 +285,9 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || !frame) return;
     const size = frame.getBoundingClientRect();
     this.fitPane(pane, size);
-    if (this.restoredRequest === undefined) pane.scrollTop = pane.scrollHeight;
+    if (this.restoredRequest === undefined)
+      setTimelineScrollTop(pane, pane.scrollHeight);
+    else observeTimelineOffset(pane);
     this.rememberReading(pane);
     this.observeUnread();
     this.resize = new ResizeObserver((entries) => {
@@ -408,6 +496,7 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   componentWillUnmount() {
+    this.finishFocusScroll();
     this.cancelArrival();
     this.resize?.disconnect();
     if (this.props.viewport) this.props.viewport.current = null;
@@ -419,12 +508,12 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || previous.channelId !== this.props.channelId)
       return { place: null };
     if (!pane.clientHeight) return "hidden";
-    const focused = document.activeElement;
-    const inside =
-      focused instanceof HTMLElement && pane.contains(focused)
-        ? focused
+    const active = document.activeElement;
+    const focused =
+      active instanceof HTMLElement && pane.contains(active)
+        ? active
         : undefined;
-    const direction = inside?.dataset.channelEdge;
+    const direction = focused?.dataset.channelEdge;
     return {
       ...this.beforeLayout(
         pane,
@@ -432,8 +521,15 @@ class TimelineScroller extends Component<ScrollProps> {
           edgeLoading(previous.edgeReads) ||
           edgeLoading(this.props.edgeReads),
       ),
-      focusedEventId: inside?.closest<HTMLElement>("article[data-system-event]")
-        ?.dataset.postId,
+      // Post actions manage their own focus during local edits and reactions.
+      focused:
+        previous.page !== this.props.page ||
+        edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
+          ? focused
+          : undefined,
+      focusedEventId: focused?.closest<HTMLElement>(
+        "article[data-system-event]",
+      )?.dataset.postId,
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -461,8 +557,9 @@ class TimelineScroller extends Component<ScrollProps> {
     snapshot: ScrollSnapshot | "hidden",
   ) {
     const pane = this.pane.current;
-    if (previous.channelId !== this.props.channelId)
+    if (previous.channelId !== this.props.channelId) {
       this.readingPlace = undefined;
+    }
     if (previous.viewport !== this.props.viewport) {
       if (previous.viewport) previous.viewport.current = null;
       if (this.props.viewport) this.props.viewport.current = pane;
@@ -481,6 +578,8 @@ class TimelineScroller extends Component<ScrollProps> {
       if (this.viewportChanged())
         this.readingPlace = { ...reading, top: pane.scrollTop };
     }
+    if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
+      this.lastScrollEdge = undefined;
     if (
       snapshot !== "hidden" &&
       snapshot.focusedEventId &&
@@ -495,7 +594,16 @@ class TimelineScroller extends Component<ScrollProps> {
         ?.focus({ preventScroll: true });
     }
     if (snapshot !== "hidden" && snapshot.edge)
-      this.restoreEdgeFocus(pane, snapshot.edge, previous);
+      this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
+    else if (
+      snapshot !== "hidden" &&
+      snapshot.focused &&
+      (!snapshot.focused.isConnected ||
+        snapshot.focused.matches(":disabled")) &&
+      (document.activeElement === document.body ||
+        document.activeElement === snapshot.focused)
+    )
+      pane.focus({ preventScroll: true });
     this.rememberReading(pane);
     this.observeUnread();
   }
@@ -517,6 +625,7 @@ class TimelineScroller extends Component<ScrollProps> {
     pane: HTMLElement,
     direction: TimelineDirection,
     previous: ScrollProps,
+    place: TimelinePlace | null,
   ) {
     const { page, edgeReads } = this.props;
     const read = edgeReads[direction];
@@ -529,21 +638,32 @@ class TimelineScroller extends Component<ScrollProps> {
         ?.focus({ preventScroll: true });
       return;
     }
-    if (!page || page === previous.page) return;
+    if (!page || (page === previous.page && !previous.edgeReads[direction]))
+      return;
     const older = direction === "older";
     const boundary = older
       ? previous.page?.posts.at(-1)
       : previous.page?.posts[0];
     const index = page.posts.findIndex((post) => post.id === boundary?.id);
+    const atEdge =
+      !place?.anchors.length ||
+      place.anchors.some((row) => row.id === boundary?.id);
     const nearest =
-      index < 0
-        ? undefined
-        : (page.posts[index + (older ? 1 : -1)] ?? boundary);
-    const row =
-      nearest &&
-      pane.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(nearest.id)}"]`,
-      );
+      index >= 0 && atEdge ? page.posts[index + (older ? 1 : -1)] : undefined;
+    // A cached reprojection can finish a read without advancing its edge.
+    // Resume tab navigation at the currently visible post when that happens.
+    let target = nearest?.id;
+    if (!target) {
+      const { anchors } = measureTimeline(pane);
+      target =
+        (anchors.find((row) => row.offset >= 0) ?? anchors[0])?.id ??
+        boundary?.id;
+    }
+    const row = target
+      ? pane.querySelector<HTMLElement>(
+          `[data-post-id="${CSS.escape(target)}"]`,
+        )
+      : null;
     (row?.closest<HTMLElement>("article[data-post-id]") ?? pane).focus({
       preventScroll: true,
     });
@@ -564,7 +684,7 @@ class TimelineScroller extends Component<ScrollProps> {
     const correction = this.lastCorrection;
     this.lastCorrection = undefined;
     if (!place || (place.atBottom && !place.anchors.length)) {
-      pane.scrollTop = pane.scrollHeight;
+      setTimelineScrollTop(pane, pane.scrollHeight);
       if (returning || this.followedEndAt !== undefined)
         this.followedEndAt = pane.scrollTop;
       return;
@@ -599,7 +719,7 @@ class TimelineScroller extends Component<ScrollProps> {
         { top: place.top, offset: reading.offset },
         correction,
       );
-    } else pane.scrollTop = place.top;
+    } else setTimelineScrollTop(pane, place.top);
   }
 
   render() {
@@ -617,10 +737,98 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
+          onFocusCapture={({ target, currentTarget }) => {
+            // A modal can take focus before the held finger leaves its original post.
+            this.finishFocusScroll();
+            if (!currentTarget.contains(target)) {
+              this.touchPoint = undefined;
+              return;
+            }
+            observeTimelineOffset(currentTarget);
+            if (target !== currentTarget) {
+              // WebKit can reveal a newly focused control after focusin.
+              this.focusFrame = requestAnimationFrame(this.finishFocusScroll);
+            }
+          }}
+          onWheel={(event) => {
+            if (
+              !event.defaultPrevented &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
+              !event.shiftKey &&
+              Math.abs(event.deltaY) > Math.abs(event.deltaX)
+            )
+              this.readAtRest(event.target, event.deltaY);
+          }}
+          onTouchStartCapture={({ touches }) => {
+            const finger = touches[0];
+            this.touchPoint =
+              touches.length === 1
+                ? {
+                    x: finger.clientX,
+                    y: finger.clientY,
+                    scrolling: false,
+                  }
+                : undefined;
+          }}
+          onTouchMoveCapture={({ touches, target }) => {
+            const previous = this.touchPoint;
+            if (touches.length !== 1) {
+              this.touchPoint = undefined;
+              return;
+            }
+            if (!previous) return;
+            const finger = touches[0];
+            const delta = previous.y - finger.clientY;
+            const horizontal = Math.abs(previous.x - finger.clientX);
+            if (!previous.scrolling) {
+              if (Math.max(Math.abs(delta), horizontal) <= 8) return;
+              // A horizontal gesture keeps its axis even at a code block's
+              // limit, where the browser cannot emit a nested scroll event.
+              if (horizontal >= Math.abs(delta)) {
+                this.touchPoint = undefined;
+                return;
+              }
+            }
+            this.touchPoint = {
+              x: finger.clientX,
+              y: finger.clientY,
+              scrolling: true,
+            };
+            if (Math.abs(delta) > horizontal) this.readAtRest(target, delta);
+          }}
+          onKeyDown={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey
+            )
+              return;
+            const target = event.target as HTMLElement;
+            if (
+              target.isContentEditable ||
+              target.closest(
+                "input, textarea, select, [contenteditable=true], audio[controls], video[controls]",
+              ) ||
+              (event.key === " " &&
+                target.closest("button, [role=button], summary"))
+            )
+              return;
+            if (
+              ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
+              (event.key === " " && event.shiftKey)
+            )
+              this.readAtRest(target, -1);
+            else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
+              this.readAtRest(target, 1);
+          }}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
             const top = pane.scrollTop;
+            const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
             // WebKit can deliver the scroll from a shrinking range before its resize notification.
             if (
@@ -629,6 +837,12 @@ class TimelineScroller extends Component<ScrollProps> {
               top === Math.max(0, pane.scrollHeight - pane.clientHeight)
             )
               return;
+            if (movement && this.focusFrame === undefined)
+              this.requestNearEdge(
+                pane,
+                movement < 0 ? "older" : "newer",
+                pane.clientHeight / 2,
+              );
             if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
@@ -766,6 +980,7 @@ export function ChannelTimeline({
         restoredPosition={restoredPosition}
         page={page}
         edgeReads={edgeReads}
+        onAutoPage={onReadEdge}
         hasRows={ordered.length > 0}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}

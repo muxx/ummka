@@ -6,13 +6,16 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { createLiveUnread } from "./live-unread.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
@@ -911,9 +914,14 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   expect(screen.getByRole("cell", { name: "Visible table" })).toBeTruthy();
 });
 
-test.each(["older", "newer"] as const)(
-  "keeps the %s request focus through a failure and moves it to the nearest result",
-  (direction) => {
+test.each([
+  ["older", "activate"],
+  ["newer", "activate"],
+  ["older", "page"],
+  ["newer", "page"],
+] as const)(
+  "keeps the %s request focus after %s through a failure and moves it to the nearest result",
+  (direction, input) => {
     const first = post("loaded-first", 100);
     const last = post("loaded-last", 200);
     const adjacent =
@@ -936,7 +944,11 @@ test.each(["older", "newer"] as const)(
         direction === "older" ? "Show earlier messages" : "Show later messages",
     });
     action.focus();
-    fireEvent.click(action, { detail: 0 });
+    if (input === "page")
+      fireEvent.keyDown(action, {
+        key: direction === "older" ? "PageUp" : "PageDown",
+      });
+    else fireEvent.click(action, { detail: 0 });
     expect(read).toHaveBeenLastCalledWith(direction, edge.id);
     const loading = (
       <ChannelTimeline
@@ -986,6 +998,41 @@ test.each(["older", "newer"] as const)(
     );
   },
 );
+
+test("a deferred edge returns keyboard navigation to the post still being read", () => {
+  const reading = post("reading", 120),
+    first = post("first", 100);
+  const history = {
+    ...page(reading, first),
+    older: { kind: "more" as const, postId: first.id },
+  };
+  const load = vi.fn();
+  const timeline = (current: LocalChannelWindow, busy = false) => (
+    <ChannelTimeline
+      {...base}
+      page={current}
+      onReadEdge={load}
+      edgeReads={busy ? { older: { status: "loading", postId: first.id } } : {}}
+    />
+  );
+  const view = render(timeline(history));
+  const pane = screen.getByRole("region");
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  const edge = screen.getByRole("button", { name: "Show earlier messages" });
+  edge.focus();
+  fireEvent.keyDown(edge, { key: "Home" });
+  view.rerender(timeline(history, true));
+  expect(document.activeElement?.getAttribute("data-channel-edge")).toBe(
+    "older",
+  );
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 200);
+  const row = screen.getByText("reading").closest("article");
+  if (!row) throw Error("Missing reading row");
+  row.getBoundingClientRect = () => new DOMRect(0, 20, 100, 100);
+  view.rerender(timeline(history));
+  view.rerender(timeline({ ...history }));
+  expect(document.activeElement).toBe(row);
+});
 
 test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
   "preserves the visible article across the compact window breakpoint (%s)",
@@ -1290,3 +1337,548 @@ test.each([
     expect(scrollWrites).toBe(afterLayout);
   },
 );
+
+test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
+  const history = page(post("first", 10), post("last", 20));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  const view = (offline = false, failed = false) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      offline={offline}
+      onReadEdge={load}
+      edgeReads={
+        failed
+          ? { older: { status: "error", reason: "server", postId: "before" } }
+          : {}
+      }
+    />
+  );
+  const { rerender } = render(view());
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  const scroll = (y: number) => {
+    pane.scrollTop = y;
+    fireEvent.scroll(pane);
+  };
+  setTimelineScrollTop(pane, 400);
+  fireEvent.scroll(pane);
+  setTimelineScrollTop(pane, 10);
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  scroll(400);
+  fireEvent.wheel(pane, { deltaY: -300 });
+  scroll(60);
+  scroll(20);
+  expect(load.mock.calls).toEqual([["older", "before"]]);
+  fireEvent.touchStart(pane, { touches: [{ clientX: 40, clientY: 100 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 40, clientY: 45 }] });
+  scroll(780);
+  expect(load.mock.calls).toEqual([
+    ["older", "before"],
+    ["newer", "after"],
+  ]);
+  rerender(view(true));
+  fireEvent.wheel(pane, { deltaY: -120 });
+  scroll(10);
+  expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
+  rerender(view(false, true));
+  scroll(400);
+  fireEvent.keyDown(pane, { key: "PageUp" });
+  scroll(10);
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+test.each(["track click", "diagonal wheel"])(
+  "actual channel movement after a %s reads the adjacent page",
+  (gesture) => {
+    const history = page(post("first", 10));
+    history.older = { kind: "more", postId: "first" };
+    const load = vi.fn();
+    render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 300 },
+    });
+    setTimelineScrollTop(pane, 320);
+    fireEvent.scroll(pane);
+    if (gesture === "track click") {
+      fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+    } else fireEvent.wheel(pane, { deltaX: 450, deltaY: -400 });
+    expect(load).not.toHaveBeenCalled();
+    pane.scrollTop = 0;
+    fireEvent.scroll(pane);
+    expect(load.mock.calls).toEqual([["older", "first"]]);
+  },
+);
+
+test.each(["viewport grows", "message shrinks"] as const)(
+  "a clamped offset only pages on the next gesture when the %s",
+  checkClampedOffset,
+);
+function checkClampedOffset(change: "viewport grows" | "message shrinks") {
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  history.newer = { kind: "more", postId: "last" };
+  const load = vi.fn();
+  render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+  const pane = screen.getByRole("region");
+  const frame = pane.parentElement;
+  const row = pane.querySelector("article");
+  if (!frame || !row) throw Error("Missing mounted timeline");
+  let offset = 0;
+  let contentHeight = 720;
+  Object.defineProperties(pane, {
+    clientHeight: { get: () => Number.parseInt(pane.style.height) || 250 },
+    scrollHeight: { get: () => contentHeight },
+    scrollTop: {
+      get: () =>
+        Math.min(offset, Math.max(0, contentHeight - pane.clientHeight)),
+      set: (value: number) => {
+        offset = value;
+      },
+    },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, pane.clientHeight),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 36),
+  );
+  const resized = (target: Element, height: number) =>
+    resize(
+      [
+        {
+          target,
+          contentRect: new DOMRect(0, 0, 390, height),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      {} as ResizeObserver,
+    );
+  resized(frame, 250);
+  setTimelineScrollTop(pane, 470);
+  fireEvent.scroll(pane);
+  for (const end of [90, 0]) {
+    if (change === "viewport grows") resized(frame, contentHeight - end);
+    else {
+      contentHeight = pane.clientHeight + end;
+      resized(row, 36);
+    }
+    fireEvent.scroll(pane);
+    expect(load).not.toHaveBeenCalled();
+  }
+  expect(pane.scrollTop).toBe(0);
+  fireEvent.wheel(pane, { deltaY: -72 });
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+}
+
+test("an outward gesture loads a short window without a scroll event", () => {
+  const history = page(post("only", 10));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 250 },
+    scrollHeight: { value: 250 },
+  });
+  fireEvent.wheel(pane, { deltaY: -60, ctrlKey: true });
+  fireEvent.touchStart(pane, { touches: [{ clientX: 20, clientY: 100 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 90, clientY: 97 }] });
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.touchMove(pane, { touches: [{ clientX: 90, clientY: 200 }] });
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.wheel(pane, { deltaY: -60 });
+  fireEvent.touchStart(pane, { touches: [{ clientX: 20, clientY: 100 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 40 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 65 }] });
+  fireEvent.keyDown(pane, { key: "PageUp" });
+  expect(load.mock.calls).toEqual([
+    ["older", "before"],
+    ["newer", "after"],
+    ["older", "before"],
+    ["older", "before"],
+  ]);
+});
+
+test.each(["released pointer", "pending wheel"])(
+  "a permalink jump cannot reuse a %s to paginate",
+  (source) => {
+    const history = page(post("first", 10), post("last", 20));
+    history.older = { kind: "more", postId: "before" };
+    history.newer = { kind: "more", postId: "after" };
+    const load = vi.fn();
+    const view = (address?: { requestId: number; anchorId: string }) => (
+      <ChannelTimeline
+        {...base}
+        page={history}
+        address={address}
+        onReadEdge={load}
+      />
+    );
+    const { rerender } = render(view());
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1000 },
+    });
+    setTimelineScrollTop(pane, 800);
+    fireEvent.scroll(pane);
+    if (source === "released pointer") {
+      fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+    } else fireEvent.wheel(pane, { deltaY: -120 });
+    rerender(view({ requestId: 1, anchorId: "first" }));
+    expect(document.activeElement).toBe(
+      screen.getByText("first").closest("article"),
+    );
+    // The browser delivers the scroll from the permalink placement after focus.
+    fireEvent.scroll(pane);
+    expect(load).not.toHaveBeenCalled();
+  },
+);
+
+test("scroll keys on message links and buttons page the channel without activating controls", () => {
+  const history = page({
+    ...post("first", 10),
+    message: "Read [docs](https://example.test/docs)",
+  });
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <ChannelTimeline {...base} page={history} onReadEdge={load} />
+    </PublishedLinkNavigation>,
+  );
+  const link = screen.getByRole("link", { name: "docs" });
+  link.focus();
+  fireEvent.keyDown(link, { key: "PageDown" });
+  const button = screen.getByRole("button", { name: "Show earlier messages" });
+  button.focus();
+  fireEvent.keyDown(button, { key: " " });
+  fireEvent.keyDown(button, { key: "Enter" });
+  fireEvent.keyDown(button, { key: "Home" });
+  expect(load.mock.calls).toEqual([
+    ["newer", "after"],
+    ["older", "before"],
+  ]);
+});
+
+test("a scrollbar drag continues through a live post edit", () => {
+  const before = post("before", 10),
+    after = post("after", 20);
+  const view = (message: string) => {
+    const history = page(after, { ...before, message });
+    history.older = { kind: "more", postId: before.id };
+    history.newer = { kind: "more", postId: after.id };
+    return <ChannelTimeline {...base} page={history} onReadEdge={load} />;
+  };
+  const load = vi.fn();
+  const { rerender } = render(view("Before"));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 300;
+  fireEvent.scroll(pane);
+  rerender(view("After edit"));
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([["older", before.id]]);
+  fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+});
+
+test("a dialog rendered into the document cannot drive its channel's history", () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={createPortal(
+        <dialog open aria-label="Message actions">
+          <button type="button">Action</button>
+        </dialog>,
+        document.body,
+      )}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Action" });
+  const message = screen.getByText("first");
+  fireEvent.touchStart(message, { touches: [{ clientX: 10, clientY: 20 }] });
+  // A held touch keeps its original DOM target after the sheet receives focus.
+  button.focus();
+  fireEvent.touchMove(message, { touches: [{ clientX: 10, clientY: 85 }] });
+  fireEvent.wheel(button, { deltaY: -80 });
+  fireEvent.touchStart(button, { touches: [{ clientX: 10, clientY: 20 }] });
+  fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 140 }] });
+  fireEvent.keyDown(button, { key: "PageUp" });
+  expect(load).not.toHaveBeenCalled();
+});
+
+test("paging from the opposite edge keeps a channel keyboard target while loading", () => {
+  const history = page(post("only", 10));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  const view = (busy: boolean) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      edgeReads={busy ? { newer: { status: "loading", postId: "after" } } : {}}
+    />
+  );
+  const { rerender } = render(view(false));
+  const pane = screen.getByRole("region");
+  Object.defineProperty(pane, "clientHeight", { value: 400 });
+  const earlier = screen.getByRole("button", { name: "Show earlier messages" });
+  earlier.focus();
+  fireEvent.keyDown(earlier, { key: "End" });
+  expect(load.mock.calls).toEqual([["newer", "after"]]);
+  rerender(view(true));
+  expect(document.activeElement).toBe(pane);
+  rerender(view(false));
+  fireEvent.keyDown(pane, { key: "Home" });
+  expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
+});
+
+test("a held scrollbar can page again after the first page restores its position", () => {
+  const load = vi.fn();
+  const view = (older: string) => (
+    <ChannelTimeline
+      {...base}
+      onReadEdge={load}
+      page={{
+        ...page(post("last", 50), post(older, 10)),
+        older: { kind: "more", postId: older },
+        newer: { kind: "more", postId: "last" },
+      }}
+    />
+  );
+  const { rerender } = render(view("first"));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1100 },
+  });
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+  fireEvent(pane, new Event("scrollend"));
+  rerender(view("previous"));
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledTimes(1);
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  expect(load.mock.calls).toEqual([
+    ["older", "first"],
+    ["older", "previous"],
+  ]);
+  fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 });
+  rerender(view("oldest"));
+  pane.scrollTop = 60;
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test("scrolling an inline editor or horizontally scrolling code keeps the channel at its edge", () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={
+        <>
+          <textarea aria-label="Edit" style={{ overflowY: "auto" }} />
+          <pre>Wide code</pre>
+        </>
+      }
+    />,
+  );
+  const editor = screen.getByRole("textbox", { name: "Edit" });
+  Object.defineProperties(editor, {
+    clientHeight: { value: 90 },
+    scrollHeight: { value: 500 },
+  });
+  editor.scrollTop = 230;
+  fireEvent.wheel(editor, { deltaY: -80 });
+  fireEvent.touchStart(editor, { touches: [{ clientX: 10, clientY: 20 }] });
+  fireEvent.touchMove(editor, { touches: [{ clientX: 10, clientY: 80 }] });
+  const code = screen.getByText("Wide code");
+  fireEvent.touchStart(code, { touches: [{ clientX: 160, clientY: 40 }] });
+  fireEvent.touchMove(code, { touches: [{ clientX: 80, clientY: 42 }] });
+  code.scrollLeft = 80;
+  fireEvent.scroll(code);
+  fireEvent.touchMove(code, { touches: [{ clientX: 75, clientY: 190 }] });
+  fireEvent.wheel(code, {
+    deltaY: -80,
+    shiftKey: true,
+  });
+  expect(load).not.toHaveBeenCalled();
+  editor.scrollTop = 0;
+  fireEvent.wheel(editor, { deltaY: -80 });
+  expect(load.mock.calls).toEqual([["older", "first"]]);
+});
+
+test("moving focus after horizontal scrolling does not read channel history", async () => {
+  const history = page(post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  const load = vi.fn();
+  render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      localNotice={<pre>Wide code</pre>}
+    />,
+  );
+  const pane = screen.getByRole("region");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  pane.focus();
+  setTimelineScrollTop(pane, 300);
+  fireEvent.scroll(pane);
+  fireEvent.wheel(screen.getByText("Wide code"), {
+    deltaY: -100,
+    shiftKey: true,
+  });
+  screen.getByRole("button", { name: "Show earlier messages" }).focus();
+  pane.scrollTop = 0;
+  await Promise.resolve(); // Native focus scroll is applied before scroll delivery.
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(["trimmed", "retained", "left"] as const)(
+  "a newer history page preserves keyboard navigation when the focused post is %s",
+  (where) => {
+    const load = vi.fn();
+    const view = (start: number, end: number) => {
+      const rows = Array.from({ length: end - start + 1 }, (_, i) => ({
+        ...post(String(end - i), end - i),
+        message: `[docs ${end - i}](https://example.test/docs)`,
+      }));
+      const history = page(...rows);
+      history.newer = { kind: "more", postId: String(end) };
+      return (
+        <>
+          <button type="button">Elsewhere</button>
+          <PublishedLinkNavigation
+            value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+          >
+            <ChannelTimeline {...base} page={history} onReadEdge={load} />
+          </PublishedLinkNavigation>
+        </>
+      );
+    };
+    const { rerender } = render(view(1, 40));
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 1000 },
+    });
+    const link = screen.getByRole("link", {
+      name: where === "retained" ? "docs 35" : "docs 5",
+    });
+    link.focus();
+    fireEvent.keyDown(link, { key: "End" });
+    // A previous native animation can finish while this End key is in flight.
+    pane.dispatchEvent(new Event("scrollend"));
+    pane.scrollTop = 700;
+    fireEvent.scroll(pane);
+    expect(load.mock.calls).toEqual([["newer", "40"]]);
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    if (where === "left") elsewhere.focus();
+    rerender(view(20, 80));
+    const active =
+      where === "left" ? elsewhere : where === "trimmed" ? pane : link;
+    expect(document.activeElement).toBe(active);
+    pane.scrollTop = 700;
+    fireEvent.keyDown(active, { key: "End" });
+    expect(load.mock.calls.length).toBe(where === "left" ? 1 : 2);
+  },
+);
+
+test("a held scrollbar can reverse after a failed page and leaves the failed edge for retry", () => {
+  const history = page(post("last", 50), post("first", 10));
+  history.older = { kind: "more", postId: "first" };
+  history.newer = { kind: "more", postId: "last" };
+  const load = vi.fn();
+  const view = (
+    edgeReads: NonNullable<Parameters<typeof ChannelTimeline>[0]["edgeReads"]>,
+  ) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      edgeReads={edgeReads}
+      onReadEdge={load}
+    />
+  );
+  const { rerender } = render(view({}));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1100 },
+  });
+  pane.scrollTop = 400;
+  fireEvent.scroll(pane);
+  fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  rerender(view({ older: { status: "loading", postId: "first" } }));
+  rerender(
+    view({ older: { status: "error", reason: "server", postId: "first" } }),
+  );
+  pane.scrollTop = 0;
+  fireEvent.scroll(pane);
+  pane.scrollTop = 900;
+  fireEvent.scroll(pane);
+  fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 });
+  expect(load.mock.calls).toEqual([
+    ["older", "first"],
+    ["newer", "last"],
+  ]);
+});

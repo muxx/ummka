@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import type { LiveUnread } from "./live-unread.ts";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 
 const labels = {
   en: {
@@ -135,9 +136,12 @@ export function focusLiveUnread(
   if (!(row instanceof HTMLElement)) return false;
   const offset = Math.min(95, pane.clientHeight * 0.17);
   const target = jumpToDivider ? divider : row;
-  pane.scrollTop = Math.max(
-    loaded ? 0 : pane.scrollTop,
-    pane.scrollTop + target.getBoundingClientRect().top - top - offset,
+  setTimelineScrollTop(
+    pane,
+    Math.max(
+      loaded ? 0 : pane.scrollTop,
+      pane.scrollTop + target.getBoundingClientRect().top - top - offset,
+    ),
   );
   row.focus({ preventScroll: true });
   return true;

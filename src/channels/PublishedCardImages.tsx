@@ -18,6 +18,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./published-card-images.css";
 
@@ -365,7 +366,7 @@ export function PublishedCardImage({
     if (!anchor?.pane.isConnected) return;
     const after = box.current?.getBoundingClientRect().height ?? 0;
     const delta = after - anchor.before;
-    if (delta) anchor.pane.scrollTop += delta;
+    if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
 
   if (state.kind === "absent") return null;

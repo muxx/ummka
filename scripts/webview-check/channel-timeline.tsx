@@ -9,6 +9,7 @@ import {
   PostActionScope,
   usePostActionScope,
 } from "../../src/channels/post-action-scope.ts";
+import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 
 const groupedChannel = "b".repeat(26);
@@ -49,12 +50,14 @@ export async function checkChannelTimeline() {
   const root = createRoot(host);
   const stamp = Date.UTC(2026, 10, 25, 12);
   const author = () => ({ name: "Ada Example" });
+  const edgeReads: string[] = [];
   function draw(
     channelId: string,
     top: number,
     bottom: number,
     historical = false,
     multipleDays = false,
+    pageable = false,
   ) {
     const posts: LocalChannelWindow["posts"] = [];
     for (let n = top; n >= bottom; n--)
@@ -81,9 +84,14 @@ export async function checkChannelTimeline() {
           timeZone="UTC"
           offline={false}
           author={author}
+          onReadEdge={
+            pageable ? (side, id) => edgeReads.push(side + "/" + id) : undefined
+          }
           page={{
             posts,
-            older: { kind: "end" },
+            older: pageable
+              ? { kind: "more", postId: String(bottom) }
+              : { kind: "end" },
             newer: historical
               ? { kind: "more", postId: String(top) }
               : { kind: "end" },
@@ -158,6 +166,27 @@ export async function checkChannelTimeline() {
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
     }
+    draw("scroll-edges", 40, 1, true, false, true);
+    setTimelineScrollTop(pane, (pane.scrollHeight - pane.clientHeight) / 2);
+    pane.dispatchEvent(new Event("scroll"));
+    if (edgeReads.length)
+      throw Error("Programmatic placement loaded a channel page");
+    for (const [direction, end] of [
+      ["older", 0],
+      ["newer", pane.scrollHeight],
+    ] as const) {
+      pane.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          deltaY: direction === "older" ? -600 : 600,
+        }),
+      );
+      pane.scrollTop = end;
+      pane.dispatchEvent(new Event("scroll"));
+      pane.dispatchEvent(new Event("scroll"));
+    }
+    if (edgeReads.join(",") !== "older/1,newer/40")
+      throw Error("Unexpected channel scroll reads: " + edgeReads.join(","));
     const checkShort = () => {
       const gap = pane.getBoundingClientRect().bottom - row(20).bottom;
       if (Math.abs(gap - 2) > 1)

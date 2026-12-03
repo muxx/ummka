@@ -66,6 +66,7 @@ import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -207,9 +208,11 @@ function mount(
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
     incomingTyping?: Connection["incomingTyping"];
-    fileActions?: Pick<
-      DraftFileOwner,
-      "choose" | "read" | "startUpload" | "remove"
+    fileActions?: Partial<
+      Pick<
+        DraftFileOwner,
+        "choose" | "read" | "startUpload" | "remove" | "openEdit"
+      >
     >;
     workingDrafts?: Pick<
       DraftFileOwner,
@@ -6558,7 +6561,7 @@ async function unreadWorkspace({
   vi.spyOn(row, "getBoundingClientRect").mockImplementation(
     () => new DOMRect(0, 130 - pane.scrollTop, 390, 40),
   );
-  pane.scrollTop = 42;
+  setTimelineScrollTop(pane, 42);
   fireEvent.scroll(pane);
   account.refreshChannelHistory.mockClear();
   const finishAndPageBack = async () => {
@@ -7716,7 +7719,8 @@ test("following a projected unread episode resets its divider while a later comm
   pane.scrollTop = pane.scrollHeight - pane.clientHeight;
   fireEvent.scroll(pane);
   expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
-  pane.scrollTop = 42;
+  // Stop reading the live end while remaining outside the older-page threshold.
+  pane.scrollTop = 120;
   fireEvent.scroll(pane);
   await act(async () => release.resolve());
   const next = (await screen.findByText(later.message)).closest("article");
@@ -7727,7 +7731,14 @@ test("following a projected unread episode resets its divider while a later comm
   expect(document.activeElement).toBe(next);
 });
 
-test("an off-screen unread jump follows committed order after a partial overlap of equal-time rows", async () => {
+test.each(["no paging", "edge first", "jump first"] as const)(
+  "an off-screen unread jump follows committed order with %s",
+  checkUnreadJump,
+);
+
+async function checkUnreadJump(
+  order: "no paging" | "edge first" | "jump first",
+) {
   const { account, target, deliver, pane, peer, past, finishAndPageBack } =
     await unreadWorkspace();
   await act(async () => account.notifyChannelHistoryChanged(general));
@@ -7750,8 +7761,16 @@ test("an off-screen unread jump follows committed order after a partial overlap 
     posts: [old, past],
     newer: { kind: "more" as const, postId: old.id },
   };
+  const release = deferred<void>();
+  let hold = false;
+  let pageReads = 0;
   account.readChannelWindow.mockImplementation(async (query) => {
+    if (hold && query.kind === "around" && query.newer === 60) {
+      pageReads++;
+      await release.promise;
+    }
     if (query.kind === "aroundFirst") {
+      await release.promise;
       expect(new Set(query.candidates)).toEqual(new Set([a.id, b.id, c.id]));
       return committed;
     }
@@ -7779,7 +7798,16 @@ test("an off-screen unread jump follows committed order after a partial overlap 
   await deliver(...[a, b, c].map(({ id }) => ({ ...liveRoot, postId: id })));
   expect(screen.queryByText(b.message)).toBeNull();
   const jump = screen.getByRole("button", { name: "New messages" });
+  hold = true;
+  const scrollToEnd = () => {
+    setTimelineScrollTop(pane, 600);
+    fireEvent.wheel(pane, { deltaY: 72 });
+  };
+  if (order === "edge first") scrollToEnd();
   fireEvent.click(jump);
+  if (order === "jump first") scrollToEnd();
+  expect(pageReads).toBe(order === "edge first" ? 1 : 0);
+  await act(async () => release.resolve());
   const firstInDatabase = (await screen.findByText(b.message)).closest(
     "article",
   );
@@ -7794,7 +7822,7 @@ test("an off-screen unread jump follows committed order after a partial overlap 
       ([query]) => query.kind === "aroundFirst",
     ),
   ).toHaveLength(1);
-});
+}
 
 test.each(["compact cursor", "complete tail"] as const)(
   "an ordinary newer channel page reserves a signed peer before its late address (%s)",
@@ -9150,6 +9178,18 @@ test("a visible archived counter opens the list without making a write", async (
   expect(account.addOwnReaction).not.toHaveBeenCalled();
 });
 
+test("holding a channel message opens its actions while scroll pagination is enabled", async () => {
+  mount(true, true);
+  const body = await screen.findByText(root.message);
+  mockPointerHit(() => body);
+  const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+  fireEvent.pointerDown(body, touch);
+  expect(
+    await screen.findByRole("dialog", { name: "Message actions" }),
+  ).toBeTruthy();
+  fireEvent.pointerUp(body, touch);
+});
+
 test("releasing the long press cannot select the person underneath it", async () => {
   const first = channelProfile({
     id: foreign,
@@ -10472,6 +10512,135 @@ async function invokeOwnAction(
   fireEvent.click(within(menu).getByRole("button", { name }));
   return opener;
 }
+
+test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  onTestFinished(() => overlay.mockRestore());
+  const close = vi.fn(async () => {});
+  const file = {
+    id: "local-id",
+    document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+    upload: {
+      kind: "ready",
+      id: "a".repeat(26),
+      name: "notes.txt",
+      size: "16",
+    },
+  } as const;
+  const openEdit = vi.fn<DraftFileOwner["openEdit"]>(async () => {
+    let attached = false;
+    return {
+      choose: async () => {
+        attached = true;
+        return [{ kind: "added" as const, file }];
+      },
+      read: async () => ({
+        files: attached ? [file] : [],
+        retainedFileIds: [],
+        channelDenial: null,
+      }),
+      startUpload: async () => file,
+      remove: async () => {
+        attached = false;
+      },
+      confirmUploadPolicy: async () => true,
+      close,
+    };
+  });
+  const account = mount(true, true, {
+    directoryPermissions: [...ownPostRights, "upload_file"],
+    fileActions: { openEdit },
+  });
+  const edited = localRoot();
+  const pivot = {
+    ...edited,
+    id: "p".repeat(26),
+    message: "Overlap",
+    createAt: 50,
+  };
+  const old = {
+    ...pivot,
+    id: "v".repeat(26),
+    message: "Earlier part",
+    createAt: 20,
+  };
+  const latest = {
+    posts: [edited, pivot],
+    older: { kind: "more" as const, postId: pivot.id },
+    newer: { kind: "end" as const },
+    firstInaccessiblePostTime: 0,
+  };
+  const previous = {
+    ...latest,
+    posts: [pivot, old],
+    newer: { kind: "more" as const, postId: pivot.id },
+    older: { kind: "end" as const },
+  };
+  let moved = false;
+  account.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "around" && (q.older === 60 || q.newer === 60))
+      moved = q.older === 60;
+    return moved ? previous : latest;
+  });
+  await screen.findByText(edited.message);
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await screen.findByText(pivot.message);
+  await invokeOwnAction(edited.message, "Edit");
+  const input = await screen.findByRole("textbox", { name: "Edit message" });
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "Unfinished edit" } });
+  const form = input.closest("form");
+  const pane = input.closest<HTMLElement>(".timeline-scroll");
+  const overlap = screen.getByText(pivot.message).closest("article");
+  if (!form || !pane || !overlap)
+    throw Error("Missing editor or reading position");
+  fireEvent.click(within(form).getByRole("button", { name: "Attach a file" }));
+  await within(form).findByRole("button", { name: "Remove notes.txt" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 390, 200),
+  );
+  vi.spyOn(overlap, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 10, 390, 40),
+  );
+  setTimelineScrollTop(pane, 0);
+  fireEvent.wheel(pane, { deltaY: -72 });
+  await screen.findByText(old.message);
+  expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  expect(close).not.toHaveBeenCalled();
+  const composer = screen.getByRole("textbox", { name: "Message #General…" });
+  composer.focus();
+  expect(document.activeElement).toBe(composer);
+  setTimelineScrollTop(pane, 600);
+  fireEvent.wheel(pane, { deltaY: 72 });
+  const restored = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(document.activeElement).toBe(composer);
+  expect(restored.value).toBe("Unfinished edit");
+  const restoredForm = restored.closest("form");
+  if (!restoredForm) throw Error("Missing reopened editor");
+  await within(restoredForm).findByRole("button", {
+    name: "Remove notes.txt",
+  });
+  expect(openEdit).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(restoredForm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  await invokeOwnAction(edited.message, "Edit");
+  expect(
+    (
+      await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      })
+    ).value,
+  ).toBe(edited.message);
+  expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+});
 
 function localRoot(): LocalPost {
   return {

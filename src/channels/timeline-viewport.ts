@@ -3,6 +3,26 @@ import type { RefObject } from "react";
 export type TimelineViewport = RefObject<HTMLElement | null>;
 type Anchor = { id: string; offset: number; published: boolean };
 
+// A browser scroll event does not distinguish an app-requested jump from a
+// native scroll. Record the applied (possibly clamped) offset at each write.
+const scrollOffsets = new WeakMap<HTMLElement, number>();
+
+export function observeTimelineOffset(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  const previous = scrollOffsets.get(pane) ?? top;
+  scrollOffsets.set(pane, top);
+  if (top === previous) return 0;
+  // Layout can shorten the scroll range before either observer sees it.
+  // Only movement within the range that still exists belongs to the reader.
+  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  return Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
+}
+
+export function setTimelineScrollTop(pane: HTMLElement, top: number) {
+  pane.scrollTop = top;
+  scrollOffsets.set(pane, pane.scrollTop);
+}
+
 export function isReadingVisible(pane: HTMLElement) {
   return pane.ownerDocument.visibilityState === "visible";
 }
@@ -67,7 +87,7 @@ export function restoreTimelineAnchor(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,
   );
-  if (target !== current) pane.scrollTop = target;
+  if (target !== current) setTimelineScrollTop(pane, target);
   const top = pane.scrollTop;
   return {
     top,

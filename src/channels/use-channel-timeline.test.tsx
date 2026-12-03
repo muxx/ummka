@@ -1004,6 +1004,84 @@ const end = (...posts: LocalPost[]): LocalChannelWindow => ({
   newer: { kind: "end" },
 });
 
+test.each([true, false])(
+  "a delayed older page respects the current reading position (reversed: %s)",
+  async (reversed) => {
+    const native = account();
+    const initial = page(newer, root);
+    const previous = page(root, old);
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { request: focus() });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    view.result.current.viewport.current = viewport([root.id]);
+    const signed =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    native.refreshChannelHistory.mockReturnValueOnce(signed.promise);
+    let pending: Promise<void> | undefined;
+    act(() => {
+      pending = view.result.current.loadEdge("older", old.id);
+    });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory.mock.lastCall?.[0].kind).toBe(
+        "before",
+      ),
+    );
+    if (reversed) view.result.current.viewport.current = viewport([newer.id]);
+    native.readChannelWindow.mockResolvedValueOnce(previous);
+    await act(async () => {
+      signed.resolve({ kind: "applied" });
+      await pending;
+    });
+    expect(view.result.current.page).toBe(reversed ? initial : previous);
+    expect(view.result.current.edges).toEqual({});
+    if (reversed) {
+      // The returned page is already in SQLite when the reader moves back.
+      view.result.current.viewport.current = viewport([root.id]);
+      native.readChannelWindow.mockResolvedValueOnce(previous);
+      await act(async () => view.result.current.loadEdge("older", old.id));
+      expect(view.result.current.page).toBe(previous);
+      expect(
+        native.refreshChannelHistory.mock.calls.filter(
+          ([q]) => q.kind === "before",
+        ),
+      ).toHaveLength(1);
+    }
+  },
+);
+
+test("a pending newer window keeps a stationary reader outside the old twenty-post overlap", async () => {
+  const native = account();
+  const posts = Array.from({ length: 60 }, (_, i) => ({
+    ...root,
+    id: String(100 + i).padStart(26, "0"),
+  })).reverse();
+  const initial = page(...posts);
+  const added = post("a");
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { request: focus(posts[0]) });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  view.result.current.viewport.current = viewport([posts[30].id, posts[29].id]);
+  const signed =
+    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+  native.refreshChannelHistory.mockReturnValueOnce(signed.promise);
+  let pending: Promise<void> | undefined;
+  act(() => {
+    pending = view.result.current.loadEdge("newer", newer.id);
+  });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory.mock.lastCall?.[0].kind).toBe("after"),
+  );
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "around" ? page(added, ...posts.slice(0, 1 + q.older)) : initial,
+  );
+  await act(async () => {
+    signed.resolve({ kind: "applied" });
+    await pending;
+  });
+  expect(view.result.current.page?.posts).toContain(posts[30]);
+  expect(view.result.current.page?.posts).toContain(added);
+});
+
 test("notifies only the scoped open account and coalesces commits during local reads", async () => {
   const native = account(),
     other = account(2);

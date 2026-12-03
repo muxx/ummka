@@ -181,7 +181,11 @@ import {
   restrictedPage,
   type TimelineRequest,
 } from "./timeline-reader.ts";
-import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
+import {
+  measureTimeline,
+  setTimelineScrollTop,
+  type TimelinePlace,
+} from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -4444,10 +4448,13 @@ export function ChannelsWorkspace({
       }
       const offset = origin.reading.anchors[0]?.offset;
       if (offset !== undefined)
-        pane.scrollTop +=
-          row.getBoundingClientRect().top -
-          pane.getBoundingClientRect().top -
-          offset;
+        setTimelineScrollTop(
+          pane,
+          pane.scrollTop +
+            row.getBoundingClientRect().top -
+            pane.getBoundingClientRect().top -
+            offset,
+        );
       const visibleLink =
         link && !link.closest("[inert], [hidden]") ? link : null;
       if (visibleLink) {
@@ -4480,7 +4487,7 @@ export function ChannelsWorkspace({
             (linkBounds.top < top
               ? Math.floor(linkBounds.top - top)
               : Math.ceil(linkBounds.bottom - bottom));
-          pane.scrollTop = targetTop;
+          setTimelineScrollTop(pane, targetTop);
           if (
             !checkedResize &&
             paneBounds.bottom > bottom + 1 &&

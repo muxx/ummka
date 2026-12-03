@@ -20,7 +20,7 @@ import {
   TimelineLayoutScrollOwner,
   useDisclosureTransition,
 } from "./reading-disclosure.ts";
-import { measureTimeline } from "./timeline-viewport.ts";
+import { measureTimeline, observeTimelineOffset } from "./timeline-viewport.ts";
 import "./post-body-disclosure.css";
 
 const copy = {
@@ -58,8 +58,11 @@ const controls = `[${clippedControl}], ${disclosureControls}`;
 function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
   if (!button || button.closest("[inert], [hidden]")) return;
   button.focus({ preventScroll: true });
-  if (button.ownerDocument.activeElement === button)
+  if (button.ownerDocument.activeElement === button) {
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const pane = button.closest<HTMLElement>(".timeline-scroll");
+    if (pane) observeTimelineOffset(pane);
+  }
 }
 
 // A native dialog may scroll the timeline back to its original opener while

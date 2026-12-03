@@ -20,6 +20,7 @@ import {
 } from "./timeline-reprojection.ts";
 import {
   isTimelineAtEnd,
+  measureTimeline,
   type ReadingPosition,
   readingPosition,
   type TimelinePlace,
@@ -226,9 +227,10 @@ export function createTimelineReader(
   }
   const listeners = new Set<() => void>();
   let online: boolean | undefined;
-  let pending: AbortController | undefined;
+  let pending:
+    | { controller: AbortController; request: "channel" | "unread" | Edge }
+    | undefined;
   let checkingSavedCounts: AbortController | undefined;
-  let activeEdge: Edge | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
   let resize: ResizeObserver | undefined;
@@ -257,6 +259,23 @@ export function createTimelineReader(
     )
       return "latest";
     return readingPosition(visible, latest);
+  }
+
+  function canShowEdge(page: LocalChannelWindow, before?: TimelinePlace) {
+    if (!before) return true;
+    if (!pane?.clientHeight) return false;
+    const current = measureTimeline(pane);
+    if (
+      !before.atBottom &&
+      current.atBottom &&
+      state.latest &&
+      page.newer.kind !== "end"
+    )
+      return false;
+    const ids = new Set(page.posts.map((row) => row.id));
+    return current.anchors.every(
+      (anchor) => !anchor.published || ids.has(anchor.id),
+    );
   }
 
   async function readChanges() {
@@ -519,26 +538,31 @@ export function createTimelineReader(
     )
       return;
     checkingSavedCounts?.abort();
-    pending?.abort();
+    pending?.controller.abort();
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
-    pending = operation;
-    activeEdge = edge;
+    pending = { controller: operation, request: edge ?? "channel" };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
+    const before =
+      edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
       showSaved(page: LocalChannelWindow) {
-        if (signal.aborted || needsProof) return;
+        if (
+          signal.aborted ||
+          needsProof ||
+          (edge && !canShowEdge(page, before))
+        )
+          return;
         const edges = { ...state.edges };
         if (edge) delete edges[edge.direction];
         // Once the saved page is visible, the count request no longer owns navigation.
         pending = undefined;
         checkingSavedCounts = operation;
         savedWasShown = true;
-        activeEdge = undefined;
         paged = true;
         publish({
           ...state,
@@ -576,12 +600,28 @@ export function createTimelineReader(
           online,
           signal,
           revisit,
+          before?.anchors.filter((row) => row.published).map((row) => row.id),
         );
         if (signal.aborted) return;
         if (result.status === "ready") {
           if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[direction];
+          if (!canShowEdge(result.page, before)) {
+            // SQLite already has the requested page. Reproject the current
+            // reading position instead of installing a window that evicts it.
+            if (
+              result.page.firstInaccessiblePostTime >
+              page.firstInaccessiblePostTime
+            )
+              restrictHistory({
+                kind: "cutoff",
+                time: result.page.firstInaccessiblePostTime,
+              });
+            changed = true;
+            publish({ ...state, edges });
+            return;
+          }
           paged = true;
           publish({
             ...state,
@@ -764,9 +804,8 @@ export function createTimelineReader(
       } else clearPage(failure);
     } finally {
       if (checkingSavedCounts === operation) checkingSavedCounts = undefined;
-      if (pending === operation) {
+      if (pending?.controller === operation) {
         pending = undefined;
-        activeEdge = undefined;
       }
       if (changed) void readChanges();
     }
@@ -797,7 +836,7 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          if (source && pending?.signal === source) return;
+          if (source && pending?.controller.signal === source) return;
           if (reaction) {
             applyReactions(reaction);
             return;
@@ -835,13 +874,12 @@ export function createTimelineReader(
       if (online === next) return;
       online = next;
       if (!next) checkingSavedCounts?.abort();
-      if (activeEdge) {
+      const activeEdge = pending?.request;
+      if (typeof activeEdge === "object") {
         if (!next) {
-          const interrupted = activeEdge;
-          pending?.abort();
+          pending?.controller.abort();
           pending = undefined;
-          activeEdge = undefined;
-          failEdge(interrupted, "offline");
+          failEdge(activeEdge, "offline");
           if (changed) void readChanges();
         }
         return;
@@ -879,22 +917,21 @@ export function createTimelineReader(
       resize = undefined;
       projection?.abort();
       checkingSavedCounts?.abort();
-      pending?.abort();
+      pending?.controller.abort();
       pending = undefined;
-      activeEdge = undefined;
     },
     denyAccess() {
       changed = false;
       retryChange = false;
       projection?.abort();
       checkingSavedCounts?.abort();
-      pending?.abort();
+      pending?.controller.abort();
       pending = undefined;
       clearPage("forbidden");
     },
     restrictHistory,
     retry() {
-      if (activeEdge) return;
+      if (typeof pending?.request === "object") return;
       if (!retryChange) return read();
       changed = true;
       return readChanges();
@@ -913,14 +950,21 @@ export function createTimelineReader(
         !channelId ||
         collapsedThreads === null ||
         !state.page ||
-        pending ||
+        (pending && typeof pending.request !== "object") ||
         !candidates.length
       )
         return false;
       checkingSavedCounts?.abort();
       const operation = new AbortController();
-      pending = operation;
+      const interrupted = pending?.request;
+      pending?.controller.abort();
+      pending = { controller: operation, request: "unread" };
       projection?.abort();
+      if (typeof interrupted === "object") {
+        const edges = { ...state.edges };
+        delete edges[interrupted.direction];
+        publish({ ...state, edges });
+      }
       try {
         const result = await account.readChannelWindow({
           kind: "aroundFirst",
@@ -956,7 +1000,7 @@ export function createTimelineReader(
         }
         return false;
       } finally {
-        if (pending === operation) pending = undefined;
+        if (pending?.controller === operation) pending = undefined;
         if (changed) void readChanges();
       }
     },
@@ -966,7 +1010,7 @@ export function createTimelineReader(
         online === undefined ||
         boundary?.kind !== "more" ||
         boundary.postId !== postId ||
-        activeEdge
+        (pending && pending.request !== "channel")
       )
         return;
       await read({ direction, postId });

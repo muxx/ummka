@@ -260,7 +260,7 @@ export function TimelinePost({
       language={locale}
       actions={own}
       formattingKey={inThread && !threadInbox ? "edit" : "post"}
-      workspace={own.files}
+      files={own.editFiles}
       upload={own.upload(edit.post.channelId)}
       readFiles={own.readFiles}
     />
