@@ -31,7 +31,12 @@ type Transfer =
   | { kind: "processing"; bytesRead: string }
   | { kind: "failed"; failure: Failure }
   | { kind: "ready"; id: string; name: string; size: string };
-type DraftFile = { id: string; document: Document; upload: Transfer };
+type DraftFile = {
+  workspace?: number;
+  id: string;
+  document: Document;
+  upload: Transfer;
+};
 type Selection =
   | { kind: "added"; file: DraftFile }
   | { kind: "unavailable" }
@@ -215,8 +220,14 @@ export async function openDraftFileWorkspace(
         policy: uploadPolicy(policy),
       });
     },
-    read<Result extends Snapshot = Snapshot>(draft: FileAddress) {
-      return request<Result>("read_draft_files", { draft });
+    async read<Result extends Snapshot = Snapshot>(
+      draft: FileAddress,
+    ): Promise<Result> {
+      const snapshot = await request<Result>("read_draft_files", { draft });
+      return {
+        ...snapshot,
+        files: snapshot.files.map((file) => ({ ...file, workspace })),
+      };
     },
     startUpload(draft: FileAddress, file: string, policy: UploadPolicy) {
       return request<DraftFile>("start_draft_file_upload", {

@@ -15,6 +15,7 @@ pub(crate) enum Choice {
     ObserveLatePicker,
     ReleaseLatePicker,
     CompleteLatePicker,
+    DraftPhoto,
     ComposerPair,
     ComposerReply,
 }
@@ -82,6 +83,7 @@ pub(super) fn show<R: Runtime>(
         Choice::Retry => &["bridge-retry"],
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
+        Choice::DraftPhoto => &["draft-photo"],
         Choice::ComposerPair => &["composer-slow", "composer-ready"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
@@ -113,8 +115,22 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     let path = certificate
         .parent()
         .ok_or(PresentationError::Unavailable)?
-        .join(format!("{name}.txt"));
-    std::fs::write(&path, name).map_err(|_| PresentationError::Unavailable)?;
+        .join(if name == "draft-photo" {
+            "draft-photo.png".to_owned()
+        } else {
+            format!("{name}.txt")
+        });
+    let content: &[u8] = if name == "draft-photo" {
+        &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 192, 240, 159, 1, 0, 7, 255, 1, 255, 1, 127, 137, 167, 0, 0, 0, 0, 73, 69, 78, 68,
+            174, 66, 96, 130,
+        ]
+    } else {
+        name.as_bytes()
+    };
+    std::fs::write(&path, content).map_err(|_| PresentationError::Unavailable)?;
     let url = NSURL::from_file_path(&path).ok_or(PresentationError::Unavailable)?;
     Ok(PickedDocument(url))
 }

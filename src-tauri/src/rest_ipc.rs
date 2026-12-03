@@ -8,6 +8,8 @@ pub(crate) mod delivery;
 pub(crate) mod directory;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub mod draft_files;
+#[cfg(any(target_os = "macos", target_os = "android"))]
+mod draft_image;
 pub(crate) mod drafts;
 pub(crate) mod events;
 mod exchange;

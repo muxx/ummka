@@ -207,6 +207,13 @@ test("format and preview return the source selection without saving or submittin
 });
 
 test("preview shows only ready files without transferring or submitting any attachment", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const native = {
     choose: vi.fn(),
     startUpload: vi.fn(),

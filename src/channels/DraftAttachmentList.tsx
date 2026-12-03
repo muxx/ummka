@@ -2,11 +2,16 @@ import {
   type RefObject,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type {
+  ImageSources,
+  ImageTarget,
+} from "../mattermost/account-image-sources.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import {
   composerFileCopy,
@@ -21,6 +26,7 @@ import {
   isFileTransferring,
 } from "./composer-file-workspace.ts";
 import { attachmentCopy } from "./post-attachment-cards.ts";
+import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
 const icons = {
@@ -80,9 +86,56 @@ function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
   );
 }
 
+type ImageAccount = { imageSources: ImageSources; lifetime: AbortSignal };
+function DraftThumbnail({
+  file,
+  online,
+  account,
+}: {
+  file: DraftAttachment;
+  online: boolean;
+  account: ImageAccount;
+}) {
+  const local = "upload" in file && file.upload.kind !== "ready";
+  const workspace = "upload" in file ? file.workspace : undefined;
+  const id =
+    "upload" in file && file.upload.kind === "ready" ? file.upload.id : file.id;
+  const source = useMemo<ImageTarget | undefined>(() => {
+    if (local)
+      return workspace === undefined
+        ? undefined
+        : { kind: "draft", workspace, file: id };
+    return {
+      kind: "attachment",
+      request: {
+        fileId: id,
+        variant: "thumbnail",
+        access: online ? "obtain" : "cache",
+        maxWidth: 128,
+        maxHeight: 128,
+      },
+    };
+  }, [local, workspace, id, online]);
+  const { target, address } = useImageAddress(
+    account.imageSources,
+    source,
+    account.lifetime,
+  );
+  const [failed, setFailed] = useState<string>();
+  return (
+    <span className="draft-attachment__thumbnail" ref={target}>
+      {address && failed !== address.url ? (
+        <img src={address.url} alt="" onError={() => setFailed(address.url)} />
+      ) : (
+        <DraftFileIcon name="image" />
+      )}
+    </span>
+  );
+}
+
 type TileActions = Pick<
   Props<DraftAttachment>,
-  "online" | "language" | "disabled" | "holdId"
+  "online" | "language" | "disabled" | "holdId" | "imageAccount"
 > & {
   file: DraftAttachment;
   open(button: HTMLButtonElement): void;
@@ -92,6 +145,7 @@ type TileActions = Pick<
 
 function AttachmentTile({
   file,
+  imageAccount,
   language,
   online,
   disabled,
@@ -120,13 +174,13 @@ function AttachmentTile({
         : draftFileSize(String(retained.size), language);
   const content = (
     <>
-      <DraftFileIcon
-        name={
-          selected?.document.mimeType?.startsWith("image/")
-            ? "image"
-            : "document"
-        }
-      />
+      {imageAccount &&
+      (selected?.document.mimeType?.startsWith("image/") ||
+        /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name)) ? (
+        <DraftThumbnail account={imageAccount} file={file} online={online} />
+      ) : (
+        <DraftFileIcon name="document" />
+      )}
       <span>{name}</span>
     </>
   );
@@ -314,6 +368,7 @@ function DraftFileDetails({
 }
 
 type Props<File extends DraftAttachment> = {
+  imageAccount?: ImageAccount;
   language: EntryLanguage;
   thread: boolean;
   online: boolean;
@@ -327,6 +382,7 @@ type Props<File extends DraftAttachment> = {
 };
 
 export function DraftAttachmentList<File extends DraftAttachment>({
+  imageAccount,
   language,
   thread,
   online,
@@ -361,6 +417,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
         >
           {files.map((file, index) => (
             <AttachmentTile
+              imageAccount={imageAccount}
               key={file.id}
               file={file}
               language={language}

@@ -19,6 +19,11 @@ use tokio_util::sync::CancellationToken;
     deny_unknown_fields
 )]
 pub(crate) enum RasterSource {
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Draft {
+        workspace: u32,
+        file: uuid::Uuid,
+    },
     Attachment {
         request: ImageRequest,
     },
@@ -33,6 +38,8 @@ pub(crate) enum RasterSource {
     },
 }
 pub(super) enum Raster {
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    Draft(Arc<crate::device_document::SelectedDocument>),
     Attachment(ImageRequest),
     #[cfg(any(target_os = "macos", target_os = "android"))]
     Card {
@@ -50,6 +57,13 @@ impl RasterSource {
     ) -> Result<(Raster, CancellationToken), ExchangeError> {
         let invalid = ExchangeError::InvalidExchangeState;
         match self {
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Draft { workspace, file } => {
+                let (source, lifetime) =
+                    super::draft_files::image_selection(owner, workspace, file)
+                        .map_err(|_| invalid)?;
+                Ok((Raster::Draft(source), lifetime))
+            }
             Self::Attachment { request } => {
                 if !crate::rest::is_mattermost_id(&request.file_id)
                     || request.max_width <= 0
@@ -125,9 +139,20 @@ impl Raster {
         http: &RestConnection,
         sessions: &AccountSessions,
         cancel: &CancellationToken,
+        #[allow(unused_variables)] cache_dir: Option<&std::path::Path>,
     ) -> Result<(Response<Vec<u8>>, Option<PictureInfo>), StatusCode> {
         use StatusCode as S;
         let (width, height, pixels, info) = match self {
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Draft(source) => {
+                let frame = super::draft_image::thumbnail(
+                    source,
+                    cache_dir.ok_or(S::INTERNAL_SERVER_ERROR)?,
+                    cancel,
+                )
+                .await?;
+                (frame.0, frame.1, frame.2, None)
+            }
             Self::Attachment(request) => {
                 let mut bytes = image_pixels::representation(http, sessions, request, cancel)
                     .await
@@ -176,6 +201,8 @@ impl Raster {
             .map_err(|_| S::INTERNAL_SERVER_ERROR)??;
         // Ownership may change while the validated pixels are being encoded.
         match self {
+            #[cfg(any(target_os = "macos", target_os = "android"))]
+            Self::Draft(_) => (),
             Self::Attachment(_) => http
                 .original_cache(sessions)
                 .await

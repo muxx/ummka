@@ -55,6 +55,7 @@ class DocumentSourceFixture : ContentProvider() {
                     } else 0L
                 }
             }
+            "draft-draft-photo" -> 72L
             "draft-reading", "draft-stream" -> null
             "draft-absent-opens" -> absentOpens.get().toLong()
             "draft-restore" -> {
@@ -85,7 +86,8 @@ class DocumentSourceFixture : ContentProvider() {
                 writer = pipe[1]
             } else {
                 ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use {
-                    it.write((if (name == "stream") "cloud" else name).toByteArray())
+                    if (name == "draft-photo") it.write(android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC", android.util.Base64.DEFAULT))
+                    else it.write((if (name == "stream") "cloud" else name).toByteArray())
                 }
             }
             return AssetFileDescriptor(pipe[0], 0, AssetFileDescriptor.UNKNOWN_LENGTH)
