@@ -121,9 +121,25 @@ export async function checkOwnProfileEditor(
   await second.form.findByText(
     "We couldn’t confirm whether the profile was saved",
   );
-  const check = second.form.getByRole("button", { name: "Check" });
+  const check = await waitFor(() => {
+    const button = second.form.getByRole<HTMLButtonElement>("button", {
+      name: "Check",
+    });
+    if (button.disabled || button.getAttribute("aria-disabled") === "true")
+      throw Error("The profile result check is still disabled");
+    return button;
+  });
   click(check);
   click(check);
+  await waitFor(
+    () => {
+      if (second.dialog.isConnected)
+        throw Error(
+          `The profile editor did not return after checking the lost response: ${second.form.queryByRole("alert")?.textContent ?? second.form.getByRole("status").textContent}`,
+        );
+    },
+    { onTimeout: (error) => error },
+  );
   await (await card()).findByText("Irina Lake");
   const third = await openEditor();
   const last = third.field("Last name");
