@@ -1157,6 +1157,15 @@ test("the signed account observer feeds exact editor addresses before history se
     ]);
     expect(policy).toHaveBeenCalledOnce();
 
+    socket(null, 0);
+    typing("after-eof", rootId, 0);
+    await ack("after-eof");
+    expect(thread.snapshot()).toEqual([]);
+    socket("replacement", 0);
+    typing("new-socket", null, 0);
+    await ack("new-socket");
+    expect(main.snapshot()).toEqual([authorId]);
+
     visibility.mockReturnValue("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
     expect([main.snapshot(), thread.snapshot()]).toEqual([[], []]);

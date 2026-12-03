@@ -1160,17 +1160,21 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
+      let readSocket: string | null = null;
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
-            incomingTyping.apply(
-              notice,
-              liveTyping?.enabled ? liveTyping.intervalMs : null,
-            );
+            // The native reader drains old receipts before opening the next socket.
+            if (notice.kind !== "typing" || readSocket !== null)
+              incomingTyping.apply(
+                notice,
+                liveTyping?.enabled ? liveTyping.intervalMs : null,
+              );
             return apply(notice, delivery);
           },
           accountSignal(signal),
           (socket) => {
+            readSocket = socket;
             if (socket === null) incomingTyping.clear();
             onSocket?.(socket);
           },
