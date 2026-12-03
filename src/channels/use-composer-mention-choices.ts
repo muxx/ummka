@@ -1,10 +1,14 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
-import {
-  composerMentionChoices,
-  type MentionChoice,
-} from "./composer-mention-choices.ts";
+import { composerMentionChoices } from "./composer-mention-choices.ts";
 import {
   readSuggestedMentionGroups,
   type SuggestedMentionGroup,
@@ -42,6 +46,8 @@ type Scope = {
 type Reading<T> = {
   account: ComposerMentionSource["account"];
   scope: Scope;
+  attempt: number;
+  failed: boolean;
   term: string;
   rows: T;
 };
@@ -98,9 +104,11 @@ export function useComposerMentionChoices({
   edited: boolean;
   language: EntryLanguage;
   sessionIssue: (issue: "session" | "unauthorized") => void;
-}): { choices: MentionChoice[]; pending: boolean } {
+}) {
   const account = source?.account;
   const scope = useMentionScope(source);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt((n) => n + 1);
   const [people, setPeople] = useState<Reading<People> | null>(null);
   const [groups, setGroups] = useState<Reading<SuggestedMentionGroup[]> | null>(
     null,
@@ -109,6 +117,7 @@ export function useComposerMentionChoices({
     const problem = workspaceFailure(error, "network");
     if (problem === "session" || problem === "unauthorized")
       sessionIssue(problem);
+    return problem === "network" || problem === "storage";
   });
 
   useEffect(() => {
@@ -121,21 +130,30 @@ export function useComposerMentionChoices({
     const { teamId, channel, team, policy } = scope;
     const controller = new AbortController();
     const { signal } = controller;
-    const owner = { account, scope, term: prefix };
+    const owner = { account, scope, term: prefix, attempt };
     async function read<T>(
       request: () => Promise<T>,
-      publish: (result: Reading<T>) => void,
+      publish: Dispatch<SetStateAction<Reading<T> | null>>,
       empty: T,
     ) {
       let rows: T;
+      let failed = false;
       try {
         rows = await request();
       } catch (error) {
         if (signal.aborted) return;
-        issue(error);
+        failed = issue(error);
         rows = empty;
       }
-      if (!signal.aborted) publish({ ...owner, rows });
+      if (!signal.aborted)
+        publish((previous) => ({
+          ...owner,
+          failed,
+          rows:
+            failed && previous?.account === account && previous?.scope === scope
+              ? previous.rows
+              : rows,
+        }));
     }
     const timer = window.setTimeout(() => {
       void read(
@@ -163,9 +181,10 @@ export function useComposerMentionChoices({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [account, scope, term, online]);
+  }, [account, scope, term, online, attempt]);
 
-  if (!source || term === null) return { choices: [], pending: false };
+  if (!source || term === null)
+    return { choices: [], pending: false, failed: false, retry };
   function scoped<T>(reading: Reading<T> | null) {
     return online && reading?.account === account && reading?.scope === scope
       ? reading
@@ -181,9 +200,14 @@ export function useComposerMentionChoices({
     edited,
     language,
   });
+  const sections = [currentPeople, currentGroups];
+  const settled = sections.filter(
+    (row) => row?.term === term && row.attempt === attempt,
+  );
   return {
     choices,
-    pending:
-      online && (currentPeople?.term !== term || currentGroups?.term !== term),
+    pending: online && settled.length !== sections.length,
+    failed: settled.some((row) => row?.failed),
+    retry,
   };
 }

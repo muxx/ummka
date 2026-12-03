@@ -7,7 +7,8 @@ import { insideSourceEmail } from "./mention-email.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
-const termPattern = /(?<![\p{L}\p{N}_])[@＠]([\p{L}\p{M}\p{N}._ -]{0,64})$/u;
+const termPattern =
+  /(?<![\p{L}\p{N}\p{M}])[@＠]([\p{L}\p{M}\p{N}._ -]{0,64})$/u;
 
 type MentionTerm = { from: number; term: string };
 
@@ -26,8 +27,11 @@ export function composerMentionTerm(
   while (message.includes(caretMark)) caretMark += "x";
   const marked = before + caretMark + message.slice(caret);
   const tokens = lexPostMarkdown(marked);
+  const visible = mentionableText(tokens);
+  const position = visible.indexOf(match[0] + caretMark);
   if (
-    !mentionableText(tokens).includes(match[0] + caretMark) ||
+    position === -1 ||
+    visible[position - 1] === "_" ||
     insideSourceEmail(tokens, match[0], caretMark)
   )
     return null;

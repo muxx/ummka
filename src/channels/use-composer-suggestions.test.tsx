@@ -127,7 +127,7 @@ function Editor({
         onKeyDown={(event) => {
           suggestions.keyDown(event);
         }}
-        onBlur={suggestions.dismiss}
+        onBlur={suggestions.blur}
       />
     </div>
   );
@@ -135,6 +135,11 @@ function Editor({
 
 const input = () =>
   screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Сообщение" });
+function listViewport() {
+  const panel = screen.getByRole("listbox").parentElement;
+  if (!panel) throw Error("Missing suggestion popup");
+  return panel;
+}
 function typeAt(field: HTMLTextAreaElement, value: string, caret?: number) {
   fireEvent.change(field, { target: { value } });
   if (caret === undefined) return;
@@ -393,6 +398,75 @@ test("a delayed substring-only result does not replace @here on Enter", async ()
   expect(field.value).toBe("@here ");
 });
 
+test("the mention search shows first loading, a retryable failure and a confirmed empty result", async () => {
+  const mentions = source();
+  const read = mentions.account.readMentionPeople;
+  read
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@zz");
+  expect(screen.getByRole("status").textContent).toBe("Ищем адресатов…");
+  const button = await screen.findByRole("button", { name: "Повторить" });
+  expect(screen.getByRole("status").textContent).toBe(
+    "Не удалось загрузить подсказки.",
+  );
+  fireEvent.keyDown(field, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(field);
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("Адресаты не найдены."),
+  );
+  expect(read.mock.calls.map((call) => call[2])).toEqual(["zz", "zz"]);
+  expect(field.value).toBe("@zz");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test("matching options remain selectable while a slow refresh is announced", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  mentions.account.readMentionPeople.mockReturnValueOnce(new Promise(() => {}));
+  typeAt(field, "@a");
+  expect(screen.getByRole("status").textContent).toBe("");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Обновляем подсказки…",
+      ),
+    { timeout: 2200 },
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+});
+
+test.each([
+  ["**", "**"],
+  ["_", "_"],
+  ["~~", "~~"],
+  ["[", "](https://example.test)"],
+])(
+  "completion keeps the Markdown closing delimiter %s adjacent to the handle",
+  async (open, close) => {
+    render(<Editor mentions={source()} edited />);
+    const field = input();
+    field.focus();
+    const before = "Hello " + open + "@al";
+    typeAt(field, before + close + "!", before.length);
+    await screen.findByRole("option", { name: "@alice. Алиса" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("Hello " + open + "@alice" + close + "!");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  },
+);
+
 test("a refined search keeps an accented name selected when groups settle first", async () => {
   const alvaro = person(13, "releaselead", "Álvaro");
   const mentions = source([alvaro, mallory]);
@@ -460,7 +534,7 @@ test("incoming people do not change a special mention selected with the keyboard
   await waitFor(() =>
     expect(mentions.account.readMentionPeople).toHaveBeenCalled(),
   );
-  const list = screen.getByRole("listbox");
+  const list = listViewport();
   list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
   const channel = screen.getByRole("option", { selected: true });
   channel.getBoundingClientRect = () => new DOMRect(0, 340, 390, 48);
@@ -492,7 +566,7 @@ test("an inline edit sizes its picker to the history scroller", () => {
   editor.getBoundingClientRect = () => rect(150, 147);
   field.focus();
   typeAt(field, "@");
-  const list = screen.getByRole("listbox");
+  const list = listViewport();
   Object.defineProperty(list, "scrollHeight", { value: 240 });
   fireEvent.scroll(history);
   expect(list.dataset.placement).toBeUndefined();
@@ -509,7 +583,7 @@ test("keyboard scrolling keeps any active member below the sticky section headin
   field.focus();
   typeAt(field, "@");
   const second = await screen.findByRole("option", { name: /@mallory/ });
-  const list = screen.getByRole("listbox");
+  const list = listViewport();
   const heading = within(list).getByText("В канале");
   list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
   heading.getBoundingClientRect = () => new DOMRect(0, 100, 390, 25);

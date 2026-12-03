@@ -396,7 +396,7 @@ export function OwnPostInlineEditor({
         onCompositionEnd={(event) =>
           suggestions.composition(event.currentTarget, false)
         }
-        onBlur={suggestions.dismiss}
+        onBlur={suggestions.blur}
         onKeyDown={(event) => {
           if (suggestions.keyDown(event)) return;
           const decision = composerEnter(event.nativeEvent, {

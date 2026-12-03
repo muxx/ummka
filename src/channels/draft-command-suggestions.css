@@ -1,4 +1,4 @@
-.draft-box:has(.draft-command-popup) {
+.draft-box {
   position: relative;
 }
 .draft-command-popup {

@@ -14,6 +14,7 @@ import type {
   AutocompleteSuggestion,
 } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import {
   composerMentionTerm,
   type MentionChoice,
@@ -22,6 +23,7 @@ import {
   mentionChoiceCopy,
 } from "./composer-mention-choices.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import {
@@ -56,11 +58,23 @@ type Option = Hint & {
 const copy = {
   en: {
     list: "Composer suggestions",
+    pending: "Searching for people…",
+    refresh: "Updating suggestions…",
+    empty: "No matches.",
+    error: "Couldn’t load suggestions.",
+    retry: "Retry",
+    disconnected: "Connect to search for people.",
     missing: (trigger: string) => `Command “${trigger}” was not found.`,
     offline: "Argument suggestions will be available when you’re back online.",
   },
   ru: {
     list: "Подсказки редактора",
+    pending: "Ищем адресатов…",
+    refresh: "Обновляем подсказки…",
+    empty: "Адресаты не найдены.",
+    error: "Не удалось загрузить подсказки.",
+    retry: "Повторить",
+    disconnected: "Для поиска адресатов нужна связь.",
     missing: (trigger: string) => `Команды «${trigger}» нет.`,
     offline: "Варианты аргументов — когда вернётся связь.",
   },
@@ -126,6 +140,7 @@ export function useComposerSuggestions({
   const { channelId, rootId } = location;
   const id = useId();
   const popup = useRef<HTMLDivElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const completedWithEnter = useRef(false);
   const [pickedMention, setPickedMention] = useState<{
@@ -180,7 +195,9 @@ export function useComposerSuggestions({
     if (
       term &&
       pickedMention?.from === term.from &&
-      eligible.message.startsWith(pickedMention.text, term.from)
+      eligible.message.startsWith(pickedMention.text, term.from) &&
+      (pickedMention.text.endsWith(" ") ||
+        eligible.start === term.from + pickedMention.text.length)
     )
       return null;
     return term;
@@ -283,13 +300,27 @@ export function useComposerSuggestions({
     }));
   }
 
-  const popupKind = options.length
-    ? "choices"
-    : hint
-      ? "hint"
-      : missing
-        ? "missing"
-        : null;
+  const refreshing = useCollectionRefreshVisibility(
+    mentioned.pending && options.length > 0,
+  );
+  function mentionNotice() {
+    if (!mentionTerm) return;
+    if (mentioned.failed) return "error";
+    if (options.length) return refreshing ? "refresh" : undefined;
+    if (!online) return "disconnected";
+    return mentioned.pending ? "pending" : "empty";
+  }
+  const notice = mentionNotice();
+  const popupKind =
+    options.length || notice
+      ? mentionTerm
+        ? "mentions"
+        : "choices"
+      : hint
+        ? "hint"
+        : missing
+          ? "missing"
+          : null;
   useLayoutEffect(() => {
     if (!popupKind) return;
     const panel = popup.current;
@@ -466,9 +497,12 @@ export function useComposerSuggestions({
       node.selectionEnd !== eligible.end
     )
       return;
-    const completion = option.completion.endsWith(" ")
-      ? option.completion
-      : `${option.completion} `;
+    const beforeClosingMarkup =
+      option.mention && /^[*_~\]]/u.test(node.value.slice(eligible.start));
+    const completion =
+      beforeClosingMarkup || option.completion.endsWith(" ")
+        ? option.completion
+        : `${option.completion} `;
     if (option.mention)
       setPickedMention({ from: option.from, text: completion });
     const caret = option.from + completion.length;
@@ -505,6 +539,11 @@ export function useComposerSuggestions({
     }
     if (event.key === "Enter") completedWithEnter.current = false;
     if (event.key === "Tab") {
+      if (event.shiftKey && retryButton.current) {
+        event.preventDefault();
+        retryButton.current.focus();
+        return true;
+      }
       dismiss();
       return false;
     }
@@ -514,6 +553,7 @@ export function useComposerSuggestions({
         hint ||
         missing ||
         (query && rows === null) ||
+        notice ||
         (mentionTerm && mentioned.pending))
     ) {
       event.preventDefault();
@@ -632,6 +672,10 @@ export function useComposerSuggestions({
 
   return {
     dismiss,
+    blur: (event: { relatedTarget: EventTarget | null }) => {
+      if (!retryButton.current || event.relatedTarget !== retryButton.current)
+        dismiss();
+    },
     type,
     select,
     composition,
@@ -641,25 +685,65 @@ export function useComposerSuggestions({
         (source || mentions) && enabled ? ("list" as const) : undefined,
       "aria-controls": options.length ? listId : undefined,
       "aria-activedescendant": activeId,
-      "aria-describedby": hint || missing ? hintId : undefined,
+      "aria-describedby": hint || missing || notice ? hintId : undefined,
     },
     panel: (
       <>
-        {options.length > 0 && (
+        {!mentionTerm && options.length > 0 && (
           <div
-            className={
-              mentionTerm
-                ? "draft-command-popup draft-command-list composer-mention"
-                : "draft-command-popup draft-command-list"
-            }
+            className="draft-command-popup draft-command-list"
             ref={popup}
             id={listId}
             role="listbox"
             aria-label={copy[language].list}
           >
-            {mentionTerm
-              ? sectionOrder.map(renderSection)
-              : options.map(renderOption)}
+            {options.map(renderOption)}
+          </div>
+        )}
+        {mentionTerm && (options.length > 0 || notice) && (
+          <div
+            className="draft-command-popup draft-command-list composer-mention"
+            ref={popup}
+          >
+            {options.length > 0 && (
+              <div id={listId} role="listbox" aria-label={copy[language].list}>
+                {sectionOrder.map(renderSection)}
+              </div>
+            )}
+            {notice && (
+              <div id={hintId} className="composer-mention__notice">
+                <PanelState
+                  quiet
+                  variant={notice === "disconnected" ? "offline" : notice}
+                  message={copy[language][notice]}
+                  action={
+                    notice === "error" && (
+                      <PanelRetry
+                        ref={retryButton}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onBlur={(event) => {
+                          if (event.relatedTarget !== field.current) dismiss();
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            field.current?.focus();
+                            dismiss();
+                          }
+                        }}
+                        onClick={() => {
+                          field.current?.focus({ preventScroll: true });
+                          mentioned.retry();
+                        }}
+                      >
+                        {copy[language].retry}
+                      </PanelRetry>
+                    )
+                  }
+                />
+              </div>
+            )}
           </div>
         )}
         {hint && (
@@ -684,9 +768,9 @@ export function useComposerSuggestions({
             <span>{missingText}</span>
           </div>
         )}
-        {source && (
+        {(source || mentions) && (
           <span className="draft-announcement" role="status">
-            {missingText}
+            {notice ? copy[language][notice] : missingText}
           </span>
         )}
       </>

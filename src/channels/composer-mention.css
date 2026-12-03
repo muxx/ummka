@@ -1,4 +1,4 @@
-.own-post-editor:has(.draft-command-popup) {
+.own-post-editor {
   position: relative;
 }
 .draft-command-popup[data-placement="below"] {
@@ -93,4 +93,10 @@
   .composer-mention .composer-mention__option {
     min-block-size: 48px;
   }
+}
+
+.composer-mention__notice .panel-state {
+  margin: 0;
+  padding: 6px 10px;
+  min-block-size: 0;
 }

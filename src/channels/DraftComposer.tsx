@@ -836,8 +836,8 @@ function DraftField({
           onCompositionEnd={(event) =>
             suggestions.composition(event.currentTarget, false)
           }
-          onBlur={() => {
-            suggestions.dismiss();
+          onBlur={(event) => {
+            suggestions.blur(event);
             void editor.flush().catch(() => {});
           }}
         />
