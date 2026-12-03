@@ -34,7 +34,10 @@ import {
   cardFiles,
   hasDetails,
   hiddenFiles,
+  isPicture,
+  isReadablePdf,
   type PublishedFile,
+  textFormat,
 } from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -117,39 +120,6 @@ export const AttachmentWindow = createContext<ReturnType<
 type DetailState =
   | { kind: "loading" | "unavailable" | "failure" | "idle" | "denied" | "gone" }
   | { kind: "ready"; file: PublishedFile; postId: string | null };
-
-function fileExtension(file: PublishedFile) {
-  return (
-    file.extension?.trim() || /\.([^./]+)$/.exec(file.name ?? "")?.[1]
-  )?.toLowerCase();
-}
-
-function isReadablePdf(file: PublishedFile) {
-  return (
-    !file.archived &&
-    (file.mimeType === "application/pdf" || fileExtension(file) === "pdf")
-  );
-}
-
-function isPicture(file: PublishedFile) {
-  if (file.archived) return false;
-  const type = file.mimeType?.toLowerCase();
-  const ext = fileExtension(file);
-  if (type === "image/gif" || ext === "gif") return true;
-  return (
-    file.hasPreviewImage !== false &&
-    (/^(png|jpe?g|webp|avif|bmp|tiff?)$/.test(ext ?? "") ||
-      /^image\/(png|jpeg|webp|avif|bmp|tiff)$/.test(type ?? ""))
-  );
-}
-
-function textFormat(file: PublishedFile) {
-  if (file.archived) return;
-  const ext = fileExtension(file);
-  if (ext === "md" || ext === "csv") return ext;
-  if (file.mimeType === "text/markdown") return "md";
-  if (file.mimeType === "text/csv") return "csv";
-}
 
 function FileImage({
   file,
