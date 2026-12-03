@@ -146,22 +146,22 @@ export function ProfileCard({
               <bdi>@{username}</bdi>
             </p>
           )}
-          {lastActiveTime && (
-            <p className="profile-card-last-active">
-              {lastSeen && (
-                <>
-                  {text.lastSeen}{" "}
-                  <time dateTime={new Date(lastActivityAt ?? 0).toISOString()}>
-                    {lastSeen}
-                  </time>
-                </>
-              )}
-            </p>
-          )}
-          {note && <p role="status">{note}</p>}
         </div>
       </div>
       <div className="profile-card-details">
+        {lastActiveTime && (
+          <p className="profile-card-last-active">
+            {lastSeen && (
+              <>
+                {text.lastSeen}{" "}
+                <time dateTime={new Date(lastActivityAt ?? 0).toISOString()}>
+                  {lastSeen}
+                </time>
+              </>
+            )}
+          </p>
+        )}
+        {note && <p role="status">{note}</p>}
         {name && profile?.cardDetails?.systemAdmin && (
           <p className="profile-card-role">{text.admin}</p>
         )}

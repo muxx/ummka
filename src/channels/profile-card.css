@@ -78,7 +78,9 @@
   font-size: 0.75rem;
   font-weight: 550;
 }
-.profile-card-identity p {
+.profile-card-identity p,
+.profile-card-last-active,
+.profile-card-details > [role="status"] {
   margin: 0;
   color: var(--muted);
   font-size: 0.84rem;
