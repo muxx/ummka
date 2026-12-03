@@ -7640,7 +7640,14 @@ test("following a projected unread episode resets its divider while a later comm
   expect(document.activeElement).toBe(next);
 });
 
-test("an off-screen unread jump follows committed order after a partial overlap of equal-time rows", async () => {
+test.each(["no paging", "edge first", "jump first"] as const)(
+  "an off-screen unread jump follows committed order with %s",
+  checkUnreadJump,
+);
+
+async function checkUnreadJump(
+  order: "no paging" | "edge first" | "jump first",
+) {
   const { account, target, deliver, pane, peer, past, finishAndPageBack } =
     await unreadWorkspace();
   await act(async () => account.notifyChannelHistoryChanged(general));
@@ -7663,8 +7670,16 @@ test("an off-screen unread jump follows committed order after a partial overlap 
     posts: [old, past],
     newer: { kind: "more" as const, postId: old.id },
   };
+  const release = deferred<void>();
+  let hold = false;
+  let pageReads = 0;
   account.readChannelWindow.mockImplementation(async (query) => {
+    if (hold && query.kind === "around" && query.newer === 60) {
+      pageReads++;
+      await release.promise;
+    }
     if (query.kind === "aroundFirst") {
+      await release.promise;
       expect(new Set(query.candidates)).toEqual(new Set([a.id, b.id, c.id]));
       return committed;
     }
@@ -7692,7 +7707,16 @@ test("an off-screen unread jump follows committed order after a partial overlap 
   await deliver(...[a, b, c].map(({ id }) => ({ ...liveRoot, postId: id })));
   expect(screen.queryByText(b.message)).toBeNull();
   const jump = screen.getByRole("button", { name: "New messages" });
+  hold = true;
+  const scrollToEnd = () => {
+    setTimelineScrollTop(pane, 600);
+    fireEvent.wheel(pane, { deltaY: 72 });
+  };
+  if (order === "edge first") scrollToEnd();
   fireEvent.click(jump);
+  if (order === "jump first") scrollToEnd();
+  expect(pageReads).toBe(order === "edge first" ? 1 : 0);
+  await act(async () => release.resolve());
   const firstInDatabase = (await screen.findByText(b.message)).closest(
     "article",
   );
@@ -7707,7 +7731,7 @@ test("an off-screen unread jump follows committed order after a partial overlap 
       ([query]) => query.kind === "aroundFirst",
     ),
   ).toHaveLength(1);
-});
+}
 
 test.each(["compact cursor", "complete tail"] as const)(
   "an ordinary newer channel page reserves a signed peer before its late address (%s)",

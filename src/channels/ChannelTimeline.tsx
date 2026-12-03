@@ -180,7 +180,12 @@ function chainsToChannel(
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private lastScrollEdge?: { direction: TimelineDirection; postId: string };
-  private touchPoint?: { x: number; y: number; scrolling: boolean };
+  private touchPoint?: {
+    x: number;
+    y: number;
+    scrolling: boolean;
+    target: EventTarget;
+  };
 
   private focusFrame?: number;
 
@@ -728,11 +733,16 @@ class TimelineScroller extends Component<ScrollProps> {
             )
               this.readAtRest(event.target, event.deltaY);
           }}
-          onTouchStartCapture={({ touches }) => {
+          onTouchStartCapture={({ touches, target }) => {
             const finger = touches[0];
             this.touchPoint =
               touches.length === 1
-                ? { x: finger.clientX, y: finger.clientY, scrolling: false }
+                ? {
+                    x: finger.clientX,
+                    y: finger.clientY,
+                    scrolling: false,
+                    target,
+                  }
                 : undefined;
           }}
           onTouchMoveCapture={({ touches, target }) => {
@@ -754,6 +764,7 @@ class TimelineScroller extends Component<ScrollProps> {
               x: finger.clientX,
               y: finger.clientY,
               scrolling: true,
+              target: previous.target,
             };
             if (Math.abs(delta) > horizontal) this.readAtRest(target, delta);
           }}
@@ -782,6 +793,20 @@ class TimelineScroller extends Component<ScrollProps> {
               this.readAtRest(target, -1);
             else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
               this.readAtRest(target, 1);
+          }}
+          onScrollCapture={({ target, currentTarget }) => {
+            // Once a nested scroller takes the touch, only actual channel
+            // movement may page the list for the remainder of this gesture.
+            const touch = this.touchPoint;
+            if (
+              touch &&
+              !touch.scrolling &&
+              target !== currentTarget &&
+              target instanceof Element &&
+              touch.target instanceof Node &&
+              target.contains(touch.target)
+            )
+              this.touchPoint = undefined;
           }}
           onScroll={() => {
             const pane = this.pane.current;

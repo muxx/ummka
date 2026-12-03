@@ -1329,7 +1329,13 @@ test("scrolling an inline editor or horizontally scrolling code keeps the channe
   fireEvent.wheel(editor, { deltaY: -80 });
   fireEvent.touchStart(editor, { touches: [{ clientX: 10, clientY: 20 }] });
   fireEvent.touchMove(editor, { touches: [{ clientX: 10, clientY: 80 }] });
-  fireEvent.wheel(screen.getByText("Wide code"), {
+  const code = screen.getByText("Wide code");
+  fireEvent.touchStart(code, { touches: [{ clientX: 160, clientY: 40 }] });
+  fireEvent.touchMove(code, { touches: [{ clientX: 80, clientY: 42 }] });
+  code.scrollLeft = 80;
+  fireEvent.scroll(code);
+  fireEvent.touchMove(code, { touches: [{ clientX: 75, clientY: 190 }] });
+  fireEvent.wheel(code, {
     deltaY: -80,
     shiftKey: true,
   });

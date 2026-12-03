@@ -222,8 +222,9 @@ export function createTimelineReader(
   }
   const listeners = new Set<() => void>();
   let online: boolean | undefined;
-  let pending: AbortController | undefined;
-  let activeEdge: Edge | undefined;
+  let pending:
+    | { controller: AbortController; request: "channel" | "unread" | Edge }
+    | undefined;
   let paged = false;
   let pane: HTMLElement | null = null;
   let resize: ResizeObserver | undefined;
@@ -523,12 +524,11 @@ export function createTimelineReader(
       online === undefined
     )
       return;
-    pending?.abort();
+    pending?.controller.abort();
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
-    pending = operation;
-    activeEdge = edge;
+    pending = { controller: operation, request: edge ?? "channel" };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
     try {
@@ -742,9 +742,8 @@ export function createTimelineReader(
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
-      if (pending === operation) {
+      if (pending?.controller === operation) {
         pending = undefined;
-        activeEdge = undefined;
       }
       if (changed) void readChanges();
     }
@@ -775,7 +774,7 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          if (source && pending?.signal === source) return;
+          if (source && pending?.controller.signal === source) return;
           if (reaction) {
             applyReactions(reaction);
             return;
@@ -812,13 +811,12 @@ export function createTimelineReader(
       const first = online === undefined;
       if (online === next) return;
       online = next;
-      if (activeEdge) {
+      const activeEdge = pending?.request;
+      if (typeof activeEdge === "object") {
         if (!next) {
-          const interrupted = activeEdge;
-          pending?.abort();
+          pending?.controller.abort();
           pending = undefined;
-          activeEdge = undefined;
-          failEdge(interrupted, "offline");
+          failEdge(activeEdge, "offline");
           if (changed) void readChanges();
         }
         return;
@@ -855,21 +853,20 @@ export function createTimelineReader(
       resize?.disconnect();
       resize = undefined;
       projection?.abort();
-      pending?.abort();
+      pending?.controller.abort();
       pending = undefined;
-      activeEdge = undefined;
     },
     denyAccess() {
       changed = false;
       retryChange = false;
       projection?.abort();
-      pending?.abort();
+      pending?.controller.abort();
       pending = undefined;
       clearPage("forbidden");
     },
     restrictHistory,
     retry() {
-      if (activeEdge) return;
+      if (typeof pending?.request === "object") return;
       if (!retryChange) return read();
       changed = true;
       return readChanges();
@@ -888,13 +885,20 @@ export function createTimelineReader(
         !channelId ||
         collapsedThreads === null ||
         !state.page ||
-        pending ||
+        (pending && typeof pending.request !== "object") ||
         !candidates.length
       )
         return false;
       const operation = new AbortController();
-      pending = operation;
+      const interrupted = pending?.request;
+      pending?.controller.abort();
+      pending = { controller: operation, request: "unread" };
       projection?.abort();
+      if (typeof interrupted === "object") {
+        const edges = { ...state.edges };
+        delete edges[interrupted.direction];
+        publish({ ...state, edges });
+      }
       try {
         const result = await account.readChannelWindow({
           kind: "aroundFirst",
@@ -930,7 +934,7 @@ export function createTimelineReader(
         }
         return false;
       } finally {
-        if (pending === operation) pending = undefined;
+        if (pending?.controller === operation) pending = undefined;
         if (changed) void readChanges();
       }
     },
@@ -940,7 +944,7 @@ export function createTimelineReader(
         online === undefined ||
         boundary?.kind !== "more" ||
         boundary.postId !== postId ||
-        activeEdge
+        (pending && pending.request !== "channel")
       )
         return;
       await read({ direction, postId });
