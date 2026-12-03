@@ -58,7 +58,7 @@
   background: transparent;
   cursor: pointer;
 }
-.draft-box .draft-attachment__name {
+.draft-attachment .draft-attachment__name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -147,6 +147,7 @@
 }
 .draft-attachment[data-thumbnail] {
   flex-basis: 14.5rem;
+  min-height: 54px;
   padding-left: 51px;
 }
 .draft-attachment__name .draft-attachment__thumbnail {
@@ -165,7 +166,7 @@
   height: 100%;
   object-fit: cover;
 }
-.draft-box .draft-attachment__retry {
+.draft-attachment .draft-attachment__retry {
   grid-column: 1 / -1;
   justify-self: start;
   min-height: 21px;
@@ -242,6 +243,8 @@ button.draft-attachment__name:hover span,
 @media (max-width: 740px), (pointer: coarse) {
   .draft-attachment[data-draft-file] {
     grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .draft-attachment[data-draft-file]:not([data-thumbnail]) {
     min-height: 46px;
   }
   .draft-attach {
@@ -256,7 +259,7 @@ button.draft-attachment__name:hover span,
     left: -5px;
     content: "";
   }
-  .draft-box .draft-attachment__name {
+  .draft-attachment .draft-attachment__name {
     grid-column: 1 / -1;
     width: calc(100% - 44px);
   }
@@ -271,14 +274,14 @@ button.draft-attachment__name:hover span,
   .draft-attachment__status {
     grid-row: 2;
   }
-  .draft-box .draft-attachment__retry,
+  .draft-attachment .draft-attachment__retry,
   .draft-box .draft-check-files {
     min-height: 44px;
   }
   .draft-box .draft-check-files {
     min-width: 44px;
   }
-  .draft-box .draft-attachment__retry {
+  .draft-attachment .draft-attachment__retry {
     padding-inline: 2px;
   }
   .draft-attachment__remove {
