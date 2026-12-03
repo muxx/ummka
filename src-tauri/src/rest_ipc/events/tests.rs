@@ -403,6 +403,7 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
         typing(account, "invalid own root", ""),
         typing(&user, "invalid foreign root", "x".repeat(26).as_str()),
         typing(&user, &first_root, account),
+        typing(&user, "invalid parent", ""),
         posted,
         typing(&user, &other_root, ""),
     ]
@@ -460,12 +461,11 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             json!({"channel_id":"bad channel"}),
         ),
     ] {
-        assert!(matches!(
-            sink.project(malformed, Continuity::Continuing),
-            Err(EventConnectionError::Protocol(
-                crate::realtime::StreamError::InvalidFrame
-            ))
-        ));
+        assert!(
+            sink.project(malformed, Continuity::Continuing)
+                .unwrap()
+                .is_none()
+        );
     }
     assert_eq!(packets.lock().unwrap().len(), 5);
 }

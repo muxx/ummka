@@ -420,11 +420,25 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     if (!header) throw Error("Channel info has no header");
     const box = info.getBoundingClientRect();
     checkPixels("Channel info width", box.width, 32);
+    const lastAction = isAndroid
+      ? within(header)
+          .getByRole("button", { name: "Channel actions" })
+          .getBoundingClientRect()
+      : box;
     checkPixels(
-      "Channel info inset",
-      header.getBoundingClientRect().right - box.right,
+      "Header action inset",
+      header.getBoundingClientRect().right - lastAction.right,
       17,
     );
+    if (isAndroid) {
+      checkPixels("Channel actions width", lastAction.width, 44);
+      checkPixels("Channel actions height", lastAction.height, 44);
+      checkPixels(
+        "Gap between Channel info and Channel actions",
+        lastAction.left - box.right,
+        2,
+      );
+    }
     checkPixels(
       "Gap between Members and Channel info",
       box.left - headerMembers.getBoundingClientRect().right,

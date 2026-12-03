@@ -21,7 +21,7 @@ type Props = {
   state: WorkspaceRead<TeamSidebar>;
   refresh: () => void;
   choose: (id: string) => void;
-  dismiss: (reason: "cancel" | "revoked") => void;
+  dismiss: (reason: "cancel" | "revoked" | "directory") => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Kind = "O" | "P";
@@ -118,7 +118,9 @@ export function CreateTeamChannelDialog({
   }
   async function create() {
     if (phase === "unknown") {
-      close();
+      operation.current?.close();
+      refresh();
+      dismiss("directory");
       return;
     }
     if (!online || busy || !permitted) return;

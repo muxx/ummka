@@ -6,6 +6,7 @@ import {
   PostsApi,
   type ViewChannel200Response,
 } from "../../vendor/mattermost/index.js";
+import { channelHistoryPage } from "./channel-history-page.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 async function readConfirmation<T>(response: ApiResponse<T>) {
@@ -69,6 +70,26 @@ export function accountChannelReadState(
   const channels = new ChannelsApi(config);
   const posts = new PostsApi(config);
   return {
+    readLatestChannelPostId(
+      channelId: string,
+      collapsedThreads: boolean,
+      signal?: AbortSignal,
+    ) {
+      return whileOpen(async () => {
+        signal?.throwIfAborted();
+        if (!isMattermostId(channelId))
+          throw new TypeError("Invalid channel ID.");
+        const query = { channelId, collapsedThreads, page: 0, perPage: 1 };
+        const response = await posts.getPostsForChannel(query, { signal });
+        const page = channelHistoryPage(query, response);
+        const id = page.order[0];
+        return page.changes.some(
+          (change) => change.kind === "save" && change.id === id,
+        )
+          ? id
+          : null;
+      }, signal);
+    },
     markPostUnread(channelId: string, postId: string, signal?: AbortSignal) {
       return whileOpen(async () => {
         signal?.throwIfAborted();

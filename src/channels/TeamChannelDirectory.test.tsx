@@ -79,6 +79,7 @@ function setup(canBrowse = true) {
     searchChannelDirectory: vi
       .fn<Account["searchChannelDirectory"]>()
       .mockResolvedValue([mine, privateRoom, archive, available]),
+    needsChannelJoinCheck: () => false,
     changeOwnMembership: vi
       .fn<Account["changeOwnMembership"]>()
       .mockResolvedValue({ kind: "applied" }),

@@ -775,9 +775,11 @@ test("a result in another team keeps the all-team search and restores its exact 
     expect(document.activeElement).toBe(row.closest("article")),
   );
   expect(account.selectJoinedTeam).toHaveBeenCalledExactlyOnceWith(summer);
-  expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Team menu, Summer/i }),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
-  await screen.findByRole("button", { name: /team, Winter/i });
+  await screen.findByRole("button", { name: /Team menu, Winter/i });
   const restored = await screen.findByRole("button", {
     name: "Search root snippet",
   });
@@ -817,7 +819,7 @@ test("the active account still owns a search page refused after crossing teams",
     expect(account.readPostSearchPage).toHaveBeenCalledTimes(2),
   );
   fireEvent.click(first);
-  await screen.findByRole("button", { name: /team, Summer/i });
+  await screen.findByRole("button", { name: /Team menu, Summer/i });
   await screen.findByText(root.message);
   await act(async () =>
     reject(new ResponseError(new Response(null, { status: 401 }))),
@@ -833,7 +835,7 @@ test("a crossed search cannot return into a team removed from the confirmed dire
   fireEvent.click(
     await results.findByRole("button", { name: "Search root snippet" }),
   );
-  await screen.findByRole("button", { name: /team, Summer/i });
+  await screen.findByRole("button", { name: /Team menu, Summer/i });
   const post = (await screen.findByText(root.message)).closest("article");
   const read = account.readJoinedTeams.getMockImplementation();
   if (!read) throw Error("Missing fixture directory");
@@ -856,7 +858,9 @@ test("a crossed search cannot return into a team removed from the confirmed dire
     ).toBeNull(),
   );
   expect(post?.isConnected).toBe(true);
-  expect(screen.getByRole("button", { name: /team, Summer/i })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Team menu, Summer/i }),
+  ).toBeTruthy();
   expect(account.selectJoinedTeam.mock.calls).toEqual([[summer]]);
   expect(account.readPostSearchPage).toHaveBeenCalledOnce();
 });
@@ -1207,9 +1211,14 @@ test.each(["channel", "team", "system permalink"] as const)(
     if (target === "channel") {
       fireEvent.click(screen.getByRole("button", { name: "Third channel" }));
     } else {
-      fireEvent.click(screen.getByRole("button", { name: /team, Winter/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /Team menu, Winter/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
+      );
       fireEvent.click(await screen.findByRole("button", { name: /Summer/i }));
-      await screen.findByRole("button", { name: /team, Summer/i });
+      await screen.findByRole("button", { name: /Team menu, Summer/i });
     }
     const heading = target === "channel" ? "Third channel" : "Other";
     await screen.findByRole("heading", { name: heading });
@@ -1371,42 +1380,45 @@ test("repeated activation shares one request and a different result supersedes a
   expect(document.activeElement).toBe(row.closest("article"));
   expect(account.signOutOnDevice).not.toHaveBeenCalled();
 });
-test("the destination adopts newly published membership while the source sidebar still lacks the joined channel", async () => {
-  const { account, targetInfo } = fixture();
-  const original = account.readTeamSidebar.getMockImplementation();
-  if (!original) throw Error("Fixture sidebar required");
-  let published = false;
-  account.readTeamSidebar.mockImplementation(async (team) => {
-    const snapshot = await original(team);
-    return published || !snapshot
-      ? snapshot
-      : {
-          ...snapshot,
-          data: {
-            ...snapshot.data,
-            channels: snapshot.data.channels.filter(
-              (item) => item.id !== design,
-            ),
-          },
-        };
-  });
-  const results = await search();
-  const refreshes = account.refreshTeamSidebar.mock.calls.length;
-  account.readPostDestination.mockResolvedValueOnce({
-    ...targetInfo,
-    channel: { ...targetInfo.channel, joined: false },
-  });
-  account.refreshTeamSidebar.mockImplementationOnce(async () => {
-    published = true;
-    return true;
-  });
-  fireEvent.click(
-    await results.findByRole("button", { name: "Search root snippet" }),
-  );
-  await screen.findByText(root.message);
-  expect(await screen.findByText("You joined the channel.")).toBeTruthy();
-  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(refreshes + 1);
-});
+test.each([false, true])(
+  "the destination publishes a fresh signed catalog after joining, cached row %s",
+  async (cached) => {
+    const { account, targetInfo } = fixture();
+    const original = account.readTeamSidebar.getMockImplementation();
+    if (!original) throw Error("Fixture sidebar required");
+    let published = false;
+    account.readTeamSidebar.mockImplementation(async (team) => {
+      const snapshot = await original(team);
+      return cached || published || !snapshot
+        ? snapshot
+        : {
+            ...snapshot,
+            data: {
+              ...snapshot.data,
+              channels: snapshot.data.channels.filter(
+                (item) => item.id !== design,
+              ),
+            },
+          };
+    });
+    const results = await search();
+    const refreshes = account.refreshTeamSidebar.mock.calls.length;
+    account.readPostDestination.mockResolvedValueOnce({
+      ...targetInfo,
+      channel: { ...targetInfo.channel, joined: false },
+    });
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      published = true;
+      return true;
+    });
+    fireEvent.click(
+      await results.findByRole("button", { name: "Search root snippet" }),
+    );
+    await screen.findByText(root.message);
+    expect(await screen.findByText("You joined the channel.")).toBeTruthy();
+    expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(refreshes + 1);
+  },
+);
 
 test("an accepted team join followed by a server refusal reports both outcomes without switching teams", async () => {
   const { account, targetInfo } = fixture({ cross: true });
@@ -1461,9 +1473,10 @@ test("manually switching teams while a result is being verified keeps the new te
     await results.findByRole("button", { name: "Search root snippet" }),
   );
   await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: /team, Winter/i }));
+  fireEvent.click(screen.getByRole("button", { name: /Team menu, Winter/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(await screen.findByRole("button", { name: /Summer/i }));
-  await screen.findByRole("button", { name: /team, Summer/i });
+  await screen.findByRole("button", { name: /Team menu, Summer/i });
   await act(async () =>
     reject(new ResponseError(new Response(null, { status: 401 }))),
   );
@@ -1500,7 +1513,8 @@ test("an accepted team selection invalidates an older result before the queued s
     await results.findByRole("button", { name: "Search root snippet" }),
   );
   await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Teams and servers" })).getByRole(
       "button",
@@ -1545,7 +1559,10 @@ test.each([root, reply])(
     );
     if (target === root) {
       fireEvent.click(
-        screen.getByRole("button", { name: "Switch team, Winter" }),
+        screen.getByRole("button", { name: "Team menu, Winter" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
       );
     } else {
       fireEvent.click(screen.getByRole("button", { name: "Account" }));
@@ -2494,7 +2511,10 @@ test.each([
     const dialog = await screen.findByRole("dialog", { name: "Home" });
     const action = await within(dialog).findByRole(role, { name: item });
     if (role === "button") {
-      expect(within(dialog).getAllByRole("button")).toHaveLength(3);
+      expect(within(dialog).getByRole("button", { name: "Mute" })).toBeTruthy();
+      expect(
+        within(dialog).getByRole("button", { name: "Copy link" }),
+      ).toBeTruthy();
       expect(within(dialog).queryByRole("menu")).toBeNull();
       expect(dialog.querySelector(".collection-sheet-mark")).toBeNull();
     } else {
@@ -3423,7 +3443,9 @@ test("removing the opening Saved row cancels the pending cross-team address", as
     }),
   );
   expect(account.selectJoinedTeam).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: /team, Winter/i })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: /Team menu, Winter/i }),
+  ).toBeTruthy();
   expect(
     collection.getByRole("button", { name: /Saved reply preview/ }),
   ).toBeTruthy();
@@ -4130,6 +4152,49 @@ function resizeWorkspace(initialWidth: number) {
   };
 }
 
+test.skipIf(!isAndroid)(
+  "rotating the phone preserves the leave alert and both levels of system Back",
+  async () => {
+    const resize = resizeWorkspace(390);
+    const { account } = fixture();
+    const opener = await screen.findByRole("button", {
+      name: "Channel actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    );
+    const alert = screen.getByRole("dialog", { name: "Leave channel?" });
+    expect(alert.dataset.presentation).toBe("alert");
+    expect(
+      within(alert).getByText(
+        "You can rejoin this public channel at any time.",
+      ),
+    ).toBeTruthy();
+    expect(within(alert).getByRole("button", { name: "Cancel" })).toBe(
+      document.activeElement,
+    );
+    resize(844);
+    expect(screen.getByRole("dialog", { name: "Leave channel?" })).toBe(alert);
+    expect(
+      screen.getByRole("button", { name: "Channel actions", hidden: true }),
+    ).toBe(opener);
+    expect(nativeBack).toBeTypeOf("function");
+    await act(async () => nativeBack?.());
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Leave channel",
+      }),
+    ).toBe(document.activeElement);
+    await act(async () => nativeBack?.());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
 test("the title menu keeps the keyboard choice when switching between the desktop popover and mobile sheet", async () => {
   const resize = resizeWorkspace(820);
   const { account } = fixture();
@@ -4427,7 +4492,8 @@ test("forgets the opened section when the same channel ID is present in a differ
   await (await open()).findByText("@ada");
   fireEvent.keyDown(window, { key: "Escape" });
   fireEvent.keyDown(window, { key: "Escape" });
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
   await screen.findByRole("heading", { level: 1, name: "Other" });
   account.readChannelMemberDirectory.mockReturnValueOnce(new Promise(() => {}));
@@ -4544,13 +4610,51 @@ test.skipIf(!isAndroid)(
 );
 
 test.skipIf(!isAndroid)(
+  "system Back returns from category sorting to the menu and then to its opener",
+  async () => {
+    fixture({ collapsed: true });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open channels" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+    await screen.findByRole("main", { name: "Directory" });
+    async function pressBack() {
+      expect(nativeBack).toBeTypeOf("function");
+      await act(async () => nativeBack?.());
+    }
+    await pressBack();
+    const opener = await screen.findByRole("button", {
+      name: "Actions for Channels",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^Sort by/,
+      }),
+    );
+    await screen.findByRole("dialog", { name: "Sort by" });
+    await pressBack();
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^Sort by/,
+      }),
+    ).toBe(document.activeElement);
+    await pressBack();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+test.skipIf(!isAndroid)(
   "the drawer distinguishes new searches from returning to the same search results",
   async () => {
     fixture({ collapsed: true });
     const bear = await screen.findByRole("button", { name: "Open channels" });
     const motion = compactScreenMotion();
     fireEvent.click(bear);
-    fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     const directory = await screen.findByRole("main", { name: "Directory" });
     expect(motion).toHaveBeenLastCalledWith(directory, "forward");
     motion.mockClear();
@@ -4558,7 +4662,8 @@ test.skipIf(!isAndroid)(
     await act(async () => nativeBack?.());
     const navigation = screen.getByRole("navigation");
     expect(motion.mock.calls).toEqual([[navigation, "back"]]);
-    fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     await screen.findByRole("main", { name: "Directory" });
     fireEvent.click(bear);
     const results = await search();
@@ -4658,7 +4763,8 @@ test.skipIf(!isAndroid)(
   "Back dismisses the drawer above Directory search results before leaving the results",
   async () => {
     fixture();
-    fireEvent.click(await screen.findByRole("button", { name: "Directory" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     const results = await search();
     const match = await results.findByRole("button", {
       name: "Search reply snippet",
@@ -5061,8 +5167,11 @@ test.skipIf(!isAndroid)(
   "selecting the open Directory from the bear drawer reveals the same search",
   async () => {
     fixture();
-    const directory = await screen.findByRole("button", { name: "Directory" });
+    const directory = await screen.findByRole("button", {
+      name: /^Team menu,/,
+    });
     fireEvent.click(directory);
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     const search = await screen.findByRole<HTMLInputElement>("searchbox", {
       name: "Find a channel",
     });
@@ -5071,6 +5180,7 @@ test.skipIf(!isAndroid)(
     fireEvent.click(bear);
     expect(bear.getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(directory);
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     expect(bear.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("searchbox", { name: "Find a channel" })).toBe(
       search,
@@ -5212,9 +5322,8 @@ test.each(["Saved messages", "Mentions"] as const)(
     fireEvent.click(opener);
     await waitFor(() => expect(signal).toBeDefined());
     await screen.findByRole("button", { name: row });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Switch team, Winter" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
     fireEvent.click(await screen.findByRole("button", { name: "Summer" }));
     await screen.findByRole("heading", { level: 1, name: "Other" });
     expect(signal?.aborted).toBe(true);
@@ -5557,7 +5666,10 @@ test.each([
       screen.queryByRole("button", { name: /^Back to results/ }),
     ).toBeNull();
     if (!cross && post === root) {
-      fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Channel directory" }),
+      );
       const directory = await screen.findByRole("main", { name: "Directory" });
       expect(document.activeElement).toBe(
         within(directory).getByRole("heading", { level: 1, name: "Directory" }),
@@ -5660,7 +5772,7 @@ test.each([true, false])(
     fireEvent.click(
       screen.getByRole("button", { name: "Direct message actions" }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Write a message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
     const picker = within(
       await screen.findByRole("dialog", { name: "New direct message" }),
     );

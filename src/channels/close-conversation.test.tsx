@@ -946,7 +946,8 @@ test("a late outcome from the previous team cannot publish a toast or change the
     expect(account.closeKnownConversation).toHaveBeenCalledOnce(),
   );
   const signal = account.closeKnownConversation.mock.calls[0][2];
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(item("Summer"));
   const heading = await screen.findByRole("heading", {
     name: /Other/,

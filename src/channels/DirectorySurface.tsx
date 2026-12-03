@@ -81,7 +81,7 @@ export function DirectoryChannelRow({
 }
 
 // Tabler glyphs shared with the interactive directory prototype.
-export function DirectoryCompass({ size = 16 }: { size?: number }) {
+function DirectoryCompass({ size = 16 }: { size?: number }) {
   return (
     <svg
       aria-hidden="true"

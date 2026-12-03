@@ -616,7 +616,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));
         }
-        if let Some(typing) = event.channel_typing(self.account.user_id())? {
+        if let Some(typing) = event.channel_typing(self.account.user_id()) {
             return Ok(Some(Address::Typing(
                 typing,
                 Instant::now(),

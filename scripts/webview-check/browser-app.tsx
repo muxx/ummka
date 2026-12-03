@@ -705,9 +705,12 @@ async function checkBrowserSearchAndChannels(
   )
     throw Error("The selected conversation lost its sidebar row or focus role");
   const switchTeam = ui.getByRole("button", {
-    name: "Switch team, Browser team",
+    name: "Team menu, Browser team",
   });
   flushSync(() => fireEvent.click(switchTeam));
+  flushSync(() =>
+    fireEvent.click(ui.getByRole("button", { name: "Teams and servers" })),
+  );
   const current = await ui.findByRole("button", {
     name: "Browser team",
     current: true,

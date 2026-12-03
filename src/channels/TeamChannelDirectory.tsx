@@ -25,6 +25,7 @@ export type DirectoryProps = {
     | "readChannelDirectoryPage"
     | "searchChannelDirectory"
     | "changeOwnMembership"
+    | "needsChannelJoinCheck"
   >;
   teamId: string;
   state: WorkspaceRead<TeamSidebar>;
@@ -37,6 +38,8 @@ export type DirectoryProps = {
 type DirectoryControl =
   | { kind: "joined" | "available" | "filter" | "content" }
   | { kind: "row"; id: string };
+
+export type DirectoryFocus = "previous" | "filter";
 
 export function TeamChannelDirectory({
   canBrowse,
@@ -53,7 +56,7 @@ export function TeamChannelDirectory({
     choose: (id: string) => void;
   };
   visible?: boolean;
-  ref?: Ref<() => boolean>;
+  ref?: Ref<(focus: DirectoryFocus) => boolean>;
 }) {
   const id = useId(),
     joinedButton = useRef<HTMLButtonElement>(null),
@@ -66,7 +69,7 @@ export function TeamChannelDirectory({
   const [createOpen, setCreateOpen] = useState(false);
   const [createRevoked, setCreateRevoked] = useState(false);
   const createButton = useRef<HTMLButtonElement>(null);
-  const createReturn = useRef<"cancel" | "revoked" | null>(null);
+  const createReturn = useRef<"cancel" | "revoked" | "directory" | null>(null);
   const visited = useRef(false);
   const eligible =
     canBrowse &&
@@ -113,8 +116,9 @@ export function TeamChannelDirectory({
   }, [eligible, visible]);
   useImperativeHandle(
     ref,
-    () => () => {
-      const control = lastFocus.current;
+    () => (focus) => {
+      const control =
+        focus === "filter" ? { kind: "filter" as const } : lastFocus.current;
       const pane = (available ? availableScroll : joinedScroll).current;
       if (!visible || !pane || !control) return false;
       let target: HTMLElement | null = null;

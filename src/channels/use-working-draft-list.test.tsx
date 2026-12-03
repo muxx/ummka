@@ -116,6 +116,7 @@ type Props = {
   teamId: string;
   catalog: TeamSidebar | null;
   confirmedCatalog?: number;
+  departed?: ReadonlySet<string>;
   installation?: boolean | null;
   online: boolean;
   section: boolean;
@@ -152,6 +153,7 @@ function Window({ input, probe }: { input: Props; probe: Probe }) {
     online: input.online,
     catalog: input.catalog,
     confirmedCatalog: input.confirmedCatalog,
+    departed: input.departed,
     installation: input.installation,
     recheckCatalog: probe.recheckCatalog,
   });
@@ -599,6 +601,9 @@ test("passive opening shares the fresh workspace installation policy; an explici
   );
   change({ installation: undefined, catalog });
   expect(account.refresh).not.toHaveBeenCalled();
+  change({ installation: null });
+  await waitFor(() => expect(state()?.status).toBe("policyUnavailable"));
+  expect(account.refresh).not.toHaveBeenCalled();
   change({ installation: false });
   await waitFor(() => expect(state()?.status).toBe("ready"));
   expect(account.refresh.mock.calls[0]?.[2]?.installation).toBe(false);
@@ -845,6 +850,26 @@ test.each(["row", "team", "account", "screen", "sign out"] as const)(
     expect(fixture.storage.adopt).not.toHaveBeenCalled();
   },
 );
+
+test("a confirmed leave cancels a held draft selection and blocks stale rows until recovery", async () => {
+  const absent = row("Left", 20);
+  const kept = row("Kept", 10, { channelId: fileChannel });
+  const fixture = open(signed(), files(known([absent, kept])));
+  await waitFor(() => expect(fixture.state()?.status).toBe("ready"));
+  const held = deferred<Detail>();
+  fixture.storage.address.mockReturnValueOnce(held.promise);
+  const started = fixture.prepare(absent);
+  fixture.change({ departed: new Set([channel]) });
+  expect(fixture.state()?.value?.drafts).toEqual([kept]);
+  held.resolve(exactDraft("local"));
+  await expect(started).resolves.toEqual({ kind: "cancelled" });
+  await expect(fixture.prepare(absent)).resolves.toEqual({
+    kind: "unavailable",
+  });
+  expect(fixture.storage.address).toHaveBeenCalledOnce();
+  fixture.change({ departed: new Set() });
+  expect(fixture.state()?.value?.drafts).toEqual([absent, kept]);
+});
 
 test("a completed adoption from the previous row cannot open over another row", async () => {
   const remote = row("Remote A", 10, { origin: "server", serverVersion: "A" });

@@ -2,7 +2,7 @@ import type { Configuration } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
 import { writeOwnPreferences } from "./preference-write.ts";
 
-const conversationLimits = [10, 15, 20, 40] as const;
+export const conversationLimits = [10, 15, 20, 40] as const;
 
 export type SidebarDisplaySetting =
   | { kind: "conversationLimit"; value: (typeof conversationLimits)[number] }
