@@ -1,6 +1,7 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { openChannelNavigation } from "./account-team-window.tsx";
+import { fixtureStep } from "./fixture-step.ts";
 
 export async function checkCreateChannelWindow(
   host: HTMLElement,
@@ -64,7 +65,7 @@ export async function checkCreateChannelWindow(
           `The create name is not focused and tappable with the Android keyboard (name center ${x},${y}, visual viewport ${viewport?.offsetTop}+${viewport?.height}, keyboard down ${keyboardDownHeight})`,
         );
     });
-    await android.dismissKeyboard();
+    await fixtureStep("channel-create-ime-back", android.dismissKeyboard);
     if (
       !first.open ||
       !first.isConnected ||
@@ -79,7 +80,7 @@ export async function checkCreateChannelWindow(
       )
         throw Error("The visual viewport has not recovered after Android Back");
     });
-    await android.open(access);
+    await fixtureStep("channel-create-access-tap", () => android.open(access));
   } else {
     access.focus();
     flushSync(() => fireEvent.keyDown(access, { key: "ArrowDown" }));
@@ -90,7 +91,8 @@ export async function checkCreateChannelWindow(
       throw Error("The access list did not receive focus");
   });
   within(list).getByRole("option", { name: "Public", selected: true });
-  if (android) await android.back("list");
+  if (android)
+    await fixtureStep("channel-create-access-back", () => android.back("list"));
   else flushSync(() => fireEvent.keyDown(list, { key: "Escape" }));
   await waitFor(() => {
     if (
@@ -104,7 +106,8 @@ export async function checkCreateChannelWindow(
         "Back from the access list changed or closed the create form",
       );
   });
-  if (android) await android.back("form");
+  if (android)
+    await fixtureStep("channel-create-form-back", () => android.back("form"));
   else click(within(first).getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     if (
@@ -145,7 +148,7 @@ export async function checkCreateChannelWindow(
   const confirmed = form.getByLabelText<HTMLInputElement>("Channel address");
   if (!confirmed.readOnly || confirmed.value !== "release-rehearsal-2")
     throw Error("The confirmed address must be read-only before opening");
-  await publishMembership();
+  await fixtureStep("channel-create-publish-membership", publishMembership);
   click(form.getByRole("button", { name: "Open channel" }));
   const opened = within(
     await ui.findByRole(
