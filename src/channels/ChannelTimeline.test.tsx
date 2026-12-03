@@ -1194,11 +1194,43 @@ test("a dialog rendered into the document cannot drive its channel's history", (
     />,
   );
   const button = screen.getByRole("button", { name: "Action" });
+  const message = screen.getByText("first");
+  fireEvent.touchStart(message, { touches: [{ clientX: 10, clientY: 20 }] });
+  // A held touch keeps its original DOM target after the sheet receives focus.
+  button.focus();
+  fireEvent.touchMove(message, { touches: [{ clientX: 10, clientY: 85 }] });
   fireEvent.wheel(button, { deltaY: -80 });
   fireEvent.touchStart(button, { touches: [{ clientX: 10, clientY: 20 }] });
   fireEvent.touchMove(button, { touches: [{ clientX: 10, clientY: 140 }] });
   fireEvent.keyDown(button, { key: "PageUp" });
   expect(load).not.toHaveBeenCalled();
+});
+
+test("paging from the opposite edge keeps a channel keyboard target while loading", () => {
+  const history = page(post("only", 10));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  const view = (busy: boolean) => (
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      edgeReads={busy ? { newer: { status: "loading", postId: "after" } } : {}}
+    />
+  );
+  const { rerender } = render(view(false));
+  const pane = screen.getByRole("region");
+  Object.defineProperty(pane, "clientHeight", { value: 400 });
+  const earlier = screen.getByRole("button", { name: "Show earlier messages" });
+  earlier.focus();
+  fireEvent.keyDown(earlier, { key: "End" });
+  expect(load.mock.calls).toEqual([["newer", "after"]]);
+  rerender(view(true));
+  expect(document.activeElement).toBe(pane);
+  rerender(view(false));
+  fireEvent.keyDown(pane, { key: "Home" });
+  expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
 });
 
 test("a held scrollbar can page again after the first page restores its position", () => {

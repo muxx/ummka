@@ -143,7 +143,7 @@ type ReadingSnapshot = {
   fragment?: ReadingFragment;
 };
 type ScrollSnapshot = ReadingSnapshot & {
-  focusedPostControl?: HTMLElement;
+  focused?: HTMLElement;
   edge?: TimelineDirection;
 };
 
@@ -528,11 +528,12 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || previous.channelId !== this.props.channelId)
       return { place: null };
     if (!pane.clientHeight) return "hidden";
-    const focused = document.activeElement;
-    const direction =
-      focused instanceof HTMLElement && pane.contains(focused)
-        ? focused.dataset.channelEdge
+    const active = document.activeElement;
+    const focused =
+      active instanceof HTMLElement && pane.contains(active)
+        ? active
         : undefined;
+    const direction = focused?.dataset.channelEdge;
     return {
       ...this.beforeLayout(
         pane,
@@ -540,13 +541,7 @@ class TimelineScroller extends Component<ScrollProps> {
           edgeLoading(previous.edgeReads) ||
           edgeLoading(this.props.edgeReads),
       ),
-      focusedPostControl:
-        previous.page !== this.props.page &&
-        focused instanceof HTMLElement &&
-        pane.contains(focused) &&
-        focused.closest("[data-post-id]")
-          ? focused
-          : undefined,
+      focused,
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -606,9 +601,11 @@ class TimelineScroller extends Component<ScrollProps> {
       this.restoreEdgeFocus(pane, snapshot.edge, previous);
     else if (
       snapshot !== "hidden" &&
-      snapshot.focusedPostControl &&
-      !snapshot.focusedPostControl.isConnected &&
-      document.activeElement === document.body
+      snapshot.focused &&
+      (!snapshot.focused.isConnected ||
+        snapshot.focused.matches(":disabled")) &&
+      (document.activeElement === document.body ||
+        document.activeElement === snapshot.focused)
     )
       pane.focus({ preventScroll: true });
     this.rememberReading(pane);
@@ -743,7 +740,9 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onFocusCapture={() => {
+          onFocusCapture={({ target, currentTarget }) => {
+            // A modal can take focus before the held finger leaves its original post.
+            if (!currentTarget.contains(target)) this.touchPoint = undefined;
             // Moving focus may scroll the pane independently of the last gesture.
             if (!this.scrollbarDrag) this.userScrollTop = undefined;
           }}
