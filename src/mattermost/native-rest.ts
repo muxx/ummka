@@ -178,6 +178,7 @@ import {
   readChannelFile,
   readFileAnchor,
   readPostAnchor,
+  retryPostObservation,
 } from "./message-anchors.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
@@ -870,6 +871,17 @@ export async function openAccountRestConnection(
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   let liveTyping: ChannelTypingPolicy | null = null;
   const channelEvents = accountChannelEvents(rid);
+  function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
+    const root = commit.eventRoot;
+    if (!root) return;
+    const signal = accountLifetime.signal;
+    // The delete has committed. A disconnected reader can still open saved replies.
+    void retryPostObservation(
+      () => api.readPostAnchor(root, signal),
+      signal,
+    ).catch(() => {});
+  }
+
   function retainedOwnPostCommit(
     load: number,
     change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
@@ -882,7 +894,7 @@ export async function openAccountRestConnection(
             historyChanges.publishAfterCommit(async () => {
               active.throwIfAborted();
               let commit:
-                | { kind: "removed" | "unavailable" }
+                | { kind: "removed" | "unavailable"; eventRoot?: string }
                 | { retry: number };
               try {
                 commit = await invoke("retry_own_post_history_change", {
@@ -907,6 +919,7 @@ export async function openAccountRestConnection(
                 );
               if (commit.kind !== "removed") return "unavailable";
               historyChanges.notify(channelId, active, [change]);
+              refreshEventAfterDeletion(commit);
               return "applied";
             }),
           signal,
@@ -951,7 +964,7 @@ export async function openAccountRestConnection(
       return historyChanges.publishAfterCommit(async () => {
         type OwnPostCommit =
           | { kind: "current"; post: LocalPost }
-          | { kind: "removed" | "unavailable" }
+          | { kind: "removed" | "unavailable"; eventRoot?: string }
           | { retry: number };
         let commit: OwnPostCommit;
         try {
@@ -998,6 +1011,7 @@ export async function openAccountRestConnection(
             ? { ...saved, cachedProjection: true }
             : saved,
         ]);
+        if (commit.kind === "removed") refreshEventAfterDeletion(commit);
         return saved;
       });
     }, signal);
@@ -1226,7 +1240,7 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
-  return {
+  const api = {
     ...connection,
     lifetime: accountLifetime.signal,
     needsChannelJoinCheck: membershipChanges.needsJoinCheck,
@@ -1729,6 +1743,10 @@ export async function openAccountRestConnection(
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,
               aiAttribution: post.aiAttribution,
+              ...(post.channelEvent && { channelEvent: post.channelEvent }),
+              ...(post.threadSummary && {
+                eventReplyCount: post.threadSummary.replyCount,
+              }),
               cards: post.cards,
               acknowledgements: post.acknowledgements,
               ...(post.reminderTarget !== undefined && {
@@ -2599,6 +2617,13 @@ export async function openAccountRestConnection(
       addresses: readonly ChannelPostChange[],
       signal: AbortSignal,
     ) {
+      const deletedReplyRoots = [
+        ...new Set(
+          addresses.flatMap((row) =>
+            row.kind === "deleted" && row.rootId ? [row.rootId] : [],
+          ),
+        ),
+      ];
       return withAccountLifetime(
         (active) =>
           applyPostEventHistory(
@@ -2618,6 +2643,7 @@ export async function openAccountRestConnection(
                       rid,
                       load,
                       changes,
+                      ...(deletedReplyRoots.length && { deletedReplyRoots }),
                       ...(archived.length && { archived }),
                     },
                   );
@@ -2657,6 +2683,7 @@ export async function openAccountRestConnection(
     async refreshChannelHistory(
       query: ChannelRefreshRequest,
       signal?: AbortSignal,
+      onConfirmedCount?: (postId: string) => void,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
       const signedReadStartedAt = performance.now();
@@ -2666,7 +2693,11 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, forwardOrder, access) =>
+        (changes, forwardOrder, access) => {
+          if (onConfirmedCount)
+            for (const change of changes)
+              if (change.kind === "save" && change.threadSummary)
+                onConfirmedCount(change.id);
           historyChanges.notify(
             channelId,
             signal,
@@ -2674,7 +2705,8 @@ export async function openAccountRestConnection(
             forwardOrder,
             signedReadStartedAt,
             access,
-          ),
+          );
+        },
         publishedEmoji.observePosts,
       );
     },
@@ -2729,6 +2761,7 @@ export async function openAccountRestConnection(
       return result;
     },
   };
+  return api;
 }
 
 async function openConnection(serverUrl: string, userId?: string) {

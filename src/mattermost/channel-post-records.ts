@@ -4,6 +4,11 @@ import type {
   Reaction,
 } from "../../vendor/mattermost/index.js";
 import {
+  type ChannelEventDetails,
+  channelEventDetails,
+  isChannelSystemEvent,
+} from "./channel-event-details.ts";
+import {
   type EmbedCoverage,
   type IntegrationCard,
   receivedIntegrationCards,
@@ -44,6 +49,7 @@ export function channelPostChanges(
   channelId: string,
   page: PostList,
   collapsedThreads = false,
+  flatReplyCounts = false,
 ) {
   const posts = page.posts;
   if (
@@ -58,6 +64,7 @@ export function channelPostChanges(
   return Object.entries(posts).map(([id, post]) =>
     channelPostChange(channelId, id, post, {
       collapsedThreads,
+      flatReplyCounts,
       priority: ordered.has(id) ? "full" : "partial",
       reactionCoverage: "complete",
       acknowledgementCoverage: ordered.has(id) ? "complete" : "partial",
@@ -77,6 +84,7 @@ export function channelPostChange(
   post: Post,
   {
     collapsedThreads = false,
+    flatReplyCounts = false,
     priority = "full",
     embeds = "complete",
     reactionCoverage = "partial",
@@ -85,6 +93,7 @@ export function channelPostChange(
     cardObservation,
   }: {
     collapsedThreads?: boolean;
+    flatReplyCounts?: boolean;
     priority?: "full" | "partial";
     embeds?: EmbedCoverage;
     reactionCoverage?: "complete" | "partial";
@@ -130,12 +139,17 @@ export function channelPostChange(
   ) {
     throw new TypeError("Invalid Mattermost channel post fields.");
   }
+  // Counted channel pages and signed point GETs carry ReplyCount without thread metadata.
+  const countedEvent = flatReplyCounts && isChannelSystemEvent(type);
   const summary =
-    collapsedThreads && rootId === "" ? threadSummary(post) : undefined;
+    rootId === "" && (collapsedThreads || countedEvent)
+      ? threadSummary(post, !collapsedThreads)
+      : undefined;
   const attachments = receivedPostAttachments(post);
   const cards = cardObservation
     ? cardObservation.cards
     : receivedIntegrationCards(post, embeds);
+  const channelEvent = channelEventDetails(type, userId, post.props);
   const fromWebhook = webhookOrigin(post.props);
   const displayPriority = readDisplayPriority(
     post.metadata?.priority?.priority,
@@ -159,6 +173,7 @@ export function channelPostChange(
       post.pendingPostId && { pendingPostId: post.pendingPostId }),
     ...(acknowledgements && { acknowledgements }),
     ...(reminderTarget && { reminderTarget }),
+    ...(channelEvent && { channelEvent }),
     ...(attachments && { attachments }),
     ...(reactions !== undefined && { reactions }),
     ...(cards !== undefined && { cards }),
@@ -369,6 +384,7 @@ export function mergePostObservation<
   T extends {
     updateAt: number;
     type?: string;
+    channelEvent?: ChannelEventDetails;
     fromWebhook?: boolean;
     displayPriority?: DisplayPriority;
     aiAttribution?: AiAttribution;
@@ -398,6 +414,12 @@ export function mergePostObservation<
       ? mergePostReminder(selected, previous, received)
       : selected;
   if (older) return row;
+  const channelEvent =
+    previous.type !== received.type
+      ? row.channelEvent
+      : newer
+        ? (received.channelEvent ?? previous.channelEvent)
+        : (previous.channelEvent ?? received.channelEvent);
   const fromWebhook = newer
     ? (received.fromWebhook ?? previous.fromWebhook)
     : (previous.fromWebhook ?? received.fromWebhook);
@@ -417,7 +439,8 @@ export function mergePostObservation<
       : (previous.reactions ?? received.reactions);
   const acknowledgements =
     received.acknowledgements ?? previous.acknowledgements;
-  return row.fromWebhook === fromWebhook &&
+  return row.channelEvent === channelEvent &&
+    row.fromWebhook === fromWebhook &&
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
@@ -426,6 +449,7 @@ export function mergePostObservation<
     ? row
     : {
         ...row,
+        ...(channelEvent && { channelEvent }),
         fromWebhook,
         aiAttribution,
         displayPriority,
@@ -435,8 +459,16 @@ export function mergePostObservation<
       };
 }
 
-// Flat pages can report zero for a root with replies. Only a collapsed read calls this.
-function threadSummary({ replyCount, lastReplyAt, participants }: Post) {
+function threadSummary(
+  { replyCount, lastReplyAt, participants }: Post,
+  countOnly: boolean,
+) {
+  if (countOnly) {
+    if (replyCount === undefined) return undefined;
+    if (!isMattermostTime(replyCount, 0))
+      throw new TypeError("Invalid Mattermost event reply count.");
+    return { replyCount, lastReplyAt: 0, participantIds: null };
+  }
   if (replyCount === undefined || lastReplyAt === undefined) return undefined;
   if (!isMattermostTime(replyCount, 0) || !isMattermostTime(lastReplyAt, 0))
     throw new TypeError("Invalid Mattermost thread summary.");

@@ -36,6 +36,8 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         message_source: None,
         hashtags: String::new(),
         is_pinned: false,
+        channel_event: None,
+        has_saved_event_reply: None,
         from_webhook: None,
         display_priority: None,
         ai_attribution: None,
@@ -56,6 +58,55 @@ fn remove(id: &str) -> PostChange {
         id: id.into(),
         channel_id: CHANNEL.into(),
     }
+}
+
+#[test]
+fn upgrades_cached_channel_events_and_enriches_only_the_matching_revision()
+-> Result<(), HistoryError> {
+    use crate::history::{posts::ChannelEventDetails, schema::MIGRATIONS};
+    for version in [65, 74, 75] {
+        let root = tempfile::tempdir().unwrap();
+        let account = account(URL, ALICE);
+        let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version])?;
+        let owner = old.restore(&account)?;
+        old.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES (?1,?2,?3,50,51,0,'system_add_to_channel','Original event','',0)", [ROOT,CHANNEL,ALICE])?;
+        Ok(())
+    })?;
+        let mut current = AccountHistory::open(root.path(), &account)?;
+        let mut row = current.read_post(ROOT)?.unwrap();
+        assert_eq!(row.message, "Original event");
+        assert!(row.channel_event.is_none());
+        row.channel_event = Some(Box::new(ChannelEventDetails::Member {
+            member_id: BOB.into(),
+            member_name: "bob".into(),
+            actor_name: "alice".into(),
+        }));
+        row.update_at = 50;
+        apply(&mut current, CHANNEL, &[PostChange::Save(Box::new(row))])?;
+        let mut row = current.read_post(ROOT)?.unwrap();
+        assert!(row.channel_event.is_none());
+        let event = ChannelEventDetails::Member {
+            member_id: BOB.into(),
+            member_name: "bob".into(),
+            actor_name: "alice".into(),
+        };
+        row.channel_event = Some(Box::new(event));
+        apply(&mut current, CHANNEL, &[PostChange::Save(Box::new(row))])?;
+        drop(current);
+        assert_eq!(
+            old.read(&owner, |_| Ok(())),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        let stored = AccountHistory::open(root.path(), &account)?
+            .read_post(ROOT)?
+            .unwrap();
+        assert!(
+            matches!(stored.channel_event.as_deref(), Some(ChannelEventDetails::Member{member_id,..}) if member_id==BOB)
+        );
+        assert_eq!(stored.user_id, ALICE);
+    }
+    Ok(())
 }
 
 fn apply(
@@ -120,7 +171,7 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
     let remove_reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
         writer.store_own_post_change(&remove_reply, &remove(REPLY))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert!(reader.read_post(REPLY)?.is_none());
     assert!(reader.read_post(ROOT)?.is_some());
@@ -128,7 +179,7 @@ fn confirmed_own_changes_are_durable_and_do_not_claim_a_surrounding_page()
     let remove_thread = writer.begin_own_post_change(own_target(ROOT, None))?;
     assert_eq!(
         writer.store_own_post_change(&remove_thread, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     drop(writer);
     let mut reopened = AccountHistory::open(root.path(), &alice)?;
@@ -186,13 +237,13 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
     let reply = writer.begin_own_post_change(own_target(REPLY, Some(ROOT)))?;
     assert_eq!(
         writer.store_own_post_change(&reply, &remove(REPLY))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert_eq!(observer.read_draft(CHANNEL, Some(ROOT))?, unsent);
     let own = writer.begin_own_post_change(own_target(ROOT, None))?;
     let event = observer.begin_channel_load(CHANNEL)?;
     assert!(matches!(
-        observer.apply_channel_events(event, vec![remove(ROOT)], vec![])?,
+        observer.apply_channel_events(event, vec![remove(ROOT)], vec![], &[])?,
         PostEventWrite::Applied { .. }
     ));
     assert!(observer.read_post(ROOT)?.is_none());
@@ -200,7 +251,7 @@ fn own_root_deletion_clears_only_its_draft_even_after_an_event() -> Result<(), H
 
     assert_eq!(
         writer.store_own_post_change(&own, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) =
         observer.save_draft(CHANNEL, Some(ROOT), unsent.revision.as_deref(), "late edit")?
@@ -247,7 +298,7 @@ fn own_root_deletion_invalidates_an_editor_opened_before_its_first_save() -> Res
     let owned = writer.begin_own_post_change(own_target(ROOT, None))?;
     assert_eq!(
         writer.store_own_post_change(&owned, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     let DraftSave::Conflict(cleared) = editor.save_draft(
         CHANNEL,
@@ -304,7 +355,7 @@ fn own_root_deletion_rolls_back_posts_if_clearing_the_draft_fails() -> Result<()
     let mut reopened = AccountHistory::open(directory.path(), &alice)?;
     assert_eq!(
         reopened.store_own_post_change(&removal, &remove(ROOT))?,
-        OwnPostWrite::Removed
+        OwnPostWrite::Removed { event_root: None }
     );
     assert!(reopened.read_post(ROOT)?.is_none());
     assert!(reopened.read_post(REPLY)?.is_none());
@@ -487,6 +538,7 @@ fn confirmed_own_edit_returns_the_stored_winner_or_respects_deletion() -> Result
                 "stale event body",
             )],
             vec![],
+            &[],
         )?;
         assert!(matches!(result, PostEventWrite::Applied { changes, .. }
             if matches!(changes.as_slice(), [PostChange::Save(post)]

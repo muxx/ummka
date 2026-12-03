@@ -1,13 +1,18 @@
 import { expect, test, vi } from "vitest";
 import {
   Configuration,
+  FetchError,
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import { refreshChannelHistory } from "../mattermost/channel-history-refresh.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LocalChannelWindow,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
+import { readTimelineEdge } from "./workspace-data.ts";
 
 const id = (s: string) => s.repeat(26);
 const channelId = id("c"),
@@ -39,6 +44,9 @@ const change = (
 });
 function account() {
   return {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor:
+      vi.fn<Parameters<typeof readTimelineEdge>[0]["readPostAnchor"]>(),
     refreshChannelHistory: vi
       .fn<
         Parameters<typeof applyOpenChannelEvents>[0]["refreshChannelHistory"]
@@ -75,6 +83,266 @@ test("a group of new IDs in an empty open channel reads a single real page in th
   ]);
   expect(a.applyChannelPostEvents).not.toHaveBeenCalled();
 });
+test("a reply deletion refreshes the flat system event even if the discussion only had one reply", async () => {
+  const a = account();
+  const root = {
+    id: rootId,
+    type: "system_displayname_change",
+    threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+  } as LocalPost;
+  await applyOpenChannelEvents(
+    a,
+    {
+      ...opened,
+      collapsedThreads: false,
+      visibleIds: [root.id],
+      page: {
+        posts: [root],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      },
+    },
+    { kind: "posts", changes: [change("deleted", postId, rootId)] },
+    signal,
+  );
+  expect(a.refreshChannelHistory).toHaveBeenCalledWith(
+    {
+      kind: "focused",
+      channelId,
+      postId: rootId,
+      perPage: 1,
+      collapsedThreads: false,
+    },
+    signal,
+  );
+  expect(a.applyChannelPostEvents).toHaveBeenCalledWith(
+    channelId,
+    [change("deleted", postId, rootId)],
+    signal,
+  );
+});
+
+test.each([true, false])(
+  "refreshes a paged-out saved event once for reply changes (collapsed %s)",
+  async (collapsedThreads) => {
+    const a = account();
+    let cached = {
+      id: rootId,
+      channelId,
+      type: "system_displayname_change",
+      threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+    } as LocalPost;
+    const boundary = { id: id("b"), channelId, type: "" } as LocalPost;
+    const current: LocalChannelWindow = {
+      posts: [boundary],
+      newer: { kind: "end" },
+      older: { kind: "more", postId: boundary.id },
+      firstInaccessiblePostTime: 0,
+    };
+    a.readSavedPost.mockImplementation(async () => cached);
+    a.refreshChannelHistory.mockImplementation(async () => {
+      cached = {
+        ...cached,
+        threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+      };
+      return { kind: "applied" };
+    });
+    await applyOpenChannelEvents(
+      a,
+      { ...opened, collapsedThreads, page: current },
+      {
+        kind: "posts",
+        changes: [
+          change("deleted", postId, rootId),
+          change("deleted", id("q"), rootId),
+        ],
+      },
+      signal,
+    );
+    expect(a.readSavedPost).toHaveBeenCalledExactlyOnceWith(channelId, rootId);
+    expect(a.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
+      {
+        kind: "focused",
+        channelId,
+        postId: rootId,
+        perPage: 1,
+        collapsedThreads,
+      },
+      signal,
+    );
+    expect(a.applyChannelPostEvents).toHaveBeenCalledTimes(1);
+    const returned = await readTimelineEdge(
+      {
+        ...a,
+        readChannelWindow: async () => ({
+          ...current,
+          posts: [boundary, cached],
+        }),
+      },
+      channelId,
+      collapsedThreads,
+      current,
+      "older",
+      boundary.id,
+      false,
+      signal,
+    );
+    expect(returned).toMatchObject({
+      status: "ready",
+      page: {
+        posts: [boundary, { id: rootId, threadSummary: { replyCount: 0 } }],
+      },
+    });
+  },
+);
+
+test("returning online to a cached event observes its first reply after a failed count refresh", async () => {
+  const a = account();
+  let count = 0;
+  const event = (): LocalPost =>
+    ({
+      id: rootId,
+      channelId,
+      type: "system_add_to_channel",
+      createAt: 123,
+      threadSummary: {
+        replyCount: count,
+        lastReplyAt: 0,
+        participantIds: null,
+      },
+    }) as LocalPost;
+  const boundary = {
+    id: id("b"),
+    channelId,
+    type: "",
+    createAt: 123,
+  } as LocalPost;
+  const current: LocalChannelWindow = {
+    posts: [boundary],
+    newer: { kind: "end" },
+    older: { kind: "more", postId: boundary.id },
+    firstInaccessiblePostTime: 0,
+  };
+  const connection = {
+    ...a,
+    readChannelWindow: async () => ({ ...current, posts: [boundary, event()] }),
+  };
+  a.readSavedPost.mockImplementation(async () => event());
+  a.refreshChannelHistory.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 503 })),
+  );
+  await applyOpenChannelEvents(
+    connection,
+    { ...opened, page: current },
+    {
+      kind: "posts",
+      changes: [change("created", postId, rootId)],
+    },
+    signal,
+  );
+  const revisit = (online: boolean) =>
+    readTimelineEdge(
+      connection,
+      channelId,
+      true,
+      current,
+      "older",
+      boundary.id,
+      online,
+      signal,
+    );
+  const oldCount = {
+    status: "ready",
+    page: {
+      posts: [boundary, { id: rootId, threadSummary: { replyCount: 0 } }],
+    },
+  };
+  expect(await revisit(false)).toMatchObject(oldCount);
+  expect(a.refreshChannelHistory).toHaveBeenCalledTimes(1);
+  a.refreshChannelHistory.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 429 })),
+  );
+  expect(await revisit(true)).toMatchObject(oldCount);
+  // The range request succeeds but its strict timestamp predicate omits the tied event.
+  a.refreshChannelHistory.mockImplementation(
+    async (_query, _signal, confirmed) => {
+      confirmed?.(id("q"));
+      return { kind: "applied" };
+    },
+  );
+  a.readPostAnchor.mockImplementation(async (postId) => {
+    count = 1;
+    return { postId, channelId, rootId: null, post: event() };
+  });
+  const result = await revisit(true);
+  expect(a.readPostAnchor).toHaveBeenCalledExactlyOnceWith(rootId, signal);
+  expect(result).toMatchObject({
+    status: "ready",
+    page: {
+      posts: [boundary, { id: rootId, threadSummary: { replyCount: 1 } }],
+    },
+  });
+});
+
+test.each([
+  new FetchError(new TypeError("fetch", { cause: "network" })),
+  new ResponseError(new Response(null, { status: 503 })),
+  new ResponseError(
+    new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+  ),
+  new ResponseError(new Response(null, { status: 408 })),
+])(
+  "delivers other signed changes when refreshing an event count fails (%s)",
+  async (failure) => {
+    const a = account();
+    const deleted = change("deleted", postId, rootId);
+    const edited = change("edited", id("e"));
+    a.readSavedPost.mockResolvedValue({
+      id: rootId,
+      type: "system_displayname_change",
+    } as LocalPost);
+    a.refreshChannelHistory.mockRejectedValue(failure);
+    await applyOpenChannelEvents(
+      a,
+      { ...opened, collapsedThreads: false, visibleIds: [edited.postId] },
+      { kind: "posts", changes: [edited, deleted] },
+      signal,
+    );
+    expect(a.applyChannelPostEvents.mock.calls).toEqual([
+      [channelId, [deleted], signal],
+      [channelId, [edited], signal],
+    ]);
+    expect(a.applyChannelPostEvents.mock.invocationCallOrder[0]).toBeLessThan(
+      a.refreshChannelHistory.mock.invocationCallOrder[0],
+    );
+  },
+);
+
+test.each([
+  new ResponseError(new Response(null, { status: 401 })),
+  new FetchError(new TypeError("fetch", { cause: "session_unavailable" })),
+  new Error("storage"),
+])(
+  "propagates account and storage errors from event count refresh (%s)",
+  async (failure) => {
+    const a = account();
+    a.readSavedPost.mockResolvedValue({
+      id: rootId,
+      type: "system_join_channel",
+    } as LocalPost);
+    a.refreshChannelHistory.mockRejectedValue(failure);
+    await expect(
+      applyOpenChannelEvents(
+        a,
+        { ...opened, collapsedThreads: false },
+        { kind: "posts", changes: [change("deleted", postId, rootId)] },
+        signal,
+      ),
+    ).rejects.toBe(failure);
+  },
+);
+
 test("CRT refreshes a visible root once whereas the flat stream refreshes its latest page", async () => {
   const a = account(),
     batch = {

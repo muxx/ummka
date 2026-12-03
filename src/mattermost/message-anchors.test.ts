@@ -52,6 +52,27 @@ function open() {
   );
 }
 
+test("the authorized event GET sends its reply count to the history writer, including zero", async () => {
+  const account = await open();
+  const fetch = vi.spyOn(PostsApi.prototype, "getPost");
+  for (const replyCount of [1, 0]) {
+    fetch.mockResolvedValueOnce({
+      ...visible,
+      type: "system_displayname_change",
+      replyCount,
+    });
+    const anchor = await account.readPostAnchor(postId);
+    expect(anchor.post?.threadSummary?.replyCount).toBe(replyCount);
+    expect(invoke).toHaveBeenCalledWith(
+      "finish_cached_post_observation",
+      expect.objectContaining({
+        observation: expect.objectContaining({ eventReplyCount: replyCount }),
+      }),
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 test("reads only the addressed file and preserves standalone and empty files", async () => {
   const account = await open();
   const signal = new AbortController().signal;

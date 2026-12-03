@@ -94,7 +94,10 @@ async function fetchPage(
     channelId,
     collapsedThreads,
     collapsedThreadsExtended = false,
-    skipFetchThreads = false,
+    // Flat latest/since need this flag to return counts. Around an anchor, the
+    // server counts either way and the full response also keeps related posts.
+    skipFetchThreads = !collapsedThreads &&
+      (request.kind === "latest" || request.kind === "since"),
   } = request;
   const mode = { collapsedThreads, collapsedThreadsExtended, skipFetchThreads };
   if (request.kind === "unread") {
@@ -117,7 +120,12 @@ async function fetchPage(
         signal,
       ),
       api.getPostThread(
-        { postId: anchorId, ...mode, direction: "down", perPage: 60 },
+        {
+          postId: anchorId,
+          ...mode,
+          direction: "down",
+          perPage: 60,
+        },
         { signal },
       ),
     ]);

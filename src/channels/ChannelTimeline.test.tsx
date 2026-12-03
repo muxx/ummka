@@ -9,7 +9,8 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
-import { DisplayPreferences } from "./display-preferences.ts";
+import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
+import { createLiveUnread } from "./live-unread.ts";
 import * as markdownDocument from "./published-post-document.ts";
 
 import "./workspace-dom.test-utils.ts";
@@ -49,6 +50,308 @@ function post(
 function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
+
+test("opens a known discussion without inventing a count for cached replies", () => {
+  const event = { ...post("rename", 1), type: "system_displayname_change" };
+  const open = vi.fn();
+  const { rerender } = render(
+    <ChannelTimeline
+      {...base}
+      collapsedThreads={false}
+      page={page({ ...event, hasSavedEventReply: true })}
+      onOpenThread={open}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
+  expect(open).toHaveBeenCalledOnce();
+  rerender(
+    <ChannelTimeline
+      {...base}
+      collapsedThreads={false}
+      page={page(event)}
+      onOpenThread={open}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /Open thread/ })).toBeNull();
+});
+
+test.each([true, false])(
+  "groups adjacent additions, reveals the actual targets and keeps discussions reachable (collapsed %s)",
+  (collapsedThreads) => {
+    const at = Date.UTC(2026, 10, 19, 12, 30);
+    const rows = ["first", "second", "third", "fourth", "fifth"].map(
+      (id, i) => ({
+        ...post(id, at + i),
+        type: "system_add_to_channel",
+        attachments: { fileIds: [] },
+        channelEvent: {
+          kind: "member" as const,
+          memberId: id,
+          memberName: id,
+          actorName: "ada",
+        },
+        threadSummary: { replyCount: 0, participantIds: null, lastReplyAt: 0 },
+      }),
+    );
+    const discussed = {
+      ...rows[4],
+      threadSummary: { replyCount: 1, participantIds: [], lastReplyAt: at + 6 },
+    };
+    const props = {
+      ...base,
+      collapsedThreads,
+      onOpenThread: vi.fn(),
+      page: page(discussed, ...rows.slice(0, 4).reverse()),
+    };
+    const { rerender } = render(<ChannelTimeline {...props} />);
+    const toggle = screen.getByRole("button", { name: "and 3 others" });
+    expect(
+      screen.getAllByRole("article", { name: "System event" }),
+    ).toHaveLength(2);
+    const group = toggle.closest("article");
+    expect(group?.textContent).toContain(
+      "Ada Lovelace added @first and 3 others to the channel.",
+    );
+    expect(
+      screen.getByText("@fifth").closest("article")?.textContent,
+    ).toContain("Ada Lovelace added @fifth to the channel.");
+    expect(screen.queryByText("@third")).toBeNull();
+    fireEvent.click(toggle);
+    expect(group?.textContent).toContain(
+      "Ada Lovelace added @first, @second, @third, and @fourth to the channel. Show less",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    expect(props.onOpenThread).toHaveBeenCalledWith(discussed);
+    rerender(<ChannelTimeline {...props} openThreadPostId="second" />);
+    expect(
+      screen.getAllByRole("article", { name: "System event" }),
+    ).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: "Open thread" })).toBeNull();
+    const single = screen.getByText("@second");
+    fireEvent.click(single);
+    expect(props.onOpenThread).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("@second").closest("article")?.dataset.postId).toBe(
+      "second",
+    );
+  },
+);
+
+test("respects hidden guest labels on joins and grouped invitations", () => {
+  const events = ["first", "second", "third", "join"].map((id, i) => ({
+    ...post(id, i + 10),
+    type: i === 3 ? "system_guest_join_channel" : "system_add_guest_to_chan",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  const timeline = (
+    <ChannelTimeline {...base} page={page(...events.reverse())} />
+  );
+  const view = render(<HideGuestTags value={false}>{timeline}</HideGuestTags>);
+  expect(view.container.textContent).toContain("to the channel as guests.");
+  expect(view.container.textContent).toContain(
+    "joined the channel as a guest.",
+  );
+  view.rerender(<HideGuestTags value>{timeline}</HideGuestTags>);
+  expect(view.container.textContent).not.toContain("guest");
+  expect(view.container.textContent).toContain("and 2 others to the channel.");
+  expect(view.container.textContent).toContain("joined the channel.");
+});
+
+test("an unrepresentable event date ends a group of additions", () => {
+  const maxDate = 8_640_000_000_000_000;
+  const rows = ["a", "b", "c"].map((id, i) => ({
+    ...post(id, maxDate - 1 + i),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  render(<ChannelTimeline {...base} page={page(...rows.reverse())} />);
+  expect(screen.getByText("Unknown date")).toBeTruthy();
+  expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
+    3,
+  );
+});
+
+test("groups fresh additions on the same side of the live unread divider", () => {
+  const unread = createLiveUnread();
+  const rows = ["a", "b", "c", "d", "e"].map((id, i) => ({
+    ...post(id, 10 + i),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  unread.record(
+    rows.map((row) => ({
+      kind: "created",
+      postId: row.id,
+      channelId: row.channelId,
+      rootId: null,
+      audience: { mentioned: false, following: false },
+      notification: { image: false, otherFile: false },
+    })),
+    rows,
+    [],
+    "reader",
+    "away",
+    true,
+  );
+  const view = render(
+    <ChannelTimeline
+      {...base}
+      unread={unread}
+      page={page(...rows.reverse())}
+    />,
+  );
+  expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
+    2,
+  );
+  expect(screen.getByRole("button", { name: "and 3 others" })).toBeTruthy();
+  expect(view.container.querySelectorAll("[data-live-unread]")).toHaveLength(1);
+});
+
+test("forming a live group keeps keyboard focus on the visible event", () => {
+  const events = ["first", "second", "third"].map((id, i) => ({
+    ...post(id, i + 10),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  const [first, second, third] = events;
+  const view = render(<ChannelTimeline {...base} page={page(second, first)} />);
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  const secondRow = screen.getByText("@second").closest("article");
+  secondRow?.focus();
+  expect(document.activeElement).toBe(secondRow);
+  view.rerender(
+    <ChannelTimeline {...base} page={page(third, second, first)} />,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("article", { name: "System event" }),
+  );
+});
+
+test("keyboard paging to a grouped addition focuses its visible article", () => {
+  const current = post("current", 100);
+  const added = ["a", "b", "c"].map((id, i) => ({
+    ...post(id, 10 + i),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  const read = vi.fn();
+  const view = render(
+    <ChannelTimeline
+      {...base}
+      page={{ ...page(current), older: { kind: "more", postId: current.id } }}
+      onReadEdge={read}
+    />,
+  );
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  const action = screen.getByRole("button", { name: "Show earlier messages" });
+  action.focus();
+  fireEvent.click(action, { detail: 0 });
+  view.rerender(
+    <ChannelTimeline
+      {...base}
+      page={page(current, ...added.reverse())}
+      onReadEdge={read}
+    />,
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("article", { name: "System event" }),
+  );
+});
+
+test.each(["ru", "en"] as const)(
+  "distinguishes a voluntary departure from removal in %s",
+  (locale) => {
+    const events = ["system_leave_channel", "system_remove_from_channel"].map(
+      (type, i) => ({
+        ...post(type, i + 1),
+        type,
+        channelEvent: {
+          kind: "member" as const,
+          memberId: "u",
+          memberName: "bob",
+          actorName: "ada",
+        },
+      }),
+    );
+    const view = render(
+      <ChannelTimeline
+        {...base}
+        locale={locale}
+        page={page(...events.reverse())}
+      />,
+    );
+    expect(view.container.textContent).toContain(
+      locale === "en" ? "@bob left the channel." : "Выход из канала · @bob",
+    );
+    expect(view.container.textContent).toContain(
+      locale === "en"
+        ? "@bob was removed from the channel."
+        : "Исключение из канала · @bob",
+    );
+  },
+);
+
+test("renders old cache and unknown system events with their original Markdown and keeps auto responses authored", () => {
+  const legacy = {
+    ...post("legacy", 100),
+    type: "system_add_to_channel",
+    message: "**Original** event",
+  };
+  const unknown = {
+    ...post("other", 102),
+    type: "system_example",
+    message: "Unknown event text",
+  };
+  const automatic = {
+    ...post("auto", 103),
+    type: "system_auto_responder",
+    message: "Out of office",
+  };
+  render(<ChannelTimeline {...base} page={page(automatic, unknown, legacy)} />);
+  expect(screen.getByText("Original").tagName).toBe("STRONG");
+  expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
+    2,
+  );
+  expect(
+    screen.getByText("Ada Lovelace").closest("article")?.dataset.postId,
+  ).toBe("auto");
+});
 
 test("applies confirmed clock changes to the same open conversation across languages", () => {
   const data = page(post("Afternoon", Date.UTC(2026, 10, 25, 15, 5)));
