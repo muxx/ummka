@@ -48,6 +48,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
         Ok(())
     });
     let sink = WindowSink {
+        started: Instant::now(),
         account,
         sessions,
         owner,
@@ -403,6 +404,7 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
         typing(account, "invalid own root", ""),
         typing(&user, "invalid foreign root", "x".repeat(26).as_str()),
         typing(&user, &first_root, account),
+        typing(&user, "invalid parent", ""),
         posted,
         typing(&user, &other_root, ""),
     ]
@@ -432,6 +434,9 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             if index != 0 {
                 assert!(age >= 50, "decoded during the previous receipt: {age} ms");
             }
+            let decoded = packet["notice"]["decodedOffsetMs"].as_u64().unwrap();
+            assert!(u128::from(decoded) <= sink.started.elapsed().as_millis());
+            notice["decodedOffsetMs"] = json!(decoded);
             notice["ageMs"] = json!(age);
         }
         assert_eq!(packet["notice"], notice);
@@ -457,12 +462,11 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             json!({"channel_id":"bad channel"}),
         ),
     ] {
-        assert!(matches!(
-            sink.project(malformed, Continuity::Continuing),
-            Err(EventConnectionError::Protocol(
-                crate::realtime::StreamError::InvalidFrame
-            ))
-        ));
+        assert!(
+            sink.project(malformed, Continuity::Continuing)
+                .unwrap()
+                .is_none()
+        );
     }
     assert_eq!(packets.lock().unwrap().len(), 5);
 }

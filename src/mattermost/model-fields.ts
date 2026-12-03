@@ -20,6 +20,10 @@ export function isChannelsTeamName(value: unknown): value is string {
   );
 }
 
+export function normalizedCategoryName(name: string) {
+  return name.trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+}
+
 export function isMattermostId(value: unknown): value is string {
   return (
     typeof value === "string" && value.length === 26 && idPattern.test(value)

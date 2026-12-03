@@ -363,7 +363,8 @@ test("a successful late response from a previous team cannot publish a catalog o
   account.moveSidebarChannels.mockReturnValueOnce(write.promise);
   fireEvent.click(screen.getByRole("button", { name: add }));
   const signal = account.moveSidebarChannels.mock.calls[0]?.at(-1);
-  fireEvent.click(screen.getByRole("button", { name: "Switch team, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Summer" }),
   );

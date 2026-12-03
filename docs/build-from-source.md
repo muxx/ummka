@@ -27,6 +27,10 @@ open src-tauri/target/release/bundle/macos/Ummka.app
 
 The GitHub Actions ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
+For the local window restoration check, grant your terminal or test runner access in **System Settings → Privacy & Security → Accessibility**. The check uses Accessibility to resize and move the window, invoke Zoom, and switch fullscreen modes. [Apple Accessibility settings](https://support.apple.com/en-ie/guide/mac-help/mh43185/27/mac/27)
+
+Run `bash scripts/check-macos-window-state.sh` from the repository root. It builds a test app with its own embedded Tauri identifier and AppKit preferences domain, which isolates the installation registry, history database and Keychain sessions. The local test app leaves the `ummka://` scheme to the installed app. Run packaged-app checks that use the production identifier or associations on a disposable macOS user or runner. The window restoration script accepts an existing bundle only on a GitHub-hosted runner.
+
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
 ```sh
@@ -69,7 +73,7 @@ The frontend and its REST tests use the generated ES modules and TypeScript decl
 
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)
 
-On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.
+On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.
 
 ### macOS updater signing key
 

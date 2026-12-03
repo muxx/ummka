@@ -1,4 +1,4 @@
-use super::{EventConnectionError, ServerEvent, StreamError};
+use super::{ServerEvent, StreamError};
 use crate::rest::is_mattermost_id;
 use serde::Serialize;
 use serde_json::Value;
@@ -20,38 +20,29 @@ pub(crate) struct ChannelTyping {
 }
 
 impl ServerEvent {
-    pub(crate) fn channel_typing(
-        &self,
-        account_user: &str,
-    ) -> Result<Option<ChannelTyping>, EventConnectionError> {
-        if self.name != "typing" {
-            return Ok(None);
+    pub(crate) fn channel_typing(&self, account_user: &str) -> Option<ChannelTyping> {
+        if self.name != "typing" || !is_mattermost_id(account_user) {
+            return None;
         }
-        let recipient = self.broadcast_address("user_id")?;
-        if !is_mattermost_id(account_user)
-            || (!recipient.is_empty() && !is_mattermost_id(recipient))
-        {
-            return Err(EventConnectionError::Protocol(StreamError::InvalidFrame));
-        }
+        let recipient = self.broadcast_address("user_id").ok()?;
         if (!recipient.is_empty() && recipient != account_user)
-            || self.data.get("user_id").and_then(Value::as_str) == Some(account_user)
             || self
                 .broadcast
                 .get("omit_users")
-                .and_then(|omitted| omitted.get(account_user))
+                .and_then(|users| users.get(account_user))
                 .and_then(Value::as_bool)
                 == Some(true)
         {
-            return Ok(None);
+            return None;
         }
-        Ok(self
-            .typing()
-            .map_err(EventConnectionError::Protocol)?
-            .map(|address| ChannelTyping {
-                channel_id: address.channel_id.to_owned(),
-                user_id: address.user_id.to_owned(),
-                root_id: address.root_id.map(str::to_owned),
-            }))
+        // The server forwards the sender's parent string verbatim. Ignore a
+        // malformed ephemeral address while preserving the shared stream.
+        let address = self.typing().ok()??;
+        (address.user_id != account_user).then(|| ChannelTyping {
+            channel_id: address.channel_id.to_owned(),
+            user_id: address.user_id.to_owned(),
+            root_id: address.root_id.map(str::to_owned),
+        })
     }
 
     pub fn typing(&self) -> Result<Option<TypingEvent<'_>>, StreamError> {

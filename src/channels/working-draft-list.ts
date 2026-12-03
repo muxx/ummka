@@ -23,6 +23,7 @@ type Availability = {
   online: boolean;
   catalog: TeamSidebar | null;
   confirmedCatalog?: number;
+  departed?: ReadonlySet<string>;
   installation?: boolean | null;
 };
 type Status =
@@ -30,6 +31,7 @@ type Status =
   | "refreshing"
   | "ready"
   | "offline"
+  | "policyUnavailable"
   | "forbidden"
   | "failed";
 type Snapshot = { value: Drafts | null; status: Status };
@@ -94,6 +96,10 @@ export function createWorkingDraftList(
     for (const listener of listeners) listener();
   }
 
+  function channelDenied(list: OpenList, id: string) {
+    return observation?.channels.has(id) || list.availability.departed?.has(id);
+  }
+
   function publish(list: OpenList) {
     if (active !== list) return;
     if (observation?.teams.has(list.scope.teamId)) {
@@ -102,24 +108,24 @@ export function createWorkingDraftList(
       notify();
       return;
     }
-    const denied = observation?.channels;
     const drafts = list.value;
-    const visible = denied?.size
-      ? drafts?.drafts.filter((row) => !denied.has(row.channelId))
-      : drafts?.drafts;
+    const visible =
+      observation?.channels.size || list.availability.departed?.size
+        ? drafts?.drafts.filter((row) => !channelDenied(list, row.channelId))
+        : drafts?.drafts;
     const value =
       drafts && visible && (drafts.server.kind !== "unloaded" || visible.length)
         ? { ...drafts, drafts: visible }
         : null;
     let status: Status;
-    if (!list.availability.online) status = "offline";
+    if (list.readFailed) status = "failed";
+    else if (!list.availability.online) status = "offline";
+    else if (list.refreshFailed) status = "failed";
     else if (
-      list.readFailed ||
-      list.refreshFailed ||
-      (list.refreshNeeded === "workspace" &&
-        list.availability.installation === null)
+      list.refreshNeeded === "workspace" &&
+      list.availability.installation === null
     )
-      status = "failed";
+      status = "policyUnavailable";
     else if (value === null) status = "loading";
     else if (list.reading || request?.list === list || list.refreshNeeded)
       status = "refreshing";
@@ -341,6 +347,14 @@ export function createWorkingDraftList(
       if (list?.scope !== scope) return;
       const previous = list.availability;
       list.availability = availability;
+      if (
+        previous.departed !== availability.departed &&
+        (previous.departed?.size || availability.departed?.size)
+      ) {
+        if (list.selection && channelDenied(list, list.selection.channelId))
+          list.selection.controller.abort();
+        publish(list);
+      }
       if (previous.catalog !== availability.catalog) readAgain(list);
       if (previous.confirmedCatalog !== availability.confirmedCatalog) {
         const { selection } = list;
@@ -426,10 +440,7 @@ export function createWorkingDraftList(
       const list = selected(account, teamId);
       if (!list || signal.aborted) return { kind: "cancelled" };
       list.selection?.controller.abort();
-      if (
-        observation?.teams.has(teamId) ||
-        observation?.channels.has(row.channelId)
-      )
+      if (observation?.teams.has(teamId) || channelDenied(list, row.channelId))
         return { kind: "unavailable" };
       const controller = new AbortController();
       list.selection = {

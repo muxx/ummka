@@ -32,6 +32,7 @@ import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { createEditorTyping } from "../mattermost/editor-typing.ts";
@@ -338,7 +339,9 @@ function mount(
         ...options.workingDrafts,
         ...options.fileActions,
       })),
-      subscribeToDraftChanges: vi.fn(() => vi.fn()),
+      subscribeToDraftChanges: vi.fn<Connection["subscribeToDraftChanges"]>(
+        () => vi.fn(),
+      ),
       refreshStoredSyncedDrafts: vi.fn(async () => true),
     }),
     presence: options.presence,
@@ -431,6 +434,8 @@ function mount(
     searchChannelDirectory: vi
       .fn<Connection["searchChannelDirectory"]>()
       .mockResolvedValue([]),
+    needsChannelJoinCheck: () => false,
+    watchChannelLeave: createChannelMembershipChanges().watchLeave,
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
@@ -3369,8 +3374,9 @@ test("the directory opens from the sidebar, restores the draft on Back and selec
     name: "Message #General…",
   });
   fireEvent.change(draft, { target: { value: "Keep my work" } });
-  const trigger = screen.getByRole("button", { name: "Directory" });
+  const trigger = screen.getByRole("button", { name: /^Team menu,/ });
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
   const directory = await screen.findByRole("main", { name: "Directory" });
   expect(
     within(directory).getByRole("region", { name: "My channels" }),
@@ -3390,6 +3396,7 @@ test("the directory opens from the sidebar, restores the draft on Back and selec
   ).toBe("Keep my work");
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
   const list = within(await screen.findByRole("list", { name: "My channels" }));
   fireEvent.click(list.getByRole("button", { name: /Design/ }));
   await screen.findByRole("main", { name: "Design" });
@@ -3405,7 +3412,8 @@ test("global search returns to the same directory filter before leaving the cata
     name: "Message #General…",
   });
   fireEvent.change(draft, { target: { value: "My pending message" } });
-  fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
   const field = await screen.findByRole<HTMLInputElement>("searchbox", {
     name: "Find a channel",
   });
@@ -5832,7 +5840,8 @@ test.each(["list_team_channels", "join_public_channels"])(
   async (permission) => {
     const account = mount(true, true, { directoryPermissions: [permission] });
     await screen.findByText(root.message);
-    fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     await screen.findByRole("searchbox", { name: "Find a channel" });
     expect(screen.queryByRole("tab", { name: "Available" })).toBeNull();
     expect(account.readChannelDirectoryPage).not.toHaveBeenCalled();
@@ -5964,7 +5973,10 @@ test.each([
     account.selectSidebarChannel.mockReturnValueOnce(selected.promise);
     const readCount = account.readChannelWindow.mock.calls.length;
     if (source === "directory") {
-      fireEvent.click(screen.getByRole("button", { name: "Directory" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Team menu,/ }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Channel directory" }),
+      );
       await screen.findByRole("heading", { name: "Directory" });
       fireEvent.click(
         screen.getByRole("button", { name: "General, Public channel" }),
@@ -5986,18 +5998,28 @@ test.each([
     if (!search && panes.getAttribute("data-page") === "conversation")
       navigate();
     const opener = screen.getByRole("button", {
-      name: search ? "Search" : /^Switch team,/,
+      name: search ? "Search" : /^Team menu,/,
     });
     const dialog = {
       name: search ? "What are you looking for?" : "Teams and servers",
     };
     fireEvent.click(opener);
+    if (!search)
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
+      );
     await screen.findByRole("dialog", dialog);
     async function back() {
       fireEvent.keyDown(window, { key: "Escape" });
       await waitFor(() =>
         expect(screen.queryByRole("dialog", dialog)).toBeNull(),
       );
+      if (!search) {
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Teams and servers" }),
+        );
+        fireEvent.keyDown(window, { key: "Escape" });
+      }
       expect(document.activeElement).toBe(opener);
     }
     if (backFirst) await back();
@@ -6026,8 +6048,9 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
       deferred<Awaited<ReturnType<Connection["readChannelDirectoryPage"]>>>();
     account.readChannelDirectoryPage.mockImplementationOnce(() => old.promise);
     await screen.findByText(root.message);
-    const trigger = screen.getByRole("button", { name: "Directory" });
+    const trigger = screen.getByRole("button", { name: /^Team menu,/ });
     fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Available" }));
     await waitFor(() =>
       expect(account.readChannelDirectoryPage).toHaveBeenCalledTimes(1),
@@ -12567,6 +12590,82 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   );
   expect(account.readThreadPage).toHaveBeenCalledTimes(2);
 });
+
+test.skipIf(!isAndroid && !usesMacOSOverlay).each([true, false])(
+  "retry a failed initial draft read from the sidebar (online: %s)",
+  async (online) => {
+    const readWorkingDrafts = vi
+      .fn<DraftFileOwner["readWorkingDrafts"]>()
+      .mockRejectedValue(Error("Read failed"));
+    const account = mount(true, online, {
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    const message = await screen.findByText("Couldn’t read drafts.");
+    const notice = message.closest(".workspace-notice");
+    if (!(notice instanceof HTMLElement))
+      throw Error("Missing draft recovery notice");
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    readWorkingDrafts.mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts: [],
+    });
+    fireEvent.click(within(notice).getByRole("button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn’t read drafts.")).toBeNull(),
+    );
+    if (!online)
+      expect(account.refreshStoredSyncedDrafts).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+  },
+);
+
+test.skipIf(!isAndroid && !usesMacOSOverlay)(
+  "the first working draft shows the sidebar entry and removing the last hides it",
+  async () => {
+    const draft = {
+      channelId: general,
+      rootId: null,
+      origin: "local" as const,
+      message: "Unsent",
+      editedAt: 100,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    let drafts: (typeof draft)[] = [];
+    const readWorkingDrafts = vi.fn<DraftFileOwner["readWorkingDrafts"]>(
+      async () => ({
+        kind: "list",
+        server: { kind: "available" },
+        drafts,
+      }),
+    );
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    await waitFor(() => expect(readWorkingDrafts).toHaveBeenCalled());
+    const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
+    expect(entry()).toBeNull();
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    drafts = [draft];
+    act(notify);
+    expect(
+      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
+    ).toBe("Drafts1");
+    drafts = [];
+    act(notify);
+    await waitFor(() => expect(entry()).toBeNull());
+  },
+);
 
 function mountVersionedReplyDraft() {
   const replyDraft = {

@@ -46,7 +46,11 @@ import {
   updateFormattingBarPreference,
 } from "./account-formatting-bar.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
-import { accountMembership } from "./account-membership.ts";
+import {
+  accountMembership,
+  observeChannelMembership,
+  reconcileChannelMembership,
+} from "./account-membership.ts";
 import { accountPostAcknowledgements } from "./account-post-acknowledgements.ts";
 import { accountPostCollections } from "./account-post-collections.ts";
 import { accountPostReactions } from "./account-post-reactions.ts";
@@ -100,6 +104,7 @@ import {
   type ChannelMemberQuery,
   readChannelMemberDirectory,
 } from "./channel-member-directory.ts";
+import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import {
   readChannelNotifications,
   updateChannelNotifications,
@@ -187,7 +192,10 @@ import {
   acquireAccountOriginal,
   type OriginalAcquisitionOptions,
 } from "./original-acquisition.ts";
-import { readOwnChannelMembership } from "./own-channel-membership.ts";
+import {
+  type ExpectedChannelMembership,
+  readOwnChannelMembership,
+} from "./own-channel-membership.ts";
 import {
   assertOwnPostTarget,
   ConfirmedPostHistoryError,
@@ -326,6 +334,7 @@ export async function openAccountRestConnection(
   const activity = createPostActivity();
   const presence = accountPresence(config, userId);
   const historyChanges = createChannelHistoryChanges();
+  const membershipChanges = createChannelMembershipChanges();
   const savedPosts = createSavedPostState();
   const workspacePreferenceListeners = new Set<() => void>();
   const draftListeners = new Set<() => void>();
@@ -1129,6 +1138,8 @@ export async function openAccountRestConnection(
   return {
     ...connection,
     lifetime: accountLifetime.signal,
+    needsChannelJoinCheck: membershipChanges.needsJoinCheck,
+    watchChannelLeave: membershipChanges.watchLeave,
     presence,
     ...(isAndroid && {
       openOriginalInViewer(
@@ -1160,12 +1171,23 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
     ) {
-      let readSocket: string | null = null;
+      let readerActive = false;
+      let foregroundSince = -Infinity;
+      const visibilityChanged = () => {
+        if (document.visibilityState === "hidden") incomingTyping.clear();
+        else foregroundSince = performance.now();
+      };
+      document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
             // The native reader drains old receipts before opening the next socket.
-            if (notice.kind !== "typing" || readSocket !== null)
+            if (
+              notice.kind !== "typing" ||
+              (readerActive &&
+                document.visibilityState !== "hidden" &&
+                notice.ageMs <= performance.now() - foregroundSince)
+            )
               incomingTyping.apply(
                 notice,
                 liveTyping?.enabled ? liveTyping.intervalMs : null,
@@ -1173,11 +1195,7 @@ export async function openAccountRestConnection(
             return apply(notice, delivery);
           },
           accountSignal(signal),
-          (socket) => {
-            readSocket = socket;
-            if (socket === null) incomingTyping.clear();
-            onSocket?.(socket);
-          },
+          onSocket,
           (change) => {
             if (change.kind === "policyChanged") {
               if (change.policyGeneration < policyGeneration) return;
@@ -1189,7 +1207,13 @@ export async function openAccountRestConnection(
             }
             onAudience?.(change);
           },
+          (active) => {
+            readerActive = active;
+            if (!active) incomingTyping.clear();
+          },
         ),
+      ).finally(() =>
+        document.removeEventListener("visibilitychange", visibilityChanged),
       );
     },
     incomingTyping: incomingTyping.view,
@@ -1761,11 +1785,32 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    reconcileChannelMembership(
+      teamId: string,
+      channelId: string,
+      expected: "member" | "absent",
+      signal?: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          reconcileChannelMembership(
+            config,
+            rid,
+            userId,
+            teamId,
+            channelId,
+            expected,
+            active,
+          ),
+        signal,
+      );
+    },
     changeOwnMembership: accountMembership(
       config,
       rid,
       userId,
       withAccountLifetime,
+      membershipChanges,
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(
@@ -2298,20 +2343,61 @@ export async function openAccountRestConnection(
         }),
       );
     },
-    refreshTeamSidebar(teamId: string, signal?: AbortSignal) {
-      return readWhileOpen(() =>
-        refreshNavigation(
+    refreshTeamSidebar(
+      teamId: string,
+      signal?: AbortSignal,
+      expected?: ExpectedChannelMembership,
+    ) {
+      return withAccountLifetime(async (active) => {
+        const checks = await membershipChanges.verifyPendingJoins(
+          teamId,
+          async (channelId) => {
+            const state = await observeChannelMembership(
+              config,
+              rid,
+              userId,
+              teamId,
+              channelId,
+              "member",
+              active,
+            );
+            if (state === "localPending") throw "history_storage_unavailable";
+            if (state === "superseded")
+              throw Error("Channel membership check superseded");
+            return state;
+          },
+        );
+        const publishMembership = membershipChanges.beginCatalog(
+          teamId,
           signal,
+        );
+        return refreshNavigation(
+          active,
           () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
-          async () =>
-            projectTeamSidebar(
-              await loadTeamDirectory(config, userId, teamId, signal),
-            ),
-          (load, data) =>
-            invoke<boolean>("store_team_sidebar", { rid, load, data }),
+          async () => {
+            const data = projectTeamSidebar(
+              await loadTeamDirectory(config, userId, teamId, active, expected),
+            );
+            checks.validate(data.channels);
+            return data;
+          },
+          async (load, data) => {
+            const stored = await invoke<boolean>("store_team_sidebar", {
+              rid,
+              load,
+              data,
+            });
+            if (stored && !active.aborted) {
+              let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
+              const readStored = () => (snapshot ??= readTeamSidebar(teamId));
+              await checks.stored(readStored);
+              await publishMembership(data.channels, readStored);
+            }
+            return stored;
+          },
           (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
-        ),
-      );
+        );
+      }, signal);
     },
     refreshTeamRoles(teamId: string, signal?: AbortSignal) {
       return readWhileOpen(() =>

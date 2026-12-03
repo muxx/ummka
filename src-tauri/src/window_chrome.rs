@@ -8,7 +8,7 @@ use objc2_app_kit::{
     NSApplication, NSResponder, NSView, NSWindow, NSWindowButton,
     NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
     NSWindowDidMoveNotification, NSWindowStyleMask, NSWindowWillCloseNotification,
-    NSWindowWillExitFullScreenNotification,
+    NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
 };
 use objc2_foundation::{NSIntersectsRect, NSNotification, NSNotificationCenter, NSOperationQueue};
 use serde::Serialize;
@@ -72,6 +72,7 @@ fn remove_observers() {
 
 #[derive(Clone, Copy)]
 enum Change {
+    WillEnter,
     Entered,
     WillExit,
     Exited,
@@ -164,6 +165,11 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let sources = unsafe {
         [
             (
+                NSWindowWillEnterFullScreenNotification,
+                Some(target),
+                Change::WillEnter,
+            ),
+            (
                 NSWindowDidEnterFullScreenNotification,
                 Some(target),
                 Change::Entered,
@@ -204,7 +210,11 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 // This callback runs on the main queue while Tauri owns the window.
                 let native = unsafe { &*pointer.cast::<NSWindow>() };
                 match change {
+                    Change::WillEnter => {
+                        return crate::window_state::save_before_fullscreen(&app, native);
+                    }
                     Change::WillExit => {
+                        crate::window_state::begin_fullscreen_exit(&app);
                         let focus = native
                             .isKeyWindow()
                             .then(|| webkit_responder(native))
@@ -213,6 +223,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         return;
                     }
                     Change::Exited => {
+                        crate::window_state::save_fullscreen(&app, false);
                         // Tao restores the native style and can replace WebKit's responder
                         // in this same notification. Run after the delegate returns.
                         let window = window.clone();
@@ -222,12 +233,14 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                             };
                             if let Ok(pointer) = window.ns_window() {
                                 let native = unsafe { &*pointer.cast::<NSWindow>() };
+                                crate::window_state::finish_fullscreen_exit(native);
                                 restore_webkit_responder(native, main);
                             }
                         });
                         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&restore) };
                         return publish(&app, Chrome::Windowed);
                     }
+                    Change::Entered => crate::window_state::save_fullscreen(&app, true),
                     _ => {}
                 }
 
@@ -263,5 +276,5 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .collect();
     OBSERVERS.with(|active| active.replace(observers));
-    Ok(())
+    crate::window_state::restore(&window, native)
 }

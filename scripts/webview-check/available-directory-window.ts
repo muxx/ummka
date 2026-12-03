@@ -87,8 +87,9 @@ async function checkDirectoryForAccount(
   const ui = within(host);
   const click = (el: HTMLElement) => flushSync(() => fireEvent.click(el));
   openChannelNavigation(host, "Channels");
-  const directory = await ui.findByRole("button", { name: "Directory" });
+  const directory = await ui.findByRole("button", { name: /^Team menu,/ });
   click(directory);
+  click(ui.getByRole("button", { name: "Channel directory" }));
   let catalog = within(await ui.findByRole("main", { name: "Directory" }));
   catalog.getByText("Browser team", { exact: true });
   click(await catalog.findByRole("tab", { name: "Available" }));
@@ -239,6 +240,7 @@ async function checkDirectoryForAccount(
           );
       });
       click(directory);
+      click(ui.getByRole("button", { name: "Channel directory" }));
       catalog = within(await ui.findByRole("main", { name: "Directory" }));
       if (
         catalog.getByRole<HTMLInputElement>("searchbox", {

@@ -34,6 +34,8 @@ mod system_presentation;
 mod webview_check_output;
 #[cfg(target_os = "macos")]
 mod window_chrome;
+#[cfg(target_os = "macos")]
+mod window_state;
 
 use tauri::{App, Builder, Context, Runtime};
 
@@ -441,8 +443,12 @@ pub fn run() {
         .expect("could not start ummka")
         .run(move |app, event| {
             #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Ready) {
-                window_chrome::install(app).expect("observe the main AppKit window");
+            match event {
+                tauri::RunEvent::Ready => {
+                    window_chrome::install(app).expect("observe the main AppKit window");
+                }
+                tauri::RunEvent::Exit => window_state::save_before_exit(app),
+                _ => {}
             }
             #[cfg(all(feature = "webview-check", target_os = "macos"))]
             if check_picker

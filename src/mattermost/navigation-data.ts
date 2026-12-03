@@ -21,7 +21,11 @@ import {
   isMattermostTime,
 } from "./model-fields.ts";
 
-import { loadOwnChannelMemberships } from "./own-channel-membership.ts";
+import {
+  ChannelMembershipChanged,
+  type ExpectedChannelMembership,
+  loadOwnChannelMemberships,
+} from "./own-channel-membership.ts";
 import { projectComposerPreferences } from "./saved-composer-preferences.ts";
 
 type DirectoryRequest = <T>(
@@ -262,6 +266,7 @@ export function loadTeamDirectory(
   userId: string,
   teamId: string,
   signal?: AbortSignal,
+  expected?: ExpectedChannelMembership,
 ) {
   return readDirectory(signal, async (request) => {
     if (!isMattermostId(userId) || !isMattermostId(teamId))
@@ -285,6 +290,13 @@ export function loadTeamDirectory(
       ),
     ]);
     const joined = joinedChannels(teamId, channels, members);
+    if (expected) {
+      const observed = members.has(expected.channelId) ? "member" : "absent";
+      if (observed !== expected.state)
+        throw new ChannelMembershipChanged(observed);
+      if (observed === "member" && !joined.has(expected.channelId))
+        throw new TypeError("Channel data and membership are inconsistent.");
+    }
     return {
       teamId,
       channels: Array.from(joined.values()),
