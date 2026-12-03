@@ -105,28 +105,6 @@
   grid-row: 1;
   align-self: start;
 }
-/* Scroll the last sidebar contact above the card, including a wrapped status. */
-.app-update-card:not([data-reading-overlay])
-  ~ .channels-panes
-  .workspace-categories::after,
-.app-update-card[data-reading-overlay]
-  ~ .channels-panes[data-page="navigation"]
-  > .channels-sidebar
-  > .channels-pane-body::before,
-.app-update-card[data-reading-overlay]
-  ~ .channels-panes[data-page="details"]
-  [data-update-content]::before {
-  content: "";
-  display: block;
-  flex: none;
-  height: var(--update-clearance);
-}
-.app-update-card[data-reading-overlay]
-  ~ .channels-panes[data-page="conversation"]
-  .channels-conversation-body[data-workspace-section] {
-  box-sizing: border-box;
-  padding-block-start: var(--update-clearance);
-}
 .app-update-card[data-reading-overlay] {
   --update-dismiss-column: 46px;
   visibility: var(--update-visibility, hidden);

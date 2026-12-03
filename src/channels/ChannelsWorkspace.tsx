@@ -5304,47 +5304,25 @@ export function ChannelsWorkspace({
           selected?.id === chosen && selected.focus === "heading"
         }
         conversationNotice={
+          chosen &&
           !directoryOpen &&
           !draftVisible &&
-          !inbox.visible && (
-            <>
-              {chosen && reopenStatus && (
-                <Notice
-                  className="conversation-visibility-notice"
-                  message={reopenText[reopenStatus.step]}
-                  retry={
-                    reopenStatus.action ? () => reopen.retry(chosen) : undefined
-                  }
-                  label={
-                    reopenStatus.action ? reopenText[reopenStatus.action] : ""
-                  }
-                  retryRef={reopenRetry}
-                  retryDisabled={
-                    !online ||
-                    reopenStatus.step === "writing" ||
-                    reopenStatus.step === "checking"
-                  }
-                />
-              )}
-              {timeline.status === "positionLost" && (
-                <Notice
-                  message={text.positionLost}
-                  label={text.latest}
-                  retry={timeline.showLatest}
-                />
-              )}
-              {historyIssue &&
-                notice(
-                  historyIssue,
-                  timeline.canRetry
-                    ? () => {
-                        timeline.retry();
-                        retryEvents?.();
-                      }
-                    : undefined,
-                  true,
-                )}
-            </>
+          !inbox.visible &&
+          reopenStatus && (
+            <Notice
+              className="conversation-visibility-notice"
+              message={reopenText[reopenStatus.step]}
+              retry={
+                reopenStatus.action ? () => reopen.retry(chosen) : undefined
+              }
+              label={reopenStatus.action ? reopenText[reopenStatus.action] : ""}
+              retryRef={reopenRetry}
+              retryDisabled={
+                !online ||
+                reopenStatus.step === "writing" ||
+                reopenStatus.step === "checking"
+              }
+            />
           )
         }
         accountName={accountName}
@@ -5786,6 +5764,24 @@ export function ChannelsWorkspace({
               </button>
             </section>
           )}
+          {timeline.status === "positionLost" && (
+            <Notice
+              message={text.positionLost}
+              label={text.latest}
+              retry={timeline.showLatest}
+            />
+          )}
+          {historyIssue &&
+            notice(
+              historyIssue,
+              timeline.canRetry
+                ? () => {
+                    timeline.retry();
+                    retryEvents?.();
+                  }
+                : undefined,
+              true,
+            )}
           {chosen && settings && showTimeline && (
             <ConversationTimeline
               viewport={timeline.viewport}

@@ -23,7 +23,6 @@
   overflow: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  padding-block-start: var(--update-reading-inset, 0px);
   padding-block-end: 14px;
 }
 .timeline-scroll > * {
