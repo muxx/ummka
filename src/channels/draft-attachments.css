@@ -111,15 +111,18 @@
 }
 .draft-attachment__progress {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
   border-radius: inherit;
   pointer-events: none;
 }
 .draft-attachment__progress span {
   position: absolute;
-  inset-inline-start: 0;
-  inset-block-end: 0;
+  left: 0;
+  bottom: 0;
   height: 2px;
   background: var(--accent);
 }
@@ -128,8 +131,8 @@
 }
 .draft-attachment__name .draft-attachment__thumbnail {
   position: absolute;
-  inset-inline-start: 9px;
-  inset-block-start: 9px;
+  left: 9px;
+  top: 9px;
   display: grid;
   place-items: center;
   inline-size: 34px;
@@ -233,12 +236,17 @@ button.draft-attachment__name:hover span,
   }
   .draft-attach::after {
     position: absolute;
-    inset: -5px;
+    top: -5px;
+    right: -5px;
+    bottom: -5px;
+    left: -5px;
     content: "";
   }
   button.draft-attachment__name::after {
     position: absolute;
-    inset: 0 46px auto 0;
+    top: 0;
+    right: 46px;
+    left: 0;
     height: 44px;
     content: "";
   }
@@ -261,7 +269,8 @@ button.draft-attachment__name:hover span,
   }
   .draft-attachment[data-draft-file] .draft-attachment__remove {
     position: absolute;
-    inset: 2px 2px auto auto;
+    top: 2px;
+    right: 2px;
     padding: 0 0 16px 16px;
   }
 }

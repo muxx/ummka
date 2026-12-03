@@ -187,6 +187,12 @@ export async function openDraftFileWorkspace(
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
+  function bindFiles<T extends { files: DraftFile[] }>(snapshot: T) {
+    return {
+      ...snapshot,
+      files: snapshot.files.map((file) => ({ ...file, workspace })),
+    };
+  }
   async function changeWorkingDraft<
     Result extends DraftWrite | RetainedDraftFileRemoval,
   >(
@@ -224,10 +230,7 @@ export async function openDraftFileWorkspace(
       draft: FileAddress,
     ): Promise<Result> {
       const snapshot = await request<Result>("read_draft_files", { draft });
-      return {
-        ...snapshot,
-        files: snapshot.files.map((file) => ({ ...file, workspace })),
-      };
+      return bindFiles(snapshot);
     },
     startUpload(draft: FileAddress, file: string, policy: UploadPolicy) {
       return request<DraftFile>("start_draft_file_upload", {
@@ -299,20 +302,21 @@ export async function openDraftFileWorkspace(
         },
       );
     },
-    removeRetainedWorkingDraftFile(
+    async removeRetainedWorkingDraftFile(
       teamId: string,
       draft: DraftLocation,
       expectedLocalRevision: string | null,
       selected: readonly string[],
       fileId: string,
     ) {
-      return changeWorkingDraft<RetainedDraftFileRemoval>(
+      const result = await changeWorkingDraft<RetainedDraftFileRemoval>(
         teamId,
         draft,
         expectedLocalRevision,
         selected,
         { kind: "removeRetainedFile", fileId },
       );
+      return result.kind === "updated" ? bindFiles(result) : result;
     },
     choose: (draft: DraftLocation, policy: UploadPolicy) =>
       files.choose(address(draft), policy),
