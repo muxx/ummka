@@ -1588,6 +1588,7 @@ test.each([
   "empty directory",
   "no selected team",
   "cached teams refreshing",
+  "team directory loading",
 ] as const)(
   "startup with $0 lets a pending lookup release the next link",
   async (state) => {
@@ -1600,6 +1601,11 @@ test.each([
       });
     if (state === "cached teams refreshing") {
       account.refreshJoinedTeams.mockImplementationOnce(
+        () => new Promise<never>(() => undefined),
+      );
+    }
+    if (state === "team directory loading") {
+      account.readJoinedTeams.mockImplementationOnce(
         () => new Promise<never>(() => undefined),
       );
     }
@@ -1623,18 +1629,37 @@ test.each([
     const decline = await screen.findByRole("button", {
       name: "Don’t open this link",
     });
-    await waitFor(() =>
-      expect(account.readPostDestination).toHaveBeenCalledOnce(),
-    );
+    if (state === "team directory loading") {
+      expect(account.readJoinedTeams).toHaveBeenCalledOnce();
+      await waitFor(() =>
+        expect(
+          vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+            ?.deliveryId,
+        ).toBe("first"),
+      );
+    } else {
+      await waitFor(() =>
+        expect(account.readPostDestination).toHaveBeenCalledOnce(),
+      );
+    }
     act(() => enqueue("next", href(reply.id)));
     expect(acks).toEqual([]);
     fireEvent.click(decline);
-    await waitFor(() =>
-      expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-        root.id,
-        reply.id,
-      ]),
-    );
+    if (state === "team directory loading") {
+      await waitFor(() =>
+        expect(
+          vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+            ?.deliveryId,
+        ).toBe("next"),
+      );
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() =>
+        expect(
+          account.readPostDestination.mock.calls.map(([id]) => id),
+        ).toEqual([root.id, reply.id]),
+      );
+    }
     expect(acks[0]?.id).toBe("first");
   },
 );
@@ -2577,14 +2602,14 @@ test("replacing the current user before resolution pauses until the new account 
     return user;
   });
   const { account } = boot();
-  await screen.findByText(/linked message is waiting/);
-  expect(account.readPostDestination).not.toHaveBeenCalled();
-  expect(acks).toEqual([]);
-  fireEvent.click(
+  const retry = await waitFor(() =>
     within(
       screen.getByRole("complementary", { name: "Message link" }),
     ).getByRole("button", { name: "Try again" }),
   );
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  expect(acks).toEqual([]);
+  fireEvent.click(retry);
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
   expect(openAccountRestConnection).toHaveBeenCalledWith(base, otherUser);
 });
@@ -3067,13 +3092,15 @@ test("the team chooser offers one decline while retrying the pending lookup", as
   queue.push({ id: "first", href: href(reply.id) });
   const { account } = boot({ initialTeam: null });
   account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
-  const notice = await screen.findByRole("complementary", {
-    name: "Message link",
-  });
+  const retry = await waitFor(() =>
+    within(
+      screen.getByRole("complementary", { name: "Message link" }),
+    ).getByRole("button", { name: "Try again" }),
+  );
   account.readPostDestination.mockImplementationOnce(
     () => new Promise<never>(() => undefined),
   );
-  fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+  fireEvent.click(retry);
   await waitFor(() =>
     expect(account.readPostDestination).toHaveBeenCalledTimes(2),
   );
