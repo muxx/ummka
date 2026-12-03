@@ -8,7 +8,10 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { TeamCategoryReadDenied } from "../mattermost/account-category-edits.ts";
-import { directoryProblem } from "../mattermost/account-directory-error.ts";
+import {
+  directoryProblem,
+  releaseErrorBody,
+} from "../mattermost/account-directory-error.ts";
 import type { ExpectedChannelMembership } from "../mattermost/own-channel-membership.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -28,18 +31,56 @@ type Owner = {
   issue: Cause | null;
 };
 
-// A team has one SQLite reservation for a directory load. Keep the whole
-// action readback together, including its matching snapshot and publication.
+// A signed action owns its readback through publication. A passive check waits
+// for existing actions and yields its SQLite reservation when a new one starts.
 export function createSidebarReadQueue() {
-  let tail = Promise.resolve();
-  return <T>(read: () => Promise<T>) => {
-    const work = tail.then(read);
-    tail = work.then(
+  let actions = Promise.resolve();
+  let checks = Promise.resolve();
+  let idle = new AbortController();
+  function release<T>(result: Promise<T>) {
+    return result.then(
       () => {},
       () => {},
     );
-    return work;
-  };
+  }
+  function action<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const result = actions.then(() => {
+      signal.throwIfAborted();
+      return read(signal);
+    });
+    actions = release(result);
+    idle.abort();
+    idle = new AbortController();
+    return result;
+  }
+  function passive<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const result = checks.then(async () => {
+      for (;;) {
+        signal.throwIfAborted();
+        const turn = idle.signal;
+        await actions;
+        if (turn.aborted) continue;
+        const active = AbortSignal.any([signal, turn]);
+        try {
+          active.throwIfAborted();
+          const value = await read(active);
+          if (!turn.aborted) return value;
+        } catch (error) {
+          if (!turn.aborted) throw error;
+          if (error instanceof ResponseError) releaseErrorBody(error);
+        }
+      }
+    });
+    checks = release(result);
+    return result;
+  }
+  return { action, passive };
 }
 
 export function useSidebarCategoryCatalog({
@@ -196,19 +237,21 @@ export function useSidebarCategoryCatalog({
 
   // Favorites and category writes use the same active catalog. Order their reads
   // so a later write cannot lose its readback to the preceding generation.
-  function refresh(
-    signal: AbortSignal,
+  function readCatalog(
+    kind: "action" | "passive",
+    owner: AbortSignal,
     accept: (sidebar: TeamSidebar) => boolean = () => true,
     expected?: ExpectedChannelMembership,
   ) {
     const revision = access.revision;
-    return orderRead(async () => {
+    return orderRead[kind](owner, async (signal) => {
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
       const confirmation = beginRead();
       const refreshed = expected
         ? await connection.refreshTeamSidebar(teamId, signal, expected)
         : await connection.refreshTeamSidebar(teamId, signal);
+      signal.throwIfAborted();
       if (!refreshed) return null;
       const sidebar = await connection.readTeamSidebar(teamId);
       signal.throwIfAborted();
@@ -224,7 +267,16 @@ export function useSidebarCategoryCatalog({
     assignmentsKnown: owner.managed !== null,
     readAssignments,
     recheckAssignments,
-    refresh,
+    refresh(
+      signal: AbortSignal,
+      accept?: (sidebar: TeamSidebar) => boolean,
+      expected?: ExpectedChannelMembership,
+    ) {
+      return readCatalog("action", signal, accept, expected);
+    },
+    reconcile(signal: AbortSignal) {
+      return readCatalog("passive", signal);
+    },
     failure,
     isManaged,
   };

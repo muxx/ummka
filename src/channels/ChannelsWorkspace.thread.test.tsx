@@ -14848,6 +14848,44 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
+test("a held background catalog allows a manual unread write in the open channel", async () => {
+  const { account, target } = liveWorkspace();
+  const button = await rowActions(root.message);
+  const entered = deferred<void>();
+  const held = deferred<void>();
+  account.refreshReadSidebars.mockImplementationOnce(async () => {
+    entered.resolve();
+    await held.promise;
+  });
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.recordChannelUnread.mockResolvedValue(null);
+  const owner = target();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = owner.apply({ kind: "reconcile" }, owner.signal);
+  });
+  await entered.promise;
+  try {
+    fireEvent.click(button);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+    );
+    await waitFor(() =>
+      expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+        team.id,
+        general,
+        root.id,
+        true,
+      ),
+    );
+  } finally {
+    await act(async () => {
+      held.resolve();
+      await pending;
+    });
+  }
+});
+
 test("the open DM accepts current member and message counts from a later background catalog", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const account = mount(true, true, { direct: "D", eventSlot: slot });

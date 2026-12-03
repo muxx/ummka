@@ -132,7 +132,7 @@ test.each([403, 404, 503])(
       following = vi.fn();
     const done = account.observeChannelEvents(async (notice, signal) => {
       if (notice.kind === "ownReadChange" && notice.scope === "channelViews") {
-        await visits.enqueue(() =>
+        await visits.afterPending(() =>
           account.refreshReadSidebars(
             team,
             Object.keys(notice.channelTimes),

@@ -830,8 +830,8 @@ export function ChannelsWorkspace({
     return attempt;
   }, [workingDrafts]);
   const refresh = useCallback(
-    (signal: AbortSignal) =>
-      orderSidebarRead(async () => {
+    (owner: AbortSignal) =>
+      orderSidebarRead.passive(owner, async (signal) => {
         signal.throwIfAborted();
         const attempt = beginSidebarRead();
         const stored = await connection.refreshTeamSidebar(team.id, signal);
@@ -3381,7 +3381,7 @@ export function ChannelsWorkspace({
       "team/" + team.id,
       async (active) => {
         try {
-          await sidebarCatalog.refresh(active);
+          await sidebarCatalog.reconcile(active);
         } catch (error) {
           if (
             !active.aborted &&
@@ -3406,7 +3406,7 @@ export function ChannelsWorkspace({
         channels === null ? checkVisibleSidebar(signal) : undefined;
       return Promise.all([
         visible,
-        visits.enqueue(async () => {
+        visits.afterPending(async () => {
           signal.throwIfAborted();
           await connection.refreshReadSidebars(
             team.id,

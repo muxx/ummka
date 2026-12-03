@@ -777,6 +777,66 @@ test("returning to the window preserves an in-flight signed favorite verificatio
   }
 });
 
+test("a held foreground retry yields to the signed favorite confirmation", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => focus.mockRestore());
+  const { account } = start();
+  await draft();
+  const saved = await account.readTeamSidebar(winter);
+  if (!saved) throw Error("Missing sidebar");
+  account.moveSidebarChannels.mockImplementationOnce(async () => {
+    account.readTeamSidebar.mockResolvedValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        categories: saved.data.categories.map((row) => ({
+          ...row,
+          channelIds:
+            row.kind === "favorites"
+              ? [...row.channelIds, home]
+              : row.channelIds.filter((id) => id !== home),
+        })),
+      },
+    });
+  });
+  const entered = deferred();
+  const held = deferred();
+  account.refreshTeamSidebar.mockClear();
+  account.refreshTeamSidebar
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockImplementationOnce(async (_team, signal) => {
+      entered.release();
+      await held.promise;
+      signal?.throwIfAborted();
+      return true;
+    });
+  focus.mockReturnValue(false);
+  fireEvent(window, new Event("blur"));
+  focus.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  await entered.promise;
+  try {
+    fireEvent.click(
+      (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
+    );
+    await screen.findByText("Channel added to favorites");
+    expect(
+      within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+        "button",
+        { name: "Home" },
+      ),
+    ).toBeTruthy();
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => held.release());
+  }
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar.mock.calls.length).toBe(4),
+  );
+});
+
 test("favorite confirmation leaves a newer visible category intact when the signed catalog is older", async () => {
   const { account } = start();
   await draft();
