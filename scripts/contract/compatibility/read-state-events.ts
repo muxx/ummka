@@ -5,14 +5,14 @@ import {
   PostsApi,
   ThreadsApi,
 } from "../../../vendor/mattermost/index.js";
-import { type FixtureFrame, subscribe } from "./event-stream.ts";
+import { type FixtureFrame, resumeUntil, subscribe } from "./event-stream.ts";
 
 export async function checkReadStateEvents(
   base: string,
   version: string,
   adminToken: string,
   owner: { id: string; token: string; secondToken: string },
-  peerToken: string,
+  peer: { id: string; token: string },
   teamId: string,
   channelId: string,
   directId: string,
@@ -24,11 +24,11 @@ export async function checkReadStateEvents(
   const channels = new ChannelsApi(config),
     threads = new ThreadsApi(config),
     posts = new PostsApi(config);
-  const peer = new PostsApi(
-    new Configuration({ basePath: base, accessToken: peerToken }),
+  const peerPosts = new PostsApi(
+    new Configuration({ basePath: base, accessToken: peer.token }),
   );
   async function send(room: string, message: string, rootId?: string) {
-    const post = await peer.createPost({
+    const post = await peerPosts.createPost({
       createPostRequest: { channelId: room, message, rootId },
     });
     assert.ok(post.id);
@@ -43,6 +43,35 @@ export async function checkReadStateEvents(
   await send(directId, "A second unread channel");
   const thread = { userId: "me", teamId, threadId: root };
   await threads.startFollowingThread(thread);
+  const sibling = await channels.createChannel({
+    createChannelRequest: {
+      teamId,
+      name: "read-event-sibling",
+      displayName: "Read event sibling",
+      type: "P",
+    },
+  });
+  assert.ok(sibling.id);
+  await channels.addChannelMember({
+    channelId: sibling.id,
+    addChannelMemberRequest: { userId: peer.id },
+  });
+  const siblingRoot = await send(
+    sibling.id,
+    "A separate discussion in the same team",
+  );
+  const siblingThread = { ...thread, threadId: siblingRoot };
+  await threads.startFollowingThread(siblingThread);
+  const siblingReply = await send(
+    sibling.id,
+    "Unread in the sibling channel",
+    siblingRoot,
+  );
+  const siblingMark = await threads.setThreadUnreadByPostId({
+    ...siblingThread,
+    postId: siblingReply,
+  });
+  assert.ok((siblingMark.unreadReplies ?? 0) > 0);
   const headers = {
     Authorization: "Bearer " + adminToken,
     "Content-Type": "application/json",
@@ -66,7 +95,7 @@ export async function checkReadStateEvents(
       enabled,
     );
   }
-  const sockets = [owner.token, owner.secondToken, peerToken].map((token) =>
+  const sockets = [owner.token, owner.secondToken, peer.token].map((token) =>
     subscribe(base, token, "", 0),
   );
   async function throughPost() {
@@ -95,9 +124,11 @@ export async function checkReadStateEvents(
     );
   }
   try {
-    await Promise.all(
+    const [hello] = await Promise.all(
       sockets.map((socket) => socket.until((frame) => frame.event === "hello")),
     );
+    const queue = hello.data?.connection_id;
+    assert.ok(queue);
     await enable(true);
     const unread = await posts.setPostUnread({
       userId: "me",
@@ -116,6 +147,22 @@ export async function checkReadStateEvents(
         collapsedThreadsSupported: false,
       },
     });
+    assert.equal((await threads.getUserThread(thread)).unreadReplies, 0);
+    const untouched = await threads.getUserThread(siblingThread);
+    assert.deepEqual(
+      [
+        untouched.id,
+        untouched.lastViewedAt,
+        untouched.unreadReplies,
+        untouched.unreadMentions,
+      ],
+      [
+        siblingRoot,
+        siblingMark.lastViewedAt,
+        siblingMark.unreadReplies,
+        siblingMark.unreadMentions,
+      ],
+    );
     await threads.updateThreadsReadForUser({ teamId, userId: "me" });
     const [first, second, neighbor] = await throughPost();
     assert.ok(neighbor.every((frame) => frame.broadcast?.user_id !== owner.id));
@@ -181,6 +228,34 @@ export async function checkReadStateEvents(
     assert.ok(
       peerSession.every((frame) => frame.broadcast?.user_id !== owner.id),
     );
+    // Resume at the notification itself: the consumer received this frame but
+    // did not commit its sequence before disconnecting.
+    const expected = await threads.setThreadUnreadByPostId({
+      ...thread,
+      postId: replyId,
+    });
+    const addressed = (frame: FixtureFrame) =>
+      frame.event === "thread_read_changed" &&
+      frame.data?.thread_id === root &&
+      frame.data.timestamp === expected.lastViewedAt;
+    const pending = await sockets[0].until(addressed);
+    assert.equal(pending.broadcast?.user_id, owner.id);
+    assert.equal(pending.data?.channel_id, channelId);
+    assert.equal(pending.data?.unread_replies, expected.unreadReplies);
+    assert.ok(typeof pending.seq === "number");
+    await sockets[0].close();
+    const { stream, frame } = await resumeUntil(
+      base,
+      owner.token,
+      queue,
+      pending.seq,
+      addressed,
+    );
+    try {
+      assert.deepEqual(frame, pending);
+    } finally {
+      await stream.close();
+    }
   } finally {
     try {
       await Promise.all(sockets.map((socket) => socket.close()));
@@ -189,6 +264,6 @@ export async function checkReadStateEvents(
     }
   }
   console.log(
-    `Mattermost ${version} verified read events in two sessions, recipient isolation, channel and team scope, and disabled channel-view broadcasts.`,
+    `Mattermost ${version} verified two-session read events, personal event replay, an unchanged unread sibling after a channel read, team scope, and disabled channel-view broadcasts.`,
   );
 }

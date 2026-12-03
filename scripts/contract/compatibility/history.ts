@@ -2385,7 +2385,7 @@ await checkReadStateEvents(
   version,
   token,
   { id: reader.id, token: readerToken, secondToken: sidebarReadToken },
-  otherSaverToken,
+  { id: otherSaver.id, token: otherSaverToken },
   emptyTeam.id,
   threadRoom.id,
   threadDirect.id,

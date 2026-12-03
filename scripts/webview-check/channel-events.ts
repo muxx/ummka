@@ -173,13 +173,31 @@ export async function checkWindowEvents(
   let largest = 0,
     applying = false,
     first = true,
-    reconciled = false;
+    reconciled = false,
+    appliedRead = false;
   const observed = account.observeChannelEvents(async (notice, signal) => {
     if (applying) throw Error("overlapping account notifications");
     applying = true;
     try {
+      if (notice.kind === "ownReadChange") {
+        if (
+          appliedRead ||
+          reconciled ||
+          replayedCount !== expectedReplay.length ||
+          notice.scope !== "channelThreads" ||
+          notice.channelId !== channelId ||
+          notice.timestamp !== 4100
+        )
+          throw Error("Unexpected personal read before queue replacement");
+        appliedRead = true;
+        return;
+      }
       if (notice.kind === "reconcile") {
-        if (replayedCount !== expectedReplay.length || reconciled)
+        if (
+          !appliedRead ||
+          replayedCount !== expectedReplay.length ||
+          reconciled
+        )
           throw Error("misplaced reconciliation");
         reconciled = true;
         return;
