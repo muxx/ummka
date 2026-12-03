@@ -29,10 +29,12 @@ import {
   openNativeRestConnection,
 } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
+import * as ownMembership from "./own-channel-membership.ts";
 import * as membership from "./own-membership.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
+import { projectTeamSidebar } from "./team-sidebar.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as workspace from "./workspace-server.ts";
 
@@ -1424,6 +1426,7 @@ test("opens a native account by installation and user ID", async () => {
     "moveChannelBookmark",
     "moveSidebarCategory",
     "moveSidebarChannels",
+    "needsChannelJoinCheck",
     "notifyChannelHistoryChanged",
     "observeChannelEvents",
     "observeOriginal",
@@ -1467,6 +1470,7 @@ test("opens a native account by installation and user ID", async () => {
     "readGroupLinkDestination",
     "readJoinedTeams",
     "readKnownConversationVisibility",
+    "readLatestChannelPostId",
     "readLinkTeamDestination",
     "readManagedChannelCategories",
     "readMentionGroupCounts",
@@ -1511,6 +1515,7 @@ test("opens a native account by installation and user ID", async () => {
     "readWorkingDraft",
     "readWorkingDrafts",
     "readWorkspaceSettings",
+    "reconcileChannelMembership",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
@@ -1574,6 +1579,7 @@ test("opens a native account by installation and user ID", async () => {
     "upsertSyncedDraft",
     "verifySelectedPostReactions",
     "viewChannel",
+    "watchChannelLeave",
     "withdrawOwnChannelJoinRequest",
   ]);
   const changed = vi.fn();
@@ -2381,6 +2387,101 @@ test("a directory commit notifies only its live account's workspace preference l
   }
 });
 
+test.each(["member", "absent"] as const)(
+  "a fresh sidebar verifies an uncertain join before publishing %s",
+  async (observed) => {
+    const userId = "u".repeat(26),
+      teamId = "t".repeat(26),
+      channelId = "c".repeat(26);
+    const target = { teamId, id: channelId, kind: "channel" as const };
+    const data = {
+      teamId,
+      categories: [],
+      channels:
+        observed === "absent"
+          ? []
+          : [
+              {
+                channel: {
+                  id: channelId,
+                  type: "O",
+                  name: "design",
+                  displayName: "Design",
+                  deleteAt: 0,
+                },
+                membership: { channelId, userId },
+              },
+            ],
+    };
+    let departed = true;
+    const mutate = vi
+      .spyOn(membership, "changeOwnMembership")
+      .mockResolvedValue({ kind: "unconfirmed" });
+    const read = vi
+      .spyOn(ownMembership, "readOwnChannelMembership")
+      .mockResolvedValue(observed);
+    const list = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockResolvedValue(data);
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 7;
+        case "begin_channel_membership_change":
+          return 3;
+        case "apply_channel_membership_change":
+          departed = false;
+          return true;
+        case "begin_sidebar_load":
+          return 9;
+        case "store_team_sidebar":
+          return true;
+        case "read_team_sidebar":
+          return {
+            selectedChannel: null,
+            data: projectTeamSidebar(
+              departed ? { ...data, channels: [] } : data,
+            ),
+          };
+        default:
+          return undefined;
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const controller = new AbortController();
+    const settle = vi.fn(() => controller.abort());
+    try {
+      account.watchChannelLeave(teamId, channelId, controller.signal, settle);
+      expect(await account.changeOwnMembership(target, "join")).toEqual({
+        kind: "unconfirmed",
+      });
+      expect(account.needsChannelJoinCheck(teamId, channelId)).toBe(true);
+      expect(await account.refreshTeamSidebar(teamId)).toBe(true);
+      expect(account.needsChannelJoinCheck(teamId, channelId)).toBe(false);
+      expect(settle).toHaveBeenCalledTimes(observed === "member" ? 1 : 0);
+      expect(departed).toBe(observed === "absent");
+      expect(read).toHaveBeenCalledOnce();
+      expect(mutate).toHaveBeenCalledOnce();
+      const commands = ipc.mock.calls.map(([command]) => command);
+      expect(
+        commands.filter((c) => c === "begin_channel_membership_change"),
+      ).toHaveLength(2);
+      if (observed === "member")
+        expect(
+          commands.indexOf("apply_channel_membership_change"),
+        ).toBeLessThan(commands.indexOf("begin_sidebar_load"));
+    } finally {
+      controller.abort();
+      mutate.mockRestore();
+      read.mockRestore();
+      list.mockRestore();
+      await account.close();
+    }
+  },
+);
 test("aborting an active channel directory releases the native ticket and skips publication", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(
@@ -2388,6 +2489,7 @@ test("aborting an active channel directory releases the native ticket and skips 
     "u".repeat(26),
   );
   const teamId = "t".repeat(26);
+  const expected = { channelId: "c".repeat(26), state: "absent" } as const;
   const controller = new AbortController();
   const reason = new Error("left team");
   const read = vi
@@ -2399,13 +2501,19 @@ test("aborting an active channel directory releases the native ticket and skips 
   try {
     ipc.mockResolvedValueOnce(23).mockResolvedValueOnce(undefined);
     await expect(
-      account.refreshTeamSidebar(teamId, controller.signal),
+      account.refreshTeamSidebar(teamId, controller.signal, expected),
     ).rejects.toBe(reason);
     expect(ipc.mock.calls.slice(1)).toEqual([
       ["begin_sidebar_load", { rid: 7, teamId }],
       ["cancel_sidebar_load", { rid: 7, load: 23 }],
     ]);
-    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "u".repeat(26),
+      teamId,
+      expect.objectContaining({ aborted: true, reason }),
+      expected,
+    );
   } finally {
     read.mockRestore();
   }

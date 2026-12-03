@@ -20,7 +20,8 @@ export async function checkCreateChannelWindow(
   const input = (element: HTMLElement, value: string) =>
     flushSync(() => fireEvent.input(element, { target: { value } }));
   openChannelNavigation(host, "Channels");
-  click(await ui.findByRole("button", { name: "Directory" }));
+  click(await ui.findByRole("button", { name: /^Team menu,/ }));
+  click(ui.getByRole("button", { name: "Channel directory" }));
   const catalog = within(await ui.findByRole("main", { name: "Directory" }));
   const filter = catalog.getByRole<HTMLInputElement>("searchbox", {
     name: "Find a channel",

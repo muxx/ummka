@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { expect, test } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import { loadTeamDirectory } from "./navigation-data.ts";
+import { ChannelMembershipChanged } from "./own-channel-membership.ts";
 import { projectTeamSidebar } from "./team-sidebar.ts";
 
 const user = "u".repeat(26);
@@ -129,6 +130,40 @@ test("keeps only joined rows and preserves category and channel order and archiv
       team,
     ),
   ).resolves.toEqual({ teamId: team, channels: [], categories: [] });
+});
+
+test("leave verification uses the signed membership list before publishing even if channel details lag", async () => {
+  const categories = { order: [], categories: [] };
+  const guard = { channelId: a, state: "absent" as const };
+  for (const channels of [[], [channel(a)]]) {
+    const changed = await loadTeamDirectory(
+      response(channels, [member(a)], categories),
+      user,
+      team,
+      undefined,
+      guard,
+    ).catch((error) => error);
+    expect(changed).toBeInstanceOf(ChannelMembershipChanged);
+    expect(changed.observed).toBe("member");
+  }
+  await expect(
+    loadTeamDirectory(
+      response([], [member(a)], categories),
+      user,
+      team,
+      undefined,
+      { ...guard, state: "member" },
+    ),
+  ).rejects.toThrow("inconsistent");
+  await expect(
+    loadTeamDirectory(
+      response([channel(a)], [], categories),
+      user,
+      team,
+      undefined,
+      guard,
+    ),
+  ).resolves.toMatchObject({ channels: [] });
 });
 
 test("projects each channel counter and category setting independently", async () => {

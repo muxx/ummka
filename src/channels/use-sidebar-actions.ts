@@ -1,0 +1,375 @@
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
+import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
+
+type Data = TeamSidebar["data"];
+type Category = Data["categories"][number];
+type Channel = Data["channels"][number];
+type Preview = (data: Data) => Data;
+type Runtime = {
+  captureFocus: () => void;
+  catalog: SidebarCategoryCatalog;
+  report: ReportWorkspaceFeedback;
+  language: EntryLanguage;
+  reloadPreferences: () => Promise<unknown>;
+};
+type Action = {
+  target: "team" | "conversation" | "preferences";
+  keys: string[];
+  preview?: Preview;
+  departure?: { channelId: string; confirmed: () => boolean };
+  limit?: number;
+  write: (signal: AbortSignal) => Promise<unknown>;
+  verify?: (
+    signal: AbortSignal,
+    runtime: Runtime,
+    publish: () => void,
+  ) => Promise<unknown>;
+};
+type Pending = Action & {
+  phase: "writing" | "checking" | "retry";
+  projected: boolean;
+  controller: AbortController;
+  signal: AbortSignal;
+};
+
+export function previewCategory(
+  id: string,
+  change: Partial<Category>,
+): Preview {
+  return (data) => ({
+    ...data,
+    categories: data.categories.map((row) =>
+      row.id === id ? { ...row, ...change } : row,
+    ),
+  });
+}
+export function previewChannel(id: string, change: Partial<Channel>): Preview {
+  return (data) => ({
+    ...data,
+    channels: data.channels.map((row) =>
+      row.id === id ? { ...row, ...change } : row,
+    ),
+  });
+}
+
+// A signed catalog may already include the mark-read while its write is in flight.
+function reachedReadBoundary(
+  current: number | null,
+  old: number | null,
+  boundary: number | null,
+) {
+  return (
+    current !== null &&
+    boundary !== null &&
+    current > (old ?? 0) &&
+    current >= boundary
+  );
+}
+
+// Keep the read boundary captured at click time. Messages arriving during a
+// delayed write must still appear unread.
+export function previewRead(channels: Channel[]): Preview {
+  const atClick = new Map(channels.map((room) => [room.id, room]));
+  return (data) => ({
+    ...data,
+    channels: data.channels.map((row) => {
+      const before = atClick.get(row.id);
+      if (!before) return row;
+      const mentions = (root: boolean) => {
+        const mention = root ? "mentionCountRoot" : "mentionCount";
+        const read = root ? "msgCountRoot" : "msgCount";
+        const total = root ? "totalMsgCountRoot" : "totalMsgCount";
+        const latest = root ? "lastRootPostAt" : "lastPostAt";
+        const count = row[mention] ?? 0;
+        if (
+          reachedReadBoundary(row[read], before[read], before[total]) ||
+          reachedReadBoundary(
+            row.lastViewedAt,
+            before.lastViewedAt,
+            before[latest],
+          )
+        )
+          return count;
+        return Math.max(0, count - (before[mention] ?? 0));
+      };
+      return {
+        ...row,
+        msgCount: Math.max(row.msgCount ?? 0, before.totalMsgCount ?? 0),
+        msgCountRoot: Math.max(
+          row.msgCountRoot ?? 0,
+          before.totalMsgCountRoot ?? 0,
+        ),
+        mentionCount: mentions(false),
+        mentionCountRoot: mentions(true),
+      };
+    }),
+  });
+}
+
+function createActions(connection: WorkspaceConnection, teamId: string) {
+  const listeners = new Set<() => void>();
+  let pending: Pending[] = [];
+  let active: Runtime | undefined;
+  const lifetime = connection.lifetime;
+  function publish() {
+    active?.captureFocus();
+    pending = [...pending];
+    for (const listener of listeners) listener();
+  }
+  function finish(op: Pending) {
+    if (op.controller.signal.aborted) return;
+    op.controller.abort();
+    pending = pending.filter((other) => other !== op);
+    publish();
+  }
+  function blocked(keys: string[]) {
+    return pending.find((op) => op.keys.some((key) => keys.includes(key)));
+  }
+  async function check(op: Pending) {
+    const { signal } = op;
+    if (signal.aborted) return finish(op);
+    const runtime = active;
+    if (!runtime || signal.aborted) {
+      op.phase = "retry";
+      publish();
+      return;
+    }
+    op.phase = "checking";
+    publish();
+    const teamRead = op.target !== "preferences";
+    try {
+      const result = op.verify
+        ? await op.verify(signal, runtime, publish)
+        : await runtime.catalog.refresh(signal);
+      if (signal.aborted) return finish(op);
+      if (!result) throw Error("Sidebar update was not verified");
+      // A reopened workspace must publish the read through its own observer.
+      if (active?.catalog.scope !== runtime.catalog.scope) {
+        await check(op);
+        return;
+      }
+      if (typeof result === "function") result();
+      finish(op);
+    } catch (error) {
+      if (signal.aborted) return finish(op);
+      const issue = runtime.catalog.failure(error, signal, teamRead);
+      // Losing this team does not undo a write or invalidate an account-wide
+      // conversation. Keep its readback for the next accessible workspace.
+      const deniedTeam =
+        teamRead &&
+        !signal.aborted &&
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status);
+      if (issue === "closed" && !deniedTeam) return finish(op);
+      if (active && active.catalog.scope !== runtime.catalog.scope) {
+        await check(op);
+        return;
+      }
+      op.phase = "retry";
+      op.projected = op.departure?.confirmed() ?? false;
+      publish();
+    }
+  }
+  async function send(op: Pending) {
+    const { signal } = op;
+    const origin = active?.catalog;
+    try {
+      const written = await op.write(signal);
+      if (signal.aborted) return finish(op);
+      if (written === false) {
+        if (active)
+          active.report(sidebarCategoryCopy[active.language].commandFailed);
+        finish(op);
+        return;
+      }
+    } catch (error) {
+      if (signal.aborted) return finish(op);
+      op.projected = false;
+      const issue = origin?.failure(error, signal);
+      if (active && issue !== "closed")
+        active.report(sidebarCategoryCopy[active.language].commandFailed);
+      if (
+        signal.aborted ||
+        issue === "closed" ||
+        (error instanceof ResponseError &&
+          error.response.status >= 400 &&
+          error.response.status < 500 &&
+          error.response.status !== 408)
+      ) {
+        finish(op);
+        return;
+      }
+    }
+    await check(op);
+  }
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    snapshot: () => pending,
+    attach(runtime?: Runtime) {
+      active = runtime;
+    },
+    blocked,
+    retry(op: Pending) {
+      if (op.phase === "retry") void check(op);
+    },
+    run(action: Action) {
+      if (lifetime.aborted || blocked(action.keys)) return false;
+      const controller = new AbortController();
+      const signal = AbortSignal.any([lifetime, controller.signal]);
+      const op: Pending = {
+        ...action,
+        controller,
+        signal,
+        phase: "writing",
+        projected: true,
+      };
+      if (op.departure)
+        connection.watchChannelLeave(
+          teamId,
+          op.departure.channelId,
+          signal,
+          () => finish(op),
+        );
+      pending = pending.concat(op);
+      publish();
+      void send(op);
+      return true;
+    },
+  };
+}
+
+const accounts = new WeakMap<
+  WorkspaceConnection,
+  Map<string, ReturnType<typeof createActions>>
+>();
+export function useSidebarActions(
+  connection: WorkspaceConnection,
+  teamId: string,
+  online: boolean,
+  runtime: Runtime,
+  sidebar: TeamSidebar | null,
+) {
+  const scopes = useMemo(() => {
+    const teams =
+      accounts.get(connection) ??
+      new Map<string, ReturnType<typeof createActions>>();
+    accounts.set(connection, teams);
+    function scope(id: string) {
+      let store = teams.get(id);
+      if (!store) {
+        store = createActions(connection, id);
+        teams.set(id, store);
+      }
+      return store;
+    }
+    return { team: scope(teamId), account: scope("") };
+  }, [connection, teamId]);
+  const teamPending = useSyncExternalStore(
+    scopes.team.subscribe,
+    scopes.team.snapshot,
+  );
+  const accountPending = useSyncExternalStore(
+    scopes.account.subscribe,
+    scopes.account.snapshot,
+  );
+  const pending = useMemo(
+    () => [...teamPending, ...accountPending],
+    [teamPending, accountPending],
+  );
+  useLayoutEffect(() => {
+    scopes.team.attach(runtime);
+    scopes.account.attach(runtime);
+    return () => {
+      scopes.team.attach();
+      scopes.account.attach();
+    };
+  });
+  useLayoutEffect(() => {
+    if (online)
+      for (const scope of [scopes.team, scopes.account]) {
+        for (const op of scope.snapshot()) scope.retry(op);
+      }
+  }, [scopes, online]);
+  function retry(op: Pending) {
+    (op.target === "team" ? scopes.team : scopes.account).retry(op);
+  }
+  const departed = useMemo(
+    () =>
+      new Set(
+        teamPending.flatMap((op) => {
+          return op.departure?.confirmed() ? [op.departure.channelId] : [];
+        }),
+      ),
+    [teamPending],
+  );
+  const available = useMemo(
+    () => (source: TeamSidebar | null) => {
+      if (
+        !source ||
+        !departed.size ||
+        !source.data.channels.some((row) => departed.has(row.id))
+      )
+        return source;
+      return {
+        ...source,
+        selectedChannel:
+          source.selectedChannel && departed.has(source.selectedChannel)
+            ? null
+            : source.selectedChannel,
+        selection:
+          source.selection?.kind === "channel" &&
+          departed.has(source.selection.channelId)
+            ? undefined
+            : source.selection,
+        data: {
+          ...source.data,
+          channels: source.data.channels.filter((row) => !departed.has(row.id)),
+        },
+      };
+    },
+    [departed],
+  );
+  const display = useMemo(() => {
+    const current = available(sidebar);
+    if (!current) return null;
+    let data = current.data;
+    for (const op of pending)
+      if (op.projected && op.preview) data = op.preview(data);
+    return data === current.data ? current : { ...current, data };
+  }, [available, sidebar, pending]);
+  return {
+    run(action: Action) {
+      if (
+        scopes.team.blocked(action.keys) ||
+        scopes.account.blocked(action.keys)
+      )
+        return false;
+      return (action.target === "team" ? scopes.team : scopes.account).run(
+        action,
+      );
+    },
+    blocked: (keys: string[]) =>
+      scopes.team.blocked(keys) ?? scopes.account.blocked(keys),
+    retry,
+    display,
+    available,
+    departed,
+    needsCheck: pending.some((op) => op.phase === "retry"),
+    retryAll() {
+      for (const op of pending) retry(op);
+    },
+    limit: pending.find((op) => op.projected && op.limit !== undefined)?.limit,
+  };
+}
+export type SidebarActions = ReturnType<typeof useSidebarActions>;

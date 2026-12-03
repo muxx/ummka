@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Configuration } from "../../vendor/mattermost/index.js";
+import type { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import { isMattermostId } from "./model-fields.ts";
+import { readOwnChannelMembership } from "./own-channel-membership.ts";
 import {
   changeOwnMembership,
   type MembershipChange,
@@ -19,7 +21,12 @@ export type LocalPending = {
 };
 
 /** Native storage keeps a confirmed receipt retryable until its owner releases it. */
-function membershipReceipt(rid: number, receipt: number, signal: AbortSignal) {
+function membershipReceipt(
+  rid: number,
+  receipt: number,
+  signal: AbortSignal,
+  appliedJoin?: () => void,
+) {
   const args = { rid, receipt };
   let released: Promise<void> | undefined;
   let attempt: Promise<DeviceResult> | undefined;
@@ -47,6 +54,7 @@ function membershipReceipt(rid: number, receipt: number, signal: AbortSignal) {
         args,
       );
       signal.throwIfAborted();
+      appliedJoin?.();
       return applied ? { kind: "applied" } : { kind: "superseded" };
     } catch (error) {
       signal.throwIfAborted();
@@ -73,6 +81,66 @@ function membershipReceipt(rid: number, receipt: number, signal: AbortSignal) {
   return { retryLocal, release };
 }
 
+// A receipt is bound to a direction. Reserve that generation before verifying
+// the observation again, so a newer membership attempt can supersede this one.
+export async function observeChannelMembership(
+  config: Configuration,
+  rid: number,
+  userId: string,
+  teamId: string,
+  channelId: string,
+  expected: "member" | "absent",
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const receipt = await invoke<number | null>(
+    "begin_channel_membership_change",
+    {
+      rid,
+      teamId,
+      channelId,
+      change: expected === "member" ? "join" : "leave",
+    },
+  );
+  const local =
+    receipt === null ? undefined : membershipReceipt(rid, receipt, signal);
+  try {
+    const state = await readOwnChannelMembership(
+      config,
+      userId,
+      teamId,
+      channelId,
+      signal,
+    );
+    if (state !== expected || !local) return state;
+    const result = await local.retryLocal();
+    return result.kind === "applied" ? state : result.kind;
+  } finally {
+    await local?.release();
+  }
+}
+
+export async function reconcileChannelMembership(
+  config: Configuration,
+  rid: number,
+  userId: string,
+  teamId: string,
+  channelId: string,
+  expected: "member" | "absent",
+  signal: AbortSignal,
+) {
+  const observed = await observeChannelMembership(
+    config,
+    rid,
+    userId,
+    teamId,
+    channelId,
+    expected,
+    signal,
+  );
+  return observed === expected;
+}
+
 export function accountMembership(
   config: Configuration,
   rid: number,
@@ -81,6 +149,7 @@ export function accountMembership(
     operation: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) => Promise<T>,
+  changes: ReturnType<typeof createChannelMembershipChanges>,
 ) {
   return (
     target: AccountMembershipTarget,
@@ -99,19 +168,24 @@ export function accountMembership(
       )
         throw new TypeError("Invalid channel membership scope.");
       const channel = { kind: "channel", id: target.id } as const;
-      const receipt = await invoke<number | null>(
-        "begin_channel_membership_change",
-        {
-          rid,
-          teamId: target.teamId,
-          channelId: channel.id,
-          change,
-        },
-      );
-      const local =
-        receipt === null ? undefined : membershipReceipt(rid, receipt, active);
+      const write = changes.beginWrite(target.teamId, channel.id);
+      const appliedJoin = change === "join" ? write.markJoined : undefined;
+      let local: ReturnType<typeof membershipReceipt> | undefined;
       let preserve = false;
       try {
+        const receipt = await invoke<number | null>(
+          "begin_channel_membership_change",
+          {
+            rid,
+            teamId: target.teamId,
+            channelId: channel.id,
+            change,
+          },
+        );
+        local =
+          receipt === null
+            ? undefined
+            : membershipReceipt(rid, receipt, active, appliedJoin);
         active.throwIfAborted();
         const result = await changeOwnMembership(
           config,
@@ -121,12 +195,21 @@ export function accountMembership(
           active,
         );
         active.throwIfAborted();
-        if (result.kind !== "applied") return result;
-        if (!local) return { kind: "applied", local: "notTracked" } as const;
+        if (result.kind !== "applied") {
+          if (change === "join" && result.kind === "unconfirmed")
+            write.requireJoinCheck();
+          return result;
+        }
+        if (!local) {
+          appliedJoin?.();
+          return { kind: "applied", local: "notTracked" } as const;
+        }
         const completion = await local.retryLocal();
         preserve = completion.kind === "localPending";
+        if (preserve && change === "join") write.requireJoinCheck();
         return completion;
       } finally {
+        write.finish();
         if (!preserve) await local?.release();
       }
     }, signal);

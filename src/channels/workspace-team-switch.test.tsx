@@ -37,7 +37,7 @@ function back() {
 
 const dialog = () => screen.getByRole("dialog", { name: "Teams and servers" });
 const teamTrigger = (team: string) =>
-  screen.getByRole("button", { name: `Switch team, ${team}` });
+  screen.getByRole("button", { name: `Team menu, ${team}` });
 const row = (team: string) =>
   within(dialog()).getByRole("button", { name: team });
 const close = () =>
@@ -53,14 +53,20 @@ test("direct Back, current team and the account menu close paths preserve the fo
   const trigger = teamTrigger("Winter");
 
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   expect(
     within(dialog()).getByRole("heading", { name: "example.test" }),
   ).toBeTruthy();
   expect(document.activeElement).toBe(row("Winter"));
   back();
+  expect(screen.getByRole("button", { name: "Teams and servers" })).toBe(
+    document.activeElement,
+  );
+  back();
   expect(document.activeElement).toBe(trigger);
 
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   expect(row("Winter").getAttribute("aria-current")).toBe("true");
   fireEvent.click(row("Winter"));
   expect(document.activeElement).toBe(trigger);
@@ -144,6 +150,7 @@ test("a delayed team write blocks dismissal and duplicates, restores the failed 
   expect(account.selectJoinedTeam).toHaveBeenCalledTimes(2);
 
   fireEvent.click(teamTrigger("Summer"));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(row("Winter"));
   expect(
     (
@@ -159,12 +166,12 @@ test("the saved team choices open while the current team's channels are still lo
   const { account } = fixture();
   account.readTeamSidebar.mockReturnValue(new Promise(() => {}));
   fireEvent.click(
-    await screen.findByRole("button", { name: "Switch team, Winter" }),
+    await screen.findByRole("button", { name: "Team menu, Winter" }),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   expect(
-    within(dialog())
+    within(within(dialog()).getByRole("list"))
       .getAllByRole("button")
-      .slice(1)
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual(["Summer", "Winter"]);
   fireEvent.click(close());

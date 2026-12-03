@@ -1,8 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
-import { accountMembership } from "./account-membership.ts";
+import {
+  accountMembership,
+  reconcileChannelMembership,
+} from "./account-membership.ts";
+import { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import type { MembershipChange } from "./own-membership.ts";
+import { projectTeamSidebar } from "./team-sidebar.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
@@ -23,6 +28,7 @@ function response(change: MembershipChange) {
 function fixture(change: MembershipChange = "join") {
   const fetchApi = vi.fn<typeof fetch>(async () => response(change));
   const lifetime = new AbortController();
+  const changes = createChannelMembershipChanges();
   const write = accountMembership(
     new Configuration({ basePath: "https://example.test/prefix", fetchApi }),
     rid,
@@ -31,8 +37,9 @@ function fixture(change: MembershipChange = "join") {
       read(
         signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
       ),
+    changes,
   );
-  return { write, fetchApi, lifetime };
+  return { write, fetchApi, lifetime, changes };
 }
 test.each(["join", "leave"] as const)(
   "untracked %s preserves the ordinary server operation and applies no local change",
@@ -220,4 +227,95 @@ test("a changed caller object cannot redirect a pending write to a channel with 
   expect(fetchApi.mock.calls[0]?.[0]).toBe(
     `https://example.test/prefix/api/v4/channels/${id}/members/${userId}`,
   );
+});
+
+test.each(["member", "absent", "superseded"] as const)(
+  "reconciles a rejoin only from a new signed observation (%s)",
+  async (answer) => {
+    const fetchApi = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        answer === "absent" ? [] : [{ user_id: userId, channel_id: id }],
+      ),
+    );
+    ipc.mockImplementation(async (command) =>
+      command === begin
+        ? 7
+        : command === apply
+          ? answer !== "superseded"
+          : undefined,
+    );
+    const config = new Configuration({
+      basePath: "https://example.test",
+      fetchApi,
+    });
+    expect(
+      await reconcileChannelMembership(
+        config,
+        rid,
+        userId,
+        teamId,
+        id,
+        "member",
+        new AbortController().signal,
+      ),
+    ).toBe(answer === "member");
+    expect(ipc.mock.calls[0]).toEqual([
+      begin,
+      { rid, teamId, channelId: id, change: "join" },
+    ]);
+    expect(ipc.mock.calls.map(([cmd]) => cmd)).toEqual(
+      answer === "absent" ? [begin, release] : [begin, apply, release],
+    );
+    expect(ipc.mock.invocationCallOrder[0]).toBeLessThan(
+      fetchApi.mock.invocationCallOrder[0],
+    );
+    expect(fetchApi).toHaveBeenCalledOnce();
+    expect(fetchApi.mock.calls[0][1]?.method).toBe("GET");
+  },
+);
+
+test("only a signed catalog stored after a confirmed rejoin retires the matching departure", async () => {
+  const { write, changes } = fixture();
+  const controller = new AbortController();
+  const settle = vi.fn(() => controller.abort());
+  changes.watchLeave(teamId, id, controller.signal, settle);
+  const old = changes.beginCatalog(teamId);
+  const data = projectTeamSidebar({
+    teamId,
+    channels: [
+      {
+        channel: {
+          id,
+          name: "design",
+          displayName: "Design",
+          type: "O",
+          deleteAt: 0,
+        },
+        membership: { channelId: id, userId },
+      },
+    ],
+    categories: [],
+  });
+  const readStored = vi.fn(async () => ({ selectedChannel: null, data }));
+  ipc
+    .mockResolvedValueOnce(1)
+    .mockRejectedValueOnce("history_storage_unavailable");
+  const result = await write(target, "join");
+  if (result.kind !== "localPending")
+    throw Error("Expected pending device update");
+  expect(changes.needsJoinCheck(teamId, id)).toBe(true);
+  const beforeRetry = changes.beginCatalog(teamId);
+  ipc.mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
+  await result.retryLocal();
+  await old(data.channels, readStored);
+  await beforeRetry(data.channels, readStored);
+  await changes.beginCatalog("another team")(data.channels, readStored);
+  await changes.beginCatalog(teamId)([], readStored);
+  expect(readStored).not.toHaveBeenCalled();
+  await changes.beginCatalog(teamId)(data.channels, async () => null);
+  expect(settle).not.toHaveBeenCalled();
+  await changes.beginCatalog(teamId)(data.channels, readStored);
+  expect(settle).toHaveBeenCalledOnce();
+  await old(data.channels, readStored);
+  expect(readStored).toHaveBeenCalledOnce();
 });

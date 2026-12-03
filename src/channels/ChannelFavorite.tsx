@@ -54,6 +54,7 @@ export function ChannelFavoriteItem({
       type="button"
       className={tile ? "channel-favorite-tile" : "collection-channel-action"}
       data-favorite-action
+      data-sidebar-menu-option="favorite"
       aria-pressed={tile ? action.pressed : undefined}
       aria-disabled={action.disabled}
       aria-busy={action.busy}

@@ -1,4 +1,10 @@
-import { type RefObject, useId, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -175,6 +181,7 @@ export function CollectionChannelMenu({
   compact,
   trigger,
   quickTrigger,
+  renderQuick,
   open,
   setOpen,
   favorite,
@@ -202,6 +209,9 @@ export function CollectionChannelMenu({
   language: EntryLanguage;
   compact: boolean;
   trigger: RefObject<HTMLButtonElement | null>;
+  renderQuick?: (
+    content: (tiles?: ReactNode, rows?: ReactNode) => ReactNode,
+  ) => ReactNode;
   quickTrigger: RefObject<HTMLButtonElement | null>;
   open: ChannelMenu;
   setOpen: (value: ChannelMenu) => void;
@@ -232,6 +242,7 @@ export function CollectionChannelMenu({
   const titleLabel = useRef<HTMLElement>(null);
   const selected = useRef("info");
   const quick = open === "quick";
+  const showDialog = compact || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
   const actions = [
@@ -282,7 +293,7 @@ export function CollectionChannelMenu({
     },
   ] as const;
   useLayoutEffect(() => {
-    if (compact || !open) return;
+    if (showDialog || !open) return;
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
@@ -306,10 +317,10 @@ export function CollectionChannelMenu({
       observer.disconnect();
       window.removeEventListener("resize", position);
     };
-  }, [compact, open]);
+  }, [showDialog, open]);
   useLayoutEffect(() => {
     if (!open) return;
-    const modal = compact ? sheet.current : null;
+    const modal = showDialog ? sheet.current : null;
     modal?.showModal();
     const items = Array.from(
       actionList.current?.querySelectorAll<HTMLButtonElement>("button") ?? [],
@@ -322,17 +333,16 @@ export function CollectionChannelMenu({
         )
       : quick
         ? !document.documentElement.hasAttribute("data-keyboard-navigation")
-          ? (items.find(
-              (entry) => !entry.hasAttribute("data-favorite-action"),
-            ) ?? items[0])
+          ? (items.find((entry) => !entry.closest(".channel-favorite-shelf")) ??
+            items[0])
           : items[0]
         : (items.find((entry) => entry.dataset.action === selected.current) ??
           items[0]);
     item?.focus({ preventScroll: true });
     return () => modal?.close();
-  }, [compact, open, quick]);
+  }, [showDialog, open, quick]);
   useLayoutEffect(() => {
-    if (!open || compact) return;
+    if (!open || showDialog) return;
     const opener = open === "title" ? headingRef : menuTrigger;
     function outside(event: Event) {
       if (
@@ -348,10 +358,13 @@ export function CollectionChannelMenu({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("focusin", outside);
     };
-  }, [compact, headingRef, menuTrigger, open, setOpen]);
-  function dismissMenu() {
-    sheet.current?.close();
+  }, [showDialog, headingRef, menuTrigger, open, setOpen]);
+  function closeSheet() {
+    actionList.current?.closest("dialog")?.close();
     setOpen(null);
+  }
+  function dismissMenu() {
+    closeSheet();
     menuTrigger.current?.focus({ preventScroll: true });
   }
   const menu = open && (
@@ -416,29 +429,34 @@ export function CollectionChannelMenu({
       )}
     </div>
   );
-  const quickActions = (
+  const quickActions = (tiles?: ReactNode, rows?: ReactNode) => (
     <div ref={actionList}>
-      {favorite && (
+      {(favorite || tiles) && (
         <div className="channel-favorite-shelf">
-          <ChannelFavoriteItem
-            tile
-            action={favorite}
-            use={() => {
-              sheet.current?.close();
-              setOpen(null);
-              trigger.current?.focus({ preventScroll: true });
-              favorite.activate();
-            }}
-          />
-          <FavoriteMenuStatus action={favorite} open={quick} />
+          {favorite && (
+            <>
+              <ChannelFavoriteItem
+                tile
+                action={favorite}
+                use={() => {
+                  closeSheet();
+                  trigger.current?.focus({ preventScroll: true });
+                  favorite.activate();
+                }}
+              />
+              <FavoriteMenuStatus action={favorite} open={quick} />
+            </>
+          )}
+          {tiles}
         </div>
       )}
-      {(onInfo || closeConversation) && (
+      {(onInfo || closeConversation || rows) && (
         <div className="collection-sheet-actions">
           {onInfo && (
             <button
               type="button"
               className="collection-channel-action"
+              data-sidebar-menu-option="info"
               onClick={() => {
                 const opener = quickTrigger.current;
                 if (opener) onInfo(opener);
@@ -448,6 +466,7 @@ export function CollectionChannelMenu({
               {labels.details}
             </button>
           )}
+          {rows}
           {closeConversation && (
             <CloseConversationItem
               action={closeConversation}
@@ -568,7 +587,9 @@ export function CollectionChannelMenu({
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}
-      {open && compact ? (
+      {quick && renderQuick ? (
+        renderQuick(quickActions)
+      ) : open && showDialog ? (
         <WindowDialog
           presentation="actions"
           ref={sheet}
@@ -594,7 +615,7 @@ export function CollectionChannelMenu({
           }}
         >
           {menuHeader}
-          {quick ? quickActions : menu}
+          {quick ? quickActions() : menu}
         </WindowDialog>
       ) : open ? (
         <div ref={popover} className="collection-channel-popover">

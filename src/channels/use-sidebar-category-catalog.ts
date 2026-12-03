@@ -7,7 +7,9 @@ import {
   useRef,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { TeamCategoryReadDenied } from "../mattermost/account-category-edits.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
+import type { ExpectedChannelMembership } from "../mattermost/own-channel-membership.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -33,6 +35,7 @@ export function useSidebarCategoryCatalog({
   online,
   snapshot,
   unavailable,
+  access,
   publish,
   deny,
   sessionIssue,
@@ -42,6 +45,7 @@ export function useSidebarCategoryCatalog({
   online: boolean;
   snapshot: TeamSidebar | null;
   unavailable: boolean;
+  access: { readonly revision: number };
   publish: (sidebar: TeamSidebar) => void;
   deny: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
@@ -86,7 +90,9 @@ export function useSidebarCategoryCatalog({
         return "closed";
       }
       if (
-        reading &&
+        (reading ||
+          (error instanceof TeamCategoryReadDenied &&
+            error.teamId === teamId)) &&
         error instanceof ResponseError &&
         [403, 404].includes(error.response.status)
       ) {
@@ -97,7 +103,7 @@ export function useSidebarCategoryCatalog({
         ? issue.issue
         : "unavailable";
     },
-    [],
+    [teamId],
   );
 
   const readAssignments = useCallback(() => {
@@ -177,12 +183,19 @@ export function useSidebarCategoryCatalog({
   function refresh(
     signal: AbortSignal,
     accept: (sidebar: TeamSidebar) => boolean = () => true,
+    expected?: ExpectedChannelMembership,
   ) {
+    const revision = access.revision;
     const work = owner.catalog.then(async () => {
       signal.throwIfAborted();
-      if (!(await connection.refreshTeamSidebar(teamId, signal))) return null;
+      if (revision !== access.revision) return null;
+      const refreshed = expected
+        ? await connection.refreshTeamSidebar(teamId, signal, expected)
+        : await connection.refreshTeamSidebar(teamId, signal);
+      if (!refreshed) return null;
       const sidebar = await connection.readTeamSidebar(teamId);
       signal.throwIfAborted();
+      if (revision !== access.revision) return null;
       if (sidebar && accept(sidebar)) current.current.publish(sidebar);
       return sidebar;
     });
@@ -193,6 +206,7 @@ export function useSidebarCategoryCatalog({
     return work;
   }
   return {
+    scope: owner,
     movement,
     assignmentsKnown: owner.managed !== null,
     readAssignments,

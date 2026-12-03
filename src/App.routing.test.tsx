@@ -1236,15 +1236,14 @@ test("a late profile read from the previous team does not replace the current qu
   const first = within(await screen.findByRole("dialog"));
   await waitFor(() => expect(pending).toHaveLength(1));
   fireEvent.click(first.getByRole("button", { name: "Close" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Switch team, Winter HQ" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter HQ" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(
     await screen.findByRole("button", {
       name: "Summer HQ",
     }),
   );
-  await screen.findByRole("button", { name: "Switch team, Summer HQ" });
+  await screen.findByRole("button", { name: "Team menu, Summer HQ" });
   await screen.findByText("Saved in General");
   fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
   const second = within(await screen.findByRole("dialog"));
@@ -1303,9 +1302,8 @@ test("restores the selected team, channel, messages and account actions without 
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Account" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Switch team, Winter HQ" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter HQ" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   expect(
     screen.getByRole("button", {
       name: "Winter HQ",
@@ -1322,9 +1320,8 @@ test("restores the selected team, channel, messages and account actions without 
   expect(connection.refreshSavedProfiles).not.toHaveBeenCalled();
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
   rooms[1].deleteAt = 100;
-  fireEvent.click(
-    screen.getByRole("button", { name: "Switch team, Winter HQ" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Team menu, Winter HQ" }));
+  fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
   fireEvent.click(screen.getByRole("button", { name: "Winter HQ" }));
   fireEvent.click(await screen.findByRole("button", { name: "Close channel" }));
   await screen.findByText("Saved in General");
@@ -1575,7 +1572,7 @@ test("opens a new direct conversation from the empty direct category and returns
   await screen.findByDisplayValue("Text saved on this device");
   const trigger = screen.getByLabelText("Direct message actions");
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Write a message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
   const first = within(
     await screen.findByRole("dialog", { name: "New direct message" }),
   );
@@ -1584,7 +1581,7 @@ test("opens a new direct conversation from the empty direct category and returns
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Write a message" }));
+  fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
   const picker = within(
     await screen.findByRole("dialog", { name: "New direct message" }),
   );
