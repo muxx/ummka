@@ -10316,7 +10316,7 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
     vi
       .spyOn(buildPlatform, "usesMacOSOverlay", "get")
       .mockReturnValue(!buildPlatform.isAndroid),
-    vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
+    vi.spyOn(updateClient, "nativeUpdateMenu").mockReturnValue(() => {}),
     vi
       .spyOn(updateClient, "checkUpdate")
       .mockResolvedValue({ version: "0.1.6", downloaded: true }),

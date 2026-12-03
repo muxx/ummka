@@ -35,14 +35,22 @@ pub fn menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 }
 
 #[tauri::command]
-pub fn enable_update_menu<R: Runtime>(app: AppHandle<R>, russian: bool) -> Result<(), String> {
+pub fn set_update_menu<R: Runtime>(
+    app: AppHandle<R>,
+    russian: bool,
+    visible: bool,
+) -> Result<(), String> {
     let menu = app.menu().ok_or("application menu unavailable")?;
     let items = menu.items().map_err(|e| e.to_string())?;
     let submenu = items
         .first()
         .and_then(|item| item.as_submenu())
         .ok_or("application menu missing")?;
-    if submenu.get(MENU_ID).is_none() {
+    if let Some(item) = submenu.get(MENU_ID) {
+        if !visible {
+            submenu.remove(&item).map_err(|e| e.to_string())?;
+        }
+    } else if visible {
         let label = if russian {
             "Проверить обновления…"
         } else {

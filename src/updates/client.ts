@@ -35,13 +35,24 @@ export async function installUpdate(version: string) {
 export function openInstallSettings() {
   return invoke<{ allowed: boolean }>("plugin:app-updates|open_settings");
 }
-export async function nativeUpdateMenu(russian: boolean, open: () => void) {
-  const remove = await listen("ummka-check-updates", open);
-  try {
-    await invoke("enable_update_menu", { russian });
-    return remove;
-  } catch (error) {
-    remove();
-    throw error;
-  }
+export function nativeUpdateMenu(russian: boolean, open: () => void) {
+  let active = true;
+  const subscription = listen("ummka-check-updates", () => {
+    if (active) open();
+  });
+  const show = (visible: boolean) =>
+    invoke("set_update_menu", { russian, visible });
+  void subscription
+    .then(() => {
+      if (active) return show(true);
+    })
+    .catch(console.error);
+  return () => {
+    active = false;
+    void show(false).catch(console.error);
+    void subscription.then(
+      (remove) => remove(),
+      () => {},
+    );
+  };
 }

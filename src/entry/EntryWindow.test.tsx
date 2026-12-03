@@ -61,9 +61,10 @@ test("the background offer is retained through sign-in without putting updater c
   const download = vi
     .spyOn(updates, "downloadUpdate")
     .mockReturnValue(transfer);
+  const removeMenu = vi.fn();
   const native = vi
     .spyOn(updates, "nativeUpdateMenu")
-    .mockResolvedValue(() => {});
+    .mockReturnValue(removeMenu);
   const release = vi
     .spyOn(platform, "updatesFromGitHub", "get")
     .mockReturnValue(true);
@@ -77,6 +78,7 @@ test("the background offer is retained through sign-in without putting updater c
       </AppUpdates>,
     );
     await waitFor(() => expect(check).toHaveBeenCalledOnce());
+    expect(native).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /updates/i })).toBeNull();
     expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
     rerender(
@@ -100,6 +102,7 @@ test("the background offer is retained through sign-in without putting updater c
     expect(
       screen.queryByRole("button", { name: /download|updates/i }),
     ).toBeNull();
+    expect(removeMenu).toHaveBeenCalledOnce();
     await act(async () => finish());
     expect(screen.queryByRole("region", { name: "Ummka updates" })).toBeNull();
     rerender(

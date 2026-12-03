@@ -158,6 +158,12 @@ export function UpdateNotice({
   anchor?: string;
 }) {
   const update = useContext(Updates);
+  const manual = update?.manual;
+  const language = update?.language;
+  useEffect(() => {
+    if (usesMacOSOverlay && manual)
+      return nativeUpdateMenu(language === "ru", manual);
+  }, [language, manual]);
   const surface = useRef<HTMLElement>(null);
   // Expose an empty live region for a paint before publishing a retained offer.
   const [regionReady, setRegionReady] = useState(!update?.notice);
@@ -419,17 +425,6 @@ function UpdateProvider({
     }
   }, []);
   const manual = useCallback(() => void check(true), [check]);
-  useEffect(() => {
-    if (!usesMacOSOverlay) return;
-    const subscription = nativeUpdateMenu(language === "ru", manual);
-    void subscription.catch(console.error);
-    return () => {
-      void subscription.then(
-        (remove) => remove(),
-        () => {},
-      );
-    };
-  }, [language, manual]);
   useEffect(() => {
     const tick = () => {
       if (!document.hidden && Date.now() - last.current >= day)
