@@ -64,7 +64,7 @@ type Page = {
   rows: Row[] | null;
   nextBefore: string | null;
   refreshing?: boolean;
-  earlierIds?: ReadonlySet<string>;
+  earlierThan?: number;
 };
 type Counts = { status: Status; value: Totals | null; serverError?: boolean };
 
@@ -143,7 +143,10 @@ export function openThreadInbox(
   > = {};
   const refreshNeeded = new Set<ThreadInboxTab>();
   const requestedEarlier = new Set<ThreadInboxTab>();
-  const cursors = { followed: new Set<string>(), unread: new Set<string>() };
+  const cursors = {
+    followed: new Map<string, number>(),
+    unread: new Map<string, number>(),
+  };
   let pageReadOrder = 0;
   const deniedRoots = new Set<string>();
   const removedRoots = new Map<
@@ -681,10 +684,14 @@ export function openThreadInbox(
             ) + Number(extend)
           : 1;
         const nextCursors = before
-          ? new Set(cursors[filter])
-          : new Set<string>();
+          ? new Map(cursors[filter])
+          : new Map<string, number>();
         const observed = new Map<string, Row>();
-        const earlierIds = extend ? new Set<string>() : undefined;
+        // Mattermost applies Before to LastReplyAt before limiting the page.
+        // A remote read can move an older unread row into a refreshed page.
+        const cursor = pages[filter].nextBefore;
+        const earlierThan =
+          extend && cursor ? cursors[filter].get(cursor) : undefined;
         let nextBefore = before;
         for (let index = 0; index < depth; index++) {
           const order = ++pageReadOrder;
@@ -695,7 +702,6 @@ export function openThreadInbox(
               if (signal.aborted) return;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
-                if (index === depth - 1) earlierIds?.add(row.id);
                 observed.set(row.id, row);
                 acceptPreview(row, order, refreshing);
               }
@@ -707,7 +713,10 @@ export function openThreadInbox(
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))
             throw Error("Repeated Mattermost thread list cursor.");
-          nextCursors.add(nextBefore);
+          const boundary = page.items.at(-1);
+          if (!boundary)
+            throw Error("Missing Mattermost thread list boundary.");
+          nextCursors.set(nextBefore, boundary.lastReplyAt);
         }
         // A ready page must be able to start its next read immediately, even
         // when totals publish while this request is settling.
@@ -733,7 +742,7 @@ export function openThreadInbox(
             status: "ready",
             rows,
             nextBefore: nextBefore ?? null,
-            ...(earlierIds && { earlierIds }),
+            ...(earlierThan !== undefined && { earlierThan }),
           };
           updatePageRoots();
         };

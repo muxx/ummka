@@ -207,43 +207,59 @@ test("keeps accepted entries when the edge fails and gives the first new discuss
     screen.getByText("Earlier discussions loaded. End of the list."),
   ).toBeTruthy();
 });
-test("keyboard pagination retains focus on the new discussion through a remote read", async () => {
-  const { model, read } = setup();
-  const first = item("a", "First");
-  const next = item("b", "Earlier discussion");
-  let finish!: (value: Awaited<ReturnType<FollowedPageRead>>) => void;
-  const held = new Promise<Awaited<ReturnType<FollowedPageRead>>>((resolve) => {
-    finish = resolve;
-  });
-  read
-    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
-    .mockReturnValueOnce(held)
-    .mockResolvedValueOnce({
-      items: [item("n", "Newer discussion"), first],
-      nextBefore: "c".repeat(26),
-    })
-    .mockResolvedValueOnce({ items: [next], nextBefore: null });
-  await act(() => model.show("followed"));
-  const button = screen.getByRole("button", {
-    name: "Show earlier discussions",
-  });
-  button.focus();
-  fireEvent.click(button);
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  try {
-    await act(() => model.refreshReadState());
-    expect(read.mock.calls.map(([query]) => query.before)).toEqual([
-      undefined,
-      first.id,
-      undefined,
-      "c".repeat(26),
-    ]);
-    const row = screen.getByRole("button", { name: /Earlier discussion/ });
-    await waitFor(() => expect(document.activeElement).toBe(row));
-  } finally {
-    await act(async () => finish({ items: [], nextBefore: null }));
-  }
-});
+test.each(["followed", "unread"] as const)(
+  "keyboard pagination keeps its original boundary when a remote read changes %s",
+  async (tab) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "First"), lastReplyAt: 50 };
+    const last = { ...item("d", "Last visible"), lastReplyAt: 40 };
+    const older = { ...item("b", "First older discussion"), lastReplyAt: 35 };
+    const second = { ...item("c", "Second older discussion"), lastReplyAt: 30 };
+    const recent = { ...item("n", "Newer discussion"), lastReplyAt: 60 };
+    const sameTime = {
+      ...item("e", "Same time as the old cursor"),
+      lastReplyAt: 40,
+    };
+    const shifted = tab === "unread" ? [sameTime, older] : [recent, first];
+    const cursor = shifted[1].id;
+    let finish!: (value: Awaited<ReturnType<FollowedPageRead>>) => void;
+    const held = new Promise<Awaited<ReturnType<FollowedPageRead>>>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    read
+      .mockResolvedValueOnce({ items: [first, last], nextBefore: last.id })
+      .mockReturnValueOnce(held)
+      .mockResolvedValueOnce({ items: shifted, nextBefore: cursor })
+      .mockResolvedValueOnce({
+        items: tab === "unread" ? [second] : [last, older],
+        nextBefore: null,
+      });
+    await act(() => model.show(tab));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    try {
+      await act(() => model.refreshReadState());
+      expect(read.mock.calls.map(([query]) => query.before)).toEqual([
+        undefined,
+        last.id,
+        undefined,
+        cursor,
+      ]);
+      const row = screen.getByRole("button", {
+        name: /First older discussion/,
+      });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+    } finally {
+      await act(async () => finish({ items: [], nextBefore: null }));
+    }
+  },
+);
 
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),

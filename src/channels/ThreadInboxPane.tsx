@@ -450,13 +450,14 @@ export function ThreadInboxPane({
       edge.current?.querySelector("button")?.focus();
       return;
     }
-    if (saved.refreshing) {
+    if (saved.refreshing && page.earlierThan === undefined) {
       panel.focus({ preventScroll: true });
       return;
     }
     const next = rows.find(
       (row) =>
-        (!page.earlierIds || page.earlierIds.has(row.id)) &&
+        (page.earlierThan === undefined ||
+          row.lastReplyAt < page.earlierThan) &&
         !saved.existing.has(row.id),
     );
     const target = next
@@ -471,7 +472,7 @@ export function ThreadInboxPane({
   }, [
     page.status,
     page.nextBefore,
-    page.earlierIds,
+    page.earlierThan,
     rows,
     tab,
     error,
