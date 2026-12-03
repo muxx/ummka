@@ -1803,8 +1803,9 @@ fn disjoint_unread_tail_and_latest_keep_the_newer_requested_window() -> Result<(
         assert_eq!(ids(&latest), [D, C]);
         assert_eq!(latest.newer, WindowEdge::End);
         let unread = store.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
-        assert_eq!(ids(&unread), [B, A]);
-        assert_eq!(unread.newer, WindowEdge::Unknown);
+        assert_eq!(ids(&unread), [D, C, B, A]);
+        assert_eq!(unread.gaps_before, [C]);
+        assert_eq!(unread.newer, WindowEdge::End);
     }
     Ok(())
 }
