@@ -904,3 +904,51 @@ test("IME keeps Enter for composition while a touch can choose a channel", async
   fireEvent.click(option);
   expect(field.value).toBe("~qa ");
 });
+
+test("returning to a term waits for a new signed response", async () => {
+  const mentions = channelSource();
+  const revoked = channelRoom(33, "qa-plan", "QA Plan", "P");
+  mentions.channels.search
+    .mockResolvedValueOnce([revoked])
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValueOnce([]);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~qa");
+  await screen.findByRole("option", { name: /~qa-plan/ });
+  typeAt(field, "~qax");
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe("qax"),
+  );
+  typeAt(field, "~qa");
+  expect(screen.queryByRole("option", { name: /~qa-plan/ })).toBeNull();
+  await screen.findByText("Каналы не найдены.", {
+    selector: ".composer-mention__notice *",
+  });
+});
+
+test("current joined-channel metadata supersedes an older directory reply", async () => {
+  const mentions = channelSource();
+  const view = render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "~");
+  await screen.findByRole("option", { name: /~qa/ });
+  const channels = {
+    ...mentions.channels,
+    joined: [{ ...ownRoom, deleteAt: 7 }],
+  };
+  view.rerender(<Editor mentions={{ ...mentions, channels }} />);
+  expect(screen.queryByRole("option", { name: /~design-review/ })).toBeNull();
+  view.rerender(
+    <Editor
+      mentions={{ ...mentions, channels: { ...channels, archives: true } }}
+    />,
+  );
+  expect(
+    screen
+      .getByRole("option", { name: /~design-review/ })
+      .getAttribute("aria-label"),
+  ).toContain("Архивный канал");
+});

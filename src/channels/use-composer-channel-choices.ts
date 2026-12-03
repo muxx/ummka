@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { ComposerMentionSource } from "./use-composer-mention-choices.ts";
@@ -70,12 +70,28 @@ export function useComposerChannelChoices(
   const settings = source?.channels;
   const search = settings?.canSearch && online ? settings.search : undefined;
   const [attempt, setAttempt] = useState(0);
+  const joined = settings?.joined;
+  const searching = Boolean(search) && term !== null;
+  const memberIds = useMemo(
+    () =>
+      searching
+        ? joined
+            ?.filter((row) => row.kind === "O" || row.kind === "P")
+            .map((row) => row.id)
+            .sort()
+            .join(",")
+        : undefined,
+    [searching, joined],
+  );
+  const request = useMemo(
+    () =>
+      search && team && term !== null
+        ? { search, team, term, account, channel, attempt, memberIds }
+        : null,
+    [search, team, term, account, channel, attempt, memberIds],
+  );
   const [result, setResult] = useState<{
-    team: string;
-    account: typeof account;
-    channel: typeof channel;
-    term: string;
-    attempt: number;
+    request: NonNullable<typeof request>;
     rows: Channel[];
     failed: boolean;
   } | null>(null);
@@ -85,46 +101,41 @@ export function useComposerChannelChoices(
     return status === "network" || status === "storage";
   });
   useEffect(() => {
-    if (!search || !team || term === null) {
+    if (!request) {
       setResult(null);
       return;
     }
     const controller = new AbortController();
     const { signal } = controller;
-    const owner = { team, account, channel, term, attempt };
+    const { search, team, term } = request;
     const timer = window.setTimeout(async () => {
       try {
         const rows = await search(team, term, signal);
-        if (!signal.aborted) setResult({ ...owner, rows, failed: false });
+        if (!signal.aborted) setResult({ request, rows, failed: false });
       } catch (error) {
         if (!signal.aborted)
-          setResult({ ...owner, rows: [], failed: issue(error) });
+          setResult({ request, rows: [], failed: issue(error) });
       }
     }, 150);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [search, team, account, channel, term, attempt]);
+  }, [request]);
 
   const choices: ChannelChoice[] = [];
   if (term === null || !settings)
     return { choices, pending: false, failed: false, retry };
-  const settled =
-    search &&
-    result &&
-    result.account === account &&
-    result.channel === channel &&
-    result.team === team &&
-    result.term === term &&
-    result.attempt === attempt
-      ? result
-      : null;
-  const members = new Set(settings.joined.map((row) => row.id));
+  const settled = result?.request === request ? result : null;
+  const members = new Map(settings.joined.map((row) => [row.id, row]));
   const rows = new Map<string, Channel>();
   for (const row of settings.joined)
     if (matches(row, term)) rows.set(row.id, row);
-  for (const row of settled?.rows ?? []) rows.set(row.id, row);
+  for (const row of settled?.rows ?? []) {
+    // The directory confirms the search match. The live sidebar owns the
+    // current identity and archive state of channels we have joined.
+    rows.set(row.id, members.get(row.id) ?? row);
+  }
   for (const row of rows.values()) {
     const mine = members.has(row.id);
     if (
@@ -150,7 +161,7 @@ export function useComposerChannelChoices(
   );
   return {
     choices,
-    pending: Boolean(search && !settled),
+    pending: Boolean(request && !settled),
     failed: settled?.failed === true,
     retry,
   };
