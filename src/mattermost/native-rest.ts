@@ -45,6 +45,10 @@ import {
   type FormattingBarContext,
   updateFormattingBarPreference,
 } from "./account-formatting-bar.ts";
+import {
+  accountImageSources,
+  prepareProfileImage,
+} from "./account-image-sources.ts";
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import {
   accountMembership,
@@ -351,6 +355,14 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
+  const { retireEmoji, ...imageSources } = accountImageSources(
+    rid,
+    accountLifetime.signal,
+    (id): void => {
+      readOwnedEmojiImage.invalidate(id);
+      publishedEmoji.missingImage(id);
+    },
+  );
   const incomingTyping = createEditorTyping(accountLifetime.signal);
   let retired:
     | "unknown_connection"
@@ -790,12 +802,11 @@ export async function openAccountRestConnection(
     (name, signal) => readCustomEmoji(config, name, signal),
     accountLifetime.signal,
   );
-  const readOwnedEmojiImage = shareCustomEmojiImages(async (id, signal) => {
-    const result = await readCustomEmojiImage(config, id, signal);
-    if (result.kind === "missing" && !signal.aborted)
-      publishedEmoji.missingImage(id);
-    return result;
-  }, accountLifetime.signal);
+  const readOwnedEmojiImage = shareCustomEmojiImages(
+    (id, signal) => readCustomEmojiImage(config, id, signal),
+    accountLifetime.signal,
+    retireEmoji,
+  );
   const historyWriter = {
     publishAfterCommit: historyChanges.publishAfterCommit,
     begin: (channelId: string) =>
@@ -1297,6 +1308,16 @@ export async function openAccountRestConnection(
   );
   const api = {
     ...connection,
+    imageSources,
+    prepareProfileImage: (
+      identity: { id: string; lastPictureUpdate: number },
+      signal: AbortSignal,
+    ) =>
+      prepareProfileImage(
+        imageSources,
+        identity,
+        AbortSignal.any([signal, accountLifetime.signal]),
+      ),
     lifetime: accountLifetime.signal,
     needsChannelJoinCheck: membershipChanges.needsJoinCheck,
     watchChannelLeave: membershipChanges.watchLeave,
@@ -2041,7 +2062,9 @@ export async function openAccountRestConnection(
       );
     },
     readCustomEmojiImage(id: string, signal?: AbortSignal) {
-      return readWhileOpen(() => readOwnedEmojiImage(id, signal), signal);
+      if (retired) return Promise.reject(retired);
+      // The shared reader owns cancellation through delivery, including cache hits.
+      return readOwnedEmojiImage(id, signal);
     },
     borrowCustomEmojiImage: readOwnedEmojiImage.borrow,
     openRecipientConversation(
@@ -2761,7 +2784,7 @@ export async function openAccountRestConnection(
     },
     openCardImageView(target: CardImageTarget, signal?: AbortSignal) {
       return withAccountLifetime(
-        (active) => openCardImageView(rid, target, active),
+        (active) => openCardImageView(rid, target, active, imageSources),
         signal,
       );
     },

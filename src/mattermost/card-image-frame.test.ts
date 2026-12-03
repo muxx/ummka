@@ -160,3 +160,119 @@ test("ending one view cancels late preparation and keeps the other view usable",
   ipc.mockResolvedValueOnce(18).mockResolvedValueOnce(frame());
   expect((await second.readFrame(request))?.sourceWidth).toBe(32);
 });
+
+test("failed and empty card reads release their grant while the view stays open", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  ipc.mockResolvedValue(undefined);
+  const caller = new AbortController();
+  const decode = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "Image",
+    class {
+      decode = decode;
+    },
+  );
+  try {
+    for (const outcome of ["empty", "decode", "metadata", "success"]) {
+      ipc.mockResolvedValueOnce(outcome);
+      if (outcome === "metadata")
+        ipc.mockRejectedValueOnce(new Error("metadata"));
+      else
+        ipc.mockResolvedValueOnce({
+          status: outcome === "empty" ? 204 : 200,
+          picture: { format: 1, sourceWidth: 10, sourceHeight: 10 },
+        });
+      if (outcome === "decode")
+        decode.mockRejectedValueOnce(new Error("decode"));
+      const decorated = {
+        ...request,
+        label: "timeline",
+        view: -1,
+        kind: "team",
+      };
+      const read = view.readImage(decorated, caller.signal);
+      expect(ipc).toHaveBeenLastCalledWith("grant_image_source", {
+        rid: 2,
+        source: { kind: "card", view: 9, ...request },
+      });
+      if (outcome === "empty") await expect(read).resolves.toBeNull();
+      else if (outcome === "success") {
+        await expect(read).resolves.toMatchObject({ format: "image/png" });
+        expect(ipc).not.toHaveBeenCalledWith("revoke_image_source", {
+          path: outcome,
+        });
+        caller.abort();
+      } else await expect(read).rejects.toThrow();
+      expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
+        path: outcome,
+      });
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    await view.close();
+  }
+});
+
+test("a cancelled reader and a superseded revision settle while another decode or metadata read is pending", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  const decode = deferred<void>();
+  const metadata = deferred<unknown>();
+  const result = {
+    status: 200,
+    picture: { sourceWidth: 10, sourceHeight: 10, format: 1 },
+  };
+  let decodes = 0;
+  let grants = 0;
+  let reads = 0;
+  ipc.mockImplementation(async (command) => {
+    if (command === "grant_image_source") return String(++grants);
+    if (command === "image_source_result")
+      return ++reads === 1 ? metadata.promise : result;
+    return undefined;
+  });
+  vi.stubGlobal(
+    "Image",
+    class {
+      async decode() {
+        if (++decodes === 1) await decode.promise;
+      }
+    },
+  );
+  const first = new AbortController();
+  const remaining = new AbortController();
+  try {
+    const cancelled = view.readImage(request, first.signal);
+    await vi.waitFor(() => expect(decodes).toBe(1));
+    const previous = view.readImage(request, remaining.signal);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    first.abort("left");
+    await expect(cancelled).rejects.toBe("left");
+    expect(grants).toBe(1);
+    expect(ipc).not.toHaveBeenCalledWith("revoke_image_source", { path: "1" });
+    const superseded = expect(previous).rejects.toMatchObject({
+      kind: "superseded",
+    });
+    await expect(
+      view.readImage(
+        { ...request, updateAt: request.updateAt + 1 },
+        remaining.signal,
+      ),
+    ).resolves.toMatchObject({ format: "image/png" });
+    await superseded;
+    expect(ipc).toHaveBeenCalledWith("revoke_image_source", { path: "1" });
+    await expect(
+      view.readImage(request, remaining.signal),
+    ).rejects.toMatchObject({ kind: "superseded" });
+    expect(grants).toBe(2);
+  } finally {
+    decode.resolve();
+    metadata.resolve(result);
+    remaining.abort();
+    await view.close();
+    vi.unstubAllGlobals();
+  }
+});

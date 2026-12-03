@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
+  type ImageSources,
+  waitForImageRead,
+} from "./account-image-sources.ts";
+import {
   imageFrame,
   positiveDimension,
   readPreparedImage,
@@ -28,6 +32,8 @@ const roles = new Set<CardImageRole>([
   "footerIcon",
 ]);
 
+const superseded = Object.freeze({ kind: "superseded" });
+
 const cardFormats = [
   "image/png",
   "image/jpeg",
@@ -41,6 +47,7 @@ export async function openCardImageView(
   rid: number,
   { channelId, postId }: CardImageTarget,
   signal: AbortSignal,
+  sources?: ImageSources,
 ) {
   signal.throwIfAborted();
   if (!isMattermostId(channelId) || !isMattermostId(postId))
@@ -50,6 +57,32 @@ export async function openCardImageView(
     target: { channelId, postId },
   });
   const lifetime = new AbortController();
+  let revision: { updateAt: number; controller: AbortController } | undefined;
+  function revisionSignal({
+    updateAt,
+    card,
+    role,
+    maxWidth,
+    maxHeight,
+  }: CardImageRequest) {
+    if (
+      !Number.isSafeInteger(updateAt) ||
+      updateAt <= 0 ||
+      !Number.isInteger(card) ||
+      card < 0 ||
+      card > 0xffffffff ||
+      !roles.has(role)
+    )
+      throw new TypeError("Invalid card image place");
+    if (!positiveDimension(maxWidth) || !positiveDimension(maxHeight))
+      throw new RangeError("Invalid image bounds");
+    if (revision && updateAt < revision.updateAt) throw superseded;
+    if (revision?.updateAt !== updateAt) {
+      revision?.controller.abort(superseded);
+      revision = { updateAt, controller: new AbortController() };
+    }
+    return revision.controller.signal;
+  }
   let closed: Promise<void> | undefined;
   function close() {
     if (!closed) {
@@ -70,26 +103,61 @@ export async function openCardImageView(
   }
 
   return {
+    async readImage(place: CardImageRequest, caller: AbortSignal) {
+      if (!sources) throw new TypeError("Missing image source owner");
+      caller.throwIfAborted();
+      lifetime.signal.throwIfAborted();
+      const attempt = new AbortController();
+      let retained = false;
+      try {
+        const active = AbortSignal.any([
+          caller,
+          lifetime.signal,
+          attempt.signal,
+          revisionSignal(place),
+        ]);
+        const { updateAt, card, role, maxWidth, maxHeight } = place;
+        const address = await sources.acquire(
+          { kind: "card", view, updateAt, card, role, maxWidth, maxHeight },
+          active,
+        );
+        active.throwIfAborted();
+        const image = new Image();
+        image.src = address.url;
+        let decoded = true;
+        try {
+          await waitForImageRead(image.decode(), active);
+        } catch {
+          decoded = false;
+        }
+        active.throwIfAborted();
+        const result = await waitForImageRead(address.result(active), active);
+        active.throwIfAborted();
+        if (result?.status === 204) return null;
+        const meta = result?.picture;
+        const format = meta && cardFormats[meta.format - 1];
+        if (!decoded || result?.status !== 200 || !meta || !format)
+          throw new Error("Card image unavailable");
+        retained = true;
+        return {
+          url: address.url,
+          format,
+          sourceWidth: meta.sourceWidth,
+          sourceHeight: meta.sourceHeight,
+        };
+      } finally {
+        if (!retained) attempt.abort();
+      }
+    },
     close,
-    async readFrame(
-      { updateAt, card, role, maxWidth, maxHeight }: CardImageRequest,
-      caller?: AbortSignal,
-    ) {
-      const active = caller
+    async readFrame(place: CardImageRequest, caller?: AbortSignal) {
+      const { updateAt, card, role, maxWidth, maxHeight } = place;
+      const callerLifetime = caller
         ? AbortSignal.any([lifetime.signal, caller])
         : lifetime.signal;
+      callerLifetime.throwIfAborted();
+      const active = AbortSignal.any([callerLifetime, revisionSignal(place)]);
       active.throwIfAborted();
-      if (
-        !Number.isSafeInteger(updateAt) ||
-        updateAt <= 0 ||
-        !Number.isInteger(card) ||
-        card < 0 ||
-        card > 0xffffffff ||
-        !roles.has(role)
-      )
-        throw new TypeError("Invalid card image place");
-      if (!positiveDimension(maxWidth) || !positiveDimension(maxHeight))
-        throw new RangeError("Invalid image bounds");
 
       return readPreparedImage(
         {

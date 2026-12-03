@@ -1,0 +1,242 @@
+import { invoke } from "@tauri-apps/api/core";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { AttachmentImageRequest } from "./attachment-image.ts";
+
+export type ImageTarget =
+  | { kind: "team" | "profile"; id: string; version: number }
+  | { kind: "emoji"; id: string }
+  | { kind: "attachment"; request: AttachmentImageRequest }
+  | {
+      kind: "card";
+      view: number;
+      updateAt: number;
+      card: number;
+      role: "authorIcon" | "thumbnail" | "image" | "footerIcon";
+      maxWidth: number;
+      maxHeight: number;
+    };
+export type ImageResult = {
+  status: number;
+  picture: { sourceWidth: number; sourceHeight: number; format: number } | null;
+};
+type ImageAddress = {
+  url: string;
+  result: (signal: AbortSignal) => Promise<ImageResult | null>;
+};
+type Entry = {
+  owner: AbortController;
+  readers: number;
+  ready: Promise<ImageAddress>;
+  path?: string;
+  address?: ImageAddress;
+};
+
+// A cancelled reader can leave while another reader keeps the native grant alive.
+export function waitForImageRead<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+    work
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+// Shares address registration only. The WebView owns loading and decoded images.
+export function accountImageSources(
+  rid: number,
+  lifetime: AbortSignal,
+  missingEmoji?: (id: string) => void,
+) {
+  const sources = new Map<string, Entry>();
+  const idleEmoji = new Map<string, Entry>();
+  const origin =
+    import.meta.env.UMMKA_PLATFORM === "android"
+      ? "http://ummka-image.localhost"
+      : "ummka-image://localhost";
+  function nativeTarget(source: ImageTarget): ImageTarget {
+    const { kind } = source;
+    switch (kind) {
+      case "team":
+      case "profile":
+        return { kind, id: source.id, version: source.version };
+      case "emoji":
+        return { kind, id: source.id };
+      case "card": {
+        const { view, updateAt, card, role, maxWidth, maxHeight } = source;
+        return { kind, view, updateAt, card, role, maxWidth, maxHeight };
+      }
+      case "attachment": {
+        const { fileId, variant, access, maxWidth, maxHeight } = source.request;
+        return {
+          kind,
+          request: { fileId, variant, access, maxWidth, maxHeight },
+        };
+      }
+    }
+  }
+  function revoke(entry: Entry) {
+    entry.owner.abort(new DOMException("Image source released", "AbortError"));
+    if (entry.path)
+      void invoke("revoke_image_source", { path: entry.path }).catch(() => {});
+  }
+  lifetime.addEventListener(
+    "abort",
+    () => {
+      const entries = [...sources.values()];
+      sources.clear();
+      idleEmoji.clear();
+      for (const entry of entries) revoke(entry);
+    },
+    { once: true },
+  );
+  function retireEmoji(emojiId: string) {
+    const id = JSON.stringify(nativeTarget({ kind: "emoji", id: emojiId }));
+    const entry = sources.get(id);
+    sources.delete(id);
+    idleEmoji.delete(id);
+    if (entry) revoke(entry);
+    missingEmoji?.(emojiId);
+  }
+  return {
+    retireEmoji,
+    peek(source: ImageTarget) {
+      return sources.get(JSON.stringify(nativeTarget(source)))?.address;
+    },
+    acquire(target: ImageTarget, signal: AbortSignal) {
+      lifetime.throwIfAborted();
+      signal.throwIfAborted();
+      const source = nativeTarget(target);
+      const id = JSON.stringify(source);
+      let entry = sources.get(id);
+      if (!entry) {
+        const ready = invoke<string>("grant_image_source", { rid, source })
+          .then((path) => {
+            if (sources.get(id) !== created) {
+              void invoke("revoke_image_source", { path }).catch(() => {});
+              throw new DOMException("Image source released", "AbortError");
+            }
+            const address = {
+              url: `${origin}/${path}`,
+              result: async (signal: AbortSignal) => {
+                const active = AbortSignal.any([
+                  signal,
+                  lifetime,
+                  created.owner.signal,
+                ]);
+                active.throwIfAborted();
+                const result = await waitForImageRead(
+                  invoke<ImageResult | null>("image_source_result", { path }),
+                  active,
+                );
+                active.throwIfAborted();
+                if (source.kind === "emoji" && result?.status === 404)
+                  retireEmoji(source.id);
+                return result;
+              },
+            };
+            created.path = path;
+            created.address = address;
+            return address;
+          })
+          .catch((error) => {
+            if (sources.get(id) === created) sources.delete(id);
+            throw error;
+          });
+        const created: Entry = {
+          owner: new AbortController(),
+          readers: 0,
+          ready,
+        };
+        entry = created;
+        sources.set(id, entry);
+      }
+      idleEmoji.delete(id);
+      const held = entry;
+      held.readers++;
+      const active = AbortSignal.any([signal, lifetime, held.owner.signal]);
+      let released = false;
+      function release() {
+        if (released) return;
+        released = true;
+        active.removeEventListener("abort", release);
+        if (--held.readers || sources.get(id) !== held) return;
+        // Preserve the URL when the picker closes. No image bytes are retained here.
+        if (source.kind === "emoji" && held.address) {
+          idleEmoji.set(id, held);
+          if (idleEmoji.size > 1024) {
+            for (const [oldest, unused] of idleEmoji) {
+              idleEmoji.delete(oldest);
+              sources.delete(oldest);
+              revoke(unused);
+              break;
+            }
+          }
+        } else {
+          sources.delete(id);
+          revoke(held);
+        }
+      }
+      active.addEventListener("abort", release, { once: true });
+      return waitForImageRead(held.ready, active).then(
+        (address) => {
+          active.throwIfAborted();
+          return address;
+        },
+        (error) => {
+          release();
+          throw error;
+        },
+      );
+    },
+  };
+}
+
+export type ImageSources = Omit<
+  ReturnType<typeof accountImageSources>,
+  "retireEmoji"
+>;
+
+export async function prepareProfileImage(
+  sources: ImageSources,
+  identity: { id: string; lastPictureUpdate: number },
+  signal: AbortSignal,
+) {
+  const owner = new AbortController();
+  const active = AbortSignal.any([owner.signal, signal]);
+  try {
+    const source = await sources.acquire(
+      { kind: "profile", id: identity.id, version: identity.lastPictureUpdate },
+      active,
+    );
+    active.throwIfAborted();
+    const image = new Image();
+    image.src = source.url;
+    try {
+      await waitForImageRead(image.decode(), active);
+    } catch (error) {
+      active.throwIfAborted();
+      const result = await waitForImageRead(source.result(active), active);
+      active.throwIfAborted();
+      if (result && result.status >= 400 && result.status <= 599)
+        throw new ResponseError(
+          new Response(null, { status: result.status }),
+          "Profile image unavailable",
+        );
+      throw error;
+    }
+    active.throwIfAborted();
+    return {
+      url: source.url,
+      weight: image.naturalWidth * image.naturalHeight * 4,
+      release: () => owner.abort(),
+    };
+  } catch (error) {
+    owner.abort();
+    throw error;
+  }
+}

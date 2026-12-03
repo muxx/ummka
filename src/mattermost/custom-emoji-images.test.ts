@@ -166,3 +166,52 @@ test("reuses a displayed image URL and revokes it after eviction or account reti
     vi.unstubAllGlobals();
   }
 });
+
+test("confirmed deletion revokes a borrowed URL even after eviction", async () => {
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:evicted");
+      static revokeObjectURL = revoke;
+    },
+  );
+  try {
+    const owner = new AbortController();
+    const image = new Blob([new Uint8Array(7 * 1024 * 1024)]);
+    const read = shareCustomEmojiImages(
+      async () => ({ kind: "found", image }),
+      owner.signal,
+    );
+    await read("a");
+    const borrowed = read.borrow("a");
+    expect(borrowed?.url).toBe("blob:evicted");
+    await read("b");
+    expect(read.borrow("a")).toBeUndefined();
+    expect(revoke).not.toHaveBeenCalled();
+    read.invalidate("a");
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:evicted");
+    borrowed?.release();
+    owner.abort();
+    expect(revoke).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("confirmed deletion between a response and its reader cancels delivery", async () => {
+  const owner = new AbortController();
+  const image = new Blob(["first"]);
+  let deliver!: (value: { kind: "found"; image: Blob }) => void;
+  const response = new Promise<{ kind: "found"; image: Blob }>((resolve) => {
+    deliver = resolve;
+  });
+  const read = shareCustomEmojiImages(() => response, owner.signal);
+  const observed = read("a");
+  deliver({ kind: "found", image });
+  await Promise.resolve();
+  await Promise.resolve();
+  read.invalidate("a");
+  await expect(observed).rejects.toMatchObject({ name: "AbortError" });
+  owner.abort();
+});
