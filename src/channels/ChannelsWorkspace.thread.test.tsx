@@ -1276,9 +1276,10 @@ test("a system event shares the inline profile control and keeps its time in the
       },
     ],
   });
-  const mention = await screen.findByRole("button", { name: "@reader" });
+  const message = await screen.findByText("Hello");
+  const mention = within(message).getByRole("button", { name: "@reader" });
   const event = await screen.findByRole("article", { name: "System event" });
-  const person = within(event).getByRole("button", { name: "reader" });
+  const person = within(event).getByRole("button", { name: "@reader" });
   expect(person.className).toBe(mention.className);
   expect(person.dataset.self).toBe(mention.dataset.self);
   expect(person.dataset.self).toBeDefined();
@@ -1328,7 +1329,9 @@ test.each(["third addition", "pin", "group split"] as const)(
           name: `and ${people.length - 1} others`,
         }),
       );
-    const name = await screen.findByRole("button", { name: profile.username });
+    const name = await screen.findByRole("button", {
+      name: `@${profile.username}`,
+    });
     fireEvent.click(name);
     const dialog = await screen.findByRole("dialog");
     const close = within(dialog).getByRole("button", { name: "Close" });
@@ -1364,7 +1367,7 @@ test.each(["third addition", "pin", "group split"] as const)(
     }
     if (change === "pin") {
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "bob" }),
+        screen.getByRole("button", { name: "@bob" }),
       );
       return;
     }

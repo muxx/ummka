@@ -21,6 +21,7 @@ import {
   PersonReference,
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
+import { withMentionPrefix } from "./published-mentions.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import "./system-event.css";
 
@@ -193,14 +194,17 @@ function Person({
   const scope = useContext(PublishedMentionProfiles);
   const present = useContext(PresentEventProfile);
   const person = author(id);
+  const name = person?.name || handle;
   const label =
     you && scope?.userId === id
       ? locale === "ru"
         ? "вы"
         : "you"
-      : person?.name ||
-        (handle && "@" + handle) ||
-        (locale === "ru" ? "участник" : "member");
+      : name
+        ? withMentionPrefix(name)
+        : locale === "ru"
+          ? "участник"
+          : "member";
   const { open, card } = useProfileTrigger(person?.profile?.id, scope, locale);
   return open ? (
     <>
@@ -329,7 +333,7 @@ export function SystemEventText({
   const toggle = others.length > 0 && (
     <button
       type="button"
-      className="system-event__link"
+      className="system-event__link reading-disclosure-action"
       aria-expanded={expanded}
       onClick={(event) => {
         keyboardOpening.current = !expanded && event.detail === 0;
@@ -366,7 +370,7 @@ export function SystemEventText({
       )}
       {!ru && expanded && destination}
       {toggle && <> {toggle}</>}
-      {ru ? <> · Инициатор — {actor}</> : !expanded && destination}
+      {ru ? <> · Инициатор&nbsp;— {actor}</> : !expanded && destination}
     </>
   );
 }

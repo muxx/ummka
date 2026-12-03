@@ -30,11 +30,15 @@ export function requestedMentionNames(handles: Iterable<string>) {
   return [...usernames].sort();
 }
 
+export function withMentionPrefix(name: string) {
+  return name.startsWith("@") ? name : `@${name}`;
+}
+
 export function mentionDisplayName(
   profile: ChannelProfile,
   format: NameFormat,
 ) {
-  return `@${teammateName(profile, format)}`;
+  return withMentionPrefix(teammateName(profile, format));
 }
 
 export function unclaimedGroupMentions(

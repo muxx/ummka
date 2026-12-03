@@ -12,8 +12,10 @@
   text-align: start;
   cursor: pointer;
 }
-.reading-disclosure-action:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .reading-disclosure-action:hover {
+    text-decoration: underline;
+  }
 }
 .reading-disclosure-action:focus {
   --focus-offset: 2px;

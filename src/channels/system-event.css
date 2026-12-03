@@ -43,7 +43,6 @@
   font: inherit;
   color: var(--link);
   cursor: pointer;
-  text-decoration: underline;
   text-underline-offset: 0.13em;
 }
 @media (pointer: coarse) {
