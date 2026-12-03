@@ -755,10 +755,32 @@ test.each([
 );
 
 test("archive requires the open team's joined channel and is revoked by a denied confirmation read", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const { account } = namedPost({ cross: true });
   const readSidebar = account.readTeamSidebar.getMockImplementation();
   const selectTeam = account.selectJoinedTeam.getMockImplementation();
   if (!readSidebar || !selectTeam) throw Error("Fixture team access required");
+  const visit = deferred();
+  const viewed = deferred();
+  account.recordChannelVisit.mockImplementation(
+    async (_team: string, channel: string | null) => {
+      if (channel !== design) return null;
+      viewed.resolve();
+      await visit.promise;
+      return {
+        channelId: channel,
+        order: "12",
+        counts: {
+          lastViewedAt: 21,
+          msgCount: 7,
+          msgCountRoot: 4,
+          mentionCount: 0,
+          mentionCountRoot: 0,
+          urgentMentionCount: 0,
+        },
+      };
+    },
+  );
   const joined = deferred();
   const reading = deferred();
   let enteredSummer = false;
@@ -801,6 +823,7 @@ test("archive requires the open team's joined channel and is revoked by a denied
   ).toBeNull();
   expect(account.changeTeamChannelArchive).not.toHaveBeenCalled();
   await act(async () => joined.resolve());
+  await viewed.promise;
   fireEvent.click(await screen.findByRole("menuitem", archive));
   const dialog = await screen.findByRole("dialog", {
     name: "Archive channel “Design”?",
@@ -815,7 +838,7 @@ test("archive requires the open team's joined channel and is revoked by a denied
     kind: "applied",
     channelId: design,
   });
-  account.refreshTeamSidebar.mockImplementationOnce(async () => {
+  account.refreshTeamSidebar.mockImplementation(async () => {
     checking.resolve();
     await deny.promise;
     throw new ResponseError(new Response(null, { status: 403 }));
@@ -826,6 +849,10 @@ test("archive requires the open team's joined channel and is revoked by a denied
   await within(dialog).findByText("Checking the channel…");
   expect(confirm.getAttribute("aria-disabled")).toBe("true");
   expect(screen.queryByText("The channel is archived.")).toBeNull();
+  const beforeVisitReceipt = account.refreshTeamSidebar.mock.calls.length;
+  await act(async () => visit.resolve());
+  expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(beforeVisitReceipt);
+  expect(within(dialog).queryByText("Checking the channel…")).toBeTruthy();
   await act(async () => deny.resolve());
   await screen.findByText(
     "The channel is unavailable. Couldn’t confirm the change.",

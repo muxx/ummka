@@ -70,6 +70,8 @@ export function adoptPostOrder<T extends { createAt: number }>(
 export function createLiveUnread() {
   let state = empty;
   let atEnd = true;
+  let entry: string | null = null;
+  let entrySettled = false;
   // Older timestamps cannot replay a settled row. Keep identity for ties.
   let knownTail = 0;
   const observed = new Map<string, number>();
@@ -129,7 +131,10 @@ export function createLiveUnread() {
         changed = true;
       }
     if (readingAway && addressed.size) {
-      if (atEnd) boundary.clear();
+      if (atEnd) {
+        if (entry !== null) entrySettled = true;
+        boundary.clear();
+      }
       for (const [id, stamp] of episodePosts) {
         if (!addressed.has(id)) continue;
         boundary.set(id, stamp);
@@ -160,6 +165,17 @@ export function createLiveUnread() {
 
   return {
     getSnapshot: () => state,
+    positionEntry(post: Pick<LocalPost, "id" | "rootId" | "createAt"> | null) {
+      if (entrySettled || (post?.id ?? null) === entry) return;
+      const boundary = new Map(state.boundary);
+      if (entry && !state.fresh.has(entry)) boundary.delete(entry);
+      entry = post?.id ?? null;
+      if (post && readable(post.id, post)) {
+        boundary.set(post.id, { rootId: post.rootId, createAt: post.createAt });
+        if (!view?.latest || !view.following) atEnd = false;
+      }
+      publish({ ...state, boundary });
+    },
     observeView(rows: readonly TimedId[], latest: boolean, following: boolean) {
       if (
         view?.rows === rows &&
@@ -310,6 +326,7 @@ export function createLiveUnread() {
       updateEpisode(readingAway, removed.size ? wasRemoved : undefined);
     },
     denyAccess() {
+      entry = null;
       addressed.clear();
       episodePosts.clear();
       atEnd = true;

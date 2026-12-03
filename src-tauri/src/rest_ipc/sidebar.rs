@@ -1,8 +1,9 @@
 use super::{exchange::ExchangeError, session};
 use crate::{
     history::{
-        HistoryError, SidebarData, SidebarLoad, SidebarSelectionDestination, SidebarSelectionMode,
-        SidebarSelectionReceipt, SidebarSnapshot,
+        ChannelMemberCounts, ChannelMemberLoad, HistoryError, SidebarData, SidebarLoad,
+        SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
+        SidebarSnapshot,
     },
     sessions::AccountSessions,
 };
@@ -92,5 +93,53 @@ pub(crate) fn cancel_sidebar_load<R: Runtime>(
 ) -> Result<(), ExchangeError> {
     session(&webview, rid)?
         .take_pending::<PendingSidebar>(load, ExchangeError::UnknownDirectoryLoad)?;
+    Ok(())
+}
+
+struct PendingMember(ChannelMemberLoad);
+impl Resource for PendingMember {}
+
+#[tauri::command]
+pub(crate) async fn begin_channel_member_load<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+    channel_id: String,
+) -> Result<Option<ResourceId>, ExchangeError> {
+    let account = session(&webview, rid)?;
+    let pending = account
+        .with_history(&webview.state::<AccountSessions>(), move |db| {
+            db.begin_channel_member_load(team_id, channel_id)
+        })
+        .await?;
+    let mut resources = account.open_resources()?;
+    Ok(pending.map(|load| resources.add(PendingMember(load))))
+}
+#[tauri::command]
+pub(crate) async fn store_channel_member_counts<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+    data: serde_json::Value,
+) -> Result<Option<String>, ExchangeError> {
+    let account = session(&webview, rid)?;
+    let pending =
+        account.take_pending::<PendingMember>(load, ExchangeError::UnknownDirectoryLoad)?;
+    account
+        .with_history(&webview.state::<AccountSessions>(), move |db| {
+            let data: ChannelMemberCounts =
+                serde_json::from_value(data).map_err(|_| HistoryError::InvalidDirectory)?;
+            db.store_channel_member_counts(pending.0, data)
+        })
+        .await
+}
+#[tauri::command]
+pub(crate) fn cancel_channel_member_load<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+) -> Result<(), ExchangeError> {
+    session(&webview, rid)?
+        .take_pending::<PendingMember>(load, ExchangeError::UnknownDirectoryLoad)?;
     Ok(())
 }

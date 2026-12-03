@@ -1523,6 +1523,7 @@ test("opens a native account by installation and user ID", async () => {
     "readWorkingDrafts",
     "readWorkspaceSettings",
     "reconcileChannelMembership",
+    "recordChannelVisit",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
@@ -2489,6 +2490,70 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
+test("a visit stores only its signed membership while departure and an absent catalog row issue no member read", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const teamId = "t".repeat(26),
+    channelId = "c".repeat(26);
+  const view = vi
+    .spyOn(ChannelsApi.prototype, "viewChannelRaw")
+    .mockImplementation(async ({ viewChannelRequest }) => ({
+      raw: new Response(),
+      value: async () => ({
+        status: "OK",
+        lastViewedAtTimes: viewChannelRequest.channelId
+          ? { [channelId]: 7 }
+          : {},
+      }),
+    }));
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockResolvedValue({ teamId, channels: [], categories: [] });
+  const counts = {
+    lastViewedAt: 7,
+    msgCount: 4,
+    msgCountRoot: 3,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  };
+  const membership = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
+  try {
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce("13");
+    expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
+      channelId,
+      order: "13",
+      counts,
+    });
+    expect(ipc).toHaveBeenCalledWith("store_channel_member_counts", {
+      load: 23,
+      rid: 7,
+      data: { channelId, userId: "u".repeat(26), ...counts },
+    });
+    ipc.mockResolvedValueOnce(null);
+    await account.recordChannelVisit(teamId, channelId);
+    await account.recordChannelVisit(teamId, null);
+    expect(membership).toHaveBeenCalledExactlyOnceWith(
+      { userId: "u".repeat(26), channelId },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(
+      view.mock.calls.map(([request]) => request.viewChannelRequest.channelId),
+    ).toEqual([channelId, channelId, ""]);
+  } finally {
+    membership.mockRestore();
+    view.mockRestore();
+    read.mockRestore();
+    await account.close();
+  }
+});
+
 test("aborting an active channel directory releases the native ticket and skips publication", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(

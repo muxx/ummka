@@ -860,7 +860,7 @@ async function checkComposerTyping(
           document.visibilityState !== "visible"
         )
           throw Error(
-            "The reconnected editor has no visible, confirmed typing policy",
+            `The reconnected editor policy is enabled=${account.composerTyping.enabled()}, visibility=${document.visibilityState}`,
           );
       },
       { timeout: 5000 },

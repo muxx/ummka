@@ -44,6 +44,7 @@ import type { DraftLocation } from "../mattermost/native-rest.ts";
 import {
   channelUnreadCounts,
   conversationRow,
+  unreadVisitTime,
   visibleSidebar,
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -94,6 +95,7 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
+import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -916,10 +918,11 @@ export function ChannelsWorkspace({
     storedSnapshot,
   );
   const { available, departed } = sidebarActions;
-  const snapshot = useMemo(
+  const availableSnapshot = useMemo(
     () => available(storedSnapshot),
     [available, storedSnapshot],
   );
+  const snapshot = useVisitedSidebar(connection, availableSnapshot);
   const published = useMemo(() => available(stored), [available, stored]);
   const directory = {
     ...storedDirectory,
@@ -964,7 +967,7 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const displaySidebar = sidebarActions.display;
+  const displaySidebar = useVisitedSidebar(connection, sidebarActions.display);
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,
@@ -1268,6 +1271,10 @@ export function ChannelsWorkspace({
       ? restoredChannel
       : null;
   const returningComposerHeight = restoration?.composerHeight;
+  const previousVisit = unreadVisitTime(
+    channel,
+    settings?.collapsedThreads ?? null,
+  );
   const timeline = useChannelTimeline(
     connection,
     team.id,
@@ -1277,6 +1284,7 @@ export function ChannelsWorkspace({
     sessionIssue,
     (!readingInbox ? position?.request : undefined) ?? restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
+    previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
   );
   useLayoutEffect(() => {
     // The reader has taken this snapshot. Keep the route and coordinates,
@@ -1288,6 +1296,32 @@ export function ChannelsWorkspace({
       current === restoration ? { ...current, request } : current,
     );
   }, [restoration]);
+  const channelVisible =
+    !switchingChannel &&
+    !directoryOpen &&
+    !inbox.visible &&
+    !draftVisible &&
+    !collections.view &&
+    (!compact || page === "conversation");
+  const retryVisit = useChannelVisit(
+    connection,
+    team.id,
+    channelVisible &&
+      !directoryDenied &&
+      timeline.canRetry &&
+      ![
+        "forbidden",
+        "session",
+        "unauthorized",
+        "unavailable",
+        "inaccessible",
+      ].includes(timeline.notice ?? timeline.status)
+      ? chosen
+      : null,
+    timeline.status === "ready" && !!timeline.page,
+    online,
+    sessionIssue,
+  );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
     draftRoom &&
@@ -1716,6 +1750,10 @@ export function ChannelsWorkspace({
       !returning &&
       switchingChannel &&
       collapsedThreads !== null &&
+      unreadVisitTime(
+        snapshot?.data.channels.find((room) => room.id === id),
+        collapsedThreads,
+      ) === null &&
       retainedChannels.has(id);
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
@@ -5843,6 +5881,7 @@ export function ChannelsWorkspace({
               retry={timeline.showLatest}
             />
           )}
+          {retryVisit && notice(text.visitFailed, retryVisit, true)}
           {historyIssue &&
             notice(
               historyIssue,
@@ -5856,6 +5895,8 @@ export function ChannelsWorkspace({
             )}
           {chosen && settings && showTimeline && (
             <ConversationTimeline
+              initialUnreadId={timeline.initialUnreadId}
+              visible={channelVisible}
               viewport={timeline.viewport}
               unread={channelUnread}
               onOpenUnread={timeline.loadUnread}

@@ -200,10 +200,13 @@ macro_rules! card_objects {
         card_objects!(@owner CREATE_OWNER; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
     (@owner $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+        card_objects!(@channel SIDEBAR_CHANNEL_V19; $owner $(, $windows)?; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
+    };
+    (@channel $channel:expr; $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
             @owner $owner $(, $windows)?; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
-            SIDEBAR_CHANNEL_V19,
+            $channel,
             $drafts,
             TEAM_SEARCH,
             TEAM_SEARCH_ORDER,
@@ -232,8 +235,11 @@ macro_rules! reaction_event_objects {
         reaction_event_objects!(@owner CREATE_OWNER; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
     (@owner $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+        reaction_event_objects!(@channel SIDEBAR_CHANNEL_V19; $owner $(, $windows)?; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
+    };
+    (@channel $channel:expr; $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @owner $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @channel $channel; $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1270,6 +1276,27 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &["ALTER TABLE history_post ADD COLUMN channel_event TEXT"],
         objects: SYSTEM_EVENT_OBJECTS,
     },
+    Migration {
+        statements: &[CHANNEL_READ_STATE],
+        objects: CHANNEL_READ_STATE_OBJECTS,
+    },
+    Migration {
+        statements: &[include_str!("migrations/0078_copy_channel_read_state.sql")],
+        objects: CHANNEL_READ_STATE_OBJECTS,
+    },
+    Migration {
+        statements: &[
+            "ALTER TABLE sidebar_channel DROP COLUMN total_msg_count",
+            "ALTER TABLE sidebar_channel DROP COLUMN total_msg_count_root",
+            "ALTER TABLE sidebar_channel DROP COLUMN last_viewed_at",
+            "ALTER TABLE sidebar_channel DROP COLUMN msg_count",
+            "ALTER TABLE sidebar_channel DROP COLUMN msg_count_root",
+            "ALTER TABLE sidebar_channel DROP COLUMN mention_count",
+            "ALTER TABLE sidebar_channel DROP COLUMN mention_count_root",
+            "ALTER TABLE sidebar_channel DROP COLUMN urgent_mention_count",
+        ],
+        objects: NORMALIZED_SIDEBAR_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1335,10 +1362,24 @@ const WINDOW_SPAN_OBJECTS: &[&str] = &reaction_event_objects!(
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION
 );
+const POSTS_V76: &str = include_str!("migrations/0076_posts_schema.sql");
 const SYSTEM_EVENT_OBJECTS: &[&str] = &reaction_event_objects!(
-    @owner OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; include_str!("migrations/0076_posts_schema.sql"); COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    @owner OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V76; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION
+);
+
+const CHANNEL_READ_STATE: &str = include_str!("migrations/0077_channel_read_state.sql");
+const SIDEBAR_CHANNEL_V79: &str = include_str!("migrations/0079_sidebar_channel_schema.sql");
+const CHANNEL_READ_STATE_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V76; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE
+);
+const NORMALIZED_SIDEBAR_OBJECTS: &[&str] = &reaction_event_objects!(
+    @channel SIDEBAR_CHANNEL_V79; OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V76; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE
 );
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();

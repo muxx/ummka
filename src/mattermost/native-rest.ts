@@ -249,6 +249,7 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
   type SidebarSelectionReceipt,
@@ -647,6 +648,60 @@ export async function openAccountRestConnection(
   }
   const readTeamSidebar = (teamId: string) =>
     invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
+  function refreshTeamSidebar(
+    teamId: string,
+    signal?: AbortSignal,
+    expected?: ExpectedChannelMembership,
+  ) {
+    return withAccountLifetime(async (active) => {
+      const checks = await membershipChanges.verifyPendingJoins(
+        teamId,
+        async (channelId) => {
+          const state = await observeChannelMembership(
+            config,
+            rid,
+            userId,
+            teamId,
+            channelId,
+            "member",
+            active,
+          );
+          if (state === "localPending") throw "history_storage_unavailable";
+          if (state === "superseded")
+            throw Error("Channel membership check superseded");
+          return state;
+        },
+      );
+      const publishMembership = membershipChanges.beginCatalog(teamId, signal);
+      return refreshNavigation(
+        active,
+        () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+        async () => {
+          const data = projectTeamSidebar(
+            await loadTeamDirectory(config, userId, teamId, active, expected),
+          );
+          checks.validate(data.channels);
+          return data;
+        },
+        async (load, data) => {
+          const stored = await invoke<boolean>("store_team_sidebar", {
+            rid,
+            load,
+            data,
+          });
+          if (stored && !active.aborted) {
+            let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
+            const readStored = () => (snapshot ??= readTeamSidebar(teamId));
+            await checks.stored(readStored);
+            await publishMembership(data.channels, readStored);
+          }
+          return stored;
+        },
+        (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
+      );
+    }, signal);
+  }
+  const channelReads = accountChannelReadState(config, userId, readWhileOpen);
   const visibility = storedConversationVisibility(
     config,
     userId,
@@ -1837,7 +1892,46 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    ...accountChannelReadState(config, userId, readWhileOpen),
+    ...channelReads,
+    recordChannelVisit(teamId: string, channelId: string | null) {
+      return withAccountLifetime(async (signal) => {
+        if (!isMattermostId(teamId))
+          throw new TypeError("Invalid channel visit team.");
+        await channelReads.viewChannel(channelId, signal);
+        if (!channelId) return null;
+        const receipt = await refreshNavigation(
+          signal,
+          () =>
+            invoke<number | null>("begin_channel_member_load", {
+              rid,
+              teamId,
+              channelId,
+            }),
+          async () => {
+            const member = await channels.getChannelMember(
+              { userId, channelId },
+              { signal },
+            );
+            if (member.channelId !== channelId || member.userId !== userId)
+              throw new TypeError("Invalid Mattermost channel membership.");
+            return projectMemberCounts(member);
+          },
+          async (load, counts) => {
+            const order = await invoke<string | null>(
+              "store_channel_member_counts",
+              {
+                rid,
+                load,
+                data: { channelId, userId, ...counts },
+              },
+            );
+            return order === null ? null : { order, channelId, counts };
+          },
+          (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
+        );
+        return receipt || null;
+      });
+    },
     ...accountChannelJoinRequests(config, userId, readWhileOpen),
     readChannelNotifications(channelId: string, signal?: AbortSignal) {
       return readWhileOpen(
@@ -2529,62 +2623,7 @@ export async function openAccountRestConnection(
         }),
       );
     },
-    refreshTeamSidebar(
-      teamId: string,
-      signal?: AbortSignal,
-      expected?: ExpectedChannelMembership,
-    ) {
-      return withAccountLifetime(async (active) => {
-        const checks = await membershipChanges.verifyPendingJoins(
-          teamId,
-          async (channelId) => {
-            const state = await observeChannelMembership(
-              config,
-              rid,
-              userId,
-              teamId,
-              channelId,
-              "member",
-              active,
-            );
-            if (state === "localPending") throw "history_storage_unavailable";
-            if (state === "superseded")
-              throw Error("Channel membership check superseded");
-            return state;
-          },
-        );
-        const publishMembership = membershipChanges.beginCatalog(
-          teamId,
-          signal,
-        );
-        return refreshNavigation(
-          active,
-          () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
-          async () => {
-            const data = projectTeamSidebar(
-              await loadTeamDirectory(config, userId, teamId, active, expected),
-            );
-            checks.validate(data.channels);
-            return data;
-          },
-          async (load, data) => {
-            const stored = await invoke<boolean>("store_team_sidebar", {
-              rid,
-              load,
-              data,
-            });
-            if (stored && !active.aborted) {
-              let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
-              const readStored = () => (snapshot ??= readTeamSidebar(teamId));
-              await checks.stored(readStored);
-              await publishMembership(data.channels, readStored);
-            }
-            return stored;
-          },
-          (load) => invoke<void>("cancel_sidebar_load", { rid, load }),
-        );
-      }, signal);
-    },
+    refreshTeamSidebar,
     refreshTeamRoles(teamId: string, signal?: AbortSignal) {
       return readWhileOpen(() =>
         refreshNavigation(

@@ -44,6 +44,7 @@ type Props = {
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
   unreadId?: string | null;
+  gapsBefore?: readonly string[];
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
   children: (
@@ -128,6 +129,7 @@ export function TimelineDays({
   boundary,
   separateEvents,
   unreadId,
+  gapsBefore,
   unknownDate,
   children,
 }: Props) {
@@ -249,6 +251,7 @@ export function TimelineDays({
       post,
       continuation:
         post.id !== unreadId &&
+        !gapsBefore?.includes(post.id) &&
         reading !== "deleted" &&
         reading !== "unavailable" &&
         continues(previous, member, author),

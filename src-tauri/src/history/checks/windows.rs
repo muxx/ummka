@@ -1,5 +1,5 @@
 use super::{
-    ALICE, account,
+    ALICE, BOB, account,
     posts::{CHANNEL, ROOT},
 };
 use crate::history::{
@@ -453,7 +453,6 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
 
 #[test]
 fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), HistoryError> {
-    use super::BOB;
     use crate::history::windows::read::FIRST_AMONG;
 
     let root = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
@@ -537,8 +536,6 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
 }
 
 fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
-    use super::BOB;
-
     let identity = account(URL, ALICE);
     let mut view = AccountHistory::open(root, &identity)?;
     let mut saved = page(
@@ -575,13 +572,47 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
         view.read_unread_window(CHANNEL, false, 210, 4, 4)?
             .is_none()
     );
-    assert_eq!(
-        ids(&view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap()),
-        [ROOT]
-    );
+    let disconnected = view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap();
+    assert_eq!(ids(&disconnected), [ROOT, A, B, C, D]);
+    assert_eq!(disconnected.gaps_before, [ROOT]);
     assert_eq!(
         ids(&view.read_latest_window(CHANNEL, false, 2)?.unwrap()),
         [A, B]
+    );
+    Ok(())
+}
+
+fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
+    let identity = account(URL, ALICE);
+    let mut view = AccountHistory::open(root, &identity)?;
+    apply(&mut view, &page(focus(A), &[(A, 100)]))?;
+    let mut later = page(WindowSource::Unread, &[(C, 140)]);
+    let PostChange::Save(post) = &mut later.changes[0] else {
+        unreachable!()
+    };
+    post.user_id = BOB.into();
+    apply(&mut view, &later)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let saved = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
+    assert_eq!(ids(&saved), [C, A]);
+    assert_eq!(saved.gaps_before, [C]);
+    let mut bridge = page(WindowSource::Unread, &[(C, 140), (B, 120), (A, 100)]);
+    for change in &mut bridge.changes[..2] {
+        let PostChange::Save(post) = change else {
+            unreachable!()
+        };
+        post.user_id = BOB.into();
+    }
+    apply(&mut view, &bridge)?;
+    drop(view);
+    let mut view = AccountHistory::open(root, &identity)?;
+    let joined = view.read_unread_window(CHANNEL, false, 105, 2, 2)?.unwrap();
+    assert_eq!(ids(&joined), [C, B, A]);
+    assert!(joined.gaps_before.is_empty());
+    assert_eq!(
+        ids(&view.read_unread_window(CHANNEL, false, 105, 0, 0)?.unwrap()),
+        [B]
     );
     Ok(())
 }
@@ -1489,6 +1520,7 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
     signed_edit_that_loses_access_cannot_publish_its_reply(&root.join("superseded-edit"))?;
     signed_edit_denial_preserves_known_version(&root.join("signed-edit-denial"))?;
     archived_point_is_ordered_and_survives_reopen(&root.join("point-denial"))?;
+    joined_visit_blocks(&root.join("joined-visit"))?;
     ties_and_visibility(&root.join("ties"))?;
     explicit_neighbors(&root.join("neighbors"))?;
     replaced_neighbors(&root.join("replacement"))?;
@@ -1771,8 +1803,9 @@ fn disjoint_unread_tail_and_latest_keep_the_newer_requested_window() -> Result<(
         assert_eq!(ids(&latest), [D, C]);
         assert_eq!(latest.newer, WindowEdge::End);
         let unread = store.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
-        assert_eq!(ids(&unread), [B, A]);
-        assert_eq!(unread.newer, WindowEdge::Unknown);
+        assert_eq!(ids(&unread), [D, C, B, A]);
+        assert_eq!(unread.gaps_before, [C]);
+        assert_eq!(unread.newer, WindowEdge::End);
     }
     Ok(())
 }

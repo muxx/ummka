@@ -66,6 +66,7 @@ function account(rid = 1) {
   };
 }
 type Props = {
+  visit?: { userId: string; lastViewedAt: number };
   request?: TimelineRequest;
   access?: ChannelHistoryAccess;
   collapsed?: boolean;
@@ -87,6 +88,7 @@ function open(native: TimelineAccount, props: Props = {}) {
         ended,
         p.request,
         p.access,
+        p.visit,
       ),
     { initialProps: props },
   );
@@ -1714,4 +1716,55 @@ test("the mounted timeline shows a restored signed body without reopening the ch
     native.notify(channelId, undefined, [{ kind: "save", ...restored }]),
   );
   expect(view.result.current.page?.posts).toEqual([restored, old]);
+});
+
+test("opens at the first stored foreign post and freezes the old visit across membership refreshes", async () => {
+  const native = account();
+  const me = "m".repeat(26);
+  const local = page(
+    { ...newer, createAt: 130 },
+    { ...root, createAt: 110 },
+    { ...reply, userId: me, createAt: 105 },
+    { ...old, createAt: 100 },
+  );
+  native.readChannelWindow.mockResolvedValue(local);
+  const initial = { userId: me, lastViewedAt: 100 };
+  const view = open(native, { visit: initial, online: false });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  expect(view.result.current.initialUnreadId).toBe(root.id);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  view.rerender({ visit: { userId: me, lastViewedAt: 140 }, online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  expect(native.refreshChannelHistory.mock.calls[0][0].kind).toBe("unread");
+  expect(
+    native.readChannelWindow.mock.calls.every(
+      ([request]) => request.kind === "unread" && request.lastViewedAt === 100,
+    ),
+  ).toBe(true);
+  expect(view.result.current.initialUnreadId).toBe(root.id);
+});
+
+test("an unavailable row moves the visit gap to the next visible row in its block", async () => {
+  const local = { ...page(newer, root, old), gapsBefore: [root.id] };
+  const native = account();
+  native.readChannelWindow.mockResolvedValue(local);
+  const view = open(native, {
+    online: false,
+    visit: { userId: "me", lastViewedAt: 0 },
+  });
+  await waitFor(() => expect(view.result.current.page?.posts).toHaveLength(3));
+  act(() =>
+    view.result.current.restrictHistory({
+      kind: "unavailable",
+      postId: root.id,
+    }),
+  );
+  expect(view.result.current.page?.gapsBefore).toEqual([newer.id]);
+  act(() =>
+    view.result.current.restrictHistory({
+      kind: "unavailable",
+      postId: old.id,
+    }),
+  );
+  expect(view.result.current.page?.gapsBefore).toEqual([]);
 });

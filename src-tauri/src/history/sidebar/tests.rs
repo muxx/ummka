@@ -306,6 +306,9 @@ fn upgrades_populated_directories_with_unknown_roles_and_restores_the_next_assig
         assert!(next.store_team_directory(load, &team.teams, None).unwrap());
         channels.data.channels[0].roles = Some("custom_writer channel_user".into());
         save(&mut next, TEAM, &channels.data);
+        let updated = next.read_sidebar(TEAM).unwrap().unwrap();
+        assert_ne!(channels.member_orders, updated.member_orders);
+        channels.member_orders = updated.member_orders;
         drop(next);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]),
@@ -359,6 +362,12 @@ fn scoped_order_and_id_lookups_use_indexes_at_workspace_sizes() {
                 .join(" ");
             assert!(steps.contains(&format!("SEARCH {table} USING")), "{steps}");
             assert!(!steps.contains("TEMP B-TREE"), "{steps}");
+            if sql == READ_CHANNELS {
+                assert!(
+                    steps.contains("SEARCH channel_read_state USING PRIMARY KEY (channel_id=?)"),
+                    "{steps}"
+                );
+            }
             if sql == PRIOR_SELECTION {
                 assert!(steps.contains("channel_id=?"), "{steps}");
             }
@@ -521,12 +530,20 @@ fn upgrades_selected_and_initial_v36_teams_and_preserves_new_state_on_downgrade(
     let root = tempdir().unwrap();
     let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..36]).unwrap();
     let owner = old.restore(&account()).unwrap();
-    let rows = sidebar(2);
+    let rows = sidebar(1);
     let chosen = &rows.channels[0].id;
     old.write(&owner, |tx| {
         tx.execute("INSERT INTO sidebar_team(team_id,published,selected_channel) VALUES(?1,1,?2),(?3,1,NULL)", params![TEAM, chosen, OTHER])?;
-        rows.replace(tx, TEAM)?;
-        rows.replace(tx, OTHER)?;
+        for team in [TEAM, OTHER] {
+            tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,
+                delete_at,last_post_at,last_root_post_at,total_msg_count,total_msg_count_root,last_viewed_at,msg_count,
+                msg_count_root,mention_count,mention_count_root,muted,create_at,roles,shared)
+                VALUES(?1,0,?2,'D','room-0','Room 0','A header','Discussion',0,379,371,61,58,295,55,54,2,1,1,120,'channel_user custom_writer',0)",
+                params![team, chosen])?;
+            tx.execute("INSERT INTO sidebar_category(team_id,position,category_id,kind,display_name,sorting,collapsed,muted)
+                VALUES(?1,0,'custom_category','custom','Primary','manual',0,1)",[team])?;
+            tx.execute("INSERT INTO sidebar_item(team_id,category_position,position,channel_id) VALUES(?1,0,0,?2)",params![team,chosen])?;
+        }
         Ok(())
     }).unwrap();
     let mut interrupted = MIGRATIONS[..36]
@@ -896,4 +913,150 @@ fn replacement_by_team_and_member_uses_existing_indexes() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn upgrading_conflicting_team_marks_keeps_the_selected_teams_complete_row() {
+    let dir = tempdir().unwrap();
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..76]).unwrap();
+    let owner = previous.restore(&account()).unwrap();
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO team_directory(owner,published) VALUES(1,1)", [])?;
+        for (position, team, selected, viewed, mentions) in
+            [(0, TEAM, false, 300, 0), (1, OTHER, true, 100, 2)] {
+            tx.execute("INSERT INTO joined_team(position,team_id,name,display_name,selected)
+                VALUES(?1,?2,?2,?2,?3)", params![position,team,selected])?;
+            tx.execute("INSERT INTO sidebar_team(team_id,published,selection_version)
+                VALUES(?1,1,lower(hex(randomblob(16))))",[team])?;
+            tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,
+                delete_at,muted,last_viewed_at,msg_count,total_msg_count,mention_count)
+                VALUES(?1,0,?2,'D','dm','DM','','',0,0,?3,?3,321,?4)",params![team,USER,viewed,mentions])?;
+            tx.execute("INSERT INTO sidebar_category(team_id,position,category_id,kind,display_name,sorting,collapsed,muted)
+                VALUES(?1,0,'personal','direct_messages','People','manual',0,0)",[team])?;
+            tx.execute("INSERT INTO sidebar_item(team_id,category_position,position,channel_id)
+                VALUES(?1,0,0,?2)",params![team,USER])?;
+        }
+        Ok(())
+    }).unwrap();
+    let mut broken = MIGRATIONS[..79]
+        .iter()
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    const BROKEN: &[&str] = &[MIGRATIONS[78].statements[0], "DROP TABLE missing_fixture"];
+    broken[78].statements = BROKEN;
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken).err(),
+        Some(HistoryError::Storage)
+    );
+    previous
+        .read(&owner, |tx| {
+            let marks = tx
+                .prepare("SELECT last_viewed_at FROM sidebar_channel ORDER BY team_id")?
+                .query_map([], |row| row.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(marks, [300, 100]);
+            Ok(())
+        })
+        .unwrap();
+    let mut upgraded = open(dir.path());
+    for team in [TEAM, OTHER] {
+        let saved = upgraded.read_sidebar(team).unwrap().unwrap().data;
+        assert_eq!(saved.channels[0].last_viewed_at, Some(100));
+        assert_eq!(saved.channels[0].msg_count, Some(100));
+        assert_eq!(saved.channels[0].mention_count, Some(2));
+        assert_eq!(saved.channels[0].total_msg_count, Some(321));
+        assert_eq!(saved.categories[0].channel_ids, [USER]);
+    }
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..76]).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    assert_eq!(
+        open(dir.path())
+            .read_sidebar(TEAM)
+            .unwrap()
+            .unwrap()
+            .data
+            .channels[0]
+            .last_viewed_at,
+        Some(100)
+    );
+}
+
+#[test]
+fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_counts() {
+    for kind in ["D", "G"] {
+        let dir = tempdir().unwrap();
+        let mut db = open(dir.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(2);
+        data.channels[0].kind = kind.into();
+        let id = data.channels[0].id.clone();
+        let counts = || ChannelMemberCounts {
+            channel_id: id.clone(),
+            user_id: USER.into(),
+            last_viewed_at: Some(395),
+            msg_count: Some(61),
+            msg_count_root: Some(58),
+            mention_count: Some(0),
+            mention_count_root: Some(0),
+            urgent_mention_count: Some(0),
+        };
+        save(&mut db, TEAM, &data);
+        save(&mut db, OTHER, &data);
+        let catalog = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let view = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        let order = db
+            .store_channel_member_counts(view, counts())
+            .unwrap()
+            .unwrap();
+        data.categories[0].display_name = "Renamed during visit".into();
+        assert!(db.store_sidebar(catalog, &data).unwrap());
+        drop(db);
+        let mut db = open(dir.path());
+        for team in [OTHER, TEAM] {
+            let saved = db.read_sidebar(team).unwrap().unwrap();
+            assert_eq!(saved.member_orders[&id], order);
+            assert_eq!(saved.data.channels[0].last_viewed_at, Some(395));
+            assert_eq!(
+                saved.data.channels[0].total_msg_count,
+                data.channels[0].total_msg_count
+            );
+            assert_eq!(saved.data.channels[1], data.channels[1]);
+            if team == TEAM {
+                assert_eq!(saved.data.categories, data.categories);
+            }
+        }
+        let late = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        save(&mut db, OTHER, &data);
+        assert!(
+            db.store_channel_member_counts(late, counts())
+                .unwrap()
+                .is_none()
+        );
+        let archived = db
+            .begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap();
+        data.channels[0].delete_at = 400;
+        save(&mut db, TEAM, &data);
+        assert!(
+            db.store_channel_member_counts(archived, counts())
+                .unwrap()
+                .is_none()
+        );
+    }
 }

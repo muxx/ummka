@@ -17,6 +17,7 @@ import {
   openAccountRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import { readRestoredOutgoing } from "./composer-drafts.ts";
+import { seedDirectoryDeparture } from "./directory-departure.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { omittedProfileSample } from "./profile-batch-sample.ts";
@@ -52,6 +53,7 @@ export async function checkFirstTeamChoice(
       throw Error(
         "The first team choice lost the account context, row height, or focus",
       );
+    await seedDirectoryDeparture(server);
     flushSync(() => fireEvent.click(option));
   });
   await fixtureStep("verify-saved-first-team", async () => {

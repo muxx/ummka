@@ -55,9 +55,17 @@ export async function checkChannelTimeline() {
     channelId: string,
     top: number,
     bottom: number,
-    historical = false,
-    multipleDays = false,
-    pageable = false,
+    {
+      historical = false,
+      multipleDays = false,
+      pageable = false,
+      initialUnreadId,
+    }: {
+      historical?: boolean;
+      multipleDays?: boolean;
+      pageable?: boolean;
+      initialUnreadId?: string;
+    } = {},
   ) {
     const posts: LocalChannelWindow["posts"] = [];
     for (let n = top; n >= bottom; n--)
@@ -80,6 +88,7 @@ export async function checkChannelTimeline() {
       root.render(
         <ChannelTimeline
           channelId={channelId}
+          initialUnreadId={initialUnreadId}
           locale="en"
           timeZone="UTC"
           offline={false}
@@ -166,7 +175,7 @@ export async function checkChannelTimeline() {
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
     }
-    draw("scroll-edges", 40, 1, true, false, true);
+    draw("scroll-edges", 40, 1, { historical: true, pageable: true });
     setTimelineScrollTop(pane, (pane.scrollHeight - pane.clientHeight) / 2);
     pane.dispatchEvent(new Event("scroll"));
     if (edgeReads.length)
@@ -242,13 +251,34 @@ export async function checkChannelTimeline() {
       throw Error("Last published message is unreachable");
     draw("short", 20, 20);
     checkShort();
-    draw("older-page", 20, 20, true);
+    draw("older-page", 20, 20, { historical: true });
     if (
       offset(20) > pane.clientHeight / 2 ||
       !pane.textContent?.includes("Later messages")
     )
       throw Error("Older page with a continuation followed the live end");
-    draw("several-days", 46, 1, false, true);
+    for (const width of [320, 820]) {
+      await resize(width, 260);
+      const focus: Element | null = document.activeElement;
+      draw(`unread-${width}`, 55, 1, { initialUnreadId: "28" });
+      const unread = pane.querySelector<HTMLElement>("[data-live-unread]");
+      const offsetFromTop = () =>
+        (unread?.getBoundingClientRect().top ?? 0) -
+        pane.getBoundingClientRect().top;
+      if (
+        unread?.nextElementSibling?.getAttribute("data-post-id") !== "28" ||
+        Math.abs(offsetFromTop() - Math.min(95, pane.clientHeight * 0.17)) >
+          2 ||
+        document.activeElement !== focus
+      )
+        throw Error("timeline-initial-unread-position");
+      pane.scrollTop -= 80;
+      const readingOffset = offsetFromTop();
+      draw(`unread-${width}`, 55, 1, { initialUnreadId: "28" });
+      if (Math.abs(offsetFromTop() - readingOffset) > 2)
+        throw Error("timeline-repeat-unread-position");
+    }
+    draw("several-days", 46, 1, { multipleDays: true });
     for (const width of [390, 820]) {
       await resize(width, 260);
       for (const id of [20, 32, 14]) {

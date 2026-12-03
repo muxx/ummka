@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   type ChannelHistoryAccess,
+  type ChannelVisitBoundary,
   createTimelineReader,
   type TimelineAccount,
   type TimelineRequest,
@@ -21,6 +22,7 @@ export function useChannelTimeline(
   sessionIssue: (issue: "session" | "unauthorized") => void,
   request?: TimelineRequest,
   rememberedAccess?: ChannelHistoryAccess,
+  visit?: ChannelVisitBoundary,
 ) {
   const focus = request?.kind === "focus" ? request : undefined;
   const key = JSON.stringify([
@@ -45,6 +47,7 @@ export function useChannelTimeline(
       collapsed,
       request,
       rememberedAccess,
+      visit,
     ),
   });
   const [current, setCurrent] = useState(owner);
@@ -65,6 +68,7 @@ export function useChannelTimeline(
   }, [state.status, reader]);
   return {
     ...state,
+    initialUnreadId: reader.initialUnreadId,
     viewport: reader.viewport,
     getSnapshot: reader.getSnapshot,
     denyAccess: reader.denyAccess,

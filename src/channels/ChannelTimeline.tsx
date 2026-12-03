@@ -68,6 +68,7 @@ const copy = {
       older: "Couldn’t load earlier messages",
       newer: "Couldn’t load later messages",
     },
+    gap: "History between these messages hasn’t loaded yet.",
     older: "Earlier messages have not been loaded.",
     newer: "Later messages have not been loaded.",
     readOlder: "Show earlier messages",
@@ -84,9 +85,11 @@ const copy = {
     limited: "Более ранние сообщения недоступны на сервере.",
     loading: "Загружаем ленту…",
     failed: {
+      gap: "Лента между этими сообщениями ещё не загружена.",
       older: "Лента выше не загрузилась",
       newer: "Лента ниже не загрузилась",
     },
+    gap: "Лента между этими сообщениями ещё не загружена.",
     older: "Лента выше ещё не загружена.",
     newer: "Лента ниже ещё не загружена.",
     readOlder: "Показать более ранние сообщения",
@@ -97,6 +100,8 @@ const noEdgeReads: TimelineEdgeReads = {};
 const edgeLoading = (edges: TimelineEdgeReads) =>
   edges.older?.status === "loading" || edges.newer?.status === "loading";
 export type TimelineProps = {
+  initialUnreadId?: string | null;
+  visible?: boolean;
   viewport?: TimelineViewport;
   channelId: string;
   page: LocalChannelWindow | null;
@@ -261,6 +266,25 @@ class TimelineScroller extends Component<ScrollProps> {
         (pane.clientHeight - bounds.height) / 2,
     );
     this.clearArrival = showPostArrival(row);
+    return true;
+  }
+  scrollToUnread(id: string) {
+    const pane = this.pane.current;
+    const row = pane?.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(id)}"]`,
+    );
+    const divider = row?.previousElementSibling;
+    if (!pane?.clientHeight || !divider?.matches("[data-live-unread]"))
+      return false;
+    setTimelineScrollTop(
+      pane,
+      pane.scrollTop +
+        divider.getBoundingClientRect().top -
+        pane.getBoundingClientRect().top -
+        Math.min(95, pane.clientHeight * 0.17),
+    );
+    this.followedEndAt = undefined;
+    this.rememberReading(pane);
     return true;
   }
   focusUnread(id: string, loaded = false) {
@@ -859,6 +883,8 @@ class TimelineScroller extends Component<ScrollProps> {
 }
 
 export function ChannelTimeline({
+  initialUnreadId,
+  visible = true,
   viewport,
   channelId,
   page,
@@ -948,6 +974,27 @@ export function ChannelTimeline({
       })
     : feed;
   const live = useLiveUnread(unread, ordered);
+  const first = page?.posts.find((p) => p.id === initialUnreadId);
+  useLayoutEffect(() => {
+    unread?.positionEntry(first ?? null);
+  }, [unread, first]);
+  const marker = unread ? live.marker : initialUnreadId;
+  const landedVisit = useRef<{
+    channelId: string;
+    unread: LiveUnread | undefined;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (
+      !visible ||
+      !initialUnreadId ||
+      marker !== initialUnreadId ||
+      (landedVisit.current?.channelId === channelId &&
+        landedVisit.current.unread === unread)
+    )
+      return;
+    if (scroller.current?.scrollToUnread(initialUnreadId))
+      landedVisit.current = { channelId, unread };
+  }, [channelId, initialUnreadId, marker, unread, visible]);
   useLayoutEffect(() => {
     if (!unreadLanding) return;
     const first = ordered.find(
@@ -1031,21 +1078,24 @@ export function ChannelTimeline({
             new Set([
               address?.anchorId,
               openThreadPostId,
-              live.marker,
+              marker ?? undefined,
               live.first,
+              ...(page?.gapsBefore ?? []),
             ])
           }
           locale={locale}
           timeZone={timeZone}
           author={author}
-          unreadId={live.marker}
+          unreadId={marker}
+          gapsBefore={page?.gapsBefore}
           unknownDate={text.unknownDate}
         >
           {(post, continuation, hasContinuation, members) => (
             <Fragment key={post.localId ?? post.id}>
-              {post.id === live.marker && (
-                <LiveUnreadDivider language={locale} />
+              {page?.gapsBefore?.includes(post.id) && (
+                <div className="timeline-gap">{text.gap}</div>
               )}
+              {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
                 post={post}
                 eventMembers={members}

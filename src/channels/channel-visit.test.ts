@@ -1,0 +1,135 @@
+import { act, renderHook } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  channelVisitQueue,
+  useChannelVisit,
+  useVisitedSidebar,
+} from "./channel-visit.ts";
+
+test("orders receipt, departure and the next channel when the first server response is late", async () => {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const recordChannelVisit = vi.fn(
+    async (_team: string, channel: string | null) => {
+      if (channel === "A") await hold;
+      return null;
+    },
+  );
+  const a = vi.fn(),
+    b = vi.fn();
+  const queue = channelVisitQueue({ recordChannelVisit });
+  queue.select("team", "A", true, a);
+  await vi.waitFor(() =>
+    expect(recordChannelVisit).toHaveBeenCalledWith("team", "A"),
+  );
+  queue.select("team", null, true, a);
+  queue.select("team", "B", true, b);
+  expect(recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+  release();
+  await vi.waitFor(() => expect(b).toHaveBeenCalledTimes(1));
+  expect(a).not.toHaveBeenCalled();
+  expect(recordChannelVisit.mock.calls).toEqual([
+    ["team", "A"],
+    ["team", "B"],
+  ]);
+  queue.select("team", "B", true, b);
+  queue.select("team", null, true, a);
+  await vi.waitFor(() =>
+    expect(recordChannelVisit.mock.calls).toEqual([
+      ["team", "A"],
+      ["team", "B"],
+      ["team", null],
+    ]),
+  );
+});
+
+test("clears the previous active channel on reconnect if the user left it offline", async () => {
+  const recordChannelVisit = vi.fn().mockResolvedValue(null);
+  const receipt = vi.fn();
+  const queue = channelVisitQueue({ recordChannelVisit });
+  queue.select("team", "A", true, receipt);
+  await vi.waitFor(() => expect(receipt).toHaveBeenCalledTimes(1));
+  queue.select("team", "B", false, receipt);
+  queue.select("team", null, false, receipt);
+  expect(recordChannelVisit.mock.calls).toEqual([["team", "A"]]);
+  queue.select("team", null, true, receipt);
+  await vi.waitFor(() =>
+    expect(recordChannelVisit.mock.calls).toEqual([
+      ["team", "A"],
+      ["team", null],
+    ]),
+  );
+});
+
+test("a signed visit updates only its visible row until an equally recent catalog arrives", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const channel = {
+    id: "A",
+    kind: "D",
+    name: "a",
+    displayName: "A",
+    header: "",
+    purpose: "",
+    deleteAt: 0,
+    createAt: 0,
+    lastPostAt: 20,
+    lastRootPostAt: 20,
+    totalMsgCount: 4,
+    totalMsgCountRoot: 4,
+    lastViewedAt: 0,
+    msgCount: 0,
+    msgCountRoot: 0,
+    mentionCount: 2,
+    mentionCountRoot: 2,
+    urgentMentionCount: 0,
+    muted: false,
+  };
+  const sidebar: TeamSidebar = {
+    selectedChannel: "A",
+    memberOrders: { A: "9" },
+    data: { channels: [channel, { ...channel, id: "B" }], categories: [] },
+  };
+  const counts = {
+    lastViewedAt: 20,
+    msgCount: 4,
+    msgCountRoot: 4,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  };
+  const account = {
+    recordChannelVisit: vi.fn(async (_team: string, id: string | null) =>
+      id ? { channelId: id, order: "10", counts } : null,
+    ),
+  };
+  const foreign = { recordChannelVisit: vi.fn().mockResolvedValue(null) };
+  const hook = renderHook(
+    ({ snapshot, owner }) => {
+      useChannelVisit(owner, "team", "A", true, true, () => {});
+      return useVisitedSidebar(owner, snapshot);
+    },
+    { initialProps: { snapshot: sidebar, owner: account } },
+  );
+  try {
+    await act(async () => {});
+    expect(hook.result.current?.data.channels[0]).toEqual({
+      ...channel,
+      ...counts,
+    });
+    expect(hook.result.current?.data.channels[1]).toBe(
+      sidebar.data.channels[1],
+    );
+    expect(hook.result.current?.data.categories).toBe(sidebar.data.categories);
+    const fresh = { ...sidebar, memberOrders: { A: "11" } };
+    hook.rerender({ snapshot: fresh, owner: account });
+    expect(hook.result.current).toBe(fresh);
+    hook.rerender({ snapshot: sidebar, owner: foreign });
+    expect(hook.result.current).toBe(sidebar);
+  } finally {
+    hook.unmount();
+    focus.mockRestore();
+  }
+});

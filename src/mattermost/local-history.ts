@@ -32,6 +32,7 @@ export type LocalPost = Omit<Saved, "kind"> & {
 };
 
 export interface LocalChannelWindow {
+  gapsBefore?: string[];
   posts: LocalPost[];
   newer: Edge;
   older: Edge;

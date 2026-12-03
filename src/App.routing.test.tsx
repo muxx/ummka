@@ -648,6 +648,7 @@ function offlineWorkspace() {
         };
       },
     ),
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
     refreshTeamSidebar: vi.fn(),
     readSavedTeamRoles: vi.fn().mockResolvedValue({
       systemRoles: "",

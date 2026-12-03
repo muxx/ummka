@@ -5113,6 +5113,24 @@ export function webviewServers(
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,
       );
+      const count = (rows: string[], name: string) =>
+        rows.filter((row) => row === name).length;
+      const openings = count(visits, "channel-visit-open");
+      const exits = count(visits, "channel-visit-clear");
+      assert(
+        openings > 0 && exits > 0,
+        "Opening and leaving a visible channel must reach Mattermost",
+      );
+      const memberReads = count(visits, "channel-visit-member");
+      assert(
+        memberReads > 0 && memberReads <= openings,
+        "Expected a scoped signed membership read after visiting a joined channel",
+      );
+      expected.push(
+        ...Array<string>(openings).fill("channel-visit-open"),
+        ...Array<string>(exits).fill("channel-visit-clear"),
+        ...Array<string>(memberReads).fill("channel-visit-member"),
+      );
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,

@@ -334,6 +334,7 @@ export function fixture({
       kind: "unavailable" as const,
       teamId,
     })),
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
     refreshTeamSidebar: vi.fn().mockResolvedValue(true),
     changeTeamChannelArchive: vi.fn<Account["changeTeamChannelArchive"]>(),
     selectSidebarChannel: vi.fn(

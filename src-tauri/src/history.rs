@@ -72,8 +72,9 @@ mod settings;
 pub use settings::{ServerPolicy, ServerPolicyLoad, SidebarPreferences, WorkspaceSettings};
 mod sidebar;
 pub use sidebar::{
-    SidebarCategory, SidebarChannel, SidebarData, SidebarLoad, SidebarSelectionDestination,
-    SidebarSelectionMode, SidebarSelectionReceipt, SidebarSnapshot,
+    ChannelMemberCounts, ChannelMemberLoad, SidebarCategory, SidebarChannel, SidebarData,
+    SidebarLoad, SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
+    SidebarSnapshot,
 };
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};

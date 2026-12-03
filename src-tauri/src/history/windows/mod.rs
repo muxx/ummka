@@ -212,6 +212,8 @@ impl From<Option<String>> for WindowEdge {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowSlice {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gaps_before: Vec<String>,
     pub posts: Vec<StoredPost>,
     pub newer: WindowEdge,
     pub older: WindowEdge,

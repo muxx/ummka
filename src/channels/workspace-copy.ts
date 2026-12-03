@@ -1,5 +1,6 @@
 export const workspaceCopy = {
   en: {
+    visitFailed: "Couldn’t confirm that this channel was read.",
     nav: "Channels",
     account: "Account",
     presence: {
@@ -50,6 +51,7 @@ export const workspaceCopy = {
     },
   },
   ru: {
+    visitFailed: "Не удалось подтвердить прочтение канала.",
     positionLost: "Сообщения, которые вы читали, здесь больше недоступны.",
     latest: "К последним сообщениям",
     nav: "Каналы",
