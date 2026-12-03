@@ -116,7 +116,9 @@
 }
 .thread-follow-slot {
   flex: none;
-  display: grid;
+  min-inline-size: var(--pane-action-size);
+  gap: var(--pane-action-gap);
+  display: flex;
   align-items: center;
 }
 .channels-thread-head .thread-follow-toggle {
@@ -163,7 +165,7 @@
     min-height: 44px;
   }
   .thread-follow-slot {
-    inline-size: 44px;
+    min-inline-size: 44px;
     block-size: 44px;
   }
 }

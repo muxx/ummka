@@ -13,6 +13,7 @@ import {
   readClipboardAllowed,
 } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { isSavedPostWriteRefused } from "../mattermost/post-collection-actions.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
@@ -33,6 +34,7 @@ type SavingConnection = Pick<
 const postActionText = {
   en: {
     actions: "Message actions",
+    markUnread: "Mark as unread",
     reply: "Reply in thread",
     openThread: "Open thread",
     copy: "Copy link",
@@ -62,6 +64,7 @@ const postActionText = {
   },
   ru: {
     actions: "Действия с сообщением",
+    markUnread: "Отметить непрочитанным",
     reply: "Ответить в треде",
     openThread: "Открыть тред",
     copy: "Скопировать ссылку",
@@ -126,6 +129,12 @@ export function usePostActionScope(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   reportFeedback: ReportWorkspaceFeedback,
+  personalUnread?: {
+    surface: "channel" | "thread";
+    channelId: string;
+    busy: boolean;
+    mark(post: LocalPost): void;
+  },
 ) {
   const presentation = useMemo(() => ({ route }), [route]);
   const text = postActionText[locale];
@@ -190,6 +199,7 @@ export function usePostActionScope(
   }
   return {
     allowed,
+    personalUnread,
     canReply,
     account,
     online,

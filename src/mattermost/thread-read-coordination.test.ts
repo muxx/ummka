@@ -94,7 +94,7 @@ function fixture() {
 function unreadCommand() {
   return {
     kind: "unread" as const,
-    lastPost: vi.fn(async () => ({ id: reply, rootId: root })),
+    lastPost: vi.fn(async () => ({ id: reply, rootId: root, createAt: 200 })),
   };
 }
 
@@ -160,9 +160,9 @@ test("an observation cannot release a lost auto PUT, even if the old write appli
     reason: "previous-unknown",
     previous: { action: "auto" },
   });
-  expect((await proof.visit.observe()).unreadReplies).toBe(1);
+  expect((await proof.visit.observe())?.unreadReplies).toBe(1);
   proof.applyRead(timestamp(proof));
-  expect((await proof.visit.observe()).unreadReplies).toBe(0);
+  expect((await proof.visit.observe())?.unreadReplies).toBe(0);
   expect(await proof.visit.auto(observer().signal)).toMatchObject({
     kind: "not-sent",
     reason: "previous-unknown",
@@ -459,4 +459,81 @@ test("late cleanup for the old bound connection keeps a new DM visit and its con
     "POST",
     "PUT",
   ]);
+});
+
+test("a list command on another root preserves the open visit and uses its own target", async () => {
+  const proof = fixture();
+  const other = { ...target, rootId: "b".repeat(26) };
+  const result = await proof.account.withManualTarget(other, (row) =>
+    row.manual(read),
+  );
+  expect(result.kind).toBe("confirmed");
+  expect(proof.writes[0].path).toContain(other.rootId);
+  expect((await proof.visit.auto(observer().signal)).kind).toBe("confirmed");
+  expect(proof.writes[1].path).toContain(target.rootId);
+});
+
+test("a list command on the open root shares the visit and suppresses repeat auto-read", async () => {
+  const proof = fixture();
+  const command = unreadCommand();
+  expect(
+    (await proof.account.withManualTarget(target, (row) => row.manual(command)))
+      .kind,
+  ).toBe("confirmed");
+  expect(await proof.visit.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  expect(proof.writes).toHaveLength(1);
+  expect((await proof.visit.observe())?.id).toBe(target.rootId);
+});
+
+test("opening a list row during its write delivers the receipt and holds automatic reading in its pane", async () => {
+  const proof = fixture();
+  proof.visit.detach();
+  const hold = deferred<void>();
+  proof.holdPreparation(hold.promise);
+  const writing = proof.account.withManualTarget(target, (commands) =>
+    commands.manual(unreadCommand()),
+  );
+  const notify = vi.fn();
+  const pane = proof.account.visit(target, notify);
+  expect(await pane.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  hold.resolve();
+  const result = await writing;
+  expect(result.kind).toBe("confirmed");
+  if (result.kind !== "confirmed")
+    throw new Error("Missing membership receipt");
+  expect(notify).toHaveBeenCalledWith(result.mark, reply, undefined);
+  expect(await pane.auto(observer().signal)).toMatchObject({
+    kind: "not-sent",
+    reason: "busy",
+  });
+  expect(proof.writes).toHaveLength(1);
+});
+
+test("checking an uncertain manual receipt publishes the signed state to the pane and unlocks all actions", async () => {
+  const proof = fixture();
+  proof.visit.detach();
+  const notify = vi.fn();
+  const states: string[] = [];
+  const unsubscribe = proof.account.subscribeActions(root, () => {
+    const state = proof.account.actionState(root);
+    if (states.at(-1) !== state) states.push(state);
+  });
+  const pane = proof.account.visit(target, notify);
+  proof.request.mockRejectedValueOnce(new Error("lost receipt"));
+  expect((await pane.manual(unreadCommand())).kind).toBe("unknown");
+  expect(proof.account.actionState(root)).toBe("check");
+  const state = await proof.account.withManualTarget(target, (commands) =>
+    commands.observe(),
+  );
+  expect(notify).toHaveBeenCalledWith(state, undefined, true);
+  expect(proof.account.actionState(root)).toBe("ready");
+  expect(states).toEqual(["pending", "check", "ready"]);
+  expect(proof.writes).toHaveLength(1);
+  unsubscribe();
 });

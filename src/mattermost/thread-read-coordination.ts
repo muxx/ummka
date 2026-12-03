@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { canonicalServerUrl } from "./server-url.ts";
@@ -10,18 +11,20 @@ type Transport = Pick<
   | "markThreadUnreadFromPost"
   | "readFollowedThreadState"
 >;
+type Membership = Awaited<ReturnType<Transport["readFollowedThreadState"]>>;
 type Target = Parameters<Transport["readFollowedThreadState"]>[0];
 type ReadState = Awaited<ReturnType<Transport["markFollowedThreadRead"]>>;
 type AutoReadReview =
   | { kind: "unconfirmed"; mark?: ReadState }
   | { kind: "observed"; mark: ReadState };
 type Action = "auto" | "read" | "unread";
-type Unknown = Readonly<{ action: Action }>;
+export type ThreadMarkPost = ThreadPost & { createAt: number };
+type Unknown = Readonly<{ action: Action; post?: ThreadMarkPost }>;
 type Manual =
   | { kind: "read" }
   | {
       kind: "unread";
-      lastPost: (signal: AbortSignal) => Promise<ThreadPost | null>;
+      lastPost: (signal: AbortSignal) => Promise<ThreadMarkPost | null>;
     };
 type NotSent = {
   kind: "not-sent";
@@ -40,6 +43,11 @@ type Outcome =
   | { kind: "refused"; error: ResponseError }
   | { kind: "unknown"; attempt: Unknown; error: unknown }
   | NotSent;
+type ManualTarget = {
+  manual: (command: Manual, afterUnknown?: Unknown) => Promise<Outcome>;
+  observe: (signal?: AbortSignal) => Promise<Membership | null>;
+  getUncertainty: () => Unknown | undefined;
+};
 type Running = { action: Action; sent: boolean; cancel: () => void };
 type Waiting = {
   cancel: (outcome: NotSent) => void;
@@ -52,6 +60,7 @@ type Root = {
   active?: Running;
   waiting?: Waiting;
   unknown?: Unknown;
+  checked?: Unknown;
   autoReview?: AutoReadReview;
 };
 const cancelled = Symbol("Thread read operation cancelled");
@@ -68,6 +77,19 @@ function accessRefused(outcome: Outcome) {
   return outcome.kind === "refused" && outcome.error.response.status !== 400;
 }
 
+async function missingMembership(error: unknown) {
+  if (!(error instanceof ResponseError) || error.response.status !== 404)
+    return false;
+  const body = await error.response
+    .clone()
+    .json()
+    .catch(() => null);
+  if (body?.id !== "app.user.get_thread_membership_for_user.not_found")
+    return false;
+  void releaseErrorBody(error);
+  return true;
+}
+
 // The App retains unresolved writes across team and RID changes.
 export function createThreadReadCoordination(deadlineMs = 15_000) {
   const roots = new Map<string, Root>();
@@ -77,27 +99,75 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
       const account = JSON.stringify([canonicalServerUrl(serverUrl), userId]);
       connections.get(account)?.();
       const lifetime = new AbortController();
-      const visits = new Set<() => void>();
+      const actionListeners = new Map<string, Set<() => void>>();
+      const keyFor = (rootId: string) => JSON.stringify([account, rootId]);
+      function notifyActions(rootId: string) {
+        for (const listener of actionListeners.get(rootId) ?? []) listener();
+      }
+      const visits = new Map<
+        string,
+        {
+          channelId: string;
+          commands: ManualTarget;
+          accept: (
+            mark: ReadState | null,
+            postId?: string,
+            checked?: boolean,
+          ) => void;
+          detach: () => void;
+        }
+      >();
       function close() {
         if (connections.get(account) === close) connections.delete(account);
         lifetime.abort();
-        for (const detach of visits) detach();
+        for (const visit of visits.values()) visit.detach();
       }
       connections.set(account, close);
-      return {
+      function checkTarget(target: Target) {
+        const { teamId, channelId, rootId } = target;
+        if (![teamId, channelId, rootId].every(isMattermostId))
+          throw new TypeError("Invalid Mattermost thread read target.");
+        lifetime.signal.throwIfAborted();
+        const existing = visits.get(rootId);
+        if (existing && existing.channelId !== channelId)
+          throw new TypeError("Unexpected Mattermost thread channel.");
+        return existing;
+      }
+      const binding = {
         close,
-        visit(target: Target) {
+        actionState(rootId: string): "pending" | "check" | "ready" {
+          const root = roots.get(keyFor(rootId));
+          if (root?.waiting || (root?.active && root.active.action !== "auto"))
+            return "pending";
+          return root?.unknown && root.checked !== root.unknown
+            ? "check"
+            : "ready";
+        },
+        subscribeActions(rootId: string, listener: () => void) {
+          const listeners = actionListeners.get(rootId) ?? new Set();
+          actionListeners.set(rootId, listeners);
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+            if (!listeners.size) actionListeners.delete(rootId);
+          };
+        },
+        visit(
+          target: Target,
+          onManual?: (
+            mark: ReadState | null,
+            postId?: string,
+            checked?: boolean,
+          ) => void,
+        ) {
+          checkTarget(target);
           const { teamId, channelId, rootId } = target;
-          if (![teamId, channelId, rootId].every(isMattermostId))
-            throw new TypeError("Invalid Mattermost thread read target.");
-          lifetime.signal.throwIfAborted();
-          const key = JSON.stringify([account, rootId]);
+          const key = keyFor(rootId);
           const root: Root = roots.get(key) ?? { reviewListeners: new Set() };
           roots.set(key, root);
           const previous = root.visit;
           const visit = { attached: true, detach };
           root.visit = visit;
-          visits.add(detach);
           previous?.detach();
           root.waiting?.cancel(notSent("cancelled"));
           let manual = false;
@@ -118,7 +188,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           }
           function detach() {
             visit.attached = false;
-            visits.delete(detach);
+            if (visits.get(rootId)?.detach === detach) visits.delete(rootId);
             if (runningAuto && !runningAuto.sent) runningAuto.cancel();
             releaseRoot();
           }
@@ -132,6 +202,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
           }
           function setUncertainty(unknown?: Unknown) {
             root.unknown = unknown;
+            root.checked = undefined;
+            notifyActions(rootId);
             publishAutoReview(
               unknown?.action === "auto" ? { kind: "unconfirmed" } : undefined,
             );
@@ -149,6 +221,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               cancel: () => controller.abort(cancelled),
             };
             root.active = operation;
+            if (command.kind !== "auto") notifyActions(rootId);
             if (command.kind === "auto") runningAuto = operation;
             const deadline = setTimeout(
               () =>
@@ -174,6 +247,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             });
             const onAbort = () => rejectAbort(signal.reason);
             signal.addEventListener("abort", onAbort, { once: true });
+            let markedPost: ThreadMarkPost | undefined;
             async function request() {
               if (command.kind === "unread") {
                 const post = await command.lastPost(signal);
@@ -183,6 +257,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   throw new TypeError(
                     "Expected a post from the requested thread.",
                   );
+                markedPost = {
+                  id: post.id,
+                  rootId: post.rootId,
+                  createAt: post.createAt,
+                };
                 return connection.markThreadUnreadFromPost(
                   teamId,
                   post,
@@ -204,7 +283,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") autoConfirmed = true;
-              if (mark && command.kind !== "auto") setUncertainty();
+              if (mark && command.kind !== "auto") {
+                setUncertainty();
+                if (!lifetime.signal.aborted && !revoked)
+                  visits.get(rootId)?.accept(mark, markedPost?.id);
+              }
             } catch (error) {
               const status =
                 error instanceof ResponseError
@@ -225,7 +308,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               ) {
                 outcome = { kind: "refused", error };
               } else {
-                const attempt = { action: command.kind };
+                const attempt = { action: command.kind, post: markedPost };
                 setUncertainty(attempt);
                 outcome = { kind: "unknown", attempt, error };
               }
@@ -239,10 +322,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               root.revision = Symbol();
             }
             root.waiting?.settle(outcome);
+            if (command.kind !== "auto") notifyActions(rootId);
             releaseRoot();
             return outcome;
           }
-          return {
+          const commands = {
             detach,
             getUncertainty: () => root.unknown,
             getAutoReview: () => root.autoReview,
@@ -254,6 +338,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             },
             async observe(signal?: AbortSignal) {
               const revision = root.revision;
+              const unknown = root.unknown;
               const active = signal
                 ? AbortSignal.any([lifetime.signal, signal])
                 : lifetime.signal;
@@ -268,9 +353,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     "AbortError",
                   );
               }
-              let state: Awaited<
-                ReturnType<Transport["readFollowedThreadState"]>
-              >;
+              let state: Membership | null;
               try {
                 state = await connection.readFollowedThreadState(
                   target,
@@ -278,16 +361,39 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 );
               } catch (error) {
                 assertCurrent();
-                if (root.autoReview?.kind === "observed")
-                  publishAutoReview({
-                    kind: "unconfirmed",
-                    mark: root.autoReview.mark,
-                  });
-                throw error;
+                const absent =
+                  unknown &&
+                  unknown.action !== "auto" &&
+                  (await missingMembership(error));
+                assertCurrent();
+                if (!absent) {
+                  if (root.autoReview?.kind === "observed")
+                    publishAutoReview({
+                      kind: "unconfirmed",
+                      mark: root.autoReview.mark,
+                    });
+                  throw error;
+                }
+                state = null;
               }
               assertCurrent();
-              if (root.autoReview)
+              if (root.autoReview && state)
                 publishAutoReview({ kind: "observed", mark: state });
+              if (unknown && unknown === root.unknown) {
+                root.checked = unknown;
+                if (unknown.action !== "auto") {
+                  const post = unknown.post;
+                  const selected =
+                    post &&
+                    state &&
+                    state.unreadReplies > 0 &&
+                    state.lastViewedAt === post.createAt - 1
+                      ? post.id
+                      : undefined;
+                  visits.get(rootId)?.accept(state, selected, true);
+                }
+                notifyActions(rootId);
+              }
               return state;
             },
             auto(observer: AbortSignal) {
@@ -319,6 +425,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   root.waiting = undefined;
                   lifetime.signal.removeEventListener("abort", ownerClosed);
                   resolve(outcome);
+                  notifyActions(rootId);
                   releaseRoot();
                 }
                 function ownerClosed() {
@@ -345,6 +452,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 lifetime.signal.addEventListener("abort", ownerClosed, {
                   once: true,
                 });
+                notifyActions(rootId);
                 if (!pendingAuto.sent) pendingAuto.cancel();
               });
             },
@@ -356,6 +464,33 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               if (root.active && !root.active.sent) root.active.cancel();
             },
           };
+          visits.set(rootId, {
+            channelId,
+            commands,
+            detach,
+            accept(mark, postId, checked) {
+              if (!available()) return;
+              manual = true;
+              onManual?.(mark, postId, checked);
+            },
+          });
+          return commands;
+        },
+      };
+      return {
+        ...binding,
+        async withManualTarget<T>(
+          target: Target,
+          action: (commands: ManualTarget) => Promise<T>,
+        ): Promise<T> {
+          const existing = checkTarget(target);
+          if (existing) return action(existing.commands);
+          const commands = binding.visit(target);
+          try {
+            return await action(commands);
+          } finally {
+            commands.detach();
+          }
         },
       };
     },

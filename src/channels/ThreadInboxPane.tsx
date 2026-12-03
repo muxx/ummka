@@ -21,6 +21,10 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
+import {
+  ThreadReadAction,
+  type ThreadReadCommands,
+} from "./ThreadReadAction.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -96,15 +100,12 @@ class ThreadInboxPosition extends Component<
       return null;
     const active = list.ownerDocument.activeElement;
     const snapshot: PositionSnapshot = { place: listPlace(list) };
-    if (
-      previous.rows !== rows &&
-      active?.matches("[data-inbox-id]") &&
-      list.contains(active)
-    ) {
+    if (previous.rows !== rows && active && list.contains(active)) {
       const buttons = Array.from(
         list.querySelectorAll<HTMLButtonElement>("[data-inbox-id]"),
       );
-      const index = buttons.findIndex((button) => button === active);
+      const row = active.closest("li");
+      const index = buttons.findIndex((button) => row?.contains(button));
       if (index >= 0) snapshot.focus = { rows: buttons, index };
     }
     return snapshot;
@@ -209,6 +210,8 @@ export function ThreadInboxPane({
   selectionOffset,
   threadOpen = false,
   restoring,
+  readCommands,
+  compact = false,
   choose,
   place,
   capture,
@@ -224,6 +227,8 @@ export function ThreadInboxPane({
   selectionOffset?: number;
   threadOpen?: boolean;
   restoring?: boolean;
+  readCommands?: ThreadReadCommands;
+  compact?: boolean;
   choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
   place?: ThreadInboxPlace;
   capture?: (place: ThreadInboxPlace) => void;
@@ -244,6 +249,15 @@ export function ThreadInboxPane({
     refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
+  const [markStatus, setMarkStatus] = useState<Record<string, string>>({});
+  function rowStatus(id: string, value: string) {
+    setMarkStatus((old) => {
+      const next = { ...old };
+      if (value) next[id] = value;
+      else delete next[id];
+      return next;
+    });
+  }
   const hourCycle = useAccountHourCycle();
   const dates = useMemo(
     () => ({
@@ -650,7 +664,16 @@ export function ThreadInboxPane({
                               </time>
                             )}
                         </span>
-                        <Summary post={post} locale={locale} />
+                        {markStatus[row.id] ? (
+                          <span
+                            className="inbox-excerpt panel-text--body"
+                            role="status"
+                          >
+                            {markStatus[row.id]}
+                          </span>
+                        ) : (
+                          <Summary post={post} locale={locale} />
+                        )}
                         <span className="inbox-replies panel-text--secondary">
                           <span
                             className="timeline-participants"
@@ -696,6 +719,20 @@ export function ThreadInboxPane({
                       </span>
                     )}
                   </button>
+                  {post && readCommands && (
+                    <ThreadReadAction
+                      placement="list"
+                      action={row.unreadReplies > 0 ? "read" : "unread"}
+                      commands={readCommands}
+                      compact={compact}
+                      model={model}
+                      row={row}
+                      channelId={post.channelId}
+                      online={online}
+                      locale={locale}
+                      status={(value) => rowStatus(row.id, value)}
+                    />
+                  )}
                 </li>
               );
             })}

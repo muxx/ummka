@@ -806,6 +806,7 @@ export function openThreadInbox(
     ) {
       if (!closed && pages[filter].rows) positions[filter] = position;
     },
+    isRootDenied: (id: string) => deniedRoots.has(id),
     isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
       deniedRoots.has(id) ||
@@ -827,6 +828,13 @@ export function openThreadInbox(
       for (const [key, { replies }] of parked)
         if (!joined.has(replies.root.channelId)) parked.delete(key);
       syncHistorySubscriptions();
+    },
+    knownLastReply(channelId: string, rootId: string, lastReplyAt: number) {
+      const window = parked.get(windowKey(channelId, rootId))?.replies;
+      const last = window?.replies.at(-1);
+      return window?.down.status === "end" && last?.createAt === lastReplyAt
+        ? last
+        : undefined;
     },
     takeWindow(channelId: string, id: string) {
       const key = windowKey(channelId, id);
@@ -945,6 +953,12 @@ export function openThreadInbox(
         ),
       );
       if (changed) void confirmRead(mark);
+    },
+    observeMissingMembership(id: string) {
+      if (
+        tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
+      )
+        void this.confirmUnfollow(id);
     },
     confirmUnfollow(id: string) {
       if (retainedReadId === id) retainedReadId = null;

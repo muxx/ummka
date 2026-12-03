@@ -1396,6 +1396,7 @@ test("opens a native account by installation and user ID", async () => {
     "basePath",
     "changeOwnMembership",
     "changeTeamChannelArchive",
+    "checkChannelMember",
     "clearWorkingServerDraft",
     "close",
     "closeKnownConversation",
@@ -1524,6 +1525,7 @@ test("opens a native account by installation and user ID", async () => {
     "readWorkingDrafts",
     "readWorkspaceSettings",
     "reconcileChannelMembership",
+    "recordChannelUnread",
     "recordChannelVisit",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
@@ -2491,6 +2493,62 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
+test("stores the exact signed unread counters and skips the POST after losing the team", async () => {
+  const userId = "u".repeat(26),
+    teamId = "t".repeat(26),
+    channelId = "c".repeat(26),
+    postId = "p".repeat(26);
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const mark = {
+    channelId,
+    teamId,
+    userId,
+    lastViewedAt: 123,
+    msgCount: 0,
+    msgCountRoot: 0,
+    mentionCount: 1,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  };
+  const write = vi
+    .spyOn(PostsApi.prototype, "setPostUnreadRaw")
+    .mockResolvedValue({
+      raw: new Response(),
+      value: async () => mark,
+    });
+  const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
+  try {
+    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce("12");
+    expect(
+      await account.recordChannelUnread(teamId, channelId, postId, false),
+    ).toEqual({ channelId, order: "12", counts });
+    expect(
+      write.mock.calls[0][0].setPostUnreadRequest.collapsedThreadsSupported,
+    ).toBe(false);
+    expect(ipc).toHaveBeenCalledWith("store_channel_member_counts", {
+      rid: 7,
+      load: 39,
+      data: mark,
+    });
+    expect(ipc).not.toHaveBeenCalledWith(
+      "begin_sidebar_load",
+      expect.anything(),
+    );
+    ipc.mockResolvedValueOnce(null);
+    expect(
+      await account.recordChannelUnread(teamId, channelId, postId, false),
+    ).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    write.mockRestore();
+    await account.close();
+  }
+});
+
 test("a visit stores only its signed membership while departure and an absent catalog row issue no member read", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(

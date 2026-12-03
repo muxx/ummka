@@ -551,7 +551,12 @@ export function SidebarCommands({
                 signal,
               );
               if (!postId) return false;
-              return connection.markPostUnread(channel.id, postId, signal);
+              return connection.markPostUnread(
+                channel.id,
+                postId,
+                signal,
+                context.collapsedThreads,
+              );
             },
           });
         }}

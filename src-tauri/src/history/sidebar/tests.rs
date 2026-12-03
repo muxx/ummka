@@ -1000,6 +1000,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         data.channels[0].kind = kind.into();
         let id = data.channels[0].id.clone();
         let counts = || ChannelMemberCounts {
+            team_id: None,
             channel_id: id.clone(),
             user_id: USER.into(),
             last_viewed_at: Some(395),
@@ -1058,5 +1059,105 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[test]
+fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
+    let dir = tempdir().unwrap();
+    let mut db = open(dir.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let data = sidebar(2);
+    save(&mut db, TEAM, &data);
+    let mut other_data = sidebar(2);
+    other_data.channels[1].id = USER.into();
+    other_data.categories[0].channel_ids[0] = USER.into();
+    save(&mut db, OTHER, &other_data);
+    let mark = ChannelMemberCounts {
+        team_id: Some(TEAM.into()),
+        channel_id: data.channels[1].id.clone(),
+        user_id: USER.into(),
+        last_viewed_at: Some(20),
+        msg_count: Some(7),
+        msg_count_root: Some(4),
+        mention_count: Some(1),
+        mention_count_root: Some(0),
+        urgent_mention_count: Some(0),
+    };
+    let send = db
+        .begin_channel_member_load(TEAM.into(), mark.channel_id.clone())
+        .unwrap()
+        .unwrap();
+    let pending = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+    assert!(
+        db.store_channel_member_counts(send, mark.clone())
+            .unwrap()
+            .is_some()
+    );
+    assert!(db.store_sidebar(pending, &data).unwrap());
+    drop(db);
+    let mut db = open(dir.path());
+    let saved = db.read_sidebar(TEAM).unwrap().unwrap().data;
+    assert_eq!(saved.channels[0], data.channels[0]);
+    assert_eq!(saved.categories, data.categories);
+    assert_eq!(saved.channels[1].msg_count_root, Some(4));
+    assert_eq!(saved.channels[1].last_viewed_at, Some(20));
+    assert_eq!(db.read_sidebar(OTHER).unwrap().unwrap().data, other_data);
+    let foreign = db
+        .begin_channel_member_load(OTHER.into(), USER.into())
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        db.store_channel_member_counts(foreign, mark),
+        Err(HistoryError::InvalidDirectory)
+    ));
+}
+
+#[test]
+fn manually_moving_a_shared_read_mark_back_reaches_both_offline_catalogs() {
+    for kind in ["D", "G"] {
+        let root = tempdir().unwrap();
+        let mut db = open(root.path());
+        teams(&mut db, &[TEAM, OTHER]);
+        let mut data = sidebar(1);
+        data.channels[0].kind = kind.into();
+        let id = data.channels[0].id.clone();
+        save(&mut db, TEAM, &data);
+        save(&mut db, OTHER, &data);
+        let older = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+        let mark = ChannelMemberCounts {
+            team_id: Some(String::new()),
+            channel_id: id,
+            user_id: USER.into(),
+            last_viewed_at: Some(20),
+            msg_count: Some(7),
+            msg_count_root: Some(4),
+            mention_count: Some(1),
+            mention_count_root: Some(0),
+            urgent_mention_count: Some(0),
+        };
+        let load = db
+            .begin_channel_member_load(OTHER.into(), mark.channel_id.clone())
+            .unwrap()
+            .unwrap();
+        assert!(
+            db.store_channel_member_counts(load, mark.clone())
+                .unwrap()
+                .is_some()
+        );
+        assert!(db.store_sidebar(older, &data).unwrap());
+        drop(db);
+        let mut db = open(root.path());
+        for team in [TEAM, OTHER] {
+            let row = db
+                .read_sidebar(team)
+                .unwrap()
+                .unwrap()
+                .data
+                .channels
+                .remove(0);
+            assert_eq!(row.last_viewed_at, mark.last_viewed_at);
+            assert_eq!(row.mention_count, mark.mention_count);
+        }
     }
 }

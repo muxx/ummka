@@ -498,9 +498,6 @@
   background: var(--row-hover);
 }
 @media (max-width: 740px) {
-  .post-actions-dialog[data-presentation="actions"]::backdrop {
-    background: rgb(0 0 0 / 26%);
-  }
   .post-actions-heading {
     padding: 7px 8px 7px 16px;
   }
@@ -509,6 +506,15 @@
   }
   .post-actions-dialog button {
     min-height: 44px;
+  }
+}
+@media (max-width: 740px), (orientation: landscape) and (max-height: 740px) {
+  .post-actions-dialog[data-presentation="actions"]::backdrop {
+    background: rgb(0 0 0 / 26%);
+  }
+  .post-actions-dialog[data-presentation="actions"] button {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 

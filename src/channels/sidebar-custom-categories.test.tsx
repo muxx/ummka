@@ -2801,6 +2801,7 @@ test.each([root.id, null])(
           design,
           postId,
           expect.any(AbortSignal),
+          latest.mock.calls[0][1],
         ),
       );
     else {

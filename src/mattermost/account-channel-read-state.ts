@@ -90,7 +90,12 @@ export function accountChannelReadState(
           : null;
       }, signal);
     },
-    markPostUnread(channelId: string, postId: string, signal?: AbortSignal) {
+    markPostUnread(
+      channelId: string,
+      postId: string,
+      signal?: AbortSignal,
+      collapsedThreadsSupported = true,
+    ) {
       return whileOpen(async () => {
         signal?.throwIfAborted();
         if (
@@ -103,7 +108,7 @@ export function accountChannelReadState(
           {
             userId: "me",
             postId,
-            setPostUnreadRequest: { collapsedThreadsSupported: true },
+            setPostUnreadRequest: { collapsedThreadsSupported },
           },
           { signal },
         );

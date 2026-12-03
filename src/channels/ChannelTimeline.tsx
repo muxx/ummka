@@ -101,6 +101,7 @@ const edgeLoading = (edges: TimelineEdgeReads) =>
   edges.older?.status === "loading" || edges.newer?.status === "loading";
 export type TimelineProps = {
   initialUnreadId?: string | null;
+  manualUnreadId?: string | null;
   visible?: boolean;
   viewport?: TimelineViewport;
   channelId: string;
@@ -884,6 +885,7 @@ class TimelineScroller extends Component<ScrollProps> {
 
 export function ChannelTimeline({
   initialUnreadId,
+  manualUnreadId,
   visible = true,
   viewport,
   channelId,
@@ -978,7 +980,12 @@ export function ChannelTimeline({
   useLayoutEffect(() => {
     unread?.positionEntry(first ?? null);
   }, [unread, first]);
-  const marker = unread ? live.marker : initialUnreadId;
+  const marker =
+    manualUnreadId === undefined
+      ? unread
+        ? live.marker
+        : initialUnreadId
+      : manualUnreadId;
   const landedVisit = useRef<{
     channelId: string;
     unread: LiveUnread | undefined;
@@ -987,6 +994,7 @@ export function ChannelTimeline({
     if (
       !visible ||
       !initialUnreadId ||
+      manualUnreadId !== undefined ||
       marker !== initialUnreadId ||
       (landedVisit.current?.channelId === channelId &&
         landedVisit.current.unread === unread)
@@ -994,7 +1002,7 @@ export function ChannelTimeline({
       return;
     if (scroller.current?.scrollToUnread(initialUnreadId))
       landedVisit.current = { channelId, unread };
-  }, [channelId, initialUnreadId, marker, unread, visible]);
+  }, [channelId, initialUnreadId, manualUnreadId, marker, unread, visible]);
   useLayoutEffect(() => {
     if (!unreadLanding) return;
     const first = ordered.find(

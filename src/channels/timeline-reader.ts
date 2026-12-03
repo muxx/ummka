@@ -81,6 +81,21 @@ export function confirmHistoryBodies(
   return cutoff;
 }
 export type ChannelVisitBoundary = { userId: string; lastViewedAt: number };
+export function firstChannelUnread(
+  page: LocalChannelWindow | null,
+  boundary?: ChannelVisitBoundary | null,
+) {
+  if (!page || !boundary) return null;
+  for (let index = page.posts.length - 1; index >= 0; index--) {
+    const post = page.posts[index];
+    if (
+      post.userId !== boundary.userId &&
+      post.createAt > boundary.lastViewedAt
+    )
+      return post.id;
+  }
+  return null;
+}
 
 export type TimelineAccount = Pick<
   WorkspaceConnection,
@@ -927,17 +942,7 @@ export function createTimelineReader(
       );
     },
     get initialUnreadId() {
-      if (!boundary || !state.page) return null;
-      const rows = state.page.posts;
-      for (let index = rows.length - 1; index >= 0; index--) {
-        const post = rows[index];
-        if (
-          post.userId !== boundary.userId &&
-          post.createAt > boundary.lastViewedAt
-        )
-          return post.id;
-      }
-      return null;
+      return firstChannelUnread(state.page, boundary);
     },
     getSnapshot: () => state,
     subscribe(listener: () => void) {

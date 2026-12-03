@@ -180,6 +180,7 @@ import type { openThreadReplyWindow } from "./thread-reply-window.ts";
 import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
+  firstChannelUnread,
   type RetainedChannelWindow,
   restrictedPage,
   type TimelineRequest,
@@ -485,6 +486,7 @@ export function ChannelsWorkspace({
   const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
     null,
   );
+  const [threadActionStatus, setThreadActionStatus] = useState("");
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
@@ -1296,7 +1298,7 @@ export function ChannelsWorkspace({
     !draftVisible &&
     !collections.view &&
     (!compact || page === "conversation");
-  const retryVisit = useChannelVisit(
+  const channelVisit = useChannelVisit(
     connection,
     team.id,
     channelVisible &&
@@ -3872,6 +3874,38 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     reportFeedback,
+    channelVisible && channel?.deleteAt === 0 && !historyDenied
+      ? {
+          channelId: channel.id,
+          surface: "channel",
+          busy: ["writing", "unknown", "checking"].includes(
+            channelVisit.manual?.status ?? "",
+          ),
+          mark(post) {
+            if (!online) {
+              reportFeedback(text.unreadOffline);
+              return;
+            }
+            void channelVisit
+              .markUnread(post, settings?.collapsedThreads === true)
+              .then(
+                (applied) => {
+                  if (applied)
+                    reportFeedback(text.unreadConfirmed, {
+                      announcementOnly: true,
+                      route: presentationScope,
+                    });
+                },
+                (error: unknown) => {
+                  if (workspaceFailure(error, "network") === "forbidden")
+                    reportFeedback(text.unreadRefused, {
+                      route: presentationScope,
+                    });
+                },
+              );
+          },
+        }
+      : undefined,
   );
   const [composerEmoji, setComposerEmoji] = useState<HTMLDialogElement | null>(
     null,
@@ -5621,13 +5655,15 @@ export function ChannelsWorkspace({
             ? {
                 id: paneId,
                 title: text.thread,
-                subtitle: inbox.slow
-                  ? inboxText.refreshingWindow
-                  : selection && panePost
-                    ? inboxRoomName(panePost.channelId)
-                    : channel?.id === panePost?.channelId
-                      ? roomTitle
-                      : undefined,
+                subtitle:
+                  threadActionStatus ||
+                  (inbox.slow
+                    ? inboxText.refreshingWindow
+                    : selection && panePost
+                      ? inboxRoomName(panePost.channelId)
+                      : channel?.id === panePost?.channelId
+                        ? roomTitle
+                        : undefined),
                 unavailable:
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",
@@ -5700,9 +5736,12 @@ export function ChannelsWorkspace({
                         : undefined
                     }
                     reading={{
+                      compact,
+                      status: setThreadActionStatus,
                       account: workspace.threadReads,
                       inbox: inbox.model,
                       initial: selectionRow,
+                      messageActions: threadRoom?.deleteAt === 0,
                       visible:
                         (!selection || Boolean(selection.confirmedRoot)) &&
                         !overlayOpen &&
@@ -5801,6 +5840,13 @@ export function ChannelsWorkspace({
         {inbox.opened && inbox.model && inbox.state && (
           <ConversationRoute hidden={!inbox.visible}>
             <ThreadInboxPane
+              compact={compact}
+              readCommands={{
+                account: connection,
+                reads: workspace.threadReads,
+                teamId: team.id,
+                sessionIssue,
+              }}
               online={online}
               visible={inbox.visible && (!compact || page === "conversation")}
               model={inbox.model}
@@ -5884,7 +5930,25 @@ export function ChannelsWorkspace({
               retry={timeline.showLatest}
             />
           )}
-          {retryVisit && notice(text.visitFailed, retryVisit, true)}
+          {channelVisit.retry &&
+            notice(text.visitFailed, channelVisit.retry, true)}
+          {(channelVisit.manual?.status === "unknown" ||
+            channelVisit.manual?.status === "checking") && (
+            <p role="status">
+              {text.unreadUnknown}{" "}
+              <button
+                type="button"
+                disabled={!online || channelVisit.manual.status === "checking"}
+                onClick={() => {
+                  void channelVisit
+                    .checkUnread(settings?.collapsedThreads ?? false)
+                    .catch(() => reportFeedback(text.unreadUnknown));
+                }}
+              >
+                {text.checkUnread}
+              </button>
+            </p>
+          )}
           {historyIssue &&
             notice(
               historyIssue,
@@ -5899,6 +5963,19 @@ export function ChannelsWorkspace({
           {chosen && settings && showTimeline && (
             <ConversationTimeline
               initialUnreadId={timeline.initialUnreadId}
+              manualUnreadId={
+                channelVisit.manual?.checkedAt === undefined
+                  ? channelVisit.manual?.postId
+                  : firstChannelUnread(
+                      timeline.page,
+                      channelVisit.manual.checkedAt === null
+                        ? null
+                        : {
+                            userId,
+                            lastViewedAt: channelVisit.manual.checkedAt,
+                          },
+                    )
+              }
               visible={channelVisible}
               viewport={timeline.viewport}
               unread={channelUnread}
