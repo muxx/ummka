@@ -53,6 +53,9 @@ fn main() {
         "pending_channels_link",
         "acknowledge_channels_link",
         "open_rest_connection",
+        "grant_image_source",
+        "image_source_result",
+        "revoke_image_source",
         "prepare_original_viewer",
         "show_original_viewer",
         "cancel_original_viewer",
@@ -71,6 +74,7 @@ fn main() {
         "cancel_original_acquisition",
         #[cfg(feature = "webview-check")]
         "trace_webview_check",
+        "activate_image_fixture_account",
         #[cfg(feature = "webview-check")]
         "prepare_draft_picker_fixture",
         #[cfg(all(feature = "webview-check", target_os = "macos"))]

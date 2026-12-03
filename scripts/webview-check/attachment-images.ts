@@ -147,6 +147,63 @@ export async function checkAttachmentImages(online: boolean) {
         await leaving.close();
       }
     }
+    async function checkAddress(
+      request = {
+        ...box,
+        access: online ? ("obtain" as const) : ("cache" as const),
+      },
+      status = 200,
+    ) {
+      const path = await invoke<string>("grant_image_source", {
+        rid: signed.rid,
+        source: {
+          kind: "attachment",
+          request,
+        },
+      });
+      try {
+        const image = new Image();
+        const origin =
+          import.meta.env.UMMKA_PLATFORM === "android"
+            ? "http://ummka-image.localhost"
+            : "ummka-image://localhost";
+        image.src = `${origin}/${path}`;
+        const decoded = await image.decode().then(
+          () => true,
+          () => false,
+        );
+        const result = await invoke<{ status: number }>("image_source_result", {
+          path,
+        });
+        check(
+          result.status === status && decoded === (status === 200),
+          `image URL status ${result.status}, expected ${status}`,
+        );
+        if (!decoded) return;
+        check(
+          image.naturalWidth === 4 && image.naturalHeight === 2,
+          "internal thumbnail URL",
+        );
+      } finally {
+        await invoke("revoke_image_source", { path });
+      }
+    }
+    await Promise.all([checkAddress(), checkAddress()]);
+    if (online) {
+      await checkAddress(
+        {
+          ...box,
+          fileId: "d".repeat(26),
+          variant: "preview",
+          access: "obtain",
+        },
+        403,
+      );
+      await checkAddress(
+        { ...box, fileId: "x".repeat(26), access: "obtain" },
+        422,
+      );
+    }
     thumbnail(await read("f", 70, 30));
     const tall = await read("t", 1000, 1024);
     check(tall?.width === 8 && tall.height === 1024, "narrow slice");

@@ -140,6 +140,25 @@ async fn retiring_before_dispatch_never_calls_the_sender() {
 }
 
 #[tokio::test]
+async fn account_retirement_drains_an_image_handoff_and_rejects_queued_pixels() {
+    let sessions = AccountSessions::default();
+    sessions.activate(BASE, FIRST, "image-owner").await.unwrap();
+    let session = sessions.restore(BASE, FIRST).await.unwrap();
+    let handoff = session.hold_image_delivery().unwrap();
+    let retire = tokio::spawn({
+        let sessions = sessions.clone();
+        async move { sessions.forget(BASE, FIRST).await }
+    });
+    session.end.cancelled().await;
+    assert!(!retire.is_finished());
+    // Another response may have already finished rasterizing before retirement.
+    assert!(session.hold_image_delivery().is_none());
+    drop(handoff);
+    retire.await.unwrap().unwrap();
+    assert!(session.hold_image_delivery().is_none());
+}
+
+#[tokio::test]
 async fn retirement_drains_a_pending_send_without_waiting_for_the_network() {
     let sessions = AccountSessions::default();
     sessions.activate(BASE, FIRST, "pending-one").await.unwrap();

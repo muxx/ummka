@@ -97,12 +97,31 @@ impl SessionToken {
 }
 
 pub(crate) struct AccountSession {
+    image_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     token: RwLock<Option<SessionToken>>,
     end: CancellationToken,
 }
 
 impl AccountSession {
+    pub(crate) fn hold_image_delivery(&self) -> Option<impl Drop + '_> {
+        // Retirement is the only token writer. Do not wait on the WebView thread.
+        let guard = self.token.try_read().ok()?;
+        (guard.is_some() && !self.end.is_cancelled()).then_some(guard)
+    }
+
+    pub(crate) fn image_transfer(&self, key: String) -> Arc<tokio::sync::Mutex<()>> {
+        let mut transfers = self.image_transfers.lock().unwrap();
+        transfers.retain(|_, lock| lock.strong_count() > 0);
+        let entry = transfers.entry(key).or_default();
+        if let Some(lock) = entry.upgrade() {
+            return lock;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        *entry = Arc::downgrade(&lock);
+        lock
+    }
+
     pub(crate) fn account(&self) -> &Account {
         &self.account
     }
@@ -180,6 +199,7 @@ impl AccountSession {
     fn new(account: Account, token: SessionToken) -> Arc<Self> {
         Arc::new(Self {
             account,
+            image_transfers: Mutex::default(),
             token: RwLock::new(Some(token)),
             end: CancellationToken::new(),
         })
