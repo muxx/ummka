@@ -70,7 +70,7 @@ export function confirmHistoryBodies(
   cutoff: number,
 ) {
   for (const change of changes) {
-    if (change.kind !== "save") continue;
+    if (change.kind !== "save" || change.cachedProjection) continue;
     unavailable.delete(change.id);
     cutoff = Math.min(cutoff, change.createAt - 1);
   }

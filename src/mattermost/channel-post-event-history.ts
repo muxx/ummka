@@ -12,7 +12,12 @@ import { isMattermostId } from "./model-fields.ts";
 
 type PostChange = ReturnType<typeof channelPostChange>;
 export type PostEventWrite =
-  | { kind: "applied"; changes: StoredChange[]; archived?: string[] }
+  | {
+      kind: "applied";
+      changes: StoredChange[];
+      confirmed: string[];
+      archived?: string[];
+    }
   | { kind: "superseded" };
 type Writer = {
   begin(channelId: string): Promise<number>;

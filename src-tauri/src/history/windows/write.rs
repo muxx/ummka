@@ -82,7 +82,34 @@ fn track_hint(
     Ok(())
 }
 
-fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWrite, HistoryError> {
+// Signed tail observations share the ordering assigned before HTTP dispatch.
+fn accept_recent(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    observation: i64,
+) -> rusqlite::Result<bool> {
+    Ok(tx.prepare_cached(
+        "INSERT INTO history_recent_observation(channel_id,collapsed,observation) VALUES(?1,?2,?3)
+         ON CONFLICT(channel_id,collapsed) DO UPDATE SET observation=excluded.observation
+         WHERE excluded.observation>=history_recent_observation.observation",
+    )?.execute(params![page.channel_id,page.collapsed_threads,observation])? != 0)
+}
+
+fn demote_other_windows(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    window: i64,
+) -> rusqlite::Result<()> {
+    tx.prepare_cached("UPDATE history_window SET recent=0,newer=nullif(newer,'') WHERE channel_id=?1 AND collapsed=?2 AND recent=1 AND id<>?3")?
+        .execute(params![page.channel_id,page.collapsed_threads,window])?;
+    Ok(())
+}
+
+fn empty_page(
+    tx: &Transaction<'_>,
+    page: &ChannelHistoryPage,
+    observation: i64,
+) -> Result<PageWrite, HistoryError> {
     let cutoff = page.first_inaccessible_post_time;
     match &page.source {
         WindowSource::Focused { .. } | WindowSource::Unread if cutoff.unwrap_or(0) > 0 => {
@@ -91,6 +118,9 @@ fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWri
             });
         }
         WindowSource::Latest => {
+            if !accept_recent(tx, page, observation)? {
+                return Ok(PageWrite::Applied);
+            }
             // WebApp leaves a populated recent block alone on an empty refresh.
             let window = match recent_id(tx, page)? {
                 Some(id) if bounds(tx, id)?.newest.is_some() => return Ok(PageWrite::Applied),
@@ -134,6 +164,14 @@ fn empty_page(tx: &Transaction<'_>, page: &ChannelHistoryPage) -> Result<PageWri
                     tx.prepare_cached("UPDATE history_window SET older=coalesce(?2,older),inaccessible=coalesce(?3,inaccessible) WHERE id=?1")?
                         .execute(params![window,page.prev_post_id,cutoff])?;
                 } else {
+                    if page.next_post_id.as_deref() == Some("") {
+                        if !accept_recent(tx, page, observation)? {
+                            return Ok(PageWrite::Applied);
+                        }
+                        demote_other_windows(tx, page, window)?;
+                        tx.prepare_cached("UPDATE history_window SET recent=1 WHERE id=?1")?
+                            .execute([window])?;
+                    }
                     track_hint(
                         tx,
                         window,
@@ -308,6 +346,7 @@ pub(in crate::history) fn record(
     tx: &Transaction<'_>,
     page: &ChannelHistoryPage,
     removed: &HashSet<String>,
+    observation: i64,
 ) -> Result<PageWrite, HistoryError> {
     if matches!(page.source, WindowSource::Since { .. }) {
         return Ok(PageWrite::Applied);
@@ -322,7 +361,7 @@ pub(in crate::history) fn record(
     }
     if visible.is_empty() {
         return if page.order.is_empty() {
-            empty_page(tx, page)
+            empty_page(tx, page, observation)
         } else {
             Ok(PageWrite::Applied)
         };
@@ -353,11 +392,12 @@ pub(in crate::history) fn record(
         return Err(HistoryError::InvalidPost);
     }
     let mut overlaps = candidates(tx, page, &visible, newer, older)?;
-    let latest = matches!(page.source, WindowSource::Latest)
+    let tail = matches!(page.source, WindowSource::Latest)
         || (matches!(
             page.source,
             WindowSource::After { .. } | WindowSource::Focused { .. } | WindowSource::Unread
         ) && page.next_post_id.as_deref() == Some(""));
+    let latest = tail && accept_recent(tx, page, observation)?;
     if latest
         && let Some(id) = recent_id(tx, page)?
         && bounds(tx, id)?.newest.is_none()
@@ -389,6 +429,7 @@ pub(in crate::history) fn record(
     let old_bottom = previous.iter().find(|b| b.oldest == full.oldest);
     let at_top = full.newest.as_deref() == visible.first().map(|item| item.0);
     let at_bottom = full.oldest.as_deref() == visible.last().map(|item| item.0);
+    let newer = newer.filter(|hint| !hint.is_empty() || !tail || latest);
     let next = if at_top { newer } else { None }
         .map(str::to_owned)
         .or_else(|| old_top.and_then(|b| b.newer.clone()));
@@ -402,8 +443,7 @@ pub(in crate::history) fn record(
     }
     .unwrap_or_else(|| old_bottom.map_or(0, |b| b.inaccessible));
     if latest {
-        tx.prepare_cached("UPDATE history_window SET recent=0 WHERE channel_id=?1 AND collapsed=?2 AND recent=1 AND id<>?3")?
-            .execute(params![page.channel_id,page.collapsed_threads,window])?;
+        demote_other_windows(tx, page, window)?;
     }
     let recent = latest || previous.iter().any(|b| b.recent);
     tx.prepare_cached(

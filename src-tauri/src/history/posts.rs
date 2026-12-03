@@ -142,6 +142,7 @@ pub enum PostChange {
 pub(crate) enum PostEventWrite {
     Applied {
         changes: Vec<PostChange>,
+        confirmed: Vec<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         archived: Vec<String>,
     },
@@ -261,7 +262,11 @@ pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cac
      JOIN history_body_access b ON b.post_id=cached.id
      WHERE cached.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
        (SELECT 1 FROM history_visible_post p WHERE p.id=b.post_id)
-     ORDER BY b.post_id";
+     UNION ALL SELECT s.post_id FROM signed_post_access s
+     JOIN history_body_access b ON b.post_id=s.post_id
+     WHERE s.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
+       (SELECT 1 FROM history_post p WHERE p.id=s.post_id)
+     ORDER BY 1";
 
 pub(super) const READ: &str =
      "SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
@@ -965,6 +970,8 @@ impl AccountHistory {
                 write_changes(tx, &load, &accepted, false)?;
                 super::read_access::confirm_bodies(tx, &accepted, load.observation_order)?;
                 let mut read = tx.prepare_cached(READ)?;
+                let mut confirmed = Vec::new();
+                confirm_visible_changes(tx, &accepted, &mut confirmed)?;
                 let mut committed = Vec::with_capacity(accepted.len());
                 for change in accepted {
                     match change {
@@ -982,6 +989,7 @@ impl AccountHistory {
                 }
                 Ok(PostEventWrite::Applied {
                     changes: committed,
+                    confirmed,
                     archived: denied,
                 })
             })
@@ -1161,7 +1169,7 @@ fn write_page(
                 reminders,
             });
         }
-        return windows::record(tx, page, &removed);
+        return windows::record(tx, page, &removed, load.observation_order);
     }
     Ok(PageWrite::Applied)
 }

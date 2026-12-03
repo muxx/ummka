@@ -1792,11 +1792,12 @@ test.each([true, false])(
     await pane.findByText(reply.message);
     const next = deferred<typeof page>();
     account.readThreadPage.mockReturnValue(next.promise);
-    const publish = (post: typeof root) =>
+    const publish = (post: typeof root, cachedProjection?: true) =>
       act(async () =>
         account.notifyChannelHistoryChanged(general, undefined, [
           {
             ...post,
+            cachedProjection,
             kind: "save",
             rootId: post.rootId || null,
             messageSource: null,
@@ -1818,13 +1819,20 @@ test.each([true, false])(
     await publish(secondRoot);
     expect(pane.queryByRole("textbox")).toBeNull();
     const fresh = { ...reply, updateAt: 410, message: "Current signed reply" };
+    await publish(root, true);
+    expect(pane.queryByText(root.message)).toBeNull();
+    await publish(fresh, true);
     if (replyFirst) await publish(fresh);
     expect(pane.queryByText(fresh.message)).toBeNull();
     const revised = { ...root, updateAt: 400, message: "Current signed root" };
     await publish(revised);
     expect(await pane.findByText(revised.message)).toBeTruthy();
     expect(pane.queryByText(reply.message)).toBeNull();
-    if (!replyFirst) await publish(fresh);
+    if (!replyFirst) {
+      await publish(fresh, true);
+      expect(pane.queryByText(fresh.message)).toBeNull();
+      await publish(fresh);
+    }
     expect(await pane.findByText(fresh.message)).toBeTruthy();
     await act(async () =>
       next.resolve({ ...page, root: revised, replies: [fresh] }),

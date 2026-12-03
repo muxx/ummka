@@ -82,7 +82,11 @@ export function openPostEventFlow(
           ...permits,
           async store(permit, changes) {
             store(permit, changes);
-            return { kind: "applied", changes };
+            return {
+              kind: "applied",
+              changes,
+              confirmed: changes.map((row) => row.id),
+            };
           },
         },
         id,

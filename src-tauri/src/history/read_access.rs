@@ -36,6 +36,14 @@ fn hide_bodies(
               known_version=max(known_version,excluded.known_version)",
     )?
     .execute(params![channel, thread, cutoff, observation])?;
+    // A point GET may already be displayed while the thread's first page is in flight.
+    tx.prepare_cached(
+        "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
+         WHERE post_id IN (SELECT s.post_id FROM signed_post_access s WHERE s.channel_id=?1
+           AND (?2='' OR s.post_id=?2) AND s.created<=?3 AND s.observation<=?4
+           AND NOT EXISTS (SELECT 1 FROM history_post cached WHERE cached.id=s.post_id))",
+    )?
+    .execute(params![channel, thread, cutoff, observation])?;
     Ok(())
 }
 

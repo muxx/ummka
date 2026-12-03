@@ -1130,7 +1130,7 @@ fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<
     }
     let result = view.apply_channel_events(held, initial.changes, vec![])?;
     assert!(
-        matches!(result,crate::history::PostEventWrite::Applied{changes,archived}
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
         if archived==[B] && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==A))
     );
     drop(view);
@@ -1145,7 +1145,7 @@ fn signed_edit_that_loses_access_cannot_publish_its_reply(dir: &Path) -> Result<
     let fresh = view.begin_channel_load(CHANNEL)?;
     let result = view.apply_channel_events(fresh, vec![reply], vec![])?;
     assert!(
-        matches!(result,crate::history::PostEventWrite::Applied{changes,archived}
+        matches!(result,crate::history::PostEventWrite::Applied{changes,archived,..}
         if archived.is_empty() && matches!(changes.as_slice(),[PostChange::Save(post)] if post.id==B))
     );
     drop(view);
@@ -1490,6 +1490,159 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
         assert_eq!(newer_bodies[id].message, "current edit");
         assert_eq!(newer_bodies[id].update_at, 210);
     }
+    for (version, confirms) in [(200, false), (210, true)] {
+        let ticket = editor.begin_channel_load(CHANNEL)?;
+        let result = editor.apply_channel_events(
+            ticket,
+            thread_page(version, "current edit")
+                .changes
+                .into_iter()
+                .take(2)
+                .collect(),
+            vec![],
+        )?;
+        let crate::history::PostEventWrite::Applied {
+            changes, confirmed, ..
+        } = result
+        else {
+            panic!("expected committed event");
+        };
+        assert_eq!(changes.len(), 2);
+        assert!(
+            changes
+                .iter()
+                .all(|c| matches!(c, PostChange::Save(p) if p.update_at == 210))
+        );
+        assert_eq!(confirmed, if confirms { vec![A, B] } else { vec![] });
+    }
     assert!(reader.read_post(C)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn superseded_channel_limit_reports_a_point_only_root() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let ticket = store.begin_cached_post_observation(A.into())?;
+    let point = serde_json::from_value(
+        serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+    )
+    .unwrap();
+    assert!(matches!(
+        store.observe_cached_post(ticket, point)?,
+        crate::history::CachedPostRead::Uncached
+    ));
+    let ticket = store.begin_channel_load(CHANNEL)?;
+    apply(&mut store, &page(WindowSource::Latest, &[(B, 140)]))?;
+    let mut cutoff = page(WindowSource::Unread, &[]);
+    cutoff.first_inaccessible_post_time = Some(150);
+    let receipt = store.commit_channel_window(ticket, &cutoff)?;
+    assert_eq!(receipt.window, PageWrite::Superseded);
+    assert_eq!(receipt.withheld, [A]);
+    assert!(store.read_post(B)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn disjoint_unread_tail_and_latest_keep_the_newer_requested_window() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    for reverse in [false, true] {
+        let path = dir
+            .path()
+            .join(if reverse { "new-first" } else { "old-first" });
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let mut old = page(WindowSource::Unread, &[(B, 100), (A, 90)]);
+        let mut new = page(WindowSource::Latest, &[(D, 220), (C, 210)]);
+        for row in &mut old.changes {
+            if let PostChange::Save(post) = row {
+                post.user_id = B.into();
+            }
+        }
+        old.next_post_id = Some(String::new());
+        new.next_post_id = Some(String::new());
+        let first = store.begin_channel_load(CHANNEL)?;
+        let second = store.begin_channel_load(CHANNEL)?;
+        if reverse {
+            store.apply_channel_window(second, &new)?;
+            store.apply_channel_window(first, &old)?;
+        } else {
+            store.apply_channel_window(first, &old)?;
+            store.apply_channel_window(second, &new)?;
+        }
+        drop(store);
+        let mut store = AccountHistory::open(&path, &owner)?;
+        let latest = store.read_latest_window(CHANNEL, false, 4)?.unwrap();
+        assert_eq!(ids(&latest), [D, C]);
+        assert_eq!(latest.newer, WindowEdge::End);
+        let unread = store.read_unread_window(CHANNEL, false, 95, 2, 2)?.unwrap();
+        assert_eq!(ids(&unread), [B, A]);
+        assert_eq!(unread.newer, WindowEdge::Unknown);
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_recent_window_survives_the_tail_observation_upgrade_and_failed_attempt()
+-> Result<(), HistoryError> {
+    use crate::history::schema::Migration;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..73])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_window(channel_id,collapsed,recent,newer) VALUES(?1,0,1,'')",
+            [CHANNEL],
+        )?;
+        Ok(())
+    })?;
+    let mut broken = MIGRATIONS
+        .iter()
+        .take(74)
+        .map(|m| Migration {
+            statements: m.statements,
+            objects: m.objects,
+        })
+        .collect::<Vec<_>>();
+    broken[73].statements = &[
+        include_str!("../migrations/0074_recent_observation.sql"),
+        "SELECT * FROM missing_recent",
+    ];
+    assert!(matches!(
+        HistoryDatabase::open_with(dir.path(), URL, &broken),
+        Err(HistoryError::Storage)
+    ));
+    previous.read(&owner, |tx| {
+        assert_eq!(super::super::schema::version(tx)?, 73);
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name='history_recent_observation'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        Ok(())
+    })?;
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(
+        view.read_latest_window(CHANNEL, false, 4)?.unwrap().newer,
+        WindowEdge::End
+    );
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
+    let mut tail = page(WindowSource::Unread, &[(A, 100)]);
+    tail.next_post_id = Some(String::new());
+    apply(&mut view, &tail)?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 4)?.unwrap()),
+        [A]
+    );
     Ok(())
 }

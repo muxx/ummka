@@ -859,7 +859,11 @@ export function openThreadReplyWindow(
       if (observedUnavailable !== "archived") return;
       let root: LocalPost | undefined;
       for (const change of changes) {
-        if (change.channelId !== channelId) continue;
+        if (
+          change.channelId !== channelId ||
+          (change.kind === "save" && change.cachedProjection)
+        )
+          continue;
         if (change.kind === "remove") {
           if (change.id === rootId) {
             stop("deleted");
@@ -887,6 +891,7 @@ export function openThreadReplyWindow(
       for (const change of changes) {
         if (
           change.kind !== "save" ||
+          change.cachedProjection ||
           change.channelId !== channelId ||
           change.rootId !== rootId ||
           deleted.has(change.id)

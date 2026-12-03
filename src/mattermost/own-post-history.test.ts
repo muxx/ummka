@@ -87,15 +87,16 @@ async function fixture(
           args as { changes: ReturnType<typeof channelPostChange>[] }
         ).changes;
         if (row.channelId !== channelId)
-          return { kind: "applied", changes: [row] };
+          return { kind: "applied", changes: [row], confirmed: [row.id] };
         if (row.kind === "remove") {
           deleted = true;
           saved = null;
-          return { kind: "applied", changes: [row] };
+          return { kind: "applied", changes: [row], confirmed: [row.id] };
         }
         if (!deleted && (!saved || row.updateAt > saved.updateAt)) saved = row;
         return {
           kind: "applied",
+          confirmed: saved?.updateAt === row.updateAt ? [row.id] : [],
           changes: saved ? [{ ...saved, kind: "save" }] : [],
         };
       }
@@ -145,7 +146,12 @@ test("publishes a committed archive to the current reader after the event view c
     });
     started.resolve();
     await receipt.promise;
-    return { kind: "applied", changes: [], archived: [target.id] };
+    return {
+      kind: "applied",
+      changes: [],
+      confirmed: [],
+      archived: [target.id],
+    };
   });
   const account = await openAccountRestConnection(serverUrl, accountId);
   vi.spyOn(PostsApi.prototype, "getPost").mockRejectedValueOnce(
@@ -272,6 +278,11 @@ test.each([1, 2])(
         message: "first client",
         updateAt: 2,
       }),
+    ]);
+    expect(updates.at(-1)?.changes).toEqual([
+      expect.objectContaining(
+        updateAt === 1 ? { cachedProjection: true } : { kind: "save" },
+      ),
     ]);
     expect(updates.flatMap(({ changes }) => changes)).toEqual([
       expect.objectContaining({ message: "first client" }),

@@ -32,6 +32,7 @@ function setup() {
         archived,
         kind: "applied",
         changes,
+        confirmed: changes.map((row) => row.id),
       })),
   };
   const owner = new AbortController();
@@ -152,6 +153,7 @@ test("a held edit that SQLite reports archived reaches the reader as a refusal",
   writer.store.mockResolvedValueOnce({
     kind: "applied",
     changes: [],
+    confirmed: [],
     archived: [postId],
   });
   deliver(wire);

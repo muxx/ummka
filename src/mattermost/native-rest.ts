@@ -909,7 +909,13 @@ export async function openAccountRestConnection(
         if (!saved) throw new ConfirmedPostHistoryError("unavailable");
         // The caller correlates its publication with the write it opened.
         // The combined signal still owns transport and SQLite cancellation.
-        historyChanges.notify(channelId, signal ?? active, [saved]);
+        historyChanges.notify(channelId, signal ?? active, [
+          saved.kind === "save" &&
+          change.kind === "save" &&
+          saved.updateAt !== change.updateAt
+            ? { ...saved, cachedProjection: true }
+            : saved,
+        ]);
         return saved;
       });
     }, signal);
@@ -2500,7 +2506,12 @@ export async function openAccountRestConnection(
                     historyChanges.notify(
                       channelId,
                       active,
-                      stored.changes,
+                      stored.changes.map((row) =>
+                        row.kind === "save" &&
+                        !stored.confirmed.includes(row.id)
+                          ? { ...row, cachedProjection: true }
+                          : row,
+                      ),
                       undefined,
                       undefined,
                       withheldBodies(stored.archived),
