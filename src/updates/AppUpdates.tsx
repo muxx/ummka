@@ -186,6 +186,11 @@ export function UpdateNotice({
     const measure = () => {
       card.toggleAttribute("data-narrow", card.clientWidth <= 207);
       if (content) {
+        card.style.setProperty(
+          "--update-room",
+          `${Math.max(0, content.clientWidth - (anchor ? 16 : 18))}px`,
+        );
+        if (!anchor) return;
         const rect = content.getBoundingClientRect();
         const outer = frame.getBoundingClientRect();
         // A pane can be sliding into view. Its layout position already points to its destination.
@@ -199,10 +204,6 @@ export function UpdateNotice({
           node = parent;
         }
         card.style.setProperty("--update-left", `${left}px`);
-        card.style.setProperty(
-          "--update-room",
-          `${Math.max(0, rect.width - 16)}px`,
-        );
         card.style.setProperty(
           "--update-anchor",
           `${rect.top - outer.top + 8}px`,
@@ -221,7 +222,10 @@ export function UpdateNotice({
       size.disconnect();
       layout.disconnect();
       size.observe(card);
-      content = anchor ? panes.querySelector<HTMLElement>(anchor) : null;
+      content = panes.querySelector<HTMLElement>(
+        anchor ?? ".channels-sidebar > .channels-pane-body",
+      );
+      if (content) size.observe(content);
       if (anchor) {
         size.observe(frame);
         card.style.removeProperty("--update-anchor");
@@ -235,7 +239,6 @@ export function UpdateNotice({
             attributeFilter: ["hidden"],
           });
         }
-        if (content) size.observe(content);
         const bar = frame.querySelector(".channels-bar");
         if (bar) size.observe(bar);
       }

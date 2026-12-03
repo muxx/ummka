@@ -15,7 +15,7 @@
   bottom: max(9px, env(safe-area-inset-bottom));
   left: calc(9px + env(safe-area-inset-left));
   box-sizing: border-box;
-  width: calc(var(--sidebar-width) - 18px - env(safe-area-inset-left));
+  width: var(--update-room);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--divider);
