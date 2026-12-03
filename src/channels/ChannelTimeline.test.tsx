@@ -1024,14 +1024,15 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   scroll(60);
   scroll(20);
   expect(load.mock.calls).toEqual([["older", "before"]]);
-  fireEvent.touchMove(pane);
+  fireEvent.touchStart(pane, { touches: [{ clientX: 40, clientY: 100 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 40, clientY: 45 }] });
   scroll(780);
   expect(load.mock.calls).toEqual([
     ["older", "before"],
     ["newer", "after"],
   ]);
   rerender(view(true));
-  fireEvent.wheel(pane);
+  fireEvent.wheel(pane, { deltaY: -120 });
   scroll(10);
   expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
   rerender(view(false, true));
@@ -1039,4 +1040,29 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   fireEvent.keyDown(pane, { key: "PageUp" });
   scroll(10);
   expect(load).toHaveBeenCalledTimes(3);
+});
+
+test("an outward gesture loads a short window without a scroll event", () => {
+  const history = page(post("only", 10));
+  history.older = { kind: "more", postId: "before" };
+  history.newer = { kind: "more", postId: "after" };
+  const load = vi.fn();
+  render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 250 },
+    scrollHeight: { value: 250 },
+  });
+  fireEvent.wheel(pane, { deltaY: -60, ctrlKey: true });
+  fireEvent.touchStart(pane, { touches: [{ clientX: 20, clientY: 100 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 90, clientY: 97 }] });
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.wheel(pane, { deltaY: -60 });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 40 }] });
+  fireEvent.keyDown(pane, { key: "PageUp" });
+  expect(load.mock.calls).toEqual([
+    ["older", "before"],
+    ["newer", "after"],
+    ["older", "before"],
+  ]);
 });

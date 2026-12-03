@@ -149,23 +149,40 @@ type ScrollSnapshot = ReadingSnapshot & {
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private userScrollTop?: number;
-  private startUserScroll = () => {
-    // On a compositor scroll the wheel event can already see the new DOM offset.
-    this.userScrollTop = this.readingPlace?.top ?? this.pane.current?.scrollTop;
-  };
+  private touchStart?: { x: number; y: number };
+
+  private startUserScroll(delta = 0) {
+    const pane = this.pane.current;
+    if (!pane) return;
+    // The compositor can move the pane before the input event reaches React.
+    this.userScrollTop = this.readingPlace?.top ?? pane.scrollTop;
+    // At a physical edge, input toward the next page cannot generate a scroll event.
+    if (delta) this.requestNearEdge(pane, delta < 0 ? "older" : "newer", 1);
+  }
 
   private readOnScroll(pane: HTMLElement) {
     const previous = this.userScrollTop;
     if (previous === undefined || previous === pane.scrollTop) return;
     this.userScrollTop = pane.scrollTop;
-    const direction = pane.scrollTop < previous ? "older" : "newer";
+    this.requestNearEdge(
+      pane,
+      pane.scrollTop < previous ? "older" : "newer",
+      pane.clientHeight / 2,
+    );
+  }
+
+  private requestNearEdge(
+    pane: HTMLElement,
+    direction: TimelineDirection,
+    threshold: number,
+  ) {
     const distance =
       direction === "older"
         ? pane.scrollTop
         : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
     const edge = this.props.page?.[direction];
     if (
-      distance > pane.clientHeight / 2 ||
+      distance > threshold ||
       edge?.kind !== "more" ||
       this.props.edgeReads[direction] ||
       edgeLoading(this.props.edgeReads)
@@ -623,24 +640,55 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
-          onWheelCapture={this.startUserScroll}
-          onTouchMoveCapture={this.startUserScroll}
+          onWheel={(event) => {
+            if (
+              !event.ctrlKey &&
+              Math.abs(event.deltaY) > Math.abs(event.deltaX)
+            )
+              this.startUserScroll(event.deltaY);
+          }}
+          onTouchStartCapture={({ touches }) => {
+            const finger = touches[0];
+            this.touchStart =
+              touches.length === 1
+                ? { x: finger.clientX, y: finger.clientY }
+                : undefined;
+          }}
+          onTouchMoveCapture={({ touches }) => {
+            const start = this.touchStart;
+            const finger = touches[0];
+            if (!start || touches.length !== 1) return;
+            const delta = start.y - finger.clientY;
+            if (
+              Math.abs(delta) > Math.max(8, Math.abs(start.x - finger.clientX))
+            )
+              this.startUserScroll(delta);
+          }}
           onPointerDownCapture={(event) => {
             if (event.target === event.currentTarget) this.startUserScroll();
           }}
-          onKeyDownCapture={(event) => {
+          onKeyDown={(event) => {
             if (
-              [
-                "ArrowDown",
-                "ArrowUp",
-                "PageUp",
-                "PageDown",
-                "Home",
-                "End",
-                " ",
-              ].includes(event.key)
+              event.defaultPrevented ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey
             )
-              this.startUserScroll();
+              return;
+            const target = event.target as HTMLElement;
+            if (
+              target.closest(
+                "button, a, input, textarea, select, [contenteditable=true]",
+              )
+            )
+              return;
+            if (
+              ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
+              (event.key === " " && event.shiftKey)
+            )
+              this.startUserScroll(-1);
+            else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
+              this.startUserScroll(1);
           }}
           onScrollEnd={() => {
             this.userScrollTop = undefined;
