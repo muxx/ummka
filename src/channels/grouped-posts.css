@@ -235,7 +235,7 @@
   .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;
-    inset-block-start: -7px;
+    inset-block-start: calc(-1 * var(--timeline-group-end));
     z-index: 1;
     align-items: center;
     gap: 1px;
@@ -246,9 +246,6 @@
     box-shadow: 0 2px 7px rgb(6 24 57 / 8%);
     opacity: var(--timeline-tools-opacity, 0);
     pointer-events: var(--timeline-tools-pointer, none);
-  }
-  .timeline-post[data-continuation] .timeline-post-tools:not(:empty) {
-    inset-block-start: calc(-1 * var(--timeline-group-end));
   }
   /* An open message menu or palette owns its source. Keyboard focus and the
      pointer regain ownership as soon as the dialog closes. */

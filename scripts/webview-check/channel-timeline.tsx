@@ -261,6 +261,8 @@ export async function checkChannelTimeline() {
         "standard",
         "standard",
         "standard",
+        "standard",
+        "standard",
         "important",
         "urgent",
         "standard",
@@ -268,7 +270,7 @@ export async function checkChannelTimeline() {
     ).map((displayPriority, index) => ({
       id: String(index).padStart(26, "0"),
       channelId: groupedChannel,
-      userId: "ada",
+      userId: index < 5 ? "ada" : "bob",
       rootId: null,
       createAt: stamp + index * 60_000,
       updateAt: stamp + index * 60_000,
@@ -276,7 +278,8 @@ export async function checkChannelTimeline() {
       isPinned: false,
       type: "",
       hashtags: "",
-      message: index === 2 ? "```sh\nnpm test\n```" : "Short message",
+      message:
+        index === 2 || index === 4 ? "```sh\nnpm test\n```" : "Short message",
       messageSource: null,
       displayPriority,
       aiAttribution: { kind: "none" },
@@ -320,33 +323,47 @@ export async function checkChannelTimeline() {
         const second = body(rows[1]);
         if (
           continued.join(",") !==
-            [1, 2, 3, 6].map((i) => grouped[i].id).join(",") ||
+            [1, 2, 3, 4, 8].map((i) => grouped[i].id).join(",") ||
           !first ||
           !second ||
           Math.abs(first.left - second.left) > 0.5 ||
           rows[1].getBoundingClientRect().height >=
             rows[0].getBoundingClientRect().height ||
-          rows[4].querySelector(".timeline-priority")?.textContent !==
+          rows[6].querySelector(".timeline-priority")?.textContent !==
             "Important" ||
-          rows[5].querySelector(".timeline-priority")?.textContent !== "Urgent"
+          rows[7].querySelector(".timeline-priority")?.textContent !== "Urgent"
         )
           throw Error(
             "Grouped channel changed its aligned body or priority headings",
           );
-        const code = rows[2]
-          .querySelector(".post-code-preview-box, .post-code-desktop > pre")
-          ?.getBoundingClientRect();
+        const codeBox = (row: Element) =>
+          row
+            .querySelector(".post-code-preview-box, .post-code-desktop > pre")
+            ?.getBoundingClientRect();
+        const code = codeBox(rows[2]);
+        const endOfGroupCode = codeBox(rows[4]);
         const fourth = body(rows[3]);
         const codeMenu = rows[2].querySelector(".timeline-post-actions");
         const nextMenu = rows[3]
           .querySelector(".timeline-post-actions")
           ?.getBoundingClientRect();
-        if (!code || !fourth || !codeMenu || !nextMenu)
+        const newAuthorMenu = rows[5]
+          .querySelector(".timeline-post-actions")
+          ?.getBoundingClientRect();
+        if (
+          !code ||
+          !endOfGroupCode ||
+          !fourth ||
+          !codeMenu ||
+          !nextMenu ||
+          !newAuthorMenu
+        )
           throw Error("Missing grouped code, text or post menu");
-        if (nextMenu.top < code.bottom - 0.5)
-          throw Error(
-            "The continuation's post menu crosses the preceding code box",
-          );
+        if (
+          nextMenu.top < code.bottom - 0.5 ||
+          newAuthorMenu.top < endOfGroupCode.bottom - 0.5
+        )
+          throw Error("A post menu crosses the preceding code box");
         if (isAndroid) {
           const button = rows[2]
             .querySelector(".post-code-preview")
