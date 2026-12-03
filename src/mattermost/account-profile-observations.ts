@@ -429,7 +429,8 @@ export function createWarmAuthorProfiles() {
     },
     selectMentionOwners(names: ReadonlySet<string>) {
       type Snapshot = {
-        profile: ChannelProfile | null;
+        profile: ChannelProfile | null | undefined;
+        lookup?: Binding["lookup"];
         order: number;
         blocksGroup: boolean;
         withholdsAlias: boolean;
@@ -443,15 +444,13 @@ export function createWarmAuthorProfiles() {
         const next = new Map<string, Snapshot>();
         for (const name of names) {
           const binding = mentionOwners.get(name);
-          if (
-            !binding ||
-            (binding.lookup &&
-              !binding.order &&
-              binding.claimFloor === undefined)
-          )
-            continue;
+          if (!binding) continue;
           const previous = selected.get(name);
-          const profile = binding.profile ?? null;
+          const lookupOnly =
+            binding.lookup &&
+            !binding.order &&
+            binding.claimFloor === undefined;
+          const profile = lookupOnly ? undefined : (binding.profile ?? null);
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
             !profile && Boolean(binding.refused || blocksGroup);
@@ -460,12 +459,14 @@ export function createWarmAuthorProfiles() {
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
+              previous.lookup === binding.lookup &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
               previous.ownershipRevision === ownershipRevision
               ? previous
               : {
                   profile,
+                  lookup: binding.lookup,
                   order: binding.order,
                   blocksGroup,
                   withholdsAlias,
@@ -481,11 +482,15 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
-    clearMentionOwners() {
+    clearWarmMentionProfiles() {
       let removed = false;
       for (const [name, binding] of mentionOwners) {
         if (binding.profile) {
-          mentionOwners.delete(name);
+          // A disconnect ends the signed lookup cycle. SQLite's ordered
+          // username binding still applies to aliases held by open windows.
+          if (binding.lookup)
+            mentionOwners.set(name, { order: 0, lookup: binding.lookup });
+          else mentionOwners.delete(name);
           removed = true;
         }
       }

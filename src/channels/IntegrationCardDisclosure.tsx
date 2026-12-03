@@ -185,19 +185,16 @@ export function IntegrationCardDisclosure({
             attributeFilter: ["class", "hidden", "style", "inert"],
           });
         } else mutations.disconnect();
-        if (active?.closest(`[${clipped}]`)) {
+        const clippedMention = measureMentions(
+          content,
+          !expanded && limited !== undefined ? bounds.top + limited : undefined,
+        );
+        if (clippedMention || active?.closest(`[${clipped}]`)) {
           if (button.current) button.current.focus({ preventScroll: true });
           else focusAfterTrim.current = true;
         }
         setHeight(limited);
-      }
-      if (content)
-        measureMentions(
-          content,
-          bounds && !expanded && limited !== undefined
-            ? bounds.top + limited
-            : undefined,
-        );
+      } else if (content) measureMentions(content);
       const footerOverflow = footerNode?.clientWidth
         ? expanded
           ? footerNode.scrollHeight >

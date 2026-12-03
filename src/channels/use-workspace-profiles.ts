@@ -133,7 +133,7 @@ export function useWorkspaceProfiles(
   useLayoutEffect(() => {
     const seen = checked.current;
     if (!online && seen?.connection === connection && seen.online)
-      authors.clearMentionOwners();
+      authors.clearWarmMentionProfiles();
     if (seen?.connection !== connection || seen.online !== online) return;
     const names = new Set(keys.usernames);
     for (const name of seen.names)
@@ -498,6 +498,9 @@ export function useWorkspaceProfiles(
       const owner = knownOwners.get(alias.username);
       if (
         owner?.withholdsAlias ||
+        (owner?.lookup &&
+          owner.lookup.revision >= (result?.aliasRevision ?? 0n) &&
+          owner.lookup.id !== alias.id) ||
         (owner && owner.ownershipRevision > (result?.aliasRevision ?? 0n)) ||
         (owner?.profile && owner.profile.id !== alias.id)
       )

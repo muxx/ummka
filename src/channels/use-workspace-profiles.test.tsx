@@ -801,6 +801,46 @@ test("an open mention follows an independent signed change of owner without a ne
   expect(connection.profileReads).toHaveBeenCalledOnce();
 });
 
+test("going offline cannot restore a displaced sidebar alias during a saved read", async () => {
+  const connection = account();
+  const next = { ...member, id: "n".repeat(26), nameObservation: "4" };
+  const query = { ids: [member.id], usernames: ["member"] };
+  connection.readSavedProfiles.mockResolvedValue({
+    ...rows,
+    ownershipRevision: "2",
+  });
+  connection.profileReads.mockRejectedValue(
+    new ResponseError(new Response(null, { status: 503 })),
+  );
+  const view = renderHook(
+    (online: boolean) =>
+      useWorkspaceProfiles(connection, query, online, sessionIssue),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.usernames.member).toBe(member.id),
+  );
+  const held = deferred<SavedProfiles>();
+  connection.readSavedProfiles.mockReturnValue(held.promise);
+  act(() => {
+    const read = accountProfilesFor(connection.lifetime).begin([next.id]);
+    read.observeMentionClaims({ member: next.id }, 4n);
+    read.publish([next.id], () => next, "exact");
+    read.stop();
+  });
+  expect(view.result.current.usernames.member).toBe(next.id);
+  view.rerender(false);
+  expect(view.result.current.usernames.member).toBeUndefined();
+  await act(async () =>
+    held.resolve({
+      profiles: { [next.id]: next },
+      usernames: { member: next.id },
+      ownershipRevision: "4",
+    }),
+  );
+  expect(view.result.current.usernames.member).toBe(next.id);
+});
+
 test("reconnect drops the previously confirmed mention identity until the current signed lookup validates it", async () => {
   const connection = account();
   connection.readSavedProfiles.mockResolvedValue(rows);

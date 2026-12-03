@@ -29,7 +29,7 @@ export function useDisclosureMentions() {
     (body: HTMLElement, clip?: number | DOMRectReadOnly) => {
       if (clip === undefined) {
         setVisible(null);
-        return;
+        return false;
       }
       const tokens = new Set<string>();
       for (const token of body.querySelectorAll<HTMLElement>(
@@ -49,6 +49,13 @@ export function useDisclosureMentions() {
         )
           tokens.add(id);
       }
+      const focusedMention = body.ownerDocument.activeElement
+        ?.closest("[data-disclosure-mention]")
+        ?.querySelector<HTMLElement>(":scope > [data-mention-origin]");
+      const focusClipped =
+        !!focusedMention &&
+        body.contains(focusedMention) &&
+        !tokens.has(focusedMention.dataset.mentionOrigin ?? "");
       setVisible((prior) =>
         prior &&
         prior.size === tokens.size &&
@@ -56,6 +63,7 @@ export function useDisclosureMentions() {
           ? prior
           : tokens,
       );
+      return focusClipped;
     },
     [],
   );

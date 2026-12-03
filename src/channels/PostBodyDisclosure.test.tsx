@@ -538,36 +538,48 @@ test("resolving a handle across the fold keeps its registration stable", () => {
   expect(register).toHaveBeenCalledOnce();
 });
 
-test("a resize moves focus to the disclosure before replacing the clipped mention", () => {
-  let height = 500;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      if (this.classList.contains(contentClass))
-        return new DOMRect(0, 0, 500, height);
-      if (this.classList.contains(viewportClass))
-        return new DOMRect(0, 0, 500, Math.min(720, height));
-      return new DOMRect(0, height - 30, 110, 18);
-    },
-  );
-  const scroll = vi.fn();
-  const previous = HTMLElement.prototype.scrollIntoView;
-  HTMLElement.prototype.scrollIntoView = scroll;
-  onTestFinished(() => {
-    HTMLElement.prototype.scrollIntoView = previous;
-  });
-  render(
-    <PostBodyDisclosure locale="en">
-      <DisclosureMention handle="tail" literal="@tail">
-        <button type="button">Tail profile</button>
-      </DisclosureMention>
-    </PostBodyDisclosure>,
-  );
-  screen.getByRole("button", { name: "Tail profile" }).focus();
-  height = 800;
-  resized();
-  expect(screen.getByText("@tail")).toBeTruthy();
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Show full message" }),
-  );
-  expect(scroll).toHaveBeenCalledOnce();
-});
+test.each([718, 722])(
+  "a resize transfers focus when the mention marker is clipped and its button starts at %i px",
+  (buttonTop) => {
+    let height = 500;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains(contentClass))
+          return new DOMRect(0, 0, 500, height);
+        if (this.classList.contains(viewportClass))
+          return new DOMRect(0, 0, 500, Math.min(720, height));
+        return new DOMRect(
+          0,
+          height <= 720
+            ? 100
+            : this.hasAttribute("data-mention-origin")
+              ? 720
+              : buttonTop,
+          110,
+          18,
+        );
+      },
+    );
+    const scroll = vi.fn();
+    const previous = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    onTestFinished(() => {
+      HTMLElement.prototype.scrollIntoView = previous;
+    });
+    render(
+      <PostBodyDisclosure locale="en">
+        <DisclosureMention handle="tail" literal="@tail">
+          <button type="button">Tail profile</button>
+        </DisclosureMention>
+      </PostBodyDisclosure>,
+    );
+    screen.getByRole("button", { name: "Tail profile" }).focus();
+    height = 800;
+    resized();
+    expect(screen.getByText("@tail")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Show full message" }),
+    );
+    expect(scroll).toHaveBeenCalledOnce();
+  },
+);

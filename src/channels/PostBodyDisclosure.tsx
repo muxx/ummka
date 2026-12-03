@@ -188,8 +188,12 @@ export function PostBodyDisclosure({
       if (!width && lastMeasurement.current.overflow) return;
       const limit = heightLimit();
       if (!width || height <= limit || expanded) measureMentions(text);
-      else if (folded && measured.limit === limit)
-        measureMentions(text, top + limit);
+      else if (
+        folded &&
+        measured.limit === limit &&
+        measureMentions(text, top + limit)
+      )
+        focusDisclosureAction(button.current);
     },
   );
   const publishSize = useEffectEvent((text: HTMLDivElement) => {
