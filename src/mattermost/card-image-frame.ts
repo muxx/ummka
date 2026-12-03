@@ -40,9 +40,6 @@ const cardFormats = [
   "image/gif",
   "image/webp",
   "image/avif",
-  "image/heif",
-  "image/bmp",
-  "image/tiff",
 ] as const;
 
 // Reopen explicitly after a failed signed post read to begin a new confirmation.
