@@ -47,7 +47,9 @@ test("only the topmost enabled composer receives the drop in window coordinates"
   );
   const view = render(ui(true));
   const field = screen.getByRole("textbox", { name: "thread" });
-  vi.spyOn(field.parentElement!, "getBoundingClientRect").mockReturnValue(
+  const box = field.parentElement;
+  if (!box) throw new Error("Missing reply composer");
+  vi.spyOn(box, "getBoundingClientRect").mockReturnValue(
     new DOMRect(700, 220, 100, 100),
   );
   let hit: Element = field;
