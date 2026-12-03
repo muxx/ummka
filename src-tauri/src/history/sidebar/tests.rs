@@ -309,6 +309,8 @@ fn upgrades_populated_directories_with_unknown_roles_and_restores_the_next_assig
         let updated = next.read_sidebar(TEAM).unwrap().unwrap();
         assert_ne!(channels.member_orders, updated.member_orders);
         channels.member_orders = updated.member_orders;
+        assert_ne!(channels.total_orders, updated.total_orders);
+        channels.total_orders = updated.total_orders;
         drop(next);
         assert!(matches!(
             HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]),
@@ -1021,6 +1023,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
             .store_channel_member_counts(view, counts())
             .unwrap()
             .unwrap();
+        let total_order = catalog.observation.to_string();
         data.categories[0].display_name = "Renamed during visit".into();
         assert!(db.store_sidebar(catalog, &data).unwrap());
         drop(db);
@@ -1028,6 +1031,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         for team in [OTHER, TEAM] {
             let saved = db.read_sidebar(team).unwrap().unwrap();
             assert_eq!(saved.member_orders[&id], order);
+            assert_eq!(saved.total_orders[&id], total_order);
             assert_eq!(saved.data.channels[0].last_viewed_at, Some(395));
             assert_eq!(
                 saved.data.channels[0].total_msg_count,

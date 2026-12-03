@@ -50,7 +50,11 @@ import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
-import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  personalReadReceipts,
+  projectTeamSidebar,
+  type TeamSidebar,
+} from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
   workspaceServerPolicy,
@@ -14844,44 +14848,42 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
-test("a later background catalog clears a shared DM mention in the open sidebar", async () => {
+test("the open DM accepts current member and message counts from a later background catalog", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const account = mount(true, true, { direct: "D", eventSlot: slot });
   await screen.findByText(root.message);
-  const saved = await account.readTeamSidebar();
-  account.readTeamSidebar.mockResolvedValue({
-    ...saved,
-    memberOrders: { [general]: "41" },
-    data: {
-      ...saved.data,
-      channels: saved.data.channels.map(
-        (room: ReturnType<typeof projectTeamSidebar>["channels"][number]) =>
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  function snapshot(order: string, total: number, mentions: number) {
+    return {
+      ...saved,
+      memberOrders: { [general]: order },
+      totalOrders: { [general]: order },
+      data: {
+        ...saved.data,
+        channels: saved.data.channels.map((room) =>
           room.id === general
-            ? { ...room, mentionCount: 1, mentionCountRoot: 1 }
+            ? {
+                ...room,
+                msgCount: 3,
+                msgCountRoot: 3,
+                totalMsgCount: total,
+                totalMsgCountRoot: total,
+                mentionCount: mentions,
+                mentionCountRoot: mentions,
+              }
             : room,
-      ),
-    },
-  });
+        ),
+      },
+    };
+  }
+  account.readTeamSidebar.mockResolvedValue(snapshot("41", 3, 1));
   account.refreshTeamSidebar.mockResolvedValue(true);
   account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
   const background = deferred<void>();
   account.refreshReadSidebars.mockImplementationOnce(
     async (_team, _channels, _signal, publish) => {
       await background.promise;
-      publish([
-        {
-          channelId: general,
-          order: "42",
-          counts: {
-            lastViewedAt: 20,
-            msgCount: 3,
-            msgCountRoot: 3,
-            mentionCount: 0,
-            mentionCountRoot: 0,
-            urgentMentionCount: 0,
-          },
-        },
-      ]);
+      publish(personalReadReceipts(snapshot("42", 4, 0)));
     },
   );
   const owner = slot.current;
@@ -14903,7 +14905,8 @@ test("a later background catalog clears a shared DM mention in the open sidebar"
   expect(
     screen.queryByRole("button", { name: "Direct message Mentions: 1" }),
   ).toBeNull();
-  expect(screen.getByRole("button", { name: "Direct message" })).toBeTruthy();
+  const row = screen.getByRole("button", { name: /^Direct message/ });
+  expect(row.getAttribute("data-unread")).toBe("true");
   expect(screen.getByText(root.message)).toBeTruthy();
 });
 

@@ -145,6 +145,51 @@ test("a signed visit updates only its visible row until an equally recent catalo
     const fresh = { ...sidebar, memberOrders: { A: "11" } };
     hook.rerender({ snapshot: fresh, owner: account });
     expect(hook.result.current).toBe(fresh);
+    const queue = channelVisitsFor(account);
+    // A background catalog can be older for the member but newer for the channel.
+    act(() =>
+      queue.publishMany([
+        {
+          channelId: "A",
+          order: "8",
+          counts: { ...counts, lastViewedAt: 5 },
+          totals: {
+            order: "14",
+            counts: { totalMsgCount: 6, totalMsgCountRoot: 5 },
+          },
+        },
+      ]),
+    );
+    expect(hook.result.current?.data.channels[0]).toEqual({
+      ...channel,
+      totalMsgCount: 6,
+      totalMsgCountRoot: 5,
+    });
+    act(() =>
+      queue.publishMany([
+        {
+          channelId: "A",
+          order: "15",
+          counts,
+          totals: {
+            order: "12",
+            counts: { totalMsgCount: 1, totalMsgCountRoot: 1 },
+          },
+        },
+      ]),
+    );
+    expect(hook.result.current?.data.channels[0]).toEqual({
+      ...channel,
+      ...counts,
+      totalMsgCount: 6,
+      totalMsgCountRoot: 5,
+    });
+    const newTotals = { ...fresh, totalOrders: { A: "16" } };
+    hook.rerender({ snapshot: newTotals, owner: account });
+    expect(hook.result.current?.data.channels[0]).toEqual({
+      ...channel,
+      ...counts,
+    });
     hook.rerender({ snapshot: sidebar, owner: foreign });
     expect(hook.result.current).toBe(sidebar);
   } finally {

@@ -40,9 +40,22 @@ export function channelVisitQueue(account: View) {
     let next = marks;
     for (const mark of receipts) {
       const previous = next.get(mark.channelId);
-      if (previous && BigInt(mark.order) <= BigInt(previous.order)) continue;
+      const member =
+        previous && BigInt(previous.order) >= BigInt(mark.order)
+          ? previous
+          : mark;
+      const totals =
+        mark.totals &&
+        (!previous?.totals ||
+          BigInt(mark.totals.order) > BigInt(previous.totals.order))
+          ? mark.totals
+          : previous?.totals;
+      if (member === previous && totals === previous?.totals) continue;
       if (next === marks) next = new Map(marks);
-      next.set(mark.channelId, mark);
+      next.set(
+        mark.channelId,
+        member.totals === totals ? member : { ...member, totals },
+      );
     }
     if (next === marks) return;
     marks = next;
@@ -112,8 +125,8 @@ export function channelVisitsFor(account: View) {
   }
   return queue;
 }
-// A receipt changes only member counters. A concurrent catalog read still owns
-// its categories, channel metadata, selection and access confirmation.
+// SQLite orders member reads and channel totals independently. The open team
+// still owns its categories, channel metadata, selection and access confirmation.
 export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
   const queue = channelVisitsFor(account);
   const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
@@ -122,13 +135,20 @@ export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
     let changed = false;
     const channels = sidebar.data.channels.map((channel) => {
       const mark = marks.get(channel.id);
-      if (
-        !mark ||
-        BigInt(mark.order) <= BigInt(sidebar.memberOrders?.[channel.id] ?? 0)
-      )
-        return channel;
+      if (!mark) return channel;
+      const member =
+        BigInt(mark.order) > BigInt(sidebar.memberOrders?.[channel.id] ?? 0)
+          ? mark.counts
+          : undefined;
+      const totals =
+        mark.totals &&
+        BigInt(mark.totals.order) >
+          BigInt(sidebar.totalOrders?.[channel.id] ?? 0)
+          ? mark.totals.counts
+          : undefined;
+      if (!member && !totals) return channel;
       changed = true;
-      return { ...channel, ...mark.counts };
+      return { ...channel, ...member, ...totals };
     });
     return changed
       ? { ...sidebar, data: { ...sidebar.data, channels } }

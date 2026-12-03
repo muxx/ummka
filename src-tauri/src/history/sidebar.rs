@@ -60,6 +60,7 @@ pub struct SidebarSnapshot {
     pub selected_channel: Option<String>,
     pub selection: SidebarSelection,
     pub member_orders: BTreeMap<String, String>,
+    pub total_orders: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -423,10 +424,17 @@ impl AccountHistory {
                     None if explicit_list => SidebarSelection::List { version },
                     None => SidebarSelection::Initial { version },
                 };
-                let member_orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT)
-                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?
-                    .query_map([team], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                Ok(SidebarSnapshot { member_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
+                let mut orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT), CAST(total_order AS TEXT)
+                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?;
+                let mut rows = orders.query([team])?;
+                let mut member_orders = BTreeMap::new();
+                let mut total_orders = BTreeMap::new();
+                while let Some(row) = rows.next()? {
+                    let channel: String = row.get(0)?;
+                    member_orders.insert(channel.clone(), row.get(1)?);
+                    total_orders.insert(channel, row.get(2)?);
+                }
+                Ok(SidebarSnapshot { member_orders, total_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
             }).transpose()
         })
     }

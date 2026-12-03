@@ -24,6 +24,10 @@ export type ChannelVisitReceipt = {
   channelId: string;
   order: string;
   counts: ReturnType<typeof projectMemberCounts>;
+  totals?: {
+    order: string;
+    counts: Pick<SavedChannel, "totalMsgCount" | "totalMsgCountRoot">;
+  };
 };
 
 export function projectTeamSidebar({
@@ -111,6 +115,7 @@ export type SidebarSelectionReceipt = {
 
 export type TeamSidebar = {
   memberOrders?: Record<string, string>;
+  totalOrders?: Record<string, string>;
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };
   selectedChannel: string | null;
   selection?: SidebarSelection;
@@ -131,8 +136,18 @@ export function personalReadReceipts(sidebar: TeamSidebar | null) {
       mentionCountRoot,
       urgentMentionCount,
     } = room;
+    const totalOrder = sidebar.totalOrders?.[room.id];
     receipts.push({
       channelId: room.id,
+      ...(totalOrder !== undefined && {
+        totals: {
+          order: totalOrder,
+          counts: {
+            totalMsgCount: room.totalMsgCount,
+            totalMsgCountRoot: room.totalMsgCountRoot,
+          },
+        },
+      }),
       order,
       counts: {
         lastViewedAt,

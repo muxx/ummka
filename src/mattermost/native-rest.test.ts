@@ -2706,8 +2706,9 @@ test("after missed events the active observer keeps its own team check", async (
     mentionCountRoot: 0,
     urgentMentionCount: null,
   };
-  const shared = { kind: "D", id: "d".repeat(26), ...counts };
-  const group = { kind: "G", id: "g".repeat(26), ...counts };
+  const totals = { totalMsgCount: 8, totalMsgCountRoot: 7 };
+  const shared = { ...totals, kind: "D", id: "d".repeat(26), ...counts };
+  const group = { ...totals, kind: "G", id: "g".repeat(26), ...counts };
   const normal = { kind: "O", id: "c".repeat(26), ...counts };
   try {
     ipc
@@ -2716,6 +2717,7 @@ test("after missed events the active observer keeps its own team check", async (
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce({
         data: { channels: [shared, normal, group], categories: [] },
+        totalOrders: { [shared.id]: "45", [group.id]: "40" },
         memberOrders: {
           [shared.id]: "42",
           [group.id]: "43",
@@ -2730,8 +2732,18 @@ test("after missed events the active observer keeps its own team check", async (
       checkScope,
     );
     expect(publish).toHaveBeenCalledExactlyOnceWith([
-      { channelId: shared.id, order: "42", counts },
-      { channelId: group.id, order: "43", counts },
+      {
+        channelId: shared.id,
+        order: "42",
+        counts,
+        totals: { order: "45", counts: totals },
+      },
+      {
+        channelId: group.id,
+        order: "43",
+        counts,
+        totals: { order: "40", counts: totals },
+      },
     ]);
     expect(read.mock.calls.map((call) => call[2])).toEqual([other]);
   } finally {
