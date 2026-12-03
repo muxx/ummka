@@ -36,6 +36,7 @@ import { createChannelHistoryChanges } from "../mattermost/channel-history-chang
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import type {
   LocalChannelWindow,
   LocalPost,
@@ -205,6 +206,7 @@ function mount(
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
+    incomingTyping?: Connection["incomingTyping"];
     fileActions?: Pick<
       DraftFileOwner,
       "choose" | "read" | "startUpload" | "remove"
@@ -373,6 +375,7 @@ function mount(
       matches: null,
     })),
     rid: 1,
+    incomingTyping: options.incomingTyping,
     composerTyping: {
       enabled: () => options.typing === true,
       signal: vi
@@ -933,6 +936,52 @@ test("Back from a thread opened by its message body focuses the originating row"
     const pane = await screen.findByRole("complementary", { name: "Thread" });
     fireEvent.click(within(pane).getByRole("button", { name: "Close thread" }));
     expect(document.activeElement).toBe(row);
+  }
+});
+
+test("channel and thread composers show typing only in the addressed editor", async () => {
+  const lifetime = new AbortController();
+  const typing = createEditorTyping(lifetime.signal);
+  try {
+    const bot = channelProfile({
+      id: "z".repeat(26),
+      username: "thread-only-bot",
+      isBot: true,
+    });
+    const account = mount(true, true, { incomingTyping: typing.view });
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [{ ...reply, userId: bot.id }],
+    });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+      profiles: ids.includes(bot.id) ? { [bot.id]: bot } : {},
+      usernames: {},
+    }));
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    await within(pane).findByRole("textbox");
+    await within(pane).findByRole("button", { name: /thread-only-bot/i });
+    act(() =>
+      typing.apply(
+        {
+          kind: "typing",
+          channelId: general,
+          rootId: root.id,
+          userId: bot.id,
+          ageMs: 0,
+        },
+        "5000",
+      ),
+    );
+    expect(await within(pane).findByText("is working")).toBeTruthy();
+    expect(screen.getAllByText("is working")).toHaveLength(1);
+    act(() => typing.clear());
+    expect(screen.queryByText("is working")).toBeNull();
+  } finally {
+    lifetime.abort();
   }
 });
 

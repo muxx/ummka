@@ -155,6 +155,7 @@ type Props = {
     reader: Reader,
     acceptedReply?: DraftSendContext["acceptedReply"],
     deletedRoot?: true,
+    typingAuthor?: TimelineAuthor,
   ) => ReactNode;
   lastViewedAt?: number;
   confirmView?: (signal: AbortSignal) => Promise<void>;
@@ -733,6 +734,7 @@ function ThreadContent({
           reader,
           acceptedReply,
           deletedRoot || undefined,
+          resolve,
         )
       : null;
   function renderReply(row: TimelineMessage, continuation: boolean) {

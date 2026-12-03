@@ -281,3 +281,36 @@
   box-sizing: border-box;
   min-block-size: var(--retained-channel-composer-height, 0);
 }
+
+.composer-typing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  block-size: 1.666667em;
+  padding-inline: 2px;
+  overflow: hidden;
+  white-space: pre;
+  font-size: 0.75rem;
+  line-height: 1.666667em;
+  color: var(--muted);
+}
+.typing-line {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.typing-line[aria-hidden="true"] {
+  visibility: hidden;
+}
+.typing-line > span {
+  flex: none;
+}
+.typing-line > .typing-name-list {
+  white-space: nowrap;
+  flex: 1 1 0;
+  max-inline-size: max-content;
+  min-inline-size: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

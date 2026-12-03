@@ -104,3 +104,24 @@ export function entryLanguage(languages: readonly string[]): EntryLanguage {
   }
   return "en";
 }
+
+/** Separator before one item of a localized list ("A, B, and C"). */
+export function listSeparator(
+  language: EntryLanguage,
+  index: number,
+  length: number,
+): string {
+  if (index === 0) return "";
+  if (index < length - 1) return ", ";
+  if (language === "ru") return " и ";
+  return length > 2 ? ", and " : " and ";
+}
+
+export function formatList(
+  language: EntryLanguage,
+  items: readonly string[],
+): string {
+  return items
+    .map((item, index) => listSeparator(language, index, items.length) + item)
+    .join("");
+}

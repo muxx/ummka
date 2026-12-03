@@ -42,6 +42,7 @@ import {
   feedbackForDraft,
 } from "./draft-action-feedback.ts";
 import { draftCopy } from "./draft-copy.ts";
+import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
@@ -73,6 +74,7 @@ type FieldProps = {
   keys: SidebarPreferences["composerKeys"];
   online: boolean;
   typing?: WorkspaceConnection;
+  typingAuthor?: import("./TimelinePost.tsx").TimelineAuthor;
   label: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   focusWhenReady?: boolean;
@@ -608,6 +610,15 @@ function DraftField({
         attachments && editor.location.rootId ? "" : undefined
       }
     >
+      {typing?.incomingTyping && editing.typingAuthor && (
+        <EditorTypingLine
+          read={typing.incomingTyping}
+          channelId={channelId}
+          rootId={editor.location.rootId}
+          author={editing.typingAuthor}
+          language={language}
+        />
+      )}
       {state.conflict && (
         <fieldset className="draft-conflict">
           <legend>{conflictTitle}</legend>

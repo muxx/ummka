@@ -4548,6 +4548,7 @@ export function ChannelsWorkspace({
     reader?: ReturnType<typeof openThreadReplyWindow>,
     acceptedReply?: DraftSendContext["acceptedReply"],
     deletedRoot?: true,
+    typingAuthor: import("./TimelinePost.tsx").TimelineAuthor = author,
   ) {
     const target = rootId && selection ? inboxRoom : channel;
     if ((!selection || !rootId) && historyDenied) return null;
@@ -4581,6 +4582,7 @@ export function ChannelsWorkspace({
         channelId={target.id}
         rootId={rootId}
         typing={connection}
+        typingAuthor={typingAuthor}
         formattingKey={rootId && !selection ? "comment" : "post"}
         commands={{
           teamId: team.id,
