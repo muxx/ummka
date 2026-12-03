@@ -126,9 +126,9 @@ export async function checkChannelTimeline() {
     }
     const checkShort = () => {
       const gap = pane.getBoundingClientRect().bottom - row(20).bottom;
-      if (Math.abs(gap - 14) > 1)
+      if (Math.abs(gap - 2) > 1)
         throw Error(
-          `Short channel history is displaced by ${gap}px from the composer`,
+          `Short channel history should leave a 2px focus inset, got ${gap}px`,
         );
       const day = pane.querySelector(".timeline-day")?.getBoundingClientRect();
       if (!day || Math.abs(row(20).top - day.bottom) > 1)

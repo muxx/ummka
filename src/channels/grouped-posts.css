@@ -218,6 +218,9 @@
     block-size: 0;
     align-items: start;
   }
+  .timeline-post[data-continuation] > .timeline-post-body > :not(header) {
+    grid-column: 1;
+  }
   .timeline-pending-tools {
     display: flex;
     margin-inline-start: auto;
