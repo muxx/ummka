@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./reading-disclosure.css";
 
 export const disclosureControls =
@@ -20,8 +21,12 @@ export type DisclosurePosition = {
 
 export function restoreDisclosurePosition(place: DisclosurePosition) {
   if (place.pane.contains(place.anchor))
-    place.pane.scrollTop +=
-      place.anchor.getBoundingClientRect().top - place.top;
+    setTimelineScrollTop(
+      place.pane,
+      place.pane.scrollTop +
+        place.anchor.getBoundingClientRect().top -
+        place.top,
+    );
 }
 
 export type TimelineLayoutScroll = {

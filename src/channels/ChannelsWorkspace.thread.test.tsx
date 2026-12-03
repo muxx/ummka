@@ -66,6 +66,7 @@ import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -6469,7 +6470,7 @@ async function unreadWorkspace({
   vi.spyOn(row, "getBoundingClientRect").mockImplementation(
     () => new DOMRect(0, 130 - pane.scrollTop, 390, 40),
   );
-  pane.scrollTop = 42;
+  setTimelineScrollTop(pane, 42);
   fireEvent.scroll(pane);
   account.refreshChannelHistory.mockClear();
   const finishAndPageBack = async () => {
@@ -7627,7 +7628,8 @@ test("following a projected unread episode resets its divider while a later comm
   pane.scrollTop = pane.scrollHeight - pane.clientHeight;
   fireEvent.scroll(pane);
   expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
-  pane.scrollTop = 42;
+  // Stop reading the live end while remaining outside the older-page threshold.
+  pane.scrollTop = 120;
   fireEvent.scroll(pane);
   await act(async () => release.resolve());
   const next = (await screen.findByText(later.message)).closest("article");

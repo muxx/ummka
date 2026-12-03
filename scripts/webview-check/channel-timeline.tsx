@@ -2,6 +2,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { setTimelineScrollTop } from "../../src/channels/timeline-viewport.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 
 export async function checkChannelTimeline() {
@@ -132,7 +133,7 @@ export async function checkChannelTimeline() {
       }
     }
     draw("scroll-edges", 40, 1, true, false, true);
-    pane.scrollTop = (pane.scrollHeight - pane.clientHeight) / 2;
+    setTimelineScrollTop(pane, (pane.scrollHeight - pane.clientHeight) / 2);
     pane.dispatchEvent(new Event("scroll"));
     if (edgeReads.length)
       throw Error("Programmatic placement loaded a channel page");

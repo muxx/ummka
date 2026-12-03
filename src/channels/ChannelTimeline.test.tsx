@@ -14,6 +14,7 @@ import { DisplayPreferences } from "./display-preferences.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
@@ -1027,8 +1028,10 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
     pane.scrollTop = y;
     fireEvent.scroll(pane);
   };
-  scroll(400);
-  scroll(10);
+  setTimelineScrollTop(pane, 400);
+  fireEvent.scroll(pane);
+  setTimelineScrollTop(pane, 10);
+  fireEvent.scroll(pane);
   expect(load).not.toHaveBeenCalled();
   scroll(400);
   fireEvent.wheel(pane, { deltaY: -300 });
@@ -1052,6 +1055,31 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   scroll(10);
   expect(load).toHaveBeenCalledTimes(3);
 });
+
+test.each(["track click", "diagonal wheel"])(
+  "actual channel movement after a %s reads the adjacent page",
+  (gesture) => {
+    const history = page(post("first", 10));
+    history.older = { kind: "more", postId: "first" };
+    const load = vi.fn();
+    render(<ChannelTimeline {...base} page={history} onReadEdge={load} />);
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 300 },
+    });
+    setTimelineScrollTop(pane, 320);
+    fireEvent.scroll(pane);
+    if (gesture === "track click") {
+      fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+    } else fireEvent.wheel(pane, { deltaX: 450, deltaY: -400 });
+    expect(load).not.toHaveBeenCalled();
+    pane.scrollTop = 0;
+    fireEvent.scroll(pane);
+    expect(load.mock.calls).toEqual([["older", "first"]]);
+  },
+);
 
 test("an outward gesture loads a short window without a scroll event", () => {
   const history = page(post("only", 10));
@@ -1101,7 +1129,7 @@ test.each(["released pointer", "pending wheel"])(
       clientHeight: { value: 200 },
       scrollHeight: { value: 1000 },
     });
-    pane.scrollTop = 800;
+    setTimelineScrollTop(pane, 800);
     fireEvent.scroll(pane);
     if (source === "released pointer") {
       fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
@@ -1111,7 +1139,7 @@ test.each(["released pointer", "pending wheel"])(
     expect(document.activeElement).toBe(
       screen.getByText("first").closest("article"),
     );
-    pane.scrollTop = 0;
+    // The browser delivers the scroll from the permalink placement after focus.
     fireEvent.scroll(pane);
     expect(load).not.toHaveBeenCalled();
   },
@@ -1311,7 +1339,7 @@ test("scrolling an inline editor or horizontally scrolling code keeps the channe
   expect(load.mock.calls).toEqual([["older", "first"]]);
 });
 
-test("moving focus after horizontal scrolling does not read channel history", () => {
+test("moving focus after horizontal scrolling does not read channel history", async () => {
   const history = page(post("first", 10));
   history.older = { kind: "more", postId: "first" };
   const load = vi.fn();
@@ -1329,7 +1357,7 @@ test("moving focus after horizontal scrolling does not read channel history", ()
     scrollHeight: { value: 1000 },
   });
   pane.focus();
-  pane.scrollTop = 300;
+  setTimelineScrollTop(pane, 300);
   fireEvent.scroll(pane);
   fireEvent.wheel(screen.getByText("Wide code"), {
     deltaY: -100,
@@ -1337,6 +1365,7 @@ test("moving focus after horizontal scrolling does not read channel history", ()
   });
   screen.getByRole("button", { name: "Show earlier messages" }).focus();
   pane.scrollTop = 0;
+  await Promise.resolve(); // Native focus scroll is applied before scroll delivery.
   fireEvent.scroll(pane);
   expect(load).not.toHaveBeenCalled();
 });
