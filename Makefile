@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-js check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-js check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
 
 check-js:
@@ -61,7 +61,9 @@ check-android-package:
 		END { if (!(id && app && launcher)) { print "Expected application ID muxx.ummka and Ummka labels." > "/dev/stderr"; exit 1 } }'
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
-check-android-http:
+check-android-unit:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx
 	node --test scripts/native-http/*.test.ts
+
+check-android-http: check-android-unit
 	npm run test:native-http -- android
