@@ -375,7 +375,7 @@ impl AccountHistory {
         &mut self,
         preferred: &str,
         channels: Option<&[String]>,
-    ) -> Result<Vec<String>, HistoryError> {
+    ) -> Result<BTreeMap<String, Vec<String>>, HistoryError> {
         if !is_mattermost_id(preferred)
             || channels.is_some_and(|ids| ids.iter().any(|id| !is_mattermost_id(id)))
         {
@@ -383,7 +383,7 @@ impl AccountHistory {
         }
         self.read(|tx| {
             if let Some(channels) = channels {
-                let mut teams = Vec::new();
+                let mut teams = BTreeMap::<String, Vec<String>>::new();
                 let mut matched = HashSet::new();
                 let json = serde_json::Value::from(channels.to_vec()).to_string();
                 let mut stmt = tx.prepare_cached(READ_STATE_TEAMS)?;
@@ -391,8 +391,8 @@ impl AccountHistory {
                 while let Some(row) = rows.next()? {
                     let channel: String = row.get(0)?;
                     let team: String = row.get(1)?;
-                    if matched.insert(channel) && teams.last() != Some(&team) {
-                        teams.push(team);
+                    if matched.insert(channel.clone()) {
+                        teams.entry(team).or_default().push(channel);
                     }
                 }
                 Ok(teams)
@@ -401,7 +401,7 @@ impl AccountHistory {
                     "SELECT team_id FROM joined_team JOIN sidebar_team USING(team_id)
                     WHERE sidebar_team.published=1 ORDER BY joined_team.position",
                 )?
-                .query_map([], |row| row.get(0))?
+                .query_map([], |row| Ok((row.get(0)?, Vec::new())))?
                 .collect()
             }
         })

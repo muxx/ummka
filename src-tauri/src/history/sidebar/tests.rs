@@ -1177,19 +1177,29 @@ fn signed_channel_events_refresh_one_joined_catalog_for_each_known_channel() {
     assert_eq!(
         db.read_state_teams(OTHER, Some(std::slice::from_ref(&shared)))
             .unwrap(),
-        [OTHER]
+        BTreeMap::from([(OTHER.into(), vec![shared.clone()])])
     );
-    let addresses = [first.channels[1].id.clone(), shared, USER.into()];
+    let addresses = [first.channels[1].id.clone(), shared.clone(), USER.into()];
+    let mut matched = db.read_state_teams(OTHER, Some(&addresses)).unwrap();
+    matched.get_mut(OTHER).unwrap().sort();
     assert_eq!(
-        db.read_state_teams(OTHER, Some(&addresses)).unwrap(),
-        [OTHER, TEAM]
+        matched,
+        BTreeMap::from([
+            (OTHER.into(), vec![shared.clone(), USER.into()]),
+            (TEAM.into(), vec![addresses[0].clone()])
+        ])
     );
     assert!(db.read_state_teams(TEAM, Some(&[])).unwrap().is_empty());
-    assert_eq!(db.read_state_teams(TEAM, None).unwrap(), [TEAM, OTHER]);
-    teams(&mut db, &[TEAM]);
     assert_eq!(
-        db.read_state_teams(OTHER, Some(&addresses)).unwrap(),
-        [TEAM]
+        db.read_state_teams(TEAM, None).unwrap(),
+        BTreeMap::from([(TEAM.into(), vec![]), (OTHER.into(), vec![])])
+    );
+    teams(&mut db, &[TEAM]);
+    let mut remaining = db.read_state_teams(OTHER, Some(&addresses)).unwrap();
+    remaining.get_mut(TEAM).unwrap().sort();
+    assert_eq!(
+        remaining,
+        BTreeMap::from([(TEAM.into(), vec![shared, addresses[0].clone()])])
     );
     assert_eq!(
         db.read_state_teams(TEAM, Some(&["bad".into()])),

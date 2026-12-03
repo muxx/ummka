@@ -254,6 +254,7 @@ import { storedConversationVisibility } from "./stored-conversation-visibility.t
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  type ChannelVisitReceipt,
   projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
@@ -2632,22 +2633,36 @@ export async function openAccountRestConnection(
       teamId: string,
       channels: readonly string[] | null,
       signal: AbortSignal,
+      publish: (marks: ChannelVisitReceipt[]) => void,
     ) {
       return readWhileOpen(async () => {
-        const teams = await invoke<string[]>("read_state_teams", {
-          rid,
-          preferred: teamId,
-          channels,
-        });
+        const targets = await invoke<Record<string, string[]>>(
+          "read_state_teams",
+          { rid, preferred: teamId, channels },
+        );
         signal.throwIfAborted();
-        const refreshed = await Promise.all(
-          teams.map(
-            async (id) =>
-              (await refreshTeamSidebar(id, signal)) && id === teamId,
+        if (channels === null) {
+          // The mounted team's directory observer owns its reconnect check.
+          await Promise.all(
+            Object.keys(targets)
+              .filter((id) => id !== teamId)
+              .map((id) => refreshTeamSidebar(id, signal)),
+          );
+          return;
+        }
+        const results = await Promise.allSettled(
+          Object.entries(targets).flatMap(([team, ids]) =>
+            ids.map((id) => loadChannelMember(team, id, signal)),
           ),
         );
         signal.throwIfAborted();
-        return refreshed.includes(true) ? readTeamSidebar(teamId) : null;
+        publish(
+          results.flatMap((result) =>
+            result.status === "fulfilled" && result.value ? [result.value] : [],
+          ),
+        );
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
       }, signal);
     },
     readTeamSidebar(teamId: string) {

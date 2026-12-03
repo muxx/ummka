@@ -425,7 +425,7 @@ function mount(
     refreshTeamSidebar: vi.fn(),
     refreshReadSidebars: vi
       .fn<Connection["refreshReadSidebars"]>()
-      .mockResolvedValue(null),
+      .mockResolvedValue(undefined),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
     selectSidebarChannel: vi.fn().mockResolvedValue({
       version: "2".repeat(32),
@@ -14804,6 +14804,7 @@ test("personal channel events refresh the signed sidebar even while only the Thr
     team.id,
     [general],
     owner.signal,
+    expect.any(Function),
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });

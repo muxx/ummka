@@ -818,10 +818,7 @@ export function ChannelsWorkspace({
       const attempt =
         workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
       sidebarReadAttempt.current = attempt;
-      const stored = await channelVisitsFor(connection).enqueue(() => {
-        signal.throwIfAborted();
-        return connection.refreshTeamSidebar(team.id, signal);
-      });
+      const stored = await connection.refreshTeamSidebar(team.id, signal);
       return stored ? attempt : undefined;
     },
     [connection, team.id, workingDrafts],
@@ -3337,17 +3334,19 @@ export function ChannelsWorkspace({
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
   const refreshReadSidebars = useEffectEvent(
-    (channels: readonly string[] | null, signal: AbortSignal) =>
-      channelVisitsFor(connection).enqueue(async () => {
+    (channels: readonly string[] | null, signal: AbortSignal) => {
+      const visits = channelVisitsFor(connection);
+      if (channels === null && !signal.aborted) directory.retry();
+      return visits.enqueue(async () => {
         signal.throwIfAborted();
-        const sidebar = await connection.refreshReadSidebars(
+        await connection.refreshReadSidebars(
           team.id,
           channels,
           signal,
+          visits.publish,
         );
-        signal.throwIfAborted();
-        if (sidebar) directory.publish(sidebar);
-      }),
+      });
+    },
   );
   const receiveHistory = useEffectEvent(
     async (

@@ -336,7 +336,7 @@ export function fixture({
     })),
     recordChannelVisit: vi.fn().mockResolvedValue(null),
     refreshTeamSidebar: vi.fn().mockResolvedValue(true),
-    refreshReadSidebars: vi.fn().mockResolvedValue(null),
+    refreshReadSidebars: vi.fn().mockResolvedValue(undefined),
     changeTeamChannelArchive: vi.fn<Account["changeTeamChannelArchive"]>(),
     selectSidebarChannel: vi.fn(
       async (

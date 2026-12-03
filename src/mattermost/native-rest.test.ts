@@ -2579,45 +2579,113 @@ test("stores the exact signed unread counters and skips the POST after losing th
   }
 });
 
-test("personal read receipts recheck the selected catalogs and return only the active sidebar", async () => {
+test("a remote read requests its one known membership without viewing the channel or reloading a team", async () => {
   ipc.mockResolvedValueOnce(7);
+  const userId = "u".repeat(26),
+    team = "t".repeat(26),
+    other = "o".repeat(26),
+    channel = "c".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const list = vi.spyOn(directory, "loadTeamDirectory");
+  const read = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({
+      userId,
+      channelId: channel,
+      lastViewedAt: 50,
+      mentionCount: 2,
+      msgCount: 4,
+    });
+  const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
+  const publish = vi.fn();
+  const signal = new AbortController().signal;
+  try {
+    ipc
+      .mockResolvedValueOnce({ [other]: [channel] })
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce("13");
+    await account.refreshReadSidebars(team, [channel], signal, publish);
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        channelId: channel,
+        order: "13",
+        counts: expect.objectContaining({ lastViewedAt: 50, mentionCount: 2 }),
+      }),
+    ]);
+    expect(ipc).toHaveBeenCalledWith("begin_channel_member_load", {
+      rid: 7,
+      teamId: other,
+      channelId: channel,
+    });
+    ipc.mockResolvedValueOnce({});
+    await account.refreshReadSidebars(team, [channel], signal, publish);
+    expect(publish).toHaveBeenLastCalledWith([]);
+    expect(read).toHaveBeenCalledOnce();
+    expect(list).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
+    const denied = "d".repeat(26);
+    const failure = new Error("membership unavailable");
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") return { [team]: [channel, denied] };
+      if (op === "begin_channel_member_load")
+        return args && "channelId" in args && args.channelId === channel
+          ? 25
+          : 26;
+      if (op === "store_channel_member_counts") return "14";
+      if (op === "cancel_channel_member_load") return;
+      throw new Error("Unexpected native command: " + op);
+    });
+    read.mockImplementation(async (request) => {
+      if (request.channelId === denied) throw failure;
+      return {
+        userId,
+        channelId: channel,
+        lastViewedAt: 55,
+        mentionCount: 0,
+        msgCount: 5,
+      };
+    });
+    await expect(
+      account.refreshReadSidebars(team, [channel, denied], signal, publish),
+    ).rejects.toBe(failure);
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({ channelId: channel, order: "14" }),
+    ]);
+    ipc.mockReset();
+  } finally {
+    read.mockRestore();
+    list.mockRestore();
+    view.mockRestore();
+    await account.close();
+  }
+});
+
+test("after missed events the active observer keeps its own team check", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const team = "t".repeat(26),
+    other = "o".repeat(26);
   const account = await openAccountRestConnection(
     "https://chat.example.test",
     "u".repeat(26),
   );
-  const team = "t".repeat(26),
-    other = "o".repeat(26),
-    channel = "c".repeat(26);
   const read = vi
     .spyOn(directory, "loadTeamDirectory")
-    .mockResolvedValue({ teamId: team, channels: [], categories: [] });
-  const signal = new AbortController().signal;
-  const sidebar = {
-    selectedChannel: channel,
-    data: { channels: [], categories: [] },
-  };
+    .mockResolvedValue({ teamId: other, channels: [], categories: [] });
   try {
     ipc
-      .mockResolvedValueOnce([team, other])
+      .mockResolvedValueOnce({ [team]: [], [other]: [] })
       .mockResolvedValueOnce(23)
-      .mockResolvedValueOnce(24)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(sidebar);
-    expect(await account.refreshReadSidebars(team, [channel], signal)).toEqual(
-      sidebar,
+      .mockResolvedValueOnce(true);
+    await account.refreshReadSidebars(
+      team,
+      null,
+      new AbortController().signal,
+      vi.fn(),
     );
-    expect(ipc).toHaveBeenCalledWith("read_state_teams", {
-      rid: 7,
-      preferred: team,
-      channels: [channel],
-    });
-    expect(read.mock.calls.map((call) => call[2])).toEqual([team, other]);
-    ipc.mockResolvedValueOnce([]);
-    expect(
-      await account.refreshReadSidebars(team, [channel], signal),
-    ).toBeNull();
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls.map((call) => call[2])).toEqual([other]);
   } finally {
     read.mockRestore();
     await account.close();

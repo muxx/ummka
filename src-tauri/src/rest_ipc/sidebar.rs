@@ -18,7 +18,7 @@ pub(crate) async fn read_state_teams<R: Runtime>(
     rid: ResourceId,
     preferred: String,
     channels: Option<Vec<String>>,
-) -> Result<Vec<String>, ExchangeError> {
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, ExchangeError> {
     session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             db.read_state_teams(&preferred, channels.as_deref())
