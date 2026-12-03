@@ -85,29 +85,30 @@
   --keyboard-focus: var(--link);
   --focus-offset: -2px;
 }
-[data-narrow] .update-card-body {
+:is([data-narrow], [data-action-below]) .update-card-body {
   grid-template-columns: 16px minmax(0, 1fr) var(--update-dismiss-column, 26px);
   gap: 1px 5px;
   padding-block: 5px;
 }
-[data-narrow] .update-card-body p {
+:is([data-narrow], [data-action-below]) .update-card-body p {
   grid-column: 2;
   grid-row: 1;
 }
-[data-narrow] .update-card-body button:not(.update-dismiss) {
+:is([data-narrow], [data-action-below])
+  .update-card-body
+  button:not(.update-dismiss) {
   grid-column: 2;
   grid-row: 2;
   justify-self: start;
   margin-inline-start: -4px;
 }
-[data-narrow] .update-card-body .update-dismiss {
+:is([data-narrow], [data-action-below]) .update-card-body .update-dismiss {
   grid-column: 3;
   grid-row: 1;
   align-self: start;
 }
 .app-update-card[data-reading-overlay] {
   --update-dismiss-column: 46px;
-  visibility: var(--update-visibility, hidden);
   --update-safe-left: calc(8px + env(safe-area-inset-left));
   --update-safe-right: calc(8px + env(safe-area-inset-right));
   --update-safe-bottom: calc(8px + env(safe-area-inset-bottom));
@@ -128,7 +129,12 @@
     max(140px, var(--update-room)),
     calc(100% - var(--update-visible-left) - var(--update-safe-right))
   );
-  max-height: calc(100% - 8px - env(safe-area-inset-top) - var(--update-safe-bottom));
+  max-height: calc(
+    100% -
+    8px -
+    env(safe-area-inset-top) -
+    var(--update-safe-bottom)
+  );
   overflow: auto;
   border-color: var(--field-border);
   border-radius: 12px;
@@ -161,4 +167,13 @@
 }
 .app-update-card[data-android] .update-card-body .update-dismiss {
   width: 44px;
+}
+
+/* Clip a pending pane's card visually while its live region stays exposed. */
+.app-update-card[data-reading-overlay]:not([data-positioned]) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.app-update-card[data-reading-overlay]:not([data-positioned]) button {
+  visibility: hidden;
 }

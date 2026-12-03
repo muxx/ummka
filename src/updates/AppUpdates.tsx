@@ -197,9 +197,12 @@ export function UpdateNotice({
           "--update-room",
           `${Math.max(0, rect.width - 16)}px`,
         );
-        card.style.setProperty("--update-anchor", `${rect.top - outer.top + 8}px`);
+        card.style.setProperty(
+          "--update-anchor",
+          `${rect.top - outer.top + 8}px`,
+        );
         card.style.setProperty("--update-height", `${card.offsetHeight}px`);
-        card.style.setProperty("--update-visibility", "visible");
+        card.setAttribute("data-positioned", "");
       }
     };
     let pendingFrame = 0;
@@ -216,7 +219,7 @@ export function UpdateNotice({
       if (anchor) {
         size.observe(frame);
         card.style.removeProperty("--update-anchor");
-        card.style.removeProperty("--update-visibility");
+        card.removeAttribute("data-positioned");
         // Details panes can mount lazily or replace a retained, hidden panel.
         layout.observe(panes, { childList: true });
         for (const pane of panes.children) {
@@ -238,7 +241,7 @@ export function UpdateNotice({
       layout.disconnect();
       size.disconnect();
       card.style.removeProperty("--update-anchor");
-      card.style.removeProperty("--update-visibility");
+      card.removeAttribute("data-positioned");
     };
   }, [showing, anchor]);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -281,6 +284,9 @@ export function UpdateNotice({
       }}
       className={notice ? "app-update-card" : "app-update-idle"}
       data-reading-overlay={Boolean(anchor) || undefined}
+      data-action-below={
+        Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
+      }
       data-android={isAndroid || undefined}
       aria-label={notice ? w.area : undefined}
     >
