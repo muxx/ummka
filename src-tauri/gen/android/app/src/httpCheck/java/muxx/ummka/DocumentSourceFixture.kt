@@ -34,7 +34,7 @@ class DocumentSourceFixture : ContentProvider() {
     private val absentOpens = AtomicInteger()
     @Volatile private var writer: ParcelFileDescriptor? = null
 
-    private fun isImage(key: String) = key in setOf("draft-draft-photo", "draft-composer-slow", "draft-composer-ready")
+    private fun isImage(key: String) = key in setOf("draft-draft-photo", "draft-composer-slow", "draft-composer-ready", "draft-composer-held")
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?): Cursor {
         val key = uri.lastPathSegment.orEmpty()
@@ -57,7 +57,7 @@ class DocumentSourceFixture : ContentProvider() {
                     } else 0L
                 }
             }
-            "draft-draft-photo", "draft-composer-slow", "draft-composer-ready" -> 72L
+            "draft-draft-photo", "draft-composer-slow", "draft-composer-ready", "draft-composer-held" -> 72L
             "draft-reading", "draft-stream" -> null
             "draft-absent-opens" -> absentOpens.get().toLong()
             "draft-restore" -> {

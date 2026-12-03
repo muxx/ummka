@@ -199,6 +199,7 @@ function AttachmentTile({
     <li
       className="draft-attachment"
       data-draft-file={file.id}
+      data-thumbnail={(Boolean(imageAccount) && image) || undefined}
       data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
       {unknown ? (

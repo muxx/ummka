@@ -93,7 +93,7 @@ export async function checkChannelFilePicker(
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
-    await list.findByText(/Uploaded/);
+    await list.findByRole("button", { name: "Remove composer-ready.png" });
     const progress = list.getByRole("progressbar", {
       name: "Uploading composer-slow.png",
     });
@@ -135,6 +135,13 @@ export async function checkChannelFilePicker(
       );
     }
     cancel.focus();
+    const removeHeld = await list.findByRole("button", {
+      name: "Remove composer-held.png",
+    });
+    removeHeld.scrollIntoView({ block: "nearest" });
+    await receipt(control, "received", "composer-held-thumbnail");
+    removeHeld.click();
+    await receipt(control, "closed", "composer-held-thumbnail");
     cancel.click();
     await receipt(control, "closed", "composer-slow-1");
     const ready = list.getByRole("button", { name: "composer-ready.png" });
@@ -152,7 +159,7 @@ export async function checkChannelFilePicker(
     const details = await ui.findByRole("dialog", {
       name: "composer-ready.png",
     });
-    within(details).getByText("14 B");
+    within(details).getByText("72 B");
     within(details).getByRole("button", { name: "Close" }).click();
     await waitFor(() =>
       check(

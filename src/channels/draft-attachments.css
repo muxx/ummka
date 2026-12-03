@@ -123,7 +123,7 @@
   height: 2px;
   background: var(--accent);
 }
-.draft-attachment:has(.draft-attachment__thumbnail) {
+.draft-attachment[data-thumbnail] {
   padding-inline-start: 51px;
 }
 .draft-attachment__name .draft-attachment__thumbnail {
@@ -255,12 +255,14 @@ button.draft-attachment__name:hover span,
   .draft-box .draft-attachment__retry {
     padding-inline: 2px;
   }
+  .draft-attachment__remove {
+    width: 44px;
+    height: 44px;
+  }
   .draft-attachment[data-draft-file] .draft-attachment__remove {
     position: absolute;
     inset: 2px 2px auto auto;
     padding: 0 0 16px 16px;
-    width: 44px;
-    height: 44px;
   }
 }
 @media (max-width: 740px) {

@@ -84,7 +84,7 @@ pub(super) fn show<R: Runtime>(
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
         Choice::DraftPhoto => &["draft-photo"],
-        Choice::ComposerPair => &["composer-slow", "composer-ready"],
+        Choice::ComposerPair => &["composer-slow", "composer-ready", "composer-held"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
             ACTIVE.deliver(id, Err(PresentationError::Cancelled));
@@ -112,7 +112,10 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     let certificate = PathBuf::from(
         std::env::var_os("UMMKA_HTTP_TEST_CA").ok_or(PresentationError::Unavailable)?,
     );
-    let image = matches!(name, "draft-photo" | "composer-slow" | "composer-ready");
+    let image = matches!(
+        name,
+        "draft-photo" | "composer-slow" | "composer-ready" | "composer-held"
+    );
     let path = certificate
         .parent()
         .ok_or(PresentationError::Unavailable)?

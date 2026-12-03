@@ -5,6 +5,7 @@ import { arrayBuffer } from "node:stream/consumers";
 export const composerFileIds = {
   "composer-slow": "uploadslow".padEnd(26, "0"),
   "composer-ready": "uploadready".padEnd(26, "0"),
+  "composer-held": "uploadheld".padEnd(26, "0"),
   "composer-reply": "uploadreply".padEnd(26, "0"),
 };
 const town = "c".repeat(26);
@@ -20,6 +21,21 @@ export function composerFilePickerFixture(
       "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC",
       "base64",
     );
+    if (
+      url.pathname ===
+      `/browser-action-check/api/v4/files/${composerFileIds["composer-held"]}/thumbnail`
+    ) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": pixels.length,
+      });
+      res.write(pixels.subarray(0, 8));
+      res.once("close", () => signal("composer-held-thumbnail", "closed"));
+      signal("composer-held-thumbnail", "received");
+      return "composer-held-thumbnail";
+    }
     if (
       url.pathname ===
       `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/thumbnail`
