@@ -14254,7 +14254,7 @@ test("marking B in the thread list leaves A open at its reading position with it
   );
   expect(account.markThreadUnreadFromPost.mock.calls[0].slice(0, 2)).toEqual([
     team.id,
-    { id: last.id, rootId: b.id },
+    { id: last.id, rootId: b.id, createAt: last.createAt },
   ]);
   expect(within(row).queryByText("1 new reply")).toBeNull();
   marked = true;
