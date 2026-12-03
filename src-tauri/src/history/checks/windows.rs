@@ -1881,6 +1881,15 @@ fn empty_latest_preserves_the_accessible_unread_tail() -> Result<(), HistoryErro
                 vec![B, A]
             };
             assert_eq!(ids(&window), expected);
+            assert_eq!(
+                window.older,
+                if limit.is_some_and(|cutoff| oldest <= cutoff) {
+                    WindowEdge::End
+                } else {
+                    WindowEdge::Unknown
+                },
+                "reverse={reverse} limit={limit:?} oldest={oldest}",
+            );
             assert_eq!(window.newer, WindowEdge::End);
         }
     }
@@ -1991,5 +2000,111 @@ fn flat_focus_on_a_first_seen_reply_denies_its_known_root_and_siblings_after_res
     let mut store = AccountHistory::open(dir.path(), &owner)?;
     assert!(store.read_post(A)?.is_none() && store.read_post(C)?.is_none());
     assert!(store.read_post(D)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn restored_body_uses_only_previously_readable_page_membership() -> Result<(), HistoryError> {
+    let owner = account(URL, ALICE);
+    for order in ["UDE", "UED", "DUE", "DEU", "EUD", "EDU"] {
+        let path = tempfile::tempdir().unwrap();
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        let mut unread = page(WindowSource::Unread, &[(B, 100), (A, 40)]);
+        unread.next_post_id = Some(String::new());
+        let mut cutoff = page(WindowSource::Latest, &[]);
+        cutoff.first_inaccessible_post_time = Some(50);
+        let mut fresh = page(WindowSource::Latest, &[(B, 100), (A, 40)]);
+        let PostChange::Save(post) = &mut fresh.changes[1] else {
+            unreachable!()
+        };
+        post.update_at = 110;
+        post.message = "Current".into();
+        let mut edit = page(WindowSource::Since { since: 1 }, &[(A, 40)]).changes;
+        let PostChange::Save(post) = &mut edit[0] else {
+            unreachable!()
+        };
+        post.update_at = 110;
+        post.message = "Current".into();
+        let mut u = Some(store.begin_channel_load(CHANNEL)?);
+        let mut d = Some(store.begin_channel_load(CHANNEL)?);
+        let mut e = Some(store.begin_channel_load(CHANNEL)?);
+        for step in order.chars() {
+            match step {
+                'U' => {
+                    store.commit_channel_window(u.take().unwrap(), &unread)?;
+                }
+                'D' => {
+                    store.commit_channel_window(d.take().unwrap(), &cutoff)?;
+                }
+                'E' => {
+                    store.apply_channel_events(
+                        e.take().unwrap(),
+                        std::mem::take(&mut edit),
+                        vec![],
+                    )?;
+                }
+                _ => unreachable!(),
+            }
+        }
+        drop(store);
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        assert_eq!(store.read_post(A)?.unwrap().message, "Current", "{order}");
+        let latest = store.read_latest_window(CHANNEL, false, 8)?.unwrap();
+        // Only DUE delivered the page while A was still inaccessible and had no saved position.
+        assert_eq!(
+            ids(&latest),
+            if order == "DUE" {
+                &[B][..]
+            } else {
+                &[B, A][..]
+            },
+            "{order}"
+        );
+        apply(&mut store, &fresh)?;
+        drop(store);
+        let mut store = AccountHistory::open(path.path(), &owner)?;
+        assert_eq!(
+            ids(&store.read_latest_window(CHANNEL, false, 8)?.unwrap()),
+            [B, A],
+            "{order}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_window_coverage_starts_at_its_oldest_saved_post() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(URL, ALICE);
+    let mut previous = HistoryDatabase::open_with(dir.path(), URL, &MIGRATIONS[..74])?;
+    let owner = previous.restore(&identity)?;
+    previous.write(&owner, |tx| {
+        tx.execute("INSERT INTO history_window(channel_id,collapsed,recent,inaccessible) VALUES(?1,0,1,80)", [CHANNEL])?;
+        tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned) VALUES(?1,?2,?3,100,100,0,'','cached','',0)", params![B,CHANNEL,ALICE])?;
+        tx.execute("INSERT INTO history_window_post(post_id,collapsed,window_id,created,tie) SELECT ?1,collapsed,id,100,1 FROM history_window WHERE channel_id=?2", params![B,CHANNEL])?;
+        Ok(())
+    })?;
+    let mut store = AccountHistory::open(dir.path(), &identity)?;
+    let mut restricted = page(WindowSource::Latest, &[]);
+    restricted.first_inaccessible_post_time = Some(80);
+    apply(&mut store, &restricted)?;
+    let latest = store.read_latest_window(CHANNEL, false, 4)?.unwrap();
+    assert_eq!(ids(&latest), [B]);
+    assert_eq!(latest.older, WindowEdge::Unknown);
+    store.read(|tx| {
+        assert_eq!(
+            tx.query_row(
+                "SELECT covered_from FROM history_window WHERE channel_id=?1",
+                [CHANNEL],
+                |r| r.get::<_, i64>(0)
+            )?,
+            100
+        );
+        Ok(())
+    })?;
+    assert_eq!(
+        previous.read(&owner, |_| Ok(())),
+        Err(HistoryError::UnsupportedSchema)
+    );
     Ok(())
 }

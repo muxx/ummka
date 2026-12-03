@@ -69,7 +69,8 @@ fn slice(
     let (newer_hint, older_hint, inaccessible): (Option<String>, Option<String>, i64) = tx
         .prepare_cached("SELECT w.newer,
                 CASE WHEN a.cutoff>0 AND (
-                    EXISTS(SELECT 1 FROM history_window_post m WHERE m.window_id=w.id AND m.created<=a.cutoff)
+                    w.covered_from BETWEEN 1 AND a.cutoff
+                    OR EXISTS(SELECT 1 FROM history_window_post m WHERE m.window_id=w.id AND m.created<=a.cutoff)
                     OR EXISTS(SELECT 1 FROM history_post p WHERE p.id=w.older AND p.create_at<=a.cutoff)
                 ) THEN '' ELSE w.older END,
                 coalesce(a.cutoff,0)

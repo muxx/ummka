@@ -141,12 +141,15 @@ macro_rules! directory_objects {
         directory_objects!(@owner CREATE_OWNER; $pending; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
     };
     (@owner $owner:expr; $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
+        directory_objects!(@owner $owner, WINDOWS; $pending; $profiles; $sidebar_team; $posts, $deletions; $joined_teams, $sidebar_channel, $composer_draft $(, $extra)*)
+    };
+    (@owner $owner:expr, $windows:expr; $pending:expr; $profiles:expr; $sidebar_team:expr; $posts:expr, $deletions:expr; $joined_teams:expr, $sidebar_channel:expr, $composer_draft:expr $(, $extra:expr)* $(,)?) => {
         [
             $owner,
             $posts,
             INDEX_REPLIES,
             $deletions,
-            WINDOWS,
+            $windows,
             WINDOW_POSTS,
             NEIGHBORS,
             RECENT,
@@ -196,9 +199,9 @@ macro_rules! card_objects {
     (@pending $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         card_objects!(@owner CREATE_OWNER; $pending; $posts; $joined_teams; $profiles; $sidebar_team; $drafts $(, $extra)*)
     };
-    (@owner $owner:expr; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
+    (@owner $owner:expr $(, $windows:expr)?; $pending:expr; $posts:expr; $joined_teams:expr; $profiles:expr; $sidebar_team:expr; $drafts:expr $(, $extra:expr)* $(,)?) => {
         directory_objects!(
-            @owner $owner; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
+            @owner $owner $(, $windows)?; $pending; $profiles; $sidebar_team; $posts, DELETIONS_V31;
             $joined_teams,
             SIDEBAR_CHANNEL_V19,
             $drafts,
@@ -228,9 +231,9 @@ macro_rules! reaction_event_objects {
     (@profiles $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         reaction_event_objects!(@owner CREATE_OWNER; $profiles; $posts; $drafts, $pending, $files, $order; $($extra),*)
     };
-    (@owner $owner:expr; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
+    (@owner $owner:expr $(, $windows:expr)?; $profiles:expr; $posts:expr; $drafts:expr, $pending:expr, $files:expr, $order:expr; $($extra:expr),* $(,)?) => {
         card_objects!(
-            @owner $owner; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
+            @owner $owner $(, $windows)?; $pending; $posts; JOINED_TEAM_V41; $profiles; SIDEBAR_TEAM_V37;
             $drafts,
             $files,
             $order,
@@ -1256,6 +1259,13 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[RECENT_OBSERVATION],
         objects: RECENT_OBSERVATION_OBJECTS,
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE history_window RENAME COLUMN inaccessible TO covered_from",
+            "UPDATE history_window SET covered_from=coalesce((SELECT m.created FROM history_window_post m WHERE m.window_id=history_window.id ORDER BY m.created,m.tie LIMIT 1),0)",
+        ],
+        objects: WINDOW_SPAN_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1312,6 +1322,12 @@ const SIGNED_CUTOFF_OBJECTS: &[&str] = &reaction_event_objects!(
 const RECENT_OBSERVATION: &str = include_str!("migrations/0074_recent_observation.sql");
 const RECENT_OBSERVATION_OBJECTS: &[&str] = &reaction_event_objects!(
     @owner OWNER_V64; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
+    COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION
+);
+const WINDOWS_V75: &str = include_str!("migrations/0075_windows_schema.sql");
+const WINDOW_SPAN_OBJECTS: &[&str] = &reaction_event_objects!(
+    @owner OWNER_V64, WINDOWS_V75; CHANNEL_PROFILE_V64; POSTS_V60; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION
 );

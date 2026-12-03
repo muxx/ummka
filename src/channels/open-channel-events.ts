@@ -236,8 +236,6 @@ export async function applyOpenChannelEvents(
         throw new PostObservationSuperseded();
       return result;
     }, signal);
-    for (const postId of applied.archived ?? [])
-      scope.onHistoryAccess?.({ kind: "body", postId });
     for (const id of applied.refused ?? []) hide(id, "unavailable");
     if (applied.refused?.length && !(await confirmChannelRead()))
       return "forbidden";
