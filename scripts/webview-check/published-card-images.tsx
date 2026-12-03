@@ -252,7 +252,7 @@ export async function checkPublishedCardImages(port: string) {
       );
       if (!download) throw Error("The image has no save action");
       flushSync(() => fireEvent.click(download));
-      await visible('[role="dialog"] [role="alert"]');
+      await visible('dialog[open] [role="alert"]');
       const after = await (await account.fetchApi(control + "counts")).json();
       if (after.files.a !== before.files.a + 1)
         throw Error("Saving the original must read the signed source again");
