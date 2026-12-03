@@ -558,6 +558,7 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "read_saved_post",
                 json!({"rid":0,"channelId":"x","postId":"y"}),
             ),
+            ("check_thread_previews", json!({"rid":0,"previews":[]})),
             ("read_team_sidebar", json!({"rid":0,"teamId":"x"})),
             (
                 "begin_conversation_visibility_write",
@@ -692,6 +693,16 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
         (foreign, "unknown_connection"),
         (first, "session_unavailable"),
     ] {
+        assert_eq!(
+            invoke(
+                main,
+                "check_thread_previews",
+                LOCAL,
+                json!({"rid": rid, "previews": []})
+            )
+            .unwrap_err(),
+            expected
+        );
         assert_eq!(
             invoke(main, "begin_channel_membership_change", LOCAL,
                 json!({"rid":rid,"teamId":"t".repeat(26),"channelId":"c".repeat(26),"change":"join"}))

@@ -257,6 +257,23 @@ export function openThreadInbox(
     if (!post) discardRootWindow(id);
     roots.set(id, { order, post });
   }
+  function acceptPreview(row: Row, order: number, refreshing: boolean) {
+    if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
+      deniedRoots.delete(row.id);
+    if (
+      row.limitedChannel &&
+      !deniedRoots.has(row.id) &&
+      !removedRoots.has(row.id) &&
+      (roots.get(row.id)?.order ?? 0) <= order
+    ) {
+      roots.set(row.id, {
+        order,
+        post: null,
+        limitedChannel: row.limitedChannel,
+      });
+      discardRootWindow(row.id);
+    } else observeRoot(row.id, row.post, order);
+  }
   function discardRootWindow(id: string) {
     for (const [key, window] of parked) {
       if (window.replies.root.id === id) parked.delete(key);
@@ -615,7 +632,7 @@ export function openThreadInbox(
         const nextCursors = before
           ? new Set(cursors[filter])
           : new Set<string>();
-        const observed = new Map<string, { row: Row; order: number }>();
+        const observed = new Map<string, Row>();
         let nextBefore = before;
         for (let index = 0; index < depth; index++) {
           const order = ++pageReadOrder;
@@ -624,7 +641,14 @@ export function openThreadInbox(
             signal,
           );
           if (signal.aborted) return;
-          for (const row of page.items) observed.set(row.id, { row, order });
+          // A later SQLite receipt must also reach a newly listed root while
+          // the remaining pages are in flight. List membership changes only
+          // after the full refresh succeeds.
+          for (const row of page.items) {
+            observed.set(row.id, row);
+            acceptPreview(row, order, refreshing);
+          }
+          syncHistorySubscriptions();
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))
@@ -633,7 +657,7 @@ export function openThreadInbox(
         }
         const previous = pages[filter].rows ?? [];
         const ids = new Set(previous.map((row) => row.id));
-        const items = [...observed.values()].map(({ row }) => row);
+        const items = [...observed.values()];
         let rows = before
           ? previous.concat(items.filter((row) => !ids.has(row.id)))
           : items;
@@ -644,24 +668,6 @@ export function openThreadInbox(
         if (retained) {
           if (rows.some((row) => row.id === retained.id)) retainedReadId = null;
           else rows = [retained, ...rows];
-        }
-        // Root content can change on overlapping pages or while a read row is retained.
-        for (const { row, order } of observed.values()) {
-          if (refreshing && row.post && (roots.get(row.id)?.order ?? 0) < order)
-            deniedRoots.delete(row.id);
-          if (
-            row.limitedChannel &&
-            !deniedRoots.has(row.id) &&
-            !removedRoots.has(row.id) &&
-            (roots.get(row.id)?.order ?? 0) <= order
-          ) {
-            roots.set(row.id, {
-              order,
-              post: null,
-              limitedChannel: row.limitedChannel,
-            });
-            discardRootWindow(row.id);
-          } else observeRoot(row.id, row.post, order);
         }
         cursors[filter] = nextCursors;
         pages[filter] = {

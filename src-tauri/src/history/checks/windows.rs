@@ -1573,6 +1573,30 @@ fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies
 }
 
 #[test]
+fn delayed_signed_point_checks_the_actual_cutoff() -> Result<(), HistoryError> {
+    use crate::history::CachedPostRead;
+    for (cutoff, expected) in [
+        (50, CachedPostRead::Uncached),
+        (100, CachedPostRead::Superseded),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = account(URL, ALICE);
+        let mut store = AccountHistory::open(dir.path(), &owner)?;
+        let ticket = store.begin_cached_post_observation(A.into())?;
+        let mut limited = page(WindowSource::Unread, &[]);
+        limited.first_inaccessible_post_time = Some(cutoff);
+        apply(&mut store, &limited)?;
+        let point = serde_json::from_value(
+            serde_json::json!({"channelId":CHANNEL,"createAt":100,"updateAt":100}),
+        )
+        .unwrap();
+        assert_eq!(store.observe_cached_post(ticket, point)?, expected);
+        assert!(store.read_post(A)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn superseded_channel_limit_reports_a_point_only_root() -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
     let owner = account(URL, ALICE);

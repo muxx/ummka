@@ -183,6 +183,7 @@ fn main() {
         "read_cached_pdf_page_size",
         "render_cached_pdf_region",
         "close_cached_pdf",
+        "check_thread_previews",
         "read_channel_window",
         "begin_cached_post_observation",
         "finish_cached_post_observation",

@@ -119,8 +119,8 @@ fn record_denial(
 #[derive(Clone, Copy)]
 enum Observation<'a> {
     Page,
-    Body(&'a super::StoredPost),
-    Point,
+    Body { id: &'a str, created: i64 },
+    Point { id: &'a str, created: i64 },
 }
 
 fn apply(
@@ -156,11 +156,11 @@ fn apply(
             .optional()?;
         let (old, stamp) = saved.unwrap_or_default();
         if stamp > observation {
-            if let Observation::Body(post) = source {
+            if let Observation::Body { id, created } | Observation::Point { id, created } = source {
                 // A signed reply proves its own creation time. Its parent's time must
                 // come from the parent itself when the restriction belongs to the thread.
-                let created = if thread.is_empty() || thread == post.id {
-                    Some(post.create_at)
+                let root_created = if thread.is_empty() || thread == id {
+                    Some(created)
                 } else {
                     tx.prepare_cached(
                         "SELECT create_at FROM history_post WHERE id=?1 AND channel_id=?2",
@@ -168,14 +168,14 @@ fn apply(
                     .query_row(params![thread, channel], |r| r.get::<_, i64>(0))
                     .optional()?
                 };
-                if let Some(created) = created {
+                if let Some(root_created) = root_created {
                     let denied_since: bool = tx
                         .prepare_cached(
                             "SELECT EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?1
                          AND thread_id=?2 AND observation>?3 AND cutoff>=?4)",
                         )?
                         .query_row(
-                            params![channel, thread, observation, created.min(post.create_at)],
+                            params![channel, thread, observation, root_created.min(created)],
                             |r| r.get(0),
                         )?;
                     if !denied_since {
@@ -188,7 +188,7 @@ fn apply(
         // Only the writer of a full post version may make retained text visible offline.
         let accessible = evidence
             .oldest
-            .filter(|_| !matches!(source, Observation::Point) && stamp != observation)
+            .filter(|_| !matches!(source, Observation::Point { .. }) && stamp != observation)
             .map_or(old, |time| old.min(time.saturating_sub(1)));
         let cutoff = evidence.denied.max(accessible);
         if cutoff != old {
@@ -265,7 +265,10 @@ pub(super) fn observe(
                 continue;
             }
             if boundary == 0 && matches!(page.source, WindowSource::Thread { .. }) {
-                source = Observation::Body(p);
+                source = Observation::Body {
+                    id: &p.id,
+                    created: p.create_at,
+                };
             }
             confirm_post(&mut scopes, &p.id, p.root_id.as_deref(), p.create_at);
         }
@@ -347,7 +350,10 @@ pub(super) fn observe_edit(
         &post.channel_id,
         observation,
         &scopes,
-        Observation::Body(post),
+        Observation::Body {
+            id: &post.id,
+            created: post.create_at,
+        },
     )
 }
 
@@ -367,7 +373,10 @@ pub(super) fn observe_point(
         &post.channel_id,
         observation,
         &scopes,
-        Observation::Point,
+        Observation::Point {
+            id,
+            created: post.create_at,
+        },
     )
 }
 
