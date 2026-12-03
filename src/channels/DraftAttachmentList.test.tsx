@@ -34,6 +34,7 @@ test("taking a selected image out of a composer retires the native reader before
       upload: { kind: "selected" },
     };
     const imageAccount = {
+      online: true,
       lifetime: new AbortController().signal,
       imageSources: { peek: () => undefined, acquire },
     };
@@ -56,6 +57,15 @@ test("taking a selected image out of a composer retires the native reader before
       expect.any(AbortSignal),
     );
     const active = acquire.mock.calls[0][1];
+    view.rerender(
+      <DraftAttachmentList
+        {...props}
+        online={false}
+        imageAccount={{ ...imageAccount, online: false }}
+      />,
+    );
+    expect(active.aborted).toBe(false);
+    expect(acquire).toHaveBeenCalledTimes(1);
     view.rerender(<DraftAttachmentList {...props} files={[]} />);
     expect(active.aborted).toBe(true);
     await act(async () =>

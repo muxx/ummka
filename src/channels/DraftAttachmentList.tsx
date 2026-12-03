@@ -86,20 +86,23 @@ function stateText(file: DraftFile, language: EntryLanguage, online: boolean) {
   );
 }
 
-type ImageAccount = { imageSources: ImageSources; lifetime: AbortSignal };
+type ImageAccount = {
+  imageSources: ImageSources;
+  lifetime: AbortSignal;
+  online: boolean;
+};
 function DraftThumbnail({
   file,
-  online,
   account,
 }: {
   file: DraftAttachment;
-  online: boolean;
   account: ImageAccount;
 }) {
   const local = "upload" in file && file.upload.kind !== "ready";
   const workspace = "upload" in file ? file.workspace : undefined;
   const id =
     "upload" in file && file.upload.kind === "ready" ? file.upload.id : file.id;
+  const access = local || account.online ? "obtain" : "cache";
   const source = useMemo<ImageTarget | undefined>(() => {
     if (local)
       return workspace === undefined
@@ -110,12 +113,12 @@ function DraftThumbnail({
       request: {
         fileId: id,
         variant: "thumbnail",
-        access: online ? "obtain" : "cache",
+        access,
         maxWidth: 128,
         maxHeight: 128,
       },
     };
-  }, [local, workspace, id, online]);
+  }, [local, workspace, id, access]);
   const { target, address } = useImageAddress(
     account.imageSources,
     source,
@@ -178,7 +181,7 @@ function AttachmentTile({
   const content = (
     <>
       {imageAccount && image ? (
-        <DraftThumbnail account={imageAccount} file={file} online={online} />
+        <DraftThumbnail account={imageAccount} file={file} />
       ) : (
         <DraftFileIcon name={image ? "image" : "document"} />
       )}
