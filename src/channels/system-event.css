@@ -48,10 +48,13 @@
 }
 @media (pointer: coarse) {
   .system-event__link {
-    display: inline-flex;
-    align-items: flex-start;
+    float: right;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     min-width: 44px;
     min-height: 44px;
+    margin-inline-start: 0.5em;
   }
 }
 .system-event__text time {
