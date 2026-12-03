@@ -55,6 +55,7 @@ function account(rid = 1) {
   const changes = createChannelHistoryChanges();
   return {
     rid,
+    readPostAnchor: vi.fn<TimelineAccount["readPostAnchor"]>(),
     subscribeToChannelHistory: changes.subscribe,
     notify: changes.notify,
     notifyReaction: changes.notifyReaction,
@@ -395,7 +396,8 @@ test("returning directly to a saved event position rechecks its channel page onl
   };
   let cached = page(first);
   native.readChannelWindow.mockImplementation(async () => cached);
-  native.refreshChannelHistory.mockImplementation(async () => {
+  native.refreshChannelHistory.mockImplementation(async (_q, _s, confirmed) => {
+    confirmed?.(first.id);
     cached = page(last);
     return { kind: "applied" };
   });
@@ -417,6 +419,24 @@ test("returning directly to a saved event position rechecks its channel page onl
   ]);
 });
 
+test("a superseded count read opens the surviving cache and rechecks the boundary", async () => {
+  const native = account();
+  const event = { ...old, type: "system_add_to_channel" };
+  const initial = page(root);
+  const expanded = page(root, event);
+  native.readChannelWindow
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue(expanded);
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  view.rerender({ request: focus(), online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  native.refreshChannelHistory.mockResolvedValue({ kind: "superseded" });
+  await act(async () => view.result.current.loadEdge("older", old.id));
+  expect(view.result.current.page).toBe(expanded);
+  expect(view.result.current.edges).toEqual({});
+  expect(native.readPostAnchor).not.toHaveBeenCalled();
+});
 test("advances to an already saved edge window while offline", async () => {
   const native = account();
   const initial = page(root);

@@ -44,6 +44,8 @@ const change = (
 });
 function account() {
   return {
+    readPostAnchor:
+      vi.fn<Parameters<typeof readTimelineEdge>[0]["readPostAnchor"]>(),
     refreshChannelHistory: vi
       .fn<
         Parameters<typeof applyOpenChannelEvents>[0]["refreshChannelHistory"]
@@ -202,13 +204,19 @@ test("returning online to a cached event observes its first reply after a failed
       id: rootId,
       channelId,
       type: "system_add_to_channel",
+      createAt: 123,
       threadSummary: {
         replyCount: count,
         lastReplyAt: 0,
         participantIds: null,
       },
     }) as LocalPost;
-  const boundary = { id: id("b"), channelId, type: "" } as LocalPost;
+  const boundary = {
+    id: id("b"),
+    channelId,
+    type: "",
+    createAt: 123,
+  } as LocalPost;
   const current: LocalChannelWindow = {
     posts: [boundary],
     newer: { kind: "end" },
@@ -255,11 +263,19 @@ test("returning online to a cached event observes its first reply after a failed
     new ResponseError(new Response(null, { status: 429 })),
   );
   expect(await revisit(true)).toMatchObject(oldCount);
-  a.refreshChannelHistory.mockImplementation(async () => {
+  // The range request succeeds but its strict timestamp predicate omits the tied event.
+  a.refreshChannelHistory.mockImplementation(
+    async (_query, _signal, confirmed) => {
+      confirmed?.(id("q"));
+      return { kind: "applied" };
+    },
+  );
+  a.readPostAnchor.mockImplementation(async (postId) => {
     count = 1;
-    return { kind: "applied" };
+    return { postId, channelId, rootId: null, post: event() };
   });
   const result = await revisit(true);
+  expect(a.readPostAnchor).toHaveBeenCalledExactlyOnceWith(rootId, signal);
   expect(result).toMatchObject({
     status: "ready",
     page: {

@@ -244,6 +244,7 @@ test("uses the visible boundary, preserves equal timestamps and advances through
   const current = page([12, 11], 10),
     expanded = page([12, 11, 10, 9], 8);
   const native = {
+    readPostAnchor: vi.fn(),
     readChannelWindow: vi.fn().mockResolvedValue(expanded),
     refreshChannelHistory: vi.fn(),
   };
@@ -292,7 +293,11 @@ test("rereads a network edge from the known post and respects retention, interru
     .mockResolvedValueOnce(current)
     .mockResolvedValueOnce(expanded);
   const refresh = vi.fn().mockResolvedValue({ kind: "applied" });
-  const native = { readChannelWindow: read, refreshChannelHistory: refresh };
+  const native = {
+    readPostAnchor: vi.fn(),
+    readChannelWindow: read,
+    refreshChannelHistory: refresh,
+  };
   const controller = new AbortController();
   const next = () =>
     readTimelineEdge(

@@ -5,6 +5,10 @@ import {
 } from "../mattermost/channel-event-details.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
+import {
+  PostObservationSuperseded,
+  retryPostObservation,
+} from "../mattermost/message-anchors.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { channelUnreadCounts } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -184,23 +188,48 @@ export function workspaceProfileQuery(
 export const channelPageSize = 60;
 type TimelineConnection = Pick<
   Connection,
-  "readChannelWindow" | "refreshChannelHistory"
+  "readChannelWindow" | "refreshChannelHistory" | "readPostAnchor"
 >;
 // A previously confirmed window remains readable during a temporary refusal.
 export async function refreshRevisitedHistory(
-  connection: Pick<TimelineConnection, "refreshChannelHistory">,
+  connection: Pick<
+    TimelineConnection,
+    "refreshChannelHistory" | "readPostAnchor"
+  >,
   query: Parameters<TimelineConnection["refreshChannelHistory"]>[0],
+  events: readonly string[],
   signal: AbortSignal,
 ) {
+  const unconfirmed = new Set(events);
   try {
-    return await connection.refreshChannelHistory(query, signal);
+    const result = await connection.refreshChannelHistory(query, signal, (id) =>
+      unconfirmed.delete(id),
+    );
+    signal.throwIfAborted();
+    if (result.kind === "applied") {
+      // Mattermost's before/after cursors exclude equal timestamps. Only a
+      // confirmed count covers an event, even when its channel page succeeded.
+      for (const id of unconfirmed)
+        await retryPostObservation(
+          () => connection.readPostAnchor(id, signal),
+          signal,
+        );
+    }
+    return result;
   } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof PostObservationSuperseded)
+      return { kind: "superseded" } as const;
     if (!temporaryHistoryFailure(error)) throw error;
     if (error instanceof ResponseError)
       void error.response.body?.cancel().catch(() => {});
     return null;
   }
+}
+export function eventRootIds(rows: LocalChannelWindow["posts"]) {
+  return rows
+    .filter((post) => !post.rootId && isChannelSystemEvent(post.type))
+    .map((post) => post.id);
 }
 export type EdgeResult =
   | { status: "ready"; page: LocalChannelWindow }
@@ -250,17 +279,15 @@ export async function readTimelineEdge(
   const saved = cached && advanced(cached) ? cached : null;
   // A socket notice can precede its confirmed count. Recheck the newly
   // entered part of an event window in one ordinary channel page request.
+  let events: string[] = [];
   if (saved) {
     const index = anchorIndex(saved);
     const entered =
       direction === "older"
         ? saved.posts.slice(index + 1)
         : saved.posts.slice(0, index);
-    if (
-      !online ||
-      !entered.some((post) => !post.rootId && isChannelSystemEvent(post.type))
-    )
-      return { status: "ready", page: saved };
+    events = eventRootIds(entered);
+    if (!online || !events.length) return { status: "ready", page: saved };
   }
   if (!online) return { status: "offline" };
   const request = {
@@ -270,10 +297,10 @@ export async function readTimelineEdge(
     perPage: channelPageSize,
   };
   const write = saved
-    ? await refreshRevisitedHistory(connection, request, signal)
+    ? await refreshRevisitedHistory(connection, request, events, signal)
     : await connection.refreshChannelHistory(request, signal);
   signal.throwIfAborted();
-  if (write?.kind === "superseded") return { status: "superseded" };
+  if (!saved && write?.kind === "superseded") return { status: "superseded" };
   if (write?.kind === "inaccessible")
     return {
       status: "inaccessible",

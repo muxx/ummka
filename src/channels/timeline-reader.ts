@@ -84,6 +84,7 @@ export type TimelineAccount = Pick<
   WorkspaceConnection,
   | "rid"
   | "readChannelWindow"
+  | "readPostAnchor"
   | "refreshChannelHistory"
   | "subscribeToChannelHistory"
 >;

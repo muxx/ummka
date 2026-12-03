@@ -2683,6 +2683,7 @@ export async function openAccountRestConnection(
     async refreshChannelHistory(
       query: ChannelRefreshRequest,
       signal?: AbortSignal,
+      onConfirmedCount?: (postId: string) => void,
     ) {
       if (retired) return Promise.reject<ChannelRefreshResult>(retired);
       const signedReadStartedAt = performance.now();
@@ -2692,7 +2693,11 @@ export async function openAccountRestConnection(
         historyWriter,
         query,
         signal,
-        (changes, forwardOrder, access) =>
+        (changes, forwardOrder, access) => {
+          if (onConfirmedCount)
+            for (const change of changes)
+              if (change.kind === "save" && change.threadSummary)
+                onConfirmedCount(change.id);
           historyChanges.notify(
             channelId,
             signal,
@@ -2700,7 +2705,8 @@ export async function openAccountRestConnection(
             forwardOrder,
             signedReadStartedAt,
             access,
-          ),
+          );
+        },
         publishedEmoji.observePosts,
       );
     },

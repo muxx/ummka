@@ -1,11 +1,14 @@
-import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import {
   type LocalChannelWindow,
   localHistoryWindowLimit,
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
-import { channelPageSize, refreshRevisitedHistory } from "./workspace-data.ts";
+import {
+  channelPageSize,
+  eventRootIds,
+  refreshRevisitedHistory,
+} from "./workspace-data.ts";
 
 export async function readCommittedTimeline(
   account: Pick<TimelineAccount, "readChannelWindow">,
@@ -66,10 +69,8 @@ export async function readRevisitedTimeline(
   const saved = await read();
   const page = saved.page;
   if (!online || position === "latest" || !page) return saved;
-  const event = page.posts.find(
-    (row) => !row.rootId && isChannelSystemEvent(row.type),
-  );
-  if (!event) return saved;
+  const events = eventRootIds(page.posts);
+  if (!events.length) return saved;
   // A known exterior neighbor includes the entire saved slice in one channel read.
   const cursor =
     page.newer.kind === "more"
@@ -78,10 +79,11 @@ export async function readRevisitedTimeline(
         ? { kind: "after" as const, postId: page.older.postId }
         : page.newer.kind === "end"
           ? { kind: "latest" as const }
-          : { kind: "focused" as const, postId: event.id };
+          : { kind: "focused" as const, postId: events[0] };
   await refreshRevisitedHistory(
     account,
     { ...scope, ...cursor, perPage: page.posts.length },
+    events,
     signal,
   );
   signal.throwIfAborted();
