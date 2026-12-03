@@ -54,6 +54,7 @@ static void expect_frame(id app, CGRect expected, NSString *step) {
 
 static NSRunningApplication *launch(NSURL *bundle) {
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+    config.activates = YES;
     config.createsNewApplicationInstance = YES;
     config.arguments = @[@"-ApplePersistenceIgnoreState", @"YES", @"-AppleLanguages", @"(en)"];
     __block NSRunningApplication *instance;
@@ -76,7 +77,13 @@ static void quit(NSRunningApplication *app) {
     wait_for(@"Ummka to quit", ^BOOL{ return app.terminated; });
 }
 
-static void zoom(id app) {
+static void zoom(NSRunningApplication *process, id app) {
+    // The Window menu sends Zoom to the key window via the responder chain.
+    wait_for(@"the main window to receive focus", ^BOOL{
+        id focused = attribute(app, kAXFocusedWindowAttribute);
+        id main = attribute(app, kAXMainWindowAttribute);
+        return process.active && focused && main && CFEqual((__bridge CFTypeRef)focused, (__bridge CFTypeRef)main);
+    });
     id menuBar = attribute(app, kAXMenuBarAttribute);
     for (id menuItem in attribute(menuBar, kAXChildrenAttribute)) {
         if (![attribute(menuItem, kAXTitleAttribute) isEqualToString:@"Window"]) continue;
@@ -138,7 +145,7 @@ int main(int argc, char **argv) {
             process = launch(bundle);
             app = accessibility_app(process);
             expect_frame(app, ordinary, @"Restored the ordinary frame");
-            zoom(app);
+            zoom(process, app);
             __block CGRect zoomed;
             id zoomApp = app;
             wait_for(@"the zoomed window", ^BOOL{
@@ -150,7 +157,7 @@ int main(int argc, char **argv) {
             process = launch(bundle);
             app = accessibility_app(process);
             expect_frame(app, zoomed, @"Restored the zoomed frame");
-            zoom(app);
+            zoom(process, app);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after unzooming");
             set_attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen"), kCFBooleanTrue);
             expect_fullscreen(app, domain, ordinary.size.width);

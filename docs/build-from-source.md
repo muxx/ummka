@@ -27,6 +27,8 @@ open src-tauri/target/release/bundle/macos/Ummka.app
 
 The GitHub Actions ZIP is a development build. Tauri signs the bundle ad hoc by default. To use an Apple signing identity configured on your Mac, set `APPLE_SIGNING_IDENTITY` before building. For an internet release outside the App Store, Gatekeeper expects a Developer ID–signed, notarized app. [Apple notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
+Run the window restoration check from the repository root with `bash scripts/check-macos-window-state.sh`. It builds a test app with its own embedded Tauri identifier and AppKit preferences domain, which isolates the installation registry, history database and Keychain sessions. Run packaged-app checks that use the production identifier on a disposable macOS user or runner. The window restoration script accepts an existing bundle only on a GitHub-hosted runner.
+
 **Android ARM64.** Install Temurin 17.0.21.1+2 and the Android SDK command-line tools. Set `ANDROID_HOME` to your SDK and `JAVA_HOME` to this JDK for the build. Install the SDK packages and the Rust target before building the APK.
 
 ```sh
