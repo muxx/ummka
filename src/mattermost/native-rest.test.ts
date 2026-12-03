@@ -37,6 +37,7 @@ import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
 import { refreshNavigationSidebar } from "./sidebar-read-queue.ts";
+import { channelUnreadCounts } from "./sidebar-rows.ts";
 import { projectTeamSidebar } from "./team-sidebar.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as workspace from "./workspace-server.ts";
@@ -2558,7 +2559,12 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce("12");
+    ipc
+      .mockResolvedValueOnce(39)
+      .mockResolvedValueOnce({
+        memberOrder: "12",
+        channel: { id: channelId, ...counts },
+      });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
@@ -2585,7 +2591,7 @@ test("stores the exact signed unread counters and skips the POST after losing th
   }
 });
 
-test("a remote read requests its one known membership without viewing the channel or reloading a team", async () => {
+test("a remote unread observes the addressed channel total and membership without a view or a catalog load", async () => {
   ipc.mockResolvedValueOnce(7);
   const userId = "u".repeat(26),
     team = "t".repeat(26),
@@ -2602,9 +2608,35 @@ test("a remote read requests its one known membership without viewing the channe
       userId,
       channelId: channel,
       lastViewedAt: 50,
-      mentionCount: 2,
-      msgCount: 4,
+      mentionCount: 0,
+      mentionCountRoot: 0,
+      msgCount: 3,
+      msgCountRoot: 3,
     });
+  const channelTotal = vi
+    .spyOn(ChannelsApi.prototype, "getChannel")
+    .mockImplementation(async ({ channelId }) => ({
+      id: channelId,
+      type: "D",
+      teamId: "",
+      deleteAt: 0,
+      totalMsgCount: 4,
+      totalMsgCountRoot: 4,
+    }));
+  function stored(order: string, args: unknown) {
+    const { data } = args as {
+      data: {
+        channelId: string;
+        totals: { totalMsgCount: number; totalMsgCountRoot: number };
+        msgCount: number;
+      };
+    };
+    return {
+      memberOrder: order,
+      totalOrder: order,
+      channel: { ...data, ...data.totals, id: data.channelId, muted: false },
+    };
+  }
   const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
   const publish = vi.fn();
   const signal = new AbortController().signal;
@@ -2612,7 +2644,7 @@ test("a remote read requests its one known membership without viewing the channe
     ipc
       .mockResolvedValueOnce({ [other]: [channel] })
       .mockResolvedValueOnce(23)
-      .mockResolvedValueOnce("13");
+      .mockImplementationOnce(async (_op, args) => stored("13", args));
     await account.refreshReadSidebars(
       team,
       [channel],
@@ -2620,13 +2652,33 @@ test("a remote read requests its one known membership without viewing the channe
       publish,
       checkScope,
     );
+    expect(channelTotal).toHaveBeenCalledExactlyOnceWith(
+      { channelId: channel },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(publish).toHaveBeenLastCalledWith([
       expect.objectContaining({
         channelId: channel,
         order: "13",
-        counts: expect.objectContaining({ lastViewedAt: 50, mentionCount: 2 }),
+        counts: expect.objectContaining({
+          lastViewedAt: 50,
+          mentionCount: 0,
+          msgCountRoot: 3,
+        }),
+        totals: {
+          order: "13",
+          counts: { totalMsgCount: 4, totalMsgCountRoot: 4 },
+        },
       }),
     ]);
+    const mark = publish.mock.lastCall?.[0][0];
+    const row = { ...mark.counts, ...mark.totals.counts, muted: false };
+    for (const crt of [true, false])
+      expect(channelUnreadCounts(row, crt)).toEqual({
+        messages: 1,
+        mentions: 0,
+        unread: true,
+      });
     expect(ipc).toHaveBeenCalledWith("begin_channel_member_load", {
       rid: 7,
       teamId: other,
@@ -2661,7 +2713,7 @@ test("a remote read requests its one known membership without viewing the channe
         return args && "channelId" in args && args.channelId === channel
           ? 25
           : 26;
-      if (op === "store_channel_member_counts") return "14";
+      if (op === "store_channel_member_counts") return stored("14", args);
       if (op === "cancel_channel_member_load") return;
       throw new Error("Unexpected native command: " + op);
     });
@@ -2720,6 +2772,7 @@ test("a remote read requests its one known membership without viewing the channe
     }
   } finally {
     ipc.mockReset();
+    channelTotal.mockRestore();
     read.mockRestore();
     list.mockRestore();
     view.mockRestore();
@@ -2963,7 +3016,12 @@ test("a visit stores only its signed membership while departure and an absent ca
     .spyOn(ChannelsApi.prototype, "getChannelMember")
     .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
   try {
-    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce("13");
+    ipc
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce({
+        memberOrder: "13",
+        channel: { id: channelId, ...counts },
+      });
     expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
       channelId,
       order: "13",

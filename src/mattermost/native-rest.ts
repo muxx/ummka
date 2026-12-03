@@ -257,7 +257,9 @@ import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   type ChannelVisitReceipt,
+  channelReadReceipt,
   personalReadReceipts,
+  projectChannelTotals,
   projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
@@ -731,8 +733,14 @@ export async function openAccountRestConnection(
     teamId: string,
     channelId: string,
     signal: AbortSignal,
-    request: () => Promise<ChannelMember & { teamId?: string }> = () =>
-      channels.getChannelMember({ userId, channelId }, { signal }),
+    {
+      request = () =>
+        channels.getChannelMember({ userId, channelId }, { signal }),
+      includeTotals = false,
+    }: {
+      request?: () => Promise<ChannelMember & { teamId?: string }>;
+      includeTotals?: boolean;
+    } = {},
   ) {
     assertKnownConversationIdentity(teamId, channelId);
     const mark = await refreshNavigation(
@@ -751,23 +759,43 @@ export async function openAccountRestConnection(
           (member.teamId && member.teamId !== teamId)
         )
           throw new TypeError("Invalid Mattermost channel membership.");
-        return { counts: projectMemberCounts(member), teamId: member.teamId };
+        const counts = projectMemberCounts(member);
+        if (!includeTotals) return { counts, teamId: member.teamId };
+        signal.throwIfAborted();
+        const channel = await channels.getChannel({ channelId }, { signal });
+        if (
+          channel.id !== channelId ||
+          channel.totalMsgCount === undefined ||
+          channel.totalMsgCountRoot === undefined ||
+          !(
+            ((channel.type === "O" || channel.type === "P") &&
+              channel.teamId === teamId) ||
+            ((channel.type === "D" || channel.type === "G") &&
+              channel.teamId === "")
+          )
+        )
+          throw new TypeError("Invalid Mattermost channel for read counts.");
+        return {
+          counts,
+          totals: projectChannelTotals(channel),
+          teamId: member.teamId,
+        };
       },
-      async (load, { counts, teamId: receiptTeam }) => {
-        const order = await invoke<string | null>(
-          "store_channel_member_counts",
-          {
-            rid,
-            load,
-            data: {
-              userId,
-              channelId,
-              ...counts,
-              ...(receiptTeam !== undefined && { teamId: receiptTeam }),
-            },
+      async (load, { counts, totals, teamId: receiptTeam }) => {
+        const stored = await invoke<
+          Parameters<typeof channelReadReceipt>[0] | null
+        >("store_channel_member_counts", {
+          rid,
+          load,
+          data: {
+            userId,
+            channelId,
+            ...counts,
+            ...(totals && { totals }),
+            ...(receiptTeam !== undefined && { teamId: receiptTeam }),
           },
-        );
-        return order === null ? null : { channelId, order, counts };
+        });
+        return stored && channelReadReceipt(stored);
       },
       (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
     );
@@ -1988,14 +2016,15 @@ export async function openAccountRestConnection(
       collapsedThreads: boolean,
     ) {
       return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal, () =>
-          channelReads.markPostUnread(
-            channelId,
-            postId,
-            signal,
-            collapsedThreads,
-          ),
-        ),
+        loadChannelMember(teamId, channelId, signal, {
+          request: () =>
+            channelReads.markPostUnread(
+              channelId,
+              postId,
+              signal,
+              collapsedThreads,
+            ),
+        }),
       );
     },
     checkChannelMember(teamId: string, channelId: string) {
@@ -2681,7 +2710,9 @@ export async function openAccountRestConnection(
                   check(
                     "channel/" + id,
                     async (signal) => {
-                      const mark = await loadChannelMember(team, id, signal);
+                      const mark = await loadChannelMember(team, id, signal, {
+                        includeTotals: true,
+                      });
                       signal.throwIfAborted();
                       if (mark) publish([mark]);
                     },

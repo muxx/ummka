@@ -118,6 +118,7 @@ pub struct ChannelMemberLoad {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelMemberCounts {
+    totals: Option<ChannelTotals>,
     team_id: Option<String>,
     user_id: String,
     channel_id: String,
@@ -127,6 +128,21 @@ pub struct ChannelMemberCounts {
     mention_count: Option<i64>,
     mention_count_root: Option<i64>,
     urgent_mention_count: Option<i64>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChannelTotals {
+    total_msg_count: i64,
+    total_msg_count_root: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredChannelRead {
+    pub member_order: String,
+    pub total_order: String,
+    pub channel: SidebarChannel,
 }
 
 const VISIBLE_CHANNEL: &str = "SELECT EXISTS(SELECT 1 FROM sidebar_channel
@@ -518,7 +534,7 @@ impl AccountHistory {
         &mut self,
         load: ChannelMemberLoad,
         counts: ChannelMemberCounts,
-    ) -> Result<Option<String>, HistoryError> {
+    ) -> Result<Option<StoredChannelRead>, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
         }
@@ -535,6 +551,8 @@ impl AccountHistory {
                 counts.mention_count,
                 counts.mention_count_root,
                 counts.urgent_mention_count,
+                counts.totals.as_ref().map(|v| v.total_msg_count),
+                counts.totals.as_ref().map(|v| v.total_msg_count_root),
             ]
             .into_iter()
             .flatten()
@@ -572,7 +590,18 @@ impl AccountHistory {
                     counts.urgent_mention_count
                 ],
             )?;
-            Ok((changed == 1).then(|| order.to_string()))
+            let totals_changed = if let Some(totals) = counts.totals {
+                tx.execute(STORE_CHANNEL_TOTALS, params![load.channel, load.observation, totals.total_msg_count, totals.total_msg_count_root])?
+            } else { 0 };
+            if changed == 0 && totals_changed == 0 { return Ok(None); }
+            // Either half can lose to a newer catalog or member observation.
+            // Publish the committed pair even when just one half changed.
+            tx.query_row(concat!("SELECT ", sidebar_channel_columns!(),
+                ",CAST(member_order AS TEXT) AS member_stamp, CAST(total_order AS TEXT) AS total_stamp
+                 FROM sidebar_channel JOIN channel_read_state USING(channel_id)
+                 WHERE team_id=?1 AND channel_id=?2"), params![load.team,load.channel], |row| {
+                    Ok(StoredChannelRead { member_order: row.get("member_stamp")?, total_order: row.get("total_stamp")?, channel: SidebarChannel::read_row(row)? })
+                 }).map(Some)
         })
     }
 

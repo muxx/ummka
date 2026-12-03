@@ -1002,6 +1002,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         data.channels[0].kind = kind.into();
         let id = data.channels[0].id.clone();
         let counts = || ChannelMemberCounts {
+            totals: None,
             team_id: None,
             channel_id: id.clone(),
             user_id: USER.into(),
@@ -1030,7 +1031,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         let mut db = open(dir.path());
         for team in [OTHER, TEAM] {
             let saved = db.read_sidebar(team).unwrap().unwrap();
-            assert_eq!(saved.member_orders[&id], order);
+            assert_eq!(saved.member_orders[&id], order.member_order);
             assert_eq!(saved.total_orders[&id], total_order);
             assert_eq!(saved.data.channels[0].last_viewed_at, Some(395));
             assert_eq!(
@@ -1067,6 +1068,82 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
 }
 
 #[test]
+fn addressed_unread_publishes_and_persists_both_observations_in_their_own_order() {
+    let dir = tempdir().unwrap();
+    let mut db = open(dir.path());
+    teams(&mut db, &[TEAM, OTHER]);
+    let mut initial = sidebar(1);
+    let room = &mut initial.channels[0];
+    room.total_msg_count = Some(3);
+    room.total_msg_count_root = Some(3);
+    room.msg_count = Some(3);
+    room.msg_count_root = Some(3);
+    let id = room.id.clone();
+    save(&mut db, TEAM, &initial);
+    save(&mut db, OTHER, &initial);
+    let reserve = |db: &mut AccountHistory| {
+        db.begin_channel_member_load(TEAM.into(), id.clone())
+            .unwrap()
+            .unwrap()
+    };
+    let counts = |read: i64, total: Option<i64>| ChannelMemberCounts {
+        totals: total.map(|n| ChannelTotals {
+            total_msg_count: n,
+            total_msg_count_root: n,
+        }),
+        team_id: None,
+        channel_id: id.clone(),
+        user_id: USER.into(),
+        last_viewed_at: Some(50),
+        msg_count: Some(read),
+        msg_count_root: Some(read),
+        mention_count: Some(0),
+        mention_count_root: Some(0),
+        urgent_mention_count: Some(0),
+    };
+    let old_catalog = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+    let load = reserve(&mut db);
+    let saved = db
+        .store_channel_member_counts(load, counts(3, Some(4)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            saved.channel.msg_count_root,
+            saved.channel.total_msg_count_root
+        ),
+        (Some(3), Some(4))
+    );
+    assert!(db.store_sidebar(old_catalog, &initial).unwrap());
+    drop(db);
+    let mut db = open(dir.path());
+    for team in [TEAM, OTHER] {
+        let saved = db.read_sidebar(team).unwrap().unwrap();
+        let row = &saved.data.channels[0];
+        assert_eq!((row.msg_count, row.total_msg_count), (Some(3), Some(4)));
+        assert_eq!(
+            (row.msg_count_root, row.total_msg_count_root),
+            (Some(3), Some(4))
+        );
+    }
+    let pending = reserve(&mut db);
+    let newer = reserve(&mut db);
+    let local = db
+        .store_channel_member_counts(newer, counts(1, None))
+        .unwrap()
+        .unwrap();
+    let crossed = db
+        .store_channel_member_counts(pending, counts(3, Some(5)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(crossed.member_order, local.member_order);
+    assert_eq!(
+        (crossed.channel.msg_count, crossed.channel.total_msg_count),
+        (Some(1), Some(5))
+    );
+}
+
+#[test]
 fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
     let dir = tempdir().unwrap();
     let mut db = open(dir.path());
@@ -1078,6 +1155,7 @@ fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
     other_data.categories[0].channel_ids[0] = USER.into();
     save(&mut db, OTHER, &other_data);
     let mark = ChannelMemberCounts {
+        totals: None,
         team_id: Some(TEAM.into()),
         channel_id: data.channels[1].id.clone(),
         user_id: USER.into(),
@@ -1130,6 +1208,7 @@ fn manually_moving_a_shared_read_mark_back_reaches_both_offline_catalogs() {
         save(&mut db, OTHER, &data);
         let older = db.begin_sidebar_load(TEAM).unwrap().unwrap();
         let mark = ChannelMemberCounts {
+            totals: None,
             team_id: Some(String::new()),
             channel_id: id,
             user_id: USER.into(),

@@ -692,8 +692,21 @@ export function openThreadInbox(
         const cursor = pages[filter].nextBefore;
         const earlierThan =
           extend && cursor ? cursors[filter].get(cursor) : undefined;
+        const originalRows =
+          earlierThan === undefined
+            ? undefined
+            : new Set(
+                pages[filter].rows
+                  ?.filter((row) => row.post || row.removedRoot)
+                  .map((row) => row.id),
+              );
+        let reachedEarlier = earlierThan === undefined;
         let nextBefore = before;
-        for (let index = 0; index < depth; index++) {
+        for (
+          let index = 0;
+          index < depth || (!reachedEarlier && showing && tab === filter);
+          index++
+        ) {
           const order = ++pageReadOrder;
           const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
@@ -709,6 +722,13 @@ export function openThreadInbox(
             },
           );
           if (signal.aborted) return;
+          if (!reachedEarlier && earlierThan !== undefined)
+            reachedEarlier = withObservedRoots(page.items, filter).some(
+              (row) =>
+                (row.post || row.removedRoot) &&
+                row.lastReplyAt < earlierThan &&
+                !originalRows?.has(row.id),
+            );
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))

@@ -134,8 +134,16 @@ test.each([403, 404, 503])(
           case "begin_sidebar_load":
           case "begin_channel_member_load":
             return 1;
-          case "store_channel_member_counts":
-            return "14";
+          case "store_channel_member_counts": {
+            const { data } = args as {
+              data: { channelId: string; totals: object };
+            };
+            return {
+              memberOrder: "14",
+              totalOrder: "14",
+              channel: { ...data, ...data.totals, id: data.channelId },
+            };
+          }
           case "store_team_sidebar":
             return true;
           case "read_team_sidebar":
@@ -150,6 +158,16 @@ test.each([403, 404, 503])(
         }
       })
       .mockResolvedValueOnce(7);
+    const total = vi
+      .spyOn(ChannelsApi.prototype, "getChannel")
+      .mockImplementation(async ({ channelId }) => ({
+        id: channelId,
+        teamId: team,
+        type: "O",
+        deleteAt: 0,
+        totalMsgCount: 5,
+        totalMsgCountRoot: 5,
+      }));
     let memberAttempts = 0;
     const member = vi
       .spyOn(ChannelsApi.prototype, "getChannelMember")
@@ -298,6 +316,7 @@ test.each([403, 404, 503])(
         expect.anything(),
       );
     } finally {
+      total.mockRestore();
       releaseRetry.resolve();
       release.resolve();
       owner.abort();

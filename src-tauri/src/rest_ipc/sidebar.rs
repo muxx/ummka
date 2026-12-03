@@ -3,7 +3,7 @@ use crate::{
     history::{
         ChannelMemberCounts, ChannelMemberLoad, HistoryError, SidebarData, SidebarLoad,
         SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
-        SidebarSnapshot,
+        SidebarSnapshot, StoredChannelRead,
     },
     sessions::AccountSessions,
 };
@@ -135,7 +135,7 @@ pub(crate) async fn store_channel_member_counts<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     data: serde_json::Value,
-) -> Result<Option<String>, ExchangeError> {
+) -> Result<Option<StoredChannelRead>, ExchangeError> {
     let account = session(&webview, rid)?;
     let pending =
         account.take_pending::<PendingMember>(load, ExchangeError::UnknownDirectoryLoad)?;

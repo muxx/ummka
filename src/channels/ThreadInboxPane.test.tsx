@@ -261,6 +261,41 @@ test.each(["followed", "unread"] as const)(
   },
 );
 
+test("keyboard pagination passes newer pages until an older available discussion appears", async () => {
+  const { model, read } = setup();
+  const first = { ...item("a", "Original boundary"), lastReplyAt: 40 };
+  const newer = { ...item("n", "New discussion"), lastReplyAt: 50 };
+  const hidden = { ...item("h", "Hidden"), lastReplyAt: 35, post: null };
+  const older = { ...item("o", "Older discussion"), lastReplyAt: 30 };
+  let release!: () => void;
+  read
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return { items: [older], nextBefore: null };
+    })
+    .mockResolvedValueOnce({ items: [newer], nextBefore: newer.id })
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [hidden], nextBefore: hidden.id })
+    .mockResolvedValueOnce({ items: [older], nextBefore: null });
+  await act(() => model.show("unread"));
+  const button = screen.getByRole("button", {
+    name: "Show earlier discussions",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  try {
+    await act(() => model.refreshReadState());
+    const row = screen.getByRole("button", { name: /Older discussion/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  } finally {
+    await act(async () => release());
+  }
+});
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },

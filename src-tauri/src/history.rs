@@ -74,7 +74,7 @@ mod sidebar;
 pub use sidebar::{
     ChannelMemberCounts, ChannelMemberLoad, SidebarCategory, SidebarChannel, SidebarData,
     SidebarLoad, SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
-    SidebarSnapshot,
+    SidebarSnapshot, StoredChannelRead,
 };
 mod team_roles;
 pub use team_roles::{TeamRoleLoad, TeamRoleSnapshot};
