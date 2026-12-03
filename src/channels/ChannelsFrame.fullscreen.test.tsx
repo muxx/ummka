@@ -48,34 +48,32 @@ test("the macOS Channels frame shows the brand only while fullscreen controls ar
   );
   const [event, move] = vi.mocked(listen).mock.calls[0];
   expect(event).toBe("desktop-window-chrome-changed");
-  const brand = () =>
-    container.querySelector<HTMLImageElement>(
-      ".channels-bar .channels-fullscreen-brand",
-    );
+  const selector = ".channels-bar .channels-fullscreen-brand";
+  const brand = container.querySelector<HTMLImageElement>(selector);
   const editor = screen.getByRole<HTMLInputElement>("textbox", {
     name: "Draft",
   });
   editor.focus();
   editor.setSelectionRange(2, 6);
-  expect(brand()).toBeNull();
+  expect(brand).not.toBeNull();
+  expect(brand?.hasAttribute("data-visible")).toBe(false);
   function setMode(
     mode: "windowed" | "fullscreen" | "fullscreenControls",
     revision: number,
   ) {
     act(() => move({ event, id: 1, payload: { mode, revision } }));
+    expect(container.querySelector(selector)).toBe(brand);
+    expect(brand?.hasAttribute("data-visible")).toBe(mode === "fullscreen");
     expect(document.activeElement).toBe(editor);
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 6]);
   }
   setMode("fullscreen", 2);
-  expect(brand()?.getAttribute("width")).toBe("74");
-  expect(brand()?.getAttribute("height")).toBe("22");
-  expect(brand()?.alt).toBe("");
+  expect(brand?.getAttribute("width")).toBe("74");
+  expect(brand?.getAttribute("height")).toBe("22");
+  expect(brand?.alt).toBe("");
   setMode("fullscreenControls", 3);
-  expect(brand()).toBeNull();
   setMode("fullscreen", 4);
-  expect(brand()).not.toBeNull();
   setMode("windowed", 5);
-  expect(brand()).toBeNull();
   unmount();
   expect(stop).toHaveBeenCalledOnce();
 });

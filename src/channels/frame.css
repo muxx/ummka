@@ -69,6 +69,17 @@
   inline-size: 74px;
   block-size: 22px;
   pointer-events: none;
+  opacity: 0;
+}
+.channels-fullscreen-brand[data-visible] {
+  opacity: 1;
+  /* AppKit can briefly report a free slot while the system buttons move. */
+  transition: opacity 120ms ease-out 240ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .channels-fullscreen-brand[data-visible] {
+    transition-duration: 0s;
+  }
 }
 .channels-brand-mark {
   display: block;
@@ -514,6 +525,7 @@
       var(--topbar);
   }
   .channels-frame[data-macos-overlay] .channels-bar {
+    --bar-inset: 88px;
     flex-basis: 46px;
   }
   .channels-frame:has(.channels-panes[data-page="navigation"]) .channels-bar {

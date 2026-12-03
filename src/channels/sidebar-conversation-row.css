@@ -77,13 +77,8 @@
 .sidebar-conversation-row[aria-current="page"] .sidebar-conversation-row__dot {
   background: var(--on-selected);
 }
-@media (740px < width <= 900px) {
-  .sidebar-conversation-row {
-    min-height: 30px;
-  }
-}
 @media (width <= 740px) {
-  .sidebar-conversation-row {
+  .channels-frame[data-mobile] .sidebar-conversation-row {
     min-height: 44px;
   }
 }

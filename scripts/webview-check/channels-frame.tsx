@@ -258,7 +258,7 @@ export async function checkChannelsFrame() {
                   ),
               ) > 1) ||
             toolBounds.left - search.right < 7 ||
-            (overlay && search.left - bar.getBoundingClientRect().left < 76)
+            (overlay && search.left - barBounds.left !== 88)
           )
             throw Error(`frame-compact-header-${width}`);
           for (const [index, box] of actionBounds.entries()) {

@@ -16,6 +16,12 @@ export async function checkFullscreenChrome(
 ) {
   const window = getCurrentWindow();
   const search = within(host).getByRole("button", { name: "Search" });
+  const mark = host.querySelector<HTMLImageElement>(
+    ".channels-fullscreen-brand",
+  );
+  const row = host.querySelector(".sidebar-conversation-row");
+  if (!mark || !row)
+    throw Error("Missing the fullscreen lockup or a channel row");
   const html = document.documentElement;
   const style = html.getAttribute("style");
   const appearance = html.dataset.appearance;
@@ -30,21 +36,31 @@ export async function checkFullscreenChrome(
     waitFor(
       async () => {
         const state = await snapshot();
-        const mark = host.querySelector<HTMLImageElement>(
-          ".channels-fullscreen-brand",
-        );
+        const opacity = getComputedStyle(mark).opacity;
+        const visible = expected === "fullscreen";
         if (
           (width !== undefined && innerWidth !== width) ||
           document.visibilityState !== "visible" ||
           !document.hasFocus() ||
           state.mode !== expected ||
-          Boolean(mark) !== (expected === "fullscreen") ||
+          opacity !== (visible ? "1" : "0") ||
           (await window.isFullscreen()) !== (expected !== "windowed")
         )
           throw Error(
-            `Expected ${expected}${width ? ` at ${width}px` : ""}, got ${state.mode} at ${innerWidth}px, lockup=${Boolean(mark)}, page=${document.visibilityState}, focused=${document.hasFocus()}, search=${document.activeElement === search}`,
+            `Expected ${expected}${width ? ` at ${width}px` : ""}, got ${state.mode} at ${innerWidth}px, lockup opacity=${opacity}, page=${document.visibilityState}, focused=${document.hasFocus()}, search=${document.activeElement === search}`,
           );
-        if (mark) {
+        if (getComputedStyle(row).minHeight !== "29px")
+          throw Error(
+            `The desktop channel row changed height at ${innerWidth}px`,
+          );
+        if (
+          width === compactWidth &&
+          search.getBoundingClientRect().left !== 88
+        )
+          throw Error(
+            "Compact Search did not leave room for the macOS controls",
+          );
+        if (visible) {
           await mark.decode();
           const box = mark.getBoundingClientRect();
           const bar = mark.parentElement?.getBoundingClientRect();
@@ -57,6 +73,7 @@ export async function checkFullscreenChrome(
             box.y - bar.y !== 7 ||
             css.pointerEvents !== "none" ||
             css.visibility !== "visible" ||
+            css.transitionDelay !== "0.24s" ||
             mark.alt !== ""
           )
             throw Error("The fullscreen lockup did not paint at 74 × 22");
@@ -74,7 +91,7 @@ export async function checkFullscreenChrome(
           );
         return state.revision;
       },
-      { container: host, timeout: 8500 },
+      { container: host, timeout: 8500, onTimeout: (error) => error },
     );
   let claimed = false;
   try {
