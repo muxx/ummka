@@ -18,6 +18,7 @@ type ExcerptOptions = {
   mentions?: "resolve" | "literal";
   includeTableCells?: boolean;
   includeTaskMarkers?: boolean;
+  boldHeadings?: boolean;
 };
 
 /** Flatten blocks while keeping authored styles and the source offsets of inline tokens. */
@@ -27,6 +28,7 @@ export function compactPostText(
     mentions = "resolve",
     includeTableCells = true,
     includeTaskMarkers = false,
+    boldHeadings = false,
   }: ExcerptOptions = {},
 ): CompactPostText {
   const runs: Run[] = [];
@@ -84,8 +86,10 @@ export function compactPostText(
     for (const block of blocks) {
       switch (block.kind) {
         case "paragraph":
-        case "heading":
           readInlines(block.children);
+          break;
+        case "heading":
+          readInlines(block.children, boldHeadings ? ["strong"] : plain);
           break;
         case "quote":
           readBlocks(block.blocks);

@@ -179,10 +179,13 @@ const Summary = memo(function Summary({
 }) {
   const value = useMemo(
     () =>
-      publishedPostPreview({
-        message: post.message,
-        cards: post.cards ?? post.excerptCards,
-      }),
+      publishedPostPreview(
+        {
+          message: post.message,
+          cards: post.cards ?? post.excerptCards,
+        },
+        { boldHeadings: true },
+      ),
     [post],
   );
   return (

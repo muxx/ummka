@@ -118,6 +118,58 @@ test("the first list read shows one loading message while totals also wait", () 
   act(() => model.close());
 });
 
+test("keeps all Markdown heading levels bold in thread previews", async () => {
+  const { model, read } = setup();
+  const headings = [
+    "# Release [guide](https://example.test/guide)",
+    "## Review *notes*",
+    "### Check `logs`",
+    "#### Schedule",
+    "##### Samples",
+    "###### Follow-up",
+    "Setext heading\n--------------",
+  ];
+  const row = {
+    ...item(
+      "a",
+      ["Opening paragraph.", ...headings, "Closing paragraph."].join("\n\n"),
+    ),
+    unreadReplies: 2,
+  };
+  read.mockResolvedValue({ items: [row], nextBefore: null });
+  await act(() => model.show("followed"));
+  for (const tab of [/^Followed threads/u, /^Unread/u]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    await screen.findByRole("tab", { name: tab, selected: true });
+    const entry = await screen.findByRole("button", {
+      name: /Opening paragraph\. Release guide/,
+    });
+    const preview = entry.querySelector(".inbox-excerpt");
+    expect(preview?.textContent).toBe(
+      "Opening paragraph. Release guide Review notes Check logs Schedule Samples Follow-up Setext heading Closing paragraph.",
+    );
+    const bold = [...(preview?.querySelectorAll("strong") ?? [])].map(
+      (node) => node.textContent,
+    );
+    expect(bold).toEqual([
+      "Release",
+      "guide",
+      "Review",
+      "notes",
+      "Check",
+      "logs",
+      "Schedule",
+      "Samples",
+      "Follow-up",
+      "Setext heading",
+    ]);
+    expect(preview?.querySelector("strong > em")?.textContent).toBe("notes");
+    expect(preview?.querySelector("strong > code")?.textContent).toBe("logs");
+    expect(entry.querySelector("a, h1, h2, h3, h4, h5, h6")).toBeNull();
+  }
+  act(() => model.close());
+});
+
 test("keeps accepted entries when the edge fails and gives the first new discussion focus after keyboard retry", async () => {
   const { model, read } = setup(),
     a = item("a", "First"),
