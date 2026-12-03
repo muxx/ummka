@@ -11,21 +11,41 @@ import { insideSourceEmail } from "./mention-email.ts";
 const termPattern =
   /(?<![\p{L}\p{N}\p{M}])[@＠]([\p{L}\p{M}\p{N}._ -]{0,64})$/u;
 
-type MentionTerm = { from: number; term: string; closesMarkup?: true };
+type MentionTerm = {
+  from: number;
+  term: string;
+  closesMarkup?: true;
+  underscore?: { from: number; width: number };
+};
 
-function endsFormattedText(tokens: Token[], marker: string) {
-  let found = false;
+function closingMarkup(tokens: Token[], marker: string, before: string) {
+  const result: Pick<MentionTerm, "closesMarkup" | "underscore"> = {};
   markdown.walkTokens(tokens, (token) => {
     if (
-      (token.type === "strong" ||
-        token.type === "em" ||
-        token.type === "del" ||
-        (token.type === "link" && !token.autolink)) &&
-      token.text.endsWith(marker)
+      (token.type !== "strong" &&
+        token.type !== "em" &&
+        token.type !== "del" &&
+        (token.type !== "link" || token.autolink)) ||
+      !token.text.endsWith(marker)
     )
-      found = true;
+      return;
+    result.closesMarkup = true;
+    if (
+      (token.type === "strong" || token.type === "em") &&
+      token.raw.startsWith("_")
+    ) {
+      // Blockquote and list prefixes are absent from inline tokens. Locate the
+      // opening delimiter on its source line, even in a multiline paragraph.
+      const lines = token.raw.slice(0, token.raw.indexOf(marker)).split("\n");
+      let lineEnd = before.length;
+      for (let i = 1; i < lines.length; i++)
+        lineEnd = before.lastIndexOf("\n", lineEnd - 1);
+      const from = before.lastIndexOf(lines[0], lineEnd - lines[0].length);
+      if (from >= 0)
+        result.underscore = { from, width: token.type === "em" ? 1 : 2 };
+    }
   });
-  return found;
+  return result;
 }
 
 /** Finds the @ term that ends at the caret in text that Mattermost reads for mentions. */
@@ -53,9 +73,8 @@ export function composerMentionTerm(
   )
     return null;
   const result = { from, term: match[1].trimEnd().toLowerCase() };
-  return /^[*_~\]]/u.test(message.slice(caret)) &&
-    endsFormattedText(tokens, caretMark)
-    ? { ...result, closesMarkup: true }
+  return /^[*_~\]]/u.test(message.slice(caret))
+    ? { ...result, ...closingMarkup(tokens, caretMark, before) }
     : result;
 }
 
@@ -141,15 +160,38 @@ function withoutAccents(value: string) {
 }
 
 /** Web searches handles from each dot, hyphen or underscore, and names by word. */
-function personMatches(person: MentionPerson, prefix: string) {
+function personMatches(
+  person: MentionPerson,
+  prefix: string,
+  fold = withoutAccents,
+) {
   const matches = (value: string, separators: string) =>
-    matchesPrefix(withoutAccents(value), prefix, separators);
+    matchesPrefix(fold(value), prefix, separators);
   return (
     matches(person.username, ".-_") ||
     matches(person.remoteUsername, ".-_") ||
     matches(person.nickname, " ") ||
     matches(`${person.firstName} ${person.lastName}`, " ")
   );
+}
+
+/** Local Web-style matching can find accented names omitted by SQL autocomplete. */
+export function mergeRefinedMembers(
+  current: { users: MentionPerson[]; outOfChannel: MentionPerson[] },
+  prior: { users: MentionPerson[] },
+  term: string,
+) {
+  const returned = [...current.users, ...current.outOfChannel];
+  const folded = withoutAccents(term);
+  const local = prior.users.filter(
+    (person) =>
+      personMatches(person, folded) &&
+      !personMatches(person, term, (value) => value) &&
+      !returned.some(
+        (row) => row.id === person.id || row.username === person.username,
+      ),
+  );
+  return { ...current, users: [...current.users, ...local] };
 }
 
 function groupMatches(group: SuggestedMentionGroup, term: string) {

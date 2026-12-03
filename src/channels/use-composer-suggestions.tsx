@@ -505,11 +505,20 @@ export function useComposerSuggestions({
     if (option.mention)
       setPickedMention({ from: option.from, text: completion });
     const caret = option.from + completion.length;
+    let prefix = node.value.slice(0, option.from);
+    let suffix = node.value.slice(eligible.start);
+    const emphasis = mentionTerm?.underscore;
+    if (emphasis && completion.endsWith("_") && suffix.startsWith("_")) {
+      // Keep the entire raw username together for Mattermost and the renderer.
+      const stars = "*".repeat(emphasis.width);
+      prefix =
+        prefix.slice(0, emphasis.from) +
+        stars +
+        prefix.slice(emphasis.from + emphasis.width);
+      suffix = stars + suffix.slice(emphasis.width);
+    }
     const next = {
-      message:
-        node.value.slice(0, option.from) +
-        completion +
-        node.value.slice(eligible.start),
+      message: prefix + completion + suffix,
       start: caret,
       end: caret,
     };

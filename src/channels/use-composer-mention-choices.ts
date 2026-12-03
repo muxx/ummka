@@ -8,7 +8,10 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
-import { composerMentionChoices } from "./composer-mention-choices.ts";
+import {
+  composerMentionChoices,
+  mergeRefinedMembers,
+} from "./composer-mention-choices.ts";
 import {
   readSuggestedMentionGroups,
   type SuggestedMentionGroup,
@@ -135,23 +138,34 @@ export function useComposerMentionChoices({
       request: () => Promise<T>,
       publish: Dispatch<SetStateAction<Reading<T> | null>>,
       empty: T,
+      merge?: (current: T, previous: T, term: string) => T,
     ) {
       let rows: T;
-      let failed = false;
       try {
         rows = await request();
       } catch (error) {
         if (signal.aborted) return;
-        failed = issue(error);
-        rows = empty;
-      }
-      if (!signal.aborted)
+        const failed = issue(error);
         publish((previous) => ({
           ...owner,
           failed,
           rows:
             failed && previous?.account === account && previous?.scope === scope
               ? previous.rows
+              : empty,
+        }));
+        return;
+      }
+      if (!signal.aborted)
+        publish((previous) => ({
+          ...owner,
+          failed: false,
+          rows:
+            merge &&
+            previous?.account === account &&
+            previous?.scope === scope &&
+            prefix.startsWith(previous.term)
+              ? merge(rows, previous.rows, prefix)
               : rows,
         }));
     }
@@ -160,6 +174,7 @@ export function useComposerMentionChoices({
         () => account.readMentionPeople(teamId, channel.id, prefix, signal),
         setPeople,
         { users: [], outOfChannel: [] },
+        mergeRefinedMembers,
       );
       void read(
         () =>

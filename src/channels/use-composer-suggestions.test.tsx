@@ -12,6 +12,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import {
+  mentionableText,
+  mentionHandles,
+} from "../mattermost/post-mentions.ts";
+import {
   type ComposerCommandSource,
   type ComposerMentionSource,
   useComposerSuggestions,
@@ -475,6 +479,45 @@ test("Enter keeps a literal underscore suffix separate from the selected handle"
   await screen.findByRole("option", { name: "@alice. Алиса" });
   fireEvent.keyDown(field, { key: "Enter" });
   expect(field.value).toBe("Hello @alice _notes");
+});
+
+test.each([
+  ["_", "_", "*", "*"],
+  ["__hi ", "__", "**hi ", "**"],
+  ["> _hi\n> ", "_", "> *hi\n> ", "*"],
+  ["___", "___", "_**", "**_"],
+])(
+  "underscore emphasis keeps the complete published handle in %s",
+  async (open, close, left, right) => {
+    render(<Editor mentions={source([person(13, "alice_")])} edited />);
+    const field = input();
+    field.focus();
+    typeAt(field, open + "@al" + close, open.length + 3);
+    await screen.findByRole("option", { name: "@alice_" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(left + "@alice_" + right);
+    expect(
+      mentionHandles(mentionableText(field.value)).groupCandidates,
+    ).toEqual(["alice_"]);
+  },
+);
+
+test("an accent-only local member match survives a settled empty refined read", async () => {
+  const mentions = source([person(13, "buildbot", "Áron")]);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@buildbot. Áron" });
+  typeAt(field, "@a");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe("a"),
+  );
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@buildbot",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@buildbot ");
 });
 
 test("a space between names retains the matching person throughout refinement", async () => {
