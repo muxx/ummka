@@ -283,48 +283,22 @@
 }
 
 .composer-typing {
+  display: flex;
+  align-items: baseline;
   block-size: 1.25rem;
   padding-inline: 2px;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: pre;
   font-size: 0.75rem;
   line-height: 1.25rem;
   color: var(--muted);
 }
-
-.composer-typing {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5em;
-  container-type: inline-size;
-}
-.typing-group {
-  min-width: 0;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.25em;
-}
-.typing-names {
-  display: inline-flex;
-  gap: 0.25em;
-  min-width: 0;
-}
-.typing-count {
+.composer-typing > span {
   flex: none;
 }
-.typing-name-list {
+.composer-typing > .typing-name-list {
+  flex: 0 1 auto;
+  min-inline-size: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.typing-compact {
-  display: none;
-}
-@container (max-width: 29rem) {
-  .typing-group > .typing-names {
-    display: none;
-  }
-  .typing-group > .typing-compact {
-    display: inline-flex;
-  }
 }

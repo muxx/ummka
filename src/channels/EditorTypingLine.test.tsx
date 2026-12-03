@@ -1,3 +1,4 @@
+import "./workspace-dom.test-utils.ts";
 import { act, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { createEditorTyping } from "../mattermost/editor-typing.ts";
