@@ -290,7 +290,10 @@ jobs:
           "$apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias ummka \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --out "$apk" \
             src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-          "$apksigner" verify "$apk"
+          bash scripts/check-android-release-signer.sh "$apk"
+          debug_status=0
+          bash scripts/check-android-release-signer.sh artifacts/ummka-android-arm64-debug.apk || debug_status=$?
+          test "$debug_status" -eq 3
       - name: Verify release APK contents
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         env:
