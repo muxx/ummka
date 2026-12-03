@@ -25,6 +25,9 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
+    CollapsePreference {
+        collapsed: bool,
+    },
     OwnReadChange(OwnReadChange),
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
@@ -432,10 +435,19 @@ async fn deliver(
     Ok(())
 }
 
+fn history_event_error(error: ExchangeError) -> EventConnectionError {
+    match error {
+        ExchangeError::Cancelled => EventConnectionError::SessionUnavailable,
+        _ => EventConnectionError::History(crate::history::HistoryError::Storage),
+    }
+}
+
 enum Address {
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
+    TeamDeparture(String),
+    CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
@@ -565,6 +577,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
         }
+        if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
+            return Ok(Some(Address::CollapsePreference(collapsed)));
+        }
         if event
             .workspace_policy_changed()
             .map_err(EventConnectionError::Protocol)?
@@ -587,7 +602,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 team_id: team_id.to_owned(),
                 own,
             })?;
-            return Ok(None);
+            return Ok(own.then(|| Address::TeamDeparture(team_id.to_owned())));
         }
         if event
             .guests_deactivated()
@@ -640,6 +655,19 @@ impl crate::realtime::EventConsumer for WindowSink {
                     {
                         changes.push(post);
                     }
+                    let deleted: Vec<_> = changes
+                        .iter()
+                        .filter(|row| row.kind == crate::realtime::PostChangeKind::Deleted)
+                        .map(|row| (row.channel_id.clone(), row.post_id.clone()))
+                        .collect();
+                    if !deleted.is_empty() {
+                        self.owner
+                            .with_history(&self.sessions, move |view| {
+                                view.revoke_deleted_bodies(&deleted)
+                            })
+                            .await
+                            .map_err(history_event_error)?;
+                    }
                     Notice::Posts { changes }
                 }
                 Address::Reaction(reaction) => {
@@ -657,18 +685,35 @@ impl crate::realtime::EventConsumer for WindowSink {
                             view.invalidate_post_reactions(changes)
                         })
                         .await
-                        .map_err(|error| match error {
-                            ExchangeError::Cancelled => EventConnectionError::SessionUnavailable,
-                            _ => {
-                                EventConnectionError::History(crate::history::HistoryError::Storage)
-                            }
-                        })?;
+                        .map_err(history_event_error)?;
                     if addresses.is_empty() {
                         continue;
                     }
                     Notice::Reactions { addresses }
                 }
-                Address::Membership(change) => Notice::OwnChannelMembership(change),
+                Address::Membership(change) => {
+                    let (channel, member) = match &change {
+                        OwnChannelMembership::Left { channel_id } => (channel_id.clone(), false),
+                        OwnChannelMembership::Joined { channel_id, .. } => {
+                            (channel_id.clone(), true)
+                        }
+                    };
+                    self.owner
+                        .with_history(&self.sessions, move |view| {
+                            view.set_permalink_membership(&channel, member)
+                        })
+                        .await
+                        .map_err(history_event_error)?;
+                    Notice::OwnChannelMembership(change)
+                }
+                Address::TeamDeparture(team) => {
+                    self.owner
+                        .with_history(&self.sessions, move |view| view.remove_departed_team(&team))
+                        .await
+                        .map_err(history_event_error)?;
+                    Notice::Reconcile
+                }
+                Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),

@@ -18,6 +18,8 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { PublishedPostLink } from "./PublishedPostLink.tsx";
+import { publishedLinkTarget } from "./published-link-target.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -278,6 +280,7 @@ export function PublishedCardImage({
   card,
   role,
   hint,
+  site,
   label,
   locale,
 }: {
@@ -285,6 +288,7 @@ export function PublishedCardImage({
   card: number;
   role: Role;
   hint?: Size;
+  site?: string;
   label: string;
   locale: EntryLanguage;
 }) {
@@ -404,27 +408,33 @@ export function PublishedCardImage({
           </span>
         )
       )}
-      <button
-        className={
-          ready ? "published-card-image-open" : "published-card-image-retry"
-        }
-        type="button"
-        tabIndex={ready || failed ? undefined : -1}
-        aria-disabled={!ready && !failed ? true : undefined}
-        aria-label={
-          ready ? text.open(label) : failed ? undefined : text.loading
-        }
-        onClick={(event) => {
-          if (ready) open({ read: state.read, button: event.currentTarget });
-          else if (failed) {
-            setState({ kind: "loading", reservedFailure: true });
-            setRetry((value) => value + 1);
+      {site && ready ? (
+        <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
+          <img src={state.url} alt={label} onError={displayFailed} />
+        </PublishedPostLink>
+      ) : (
+        <button
+          className={
+            ready ? "published-card-image-open" : "published-card-image-retry"
           }
-        }}
-      >
-        {failed && text.retry}
-        {ready && <img src={state.url} alt="" onError={displayFailed} />}
-      </button>
+          type="button"
+          tabIndex={ready || failed ? undefined : -1}
+          aria-disabled={!ready && !failed ? true : undefined}
+          aria-label={
+            ready ? text.open(label) : failed ? undefined : text.loading
+          }
+          onClick={(event) => {
+            if (ready) open({ read: state.read, button: event.currentTarget });
+            else if (failed) {
+              setState({ kind: "loading", reservedFailure: true });
+              setRetry((value) => value + 1);
+            }
+          }}
+        >
+          {failed && text.retry}
+          {ready && <img src={state.url} alt="" onError={displayFailed} />}
+        </button>
+      )}
       {ready && opening && opening.read === read && (
         <CardImageViewer
           source={state.url}

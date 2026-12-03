@@ -43,7 +43,27 @@ const SELECTED: &str = "SELECT team_id FROM joined_team WHERE selected = 1";
 const HAS_TEAM: &str = "SELECT EXISTS(SELECT 1 FROM joined_team WHERE team_id = ?1)";
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
+fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Result<()> {
+    let order = super::posts::reserve_observation(tx)?;
+    tx.execute(
+        "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
+                 ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
+        params![team, order],
+    )?;
+    Ok(())
+}
+
 impl AccountHistory {
+    pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<(), HistoryError> {
+        self.write(|tx| {
+            record_team_departure(tx, team)?;
+            // A roster requested before the departure cannot reauthorize cached quotes.
+            tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
+            tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
+            Ok(())
+        })
+    }
+
     pub fn read_team_directory(&mut self) -> Result<Option<TeamDirectory>, HistoryError> {
         self.read(|tx| {
             let published: bool = tx.query_row(
@@ -150,6 +170,13 @@ impl AccountHistory {
                 [only] => Some(only.id.as_str()),
                 _ => selected.as_deref(),
             };
+            let mut previous = tx.prepare_cached("SELECT team_id FROM joined_team")?;
+            for team in previous.query_map([], |row| row.get::<_, String>(0))? {
+                let team = team?;
+                if !ids.contains(&team) {
+                    record_team_departure(tx, &team)?;
+                }
+            }
             tx.execute("DELETE FROM joined_team", [])?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO joined_team(position, team_id, name, display_name, preference_rank, selected, roles, group_constrained, last_team_icon_update)

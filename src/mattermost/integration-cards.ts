@@ -3,7 +3,7 @@ import {
   type PostMetadata,
   PostMetadataEmbedsInnerTypeEnum,
 } from "../../vendor/mattermost/index.js";
-import { isMattermostTime } from "./model-fields.ts";
+import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 type IntegrationCardField = Readonly<{
   title?: string;
@@ -21,7 +21,19 @@ type IntegrationCardImage = Readonly<{
   }>;
 }>;
 
+export type LinkPreview =
+  | { kind: "image" }
+  | { kind: "opengraph"; href: string }
+  | {
+      kind: "permalink";
+      postId: string;
+      channelId: string;
+      team: string;
+      channelName: string;
+      channelType: string;
+    };
 export type IntegrationCard = Readonly<{
+  linkPreview?: LinkPreview;
   fallback?: string;
   color?: string;
   pretext?: string;
@@ -145,6 +157,83 @@ export function threadCardExcerpts(
   return attachmentRecords(post)?.map(excerptSource);
 }
 
+function linkCard(post: Post): IntegrationCard | undefined {
+  const embed = post.metadata?.embeds?.[0];
+  if (!embed) return;
+  const props = record(post.props);
+  if (props?.remove_link_preview === "true") return;
+  const data = record(embed.data);
+  if (embed.type === "image" && embed.url)
+    return {
+      linkPreview: { kind: "image" },
+      fields: [],
+      image: cardImage(embed.url, post.metadata?.images),
+    };
+  if (embed.type === "opengraph" && data && embed.url) {
+    const href = sourceText(data.url) ?? embed.url;
+    // Mattermost Web picks the image whose size is closest to 80 × 80, keeping the first tie.
+    let bestDistance = Infinity,
+      image: IntegrationCardImage | undefined;
+    for (const entry of records(data.images) ?? []) {
+      const candidate = cardImage(
+        sourceText(entry.secure_url) ?? entry.url,
+        post.metadata?.images,
+      );
+      if (!candidate) continue;
+      const dimension = (n: unknown, known: number | undefined) =>
+        Number(n) || known || -1;
+      const distance = Math.hypot(
+        dimension(entry.width, candidate.metadata?.width) - 80,
+        dimension(entry.height, candidate.metadata?.height) - 80,
+      );
+      if (distance < bestDistance) {
+        const width = dimension(entry.width, candidate.metadata?.width);
+        const height = dimension(entry.height, candidate.metadata?.height);
+        image =
+          width > 0 &&
+          height > 0 &&
+          Number.isSafeInteger(width) &&
+          Number.isSafeInteger(height)
+            ? {
+                ...candidate,
+                metadata: { ...candidate.metadata, width, height },
+              }
+            : candidate;
+        bestDistance = distance;
+      }
+    }
+    return {
+      linkPreview: { kind: "opengraph", href },
+      title: sourceText(data.title) ?? href,
+      authorName: sourceText(data.site_name),
+      text: sourceText(data.description),
+      fields: [],
+      image,
+    };
+  }
+  if (
+    embed.type === "permalink" &&
+    data &&
+    isMattermostId(data.post_id) &&
+    isMattermostId(data.channel_id) &&
+    data.post_id !== post.id &&
+    (sourceText(data.team_name) ||
+      ["D", "G"].includes(String(data.channel_type)))
+  ) {
+    return {
+      fields: [],
+      linkPreview: {
+        kind: "permalink",
+        postId: data.post_id,
+        channelId: data.channel_id,
+        team: sourceText(data.team_name) ?? "",
+        channelName: sourceText(data.channel_display_name) ?? "",
+        channelType: sourceText(data.channel_type) ?? "",
+      },
+    };
+  }
+}
+
 /** A read without complete embed metadata can leave the card list unobserved. */
 export function receivedIntegrationCards(
   post: Post,
@@ -158,8 +247,10 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
   if (
     post.metadata?.embeds?.[0]?.type !==
     PostMetadataEmbedsInnerTypeEnum.MessageAttachment
-  )
-    return coverage === "complete" ? emptyCards : undefined;
+  ) {
+    const card = linkCard(post);
+    return card ? [card] : coverage === "complete" ? emptyCards : undefined;
+  }
 
   const attachments = attachmentRecords(post);
   if (!attachments?.length) return emptyCards;
