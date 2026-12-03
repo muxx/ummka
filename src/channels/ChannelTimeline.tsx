@@ -1078,7 +1078,7 @@ export function ChannelTimeline({
             new Set([
               address?.anchorId,
               openThreadPostId,
-              marker,
+              marker ?? undefined,
               live.first,
               ...(page?.gapsBefore ?? []),
             ])

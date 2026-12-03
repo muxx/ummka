@@ -402,6 +402,39 @@ test("keeps the saved row before a visit gap and moves the unread divider when t
   ).toBe(earlier.id);
 });
 
+test("grouped system events leave both an offline gap and the saved unread divider at their posts", () => {
+  const events = ["first", "second", "third", "fourth"].map((id, i) => ({
+    ...post(id, i + 10),
+    type: "system_add_to_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: "ada",
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  const history = { ...page(...events.reverse()), gapsBefore: ["second"] };
+  const { container } = render(
+    <ChannelTimeline
+      {...base}
+      offline
+      page={history}
+      initialUnreadId="third"
+    />,
+  );
+  expect(
+    container
+      .querySelector(".timeline-gap")
+      ?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe("second");
+  expect(
+    container
+      .querySelector("[data-live-unread]")
+      ?.nextElementSibling?.getAttribute("data-post-id"),
+  ).toBe("third");
+});
+
 test("applies confirmed clock changes to the same open conversation across languages", () => {
   const data = page(post("Afternoon", Date.UTC(2026, 10, 25, 15, 5)));
   const view = (locale: "en" | "ru", useMilitaryTime?: boolean) => (
