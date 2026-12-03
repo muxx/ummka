@@ -306,6 +306,14 @@
   gap: 0.25em;
 }
 .typing-names {
+  display: inline-flex;
+  gap: 0.25em;
+  min-width: 0;
+}
+.typing-count {
+  flex: none;
+}
+.typing-name-list {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -317,6 +325,6 @@
     display: none;
   }
   .typing-group > .typing-compact {
-    display: inline;
+    display: inline-flex;
   }
 }

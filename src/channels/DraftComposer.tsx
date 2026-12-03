@@ -42,7 +42,7 @@ import {
   feedbackForDraft,
 } from "./draft-action-feedback.ts";
 import { draftCopy } from "./draft-copy.ts";
-import { EditorTypingLine, type TypingAuthor } from "./EditorTypingLine.tsx";
+import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
@@ -74,7 +74,7 @@ type FieldProps = {
   keys: SidebarPreferences["composerKeys"];
   online: boolean;
   typing?: WorkspaceConnection;
-  typingAuthor?: TypingAuthor;
+  typingAuthor?: import("./TimelinePost.tsx").TimelineAuthor;
   label: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   focusWhenReady?: boolean;

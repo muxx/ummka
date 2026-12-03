@@ -1,16 +1,14 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { TimelineAuthor } from "./TimelinePost.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-
-type Person = { name: string; isBot: boolean };
-export type TypingAuthor = (id: string) => Person | undefined;
 
 function TypingGroup({
   people,
   bots,
   language,
 }: {
-  people: (Person | undefined)[];
+  people: ReturnType<TimelineAuthor>[];
   bots: boolean;
   language: EntryLanguage;
 }) {
@@ -30,11 +28,16 @@ function TypingGroup({
   function list(limit: number) {
     const visible = names.slice(0, limit);
     const extra = names.length - visible.length;
-    if (extra)
-      visible.push(
-        ru ? `ещё ${extra}` : `${extra} ${extra === 1 ? "other" : "others"}`,
-      );
-    return new Intl.ListFormat(language).format(visible);
+    const label = new Intl.ListFormat(language).format(visible);
+    const suffix = ru
+      ? `и ещё ${extra}`
+      : `and ${extra} ${extra === 1 ? "other" : "others"}`;
+    return (
+      <>
+        <span className="typing-name-list">{label}</span>
+        {extra > 0 && <span className="typing-count">{suffix}</span>}
+      </>
+    );
   }
   return (
     <span className="typing-group">
@@ -55,7 +58,7 @@ export function EditorTypingLine({
   read: WorkspaceConnection["incomingTyping"];
   channelId: string;
   rootId?: string;
-  author: TypingAuthor;
+  author: TimelineAuthor;
   language: EntryLanguage;
 }) {
   const view = useMemo(

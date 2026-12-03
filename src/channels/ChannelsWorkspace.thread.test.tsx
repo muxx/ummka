@@ -1,4 +1,3 @@
-import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
@@ -35,6 +34,7 @@ import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { createEditorTyping } from "../mattermost/editor-typing.ts";
 import type {
   LocalChannelWindow,
   LocalPost,
@@ -936,29 +936,43 @@ test("channel and thread composers show typing only in the addressed editor", as
   const lifetime = new AbortController();
   const typing = createEditorTyping(lifetime.signal);
   try {
-    mount(true, true, { incomingTyping: typing.view });
+    const bot = channelProfile({
+      id: "z".repeat(26),
+      username: "thread-only-bot",
+      isBot: true,
+    });
+    const account = mount(true, true, { incomingTyping: typing.view });
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [{ ...reply, userId: bot.id }],
+    });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) => ({
+      profiles: ids.includes(bot.id) ? { [bot.id]: bot } : {},
+      usernames: {},
+    }));
     await screen.findByRole("textbox", { name: "Message #General…" });
     fireEvent.click(
       await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
     );
     const pane = await screen.findByRole("complementary", { name: "Thread" });
     await within(pane).findByRole("textbox");
+    await within(pane).findByRole("button", { name: /thread-only-bot/i });
     act(() =>
       typing.apply(
         {
           kind: "typing",
           channelId: general,
           rootId: root.id,
-          userId: "z".repeat(26),
+          userId: bot.id,
           ageMs: 0,
         },
         "5000",
       ),
     );
-    expect(await within(pane).findByText("is typing")).toBeTruthy();
-    expect(screen.getAllByText("is typing")).toHaveLength(1);
+    expect(await within(pane).findByText("is working")).toBeTruthy();
+    expect(screen.getAllByText("is working")).toHaveLength(1);
     act(() => typing.clear());
-    expect(screen.queryByText("is typing")).toBeNull();
+    expect(screen.queryByText("is working")).toBeNull();
   } finally {
     lifetime.abort();
   }
