@@ -111,7 +111,7 @@ export function createComposerFileWorkspace(
       }
       return {
         read: () => workspace.read(place),
-        choose: (policy) => workspace.choose(place, policy),
+        choose: (policy, token) => workspace.choose(place, policy, token),
         startUpload: (id, policy) => workspace.startUpload(place, id, policy),
         remove: (id) => workspace.remove(place, id),
       };
@@ -283,9 +283,9 @@ export function createComposerFileWorkspace(
           publish({ busy: false });
         }
       },
-      choose(policy: Allowed) {
+      choose(policy: Allowed, dropToken?: string) {
         return change(async (workspace) => {
-          const choices = await workspace.choose(policy);
+          const choices = await workspace.choose(policy, dropToken);
           if (closed || retired) return;
           const refused: Refused[] = [];
           const added: DraftFile[] = [];

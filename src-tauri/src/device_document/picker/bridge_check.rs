@@ -17,14 +17,46 @@ pub(crate) enum Choice {
     CompleteLatePicker,
     ComposerPair,
     ComposerReply,
+    #[cfg(target_os = "macos")]
+    ComposerReplyDrop {
+        x: f64,
+        y: f64,
+    },
 }
 
 static NEXT: Mutex<Option<Choice>> = Mutex::new(None);
 static LATE_PICKER: Mutex<Option<Uuid>> = Mutex::new(None);
 
 #[tauri::command]
-pub(crate) fn prepare_draft_picker_fixture(choice: Choice) -> Result<(), PresentationError> {
+pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
+    #[allow(unused_variables)] window: WebviewWindow<R>,
+    choice: Choice,
+) -> Result<(), PresentationError> {
     match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { x, y } => {
+            let path = document("composer-reply")?
+                .0
+                .to_file_path()
+                .ok_or(PresentationError::Unavailable)?;
+            let position = tauri::PhysicalPosition::new(x, y);
+            let host = window.as_ref().window();
+            file_drop::handle(
+                &host,
+                &tauri::DragDropEvent::Enter {
+                    paths: vec![path.clone()],
+                    position,
+                },
+            );
+            file_drop::handle(
+                &host,
+                &tauri::DragDropEvent::Drop {
+                    paths: vec![path],
+                    position,
+                },
+            );
+            return Ok(());
+        }
         Choice::ObserveLatePicker => {
             return LATE_PICKER
                 .lock()
@@ -77,6 +109,8 @@ pub(super) fn show<R: Runtime>(
         .take()
         .ok_or(PresentationError::Unavailable)?;
     let files: &[&str] = match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerReplyDrop { .. } => unreachable!(),
         Choice::Pair => &["bridge-slow", "bridge-fast"],
         Choice::Fast => &["bridge-fast"],
         Choice::Retry => &["bridge-retry"],

@@ -302,6 +302,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     workspace: ResourceId,
     draft: Draft,
     policy: Policy,
+    drop_token: Option<Uuid>,
 ) -> Result<Vec<Selection>, SelectionError> {
     let webview = window.as_ref();
     let account = account(webview, rid)?;
@@ -328,9 +329,15 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         },
     )
     .await?;
-    let selected = picker::pick_for_draft_files(&window, &lifetime)
-        .await
-        .map_err(SelectionError::Picker)?;
+    let selected = match drop_token {
+        None => picker::pick_for_draft_files(&window, &lifetime).await,
+        #[cfg(target_os = "macos")]
+        Some(token) if window.label() == "main" => window
+            .state::<picker::file_drop::FileDrop>()
+            .documents(token),
+        Some(_) => Err(picker::PresentationError::Unavailable),
+    }
+    .map_err(SelectionError::Picker)?;
     let prepared = prepare_files(
         &lifetime,
         max_file_bytes,

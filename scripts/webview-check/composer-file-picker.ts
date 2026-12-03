@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-import { isMobile } from "../../src/build-platform.ts";
+import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
 import {
   openAccountRestConnection,
   openNativeRestConnection,
@@ -153,7 +153,22 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
-  await choose(ui, "composerReply");
+  if (usesMacOSOverlay) {
+    await ui.findByRole("button", { name: "Attach a file" });
+    field.scrollIntoView({ block: "nearest" });
+    const bounds = field.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    const y = bounds.top + bounds.height / 2;
+    check(
+      document.elementFromPoint(x, y) === field,
+      "The reply field must be under the cursor",
+    );
+    await invoke("prepare_draft_picker_fixture", {
+      choice: { composerReplyDrop: { x, y } },
+    });
+  } else {
+    await choose(ui, "composerReply");
+  }
   const files = within(await ui.findByRole("list", { name: "Reply files" }));
   const retry = await files.findByRole("button", {
     name: "Retry uploading composer-reply.txt",
