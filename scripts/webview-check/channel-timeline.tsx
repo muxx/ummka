@@ -359,23 +359,30 @@ export async function checkChannelTimeline() {
           !newAuthorMenu
         )
           throw Error("Missing grouped code, text or post menu");
+        const usingMouse = matchMedia(
+          "(hover: hover) and (pointer: fine)",
+        ).matches;
         if (
-          nextMenu.top < code.bottom - 0.5 ||
-          newAuthorMenu.top < endOfGroupCode.bottom - 0.5
+          !usingMouse &&
+          (nextMenu.top < code.bottom - 0.5 ||
+            newAuthorMenu.top < endOfGroupCode.bottom - 0.5)
         )
           throw Error("A post menu crosses the preceding code box");
-        if (
-          !isAndroid &&
-          matchMedia("(hover: hover) and (pointer: fine)").matches
-        ) {
-          const copy = rows[2]
-            .querySelector(".post-code-copy-button")
-            ?.getBoundingClientRect();
-          const toolbar = rows[2]
-            .querySelector(".timeline-post-tools")
-            ?.getBoundingClientRect();
-          if (!copy || !toolbar || copy.top + copy.height / 2 < toolbar.bottom)
-            throw Error("The post toolbar blocks the center of Copy code");
+        if (!isAndroid && usingMouse) {
+          const toolbarBox = (row: Element) =>
+            row.querySelector(".timeline-post-tools")?.getBoundingClientRect();
+          for (const index of [2, 4]) {
+            const copy = rows[index]
+              .querySelector(".post-code-copy-button")
+              ?.getBoundingClientRect();
+            const ownToolbar = toolbarBox(rows[index]);
+            const nextToolbar = toolbarBox(rows[index + 1]);
+            if (!copy || !ownToolbar || !nextToolbar)
+              throw Error("Missing Copy code or a post toolbar");
+            const center = copy.top + copy.height / 2;
+            if (center < ownToolbar.bottom || center >= nextToolbar.top)
+              throw Error("A post toolbar blocks the center of Copy code");
+          }
           const wrapper = rows[2]
             .querySelector(".post-code-desktop")
             ?.getBoundingClientRect();
@@ -394,20 +401,19 @@ export async function checkChannelTimeline() {
           )
             throw Error("A single-line code box should fill its touch target");
         }
-        if (
-          matchMedia(
-            "(hover: hover) and (pointer: fine), (max-width: 740px) and (pointer: coarse)",
-          ).matches
-        ) {
-          const firstGap = second.top - first.bottom;
-          const beforeCode = code.top - second.bottom;
-          const afterCode = fourth.top - code.bottom;
-          if (
-            Math.abs(firstGap - beforeCode) > 0.5 ||
-            Math.abs(firstGap - afterCode) > 0.5
-          )
+        const compactTouch = matchMedia(
+          "(max-width: 740px) and (pointer: coarse)",
+        ).matches;
+        if (usingMouse || compactTouch) {
+          const expected = usingMouse ? 8 : 12;
+          const gaps = [
+            second.top - first.bottom,
+            code.top - second.bottom,
+            fourth.top - code.bottom,
+          ];
+          if (gaps.some((gap) => Math.abs(gap - expected) > 0.5))
             throw Error(
-              `Grouped text and code should have equal gaps, got ${firstGap}, ${beforeCode}, ${afterCode}px`,
+              `Expected ${expected}px gaps between grouped text and code, got ${gaps.join(", ")}px`,
             );
         }
         const clock = rows[1].querySelector(".timeline-continuation-time");

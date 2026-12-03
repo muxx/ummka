@@ -233,12 +233,12 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .timeline-post {
-    --timeline-group-start: 9px;
+    --timeline-group-start: 5px;
   }
   .timeline-post-tools:not(:empty) {
     position: absolute;
     inset-inline-end: 13px;
-    inset-block-start: calc(-1 * var(--timeline-group-end));
+    inset-block-start: -7px;
     z-index: 1;
     align-items: center;
     gap: 1px;
