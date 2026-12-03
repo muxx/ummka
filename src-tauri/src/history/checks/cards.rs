@@ -444,3 +444,37 @@ fn migrates_v30_without_adding_cards_and_preserves_the_indexed_timeline() -> Res
     assert_eq!(get(&mut reopened, ROOT), Some(card("persisted")));
     Ok(())
 }
+
+#[test]
+fn permalink_source_requires_its_own_channel_and_is_hidden_after_departure()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let load = view.begin_channel_load(CHANNEL)?;
+    let reference = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":CHANNEL,"team":"sever","channelName":"releases","channelType":"P"}}]);
+    view.apply_channel_page(load, &[root(11, reference.clone())])?;
+    drop(view);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    assert_eq!(get(&mut view, ROOT), Some(reference));
+    assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_some());
+    assert!(view.read_post_for_channel(ROOT, Some(TEAM))?.is_none());
+    view.write(|tx| {
+        tx.execute(
+            "INSERT INTO channel_membership_change(channel_id,team_id) VALUES(?1,?2)",
+            [CHANNEL, TEAM],
+        )
+    })?;
+    let leave = view
+        .begin_channel_membership_update(TEAM, CHANNEL)?
+        .unwrap();
+    assert!(view.finish_channel_membership_update(&leave, false)?);
+    drop(view);
+    let mut offline = AccountHistory::open(temp.path(), &identity)?;
+    assert!(
+        offline
+            .read_post_for_channel(ROOT, Some(CHANNEL))?
+            .is_none()
+    );
+    Ok(())
+}

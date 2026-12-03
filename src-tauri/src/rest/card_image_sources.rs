@@ -432,6 +432,53 @@ fn post_images(
             }));
         }
     }
+    if post["props"]["remove_link_preview"] != "true" {
+        let embed = &metadata["embeds"][0];
+        let images = &metadata["images"];
+        let uri = match embed["type"].as_str() {
+            Some("image") => embed["url"].as_str(),
+            Some("opengraph") => embed["data"]["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let url = entry["secure_url"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .or_else(|| entry["url"].as_str())?
+                        .trim();
+                    if url.is_empty() {
+                        return None;
+                    }
+                    let dimension = |key: &str| {
+                        entry[key]
+                            .as_f64()
+                            .or_else(|| entry[key].as_str().and_then(|v| v.parse().ok()))
+                            .filter(|v| *v != 0.0)
+                            .or_else(|| images[url][key].as_f64())
+                            .unwrap_or(-1.0)
+                    };
+                    Some((
+                        url,
+                        (dimension("width") - 80.0).hypot(dimension("height") - 80.0),
+                    ))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(url, _)| url),
+            _ => None,
+        };
+        if let Some(url) = uri.filter(|v| !v.is_empty()) {
+            cards.push([
+                None,
+                None,
+                Some(CardImageSource {
+                    url: url.into(),
+                    dimensions: dimensions(&images[url]),
+                }),
+                None,
+            ]);
+        }
+    }
     Ok(SignedCardImages(cards))
 }
 

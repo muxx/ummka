@@ -1490,6 +1490,7 @@ test("opens a native account by installation and user ID", async () => {
     "readOwnMentionGroups",
     "readOwnProfileEditability",
     "readPendingPosts",
+    "readPermalinkPost",
     "readPinnedChannelPosts",
     "readPostAnchor",
     "readPostDestination",

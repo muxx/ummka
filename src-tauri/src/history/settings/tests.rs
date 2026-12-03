@@ -725,6 +725,8 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
 
     let mut explicit = preferences();
     explicit.display = Some(DisplayPreferences {
+        collapse_previews: None,
+        link_previews: None,
         use_military_time: true,
         one_click_reactions_enabled: false,
     });
@@ -754,6 +756,8 @@ fn v47_preserves_workspace_data_until_display_preferences_are_confirmed_for_each
 
     let mut defaults = preferences();
     defaults.display = Some(DisplayPreferences {
+        collapse_previews: None,
+        link_previews: None,
         use_military_time: false,
         one_click_reactions_enabled: true,
     });

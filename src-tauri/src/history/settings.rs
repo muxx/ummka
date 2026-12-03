@@ -52,6 +52,10 @@ struct ComposerKeys {
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DisplayPreferences {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collapse_previews: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_previews: Option<bool>,
     use_military_time: bool,
     one_click_reactions_enabled: bool,
 }

@@ -1,0 +1,107 @@
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
+import { isMobile } from "../build-platform.ts";
+import type { EntryLanguage } from "../entry/language.ts";
+import { imageDisclosure } from "../mattermost/image-disclosure.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { cardFiles } from "./post-attachment-cards.ts";
+
+export const MediaPreferences = createContext({
+  scope: "",
+  collapsed: false,
+  linkPreviews: true,
+});
+export function PostImageDisclosure({
+  postId,
+  place,
+  label,
+  language,
+  children,
+}: {
+  postId: string;
+  place: string;
+  label: string;
+  language: EntryLanguage;
+  children: ReactNode;
+}) {
+  const { scope, collapsed } = useContext(MediaPreferences);
+  const preference = useMemo(
+    () => imageDisclosure(scope, postId, place, collapsed),
+    [scope, postId, place, collapsed],
+  );
+  const expanded = useSyncExternalStore(
+    preference.subscribe,
+    preference.read,
+    () => true,
+  );
+  if (isMobile || !scope) return children;
+  const action =
+    language === "ru"
+      ? expanded
+        ? "Свернуть"
+        : "Развернуть"
+      : expanded
+        ? "Collapse"
+        : "Expand";
+  return (
+    <div className="post-image-disclosure">
+      <button
+        type="button"
+        className="post-image-toggle"
+        aria-label={action + " " + label}
+        title={action + " " + label}
+        aria-expanded={expanded}
+        onClick={() => preference.toggle(!expanded)}
+      >
+        <svg
+          aria-hidden="true"
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        >
+          <path d={expanded ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} />
+        </svg>
+        {!expanded && label}
+      </button>
+      {expanded && children}
+    </div>
+  );
+}
+
+export function MessageFilesDisclosure({
+  post,
+  language,
+  children,
+}: {
+  post: LocalPost;
+  language: EntryLanguage;
+  children: ReactNode;
+}) {
+  const files = post.attachments ? cardFiles(post.attachments) : [];
+  const item = files[0];
+  if (
+    files.length !== 1 ||
+    !item?.hasPreviewImage ||
+    item.archived ||
+    !item.mimeType?.startsWith("image/")
+  )
+    return children;
+  return (
+    <PostImageDisclosure
+      postId={post.id}
+      language={language}
+      place="files"
+      label={item.name || (language === "ru" ? "Изображение" : "Image")}
+    >
+      {children}
+    </PostImageDisclosure>
+  );
+}

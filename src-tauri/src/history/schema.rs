@@ -1297,6 +1297,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: NORMALIZED_SIDEBAR_OBJECTS,
     },
+    // Embedded links extend the serialized card format. Older clients must leave these rows intact.
+    Migration {
+        statements: &[],
+        objects: NORMALIZED_SIDEBAR_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

@@ -8,6 +8,7 @@ export declare const PostMetadataEmbedsInnerTypeEnum: {
     readonly MessageAttachment: 'message_attachment';
     readonly Opengraph: 'opengraph';
     readonly Link: 'link';
+    readonly Permalink: 'permalink';
 };
 export type PostMetadataEmbedsInnerTypeEnum = typeof PostMetadataEmbedsInnerTypeEnum[keyof typeof PostMetadataEmbedsInnerTypeEnum];
 export declare function instanceOfPostMetadataEmbedsInner(value: object): value is PostMetadataEmbedsInner;

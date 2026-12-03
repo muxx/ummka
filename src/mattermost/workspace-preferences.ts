@@ -77,11 +77,15 @@ export function signedSidebarPreferences(
   let sendOnCtrlEnter = false;
   let codeBlockOnCtrlEnter = true;
   let useMilitaryTime = false;
+  let collapsePreviews = false,
+    linkPreviews = true;
   let oneClickReactionsEnabled = true;
   for (const row of rows) {
     assertAccountPreference(row, userId);
     const { category, name, value } = row;
     if (category === "display_settings") {
+      if (name === "collapse_previews") collapsePreviews = value === "true";
+      if (name === "link_previews") linkPreviews = value !== "false";
       if (name === "name_format") nameFormat = value;
       if (name === "collapsed_reply_threads") threadMode = value;
       if (name === "use_military_time") useMilitaryTime = value === "true";
@@ -131,7 +135,12 @@ export function signedSidebarPreferences(
   }
   return {
     composerKeys: { sendOnCtrlEnter, codeBlockOnCtrlEnter },
-    display: { useMilitaryTime, oneClickReactionsEnabled },
+    display: {
+      useMilitaryTime,
+      oneClickReactionsEnabled,
+      ...(collapsePreviews && { collapsePreviews }),
+      ...(!linkPreviews && { linkPreviews }),
+    },
     nameFormat:
       nameFormat === undefined ? null : normalizedNameFormat(nameFormat),
     collapsedThreads: threadMode === undefined ? null : threadMode === "on",

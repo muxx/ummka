@@ -1,0 +1,236 @@
+import { createContext, useContext, useEffect, useState } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import {
+  type NameFormat,
+  teammateName,
+} from "../mattermost/channel-profiles.ts";
+import type {
+  IntegrationCard,
+  LinkPreview,
+} from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  MediaPreferences,
+  PostImageDisclosure,
+} from "./PostImageDisclosure.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import {
+  PublishedCardImage,
+  type useVisibleCardImages,
+} from "./PublishedCardImages.tsx";
+import {
+  PublishedLinkNavigation,
+  PublishedPostLink,
+} from "./PublishedPostLink.tsx";
+import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { initials } from "./profile-initials.ts";
+import { publishedLinkTarget } from "./published-link-target.ts";
+import { publishedPostSummary } from "./published-post-summary.ts";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import "./message-link-preview.css";
+
+export const PermalinkAccount = createContext<{
+  connection: Pick<
+    WorkspaceConnection,
+    | "readPermalinkPost"
+    | "subscribeToChannelHistory"
+    | "readSavedProfiles"
+    | "readVisibleProfiles"
+  >;
+  online: boolean;
+  nameFormat: NameFormat;
+  team: string;
+} | null>(null);
+type Reference = Extract<LinkPreview, { kind: "permalink" }>;
+function Permalink({
+  reference,
+  language,
+}: {
+  reference: Reference;
+  language: EntryLanguage;
+}) {
+  const account = useContext(PermalinkAccount),
+    navigation = useContext(PublishedLinkNavigation);
+  const [quoted, setQuoted] = useState<{
+    post: LocalPost;
+    author: string;
+    profile?: ProfileAvatarIdentity;
+  }>();
+  useEffect(() => {
+    if (!account) return;
+    const { connection, online, nameFormat } = account;
+    const owner = new AbortController();
+    let revision = 0;
+    async function read(remote: boolean) {
+      const version = ++revision;
+      setQuoted(undefined);
+      try {
+        const post = await connection.readPermalinkPost(
+          reference.channelId,
+          reference.postId,
+          remote,
+          owner.signal,
+        );
+        if (!post || version !== revision || owner.signal.aborted) return;
+        const query = { ids: [post.userId], usernames: [] };
+        const saved = await connection.readSavedProfiles(query);
+        const author = saved.profiles[post.userId];
+        if (version === revision && !owner.signal.aborted)
+          setQuoted({
+            post,
+            profile: author,
+            author: author ? teammateName(author, nameFormat) : "",
+          });
+        if (!author && remote) {
+          const profiles = await connection.readVisibleProfiles(
+            query,
+            owner.signal,
+          );
+          const found = profiles.find((row) => row.id === post.userId);
+          if (found && version === revision && !owner.signal.aborted)
+            setQuoted({
+              post,
+              profile: found,
+              author: teammateName(found, nameFormat),
+            });
+        }
+      } catch {
+        /* An unreadable source has no quote. */
+      }
+    }
+    const unsubscribe = connection.subscribeToChannelHistory(
+      reference.channelId,
+      (source, changes, _order, _started, _reaction, access) => {
+        if (source === owner.signal) return;
+        if (
+          !changes ||
+          changes.some((row) => row.id === reference.postId) ||
+          access?.some(
+            (item) => !("postId" in item) || item.postId === reference.postId,
+          )
+        )
+          void read(false);
+      },
+    );
+    void read(online);
+    return () => {
+      unsubscribe();
+      owner.abort();
+    };
+  }, [account, reference]);
+  if (!quoted || !navigation) return null;
+  const href =
+    navigation.serverUrl.replace(/\/$/, "") +
+    "/" +
+    encodeURIComponent(
+      ["D", "G"].includes(reference.channelType)
+        ? (account?.team ?? reference.team)
+        : reference.team,
+    ) +
+    "/pl/" +
+    reference.postId;
+  return (
+    <div className="message-link-card message-quote">
+      <PublishedPostLink
+        target={publishedLinkTarget(href)}
+        label={quoted.author || href}
+      >
+        <span className="quote-author">
+          <span className="quote-avatar" aria-hidden="true">
+            <ProfileAvatar profile={quoted.profile}>
+              {initials(quoted.author)}
+            </ProfileAvatar>
+          </span>
+          {quoted.author}{" "}
+          <time dateTime={new Date(quoted.post.createAt).toISOString()}>
+            {new Date(quoted.post.createAt).toLocaleTimeString(language, {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+        </span>
+        <span className="quote-text">{publishedPostSummary(quoted.post)}</span>
+        {reference.channelName && (
+          <small>
+            {language === "ru" ? "Видно участникам" : "Visible to members of"} ~
+            {reference.channelName}
+          </small>
+        )}
+      </PublishedPostLink>
+    </div>
+  );
+}
+
+export function MessageLinkPreview({
+  card,
+  post,
+  images,
+  language,
+}: {
+  images: ReturnType<typeof useVisibleCardImages>;
+  card: IntegrationCard;
+  post: Pick<LocalPost, "id" | "channelId" | "updateAt">;
+  language: EntryLanguage;
+}) {
+  const prefs = useContext(MediaPreferences);
+  const embed = card.linkPreview;
+  if (!embed) return null;
+  if (embed.kind === "permalink")
+    return (
+      <Permalink
+        key={JSON.stringify([prefs.scope, embed.channelId, embed.postId])}
+        reference={embed}
+        language={language}
+      />
+    );
+  if (embed.kind === "opengraph" && !prefs.linkPreviews) return null;
+  const label = card.title ?? (language === "ru" ? "Изображение" : "Image");
+  const graphic = card.image && images && (
+    <PublishedCardImage
+      key={images.revision}
+      images={images}
+      card={0}
+      role="image"
+      hint={card.image.metadata}
+      label={label}
+      locale={language}
+      site={embed.kind === "opengraph" ? embed.href : undefined}
+    />
+  );
+  return (
+    <div
+      className={
+        embed.kind === "opengraph" ? "message-link-card" : "message-image-link"
+      }
+    >
+      {embed.kind === "opengraph" && (
+        <>
+          {card.authorName && <small>{card.authorName}</small>}
+          <PublishedPostLink
+            target={publishedLinkTarget(embed.href)}
+            label={label}
+          >
+            <strong>{label}</strong>
+          </PublishedPostLink>
+          {card.text && <p>{card.text}</p>}
+        </>
+      )}
+      {graphic &&
+      (embed.kind === "image" ||
+        (card.image?.metadata &&
+          card.image.metadata.width >= 150 &&
+          card.image.metadata.width / card.image.metadata.height >= 4 / 3)) ? (
+        <PostImageDisclosure
+          language={language}
+          postId={post.id}
+          place="embed"
+          label={label}
+        >
+          {graphic}
+        </PostImageDisclosure>
+      ) : (
+        graphic
+      )}
+    </div>
+  );
+}

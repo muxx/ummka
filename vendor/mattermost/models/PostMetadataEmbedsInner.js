@@ -3,6 +3,7 @@ export const PostMetadataEmbedsInnerTypeEnum = {
     MessageAttachment: 'message_attachment',
     Opengraph: 'opengraph',
     Link: 'link',
+    Permalink: 'permalink',
 };
 export function instanceOfPostMetadataEmbedsInner(value) {
     return true;

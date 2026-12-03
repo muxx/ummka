@@ -558,6 +558,7 @@ pub(crate) async fn read_saved_post<R: Runtime>(
     rid: ResourceId,
     channel_id: String,
     post_id: String,
+    require_membership: Option<bool>,
 ) -> Result<Option<StoredPost>, ExchangeError> {
     super::session(&webview, rid)?
         .with_history(&webview.state::<AccountSessions>(), move |view| {
@@ -565,7 +566,12 @@ pub(crate) async fn read_saved_post<R: Runtime>(
                 return Err(HistoryError::InvalidPost);
             }
             Ok(view
-                .read_post(&post_id)?
+                .read_post_for_channel(
+                    &post_id,
+                    require_membership
+                        .unwrap_or(false)
+                        .then_some(channel_id.as_str()),
+                )?
                 .filter(|post| post.channel_id == channel_id))
         })
         .await

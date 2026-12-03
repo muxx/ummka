@@ -1002,16 +1002,35 @@ impl AccountHistory {
     }
 
     pub fn read_post(&mut self, id: &str) -> Result<Option<StoredPost>, HistoryError> {
+        self.read_post_for_channel(id, None)
+    }
+
+    /// Check membership and read the quoted source using the same database snapshot.
+    pub(crate) fn read_post_for_channel(
+        &mut self,
+        id: &str,
+        member_channel: Option<&str>,
+    ) -> Result<Option<StoredPost>, HistoryError> {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
+            if let Some(channel) = member_channel
+                && super::departure::is_departed(tx, channel)?
+            {
+                return Ok(None);
+            }
             if !super::read_access::visible(tx, id)? {
                 return Ok(None);
             }
             tx.prepare_cached(READ)?
                 .query_row([id], StoredPost::from_row)
                 .optional()
+                .map(|row| {
+                    row.filter(|post| {
+                        member_channel.is_none_or(|channel| post.channel_id == channel)
+                    })
+                })
         })
     }
 

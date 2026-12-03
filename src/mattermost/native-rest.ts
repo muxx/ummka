@@ -9,6 +9,7 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
+  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -151,6 +152,11 @@ import {
   type CommandIntent,
   executeSavedCommand,
 } from "./execute-saved-command.ts";
+import {
+  clearImageDisclosure,
+  disclosureScope,
+  observeImageDefault,
+} from "./image-disclosure.ts";
 import type {
   CardRevision,
   CardSnapshot,
@@ -296,10 +302,11 @@ export async function forgetLocalAccount(
   serverUrl: string,
   userId: string,
 ): Promise<void> {
-  return invoke<void>("forget_local_account", {
+  await invoke<void>("forget_local_account", {
     serverUrl: canonicalServerUrl(serverUrl),
     userId,
   });
+  clearImageDisclosure(disclosureScope(canonicalServerUrl(serverUrl), userId));
 }
 
 export function openNativeRestConnection(serverUrl: string) {
@@ -471,6 +478,14 @@ export async function openAccountRestConnection(
     );
   }
 
+  function afterImageCommand(text: string) {
+    const command = text.trim().toLowerCase();
+    if (command === "/collapse" || command === "/expand")
+      clearImageDisclosure(
+        disclosureScope(canonicalServerUrl(serverUrl), userId),
+        command === "/collapse",
+      );
+  }
   async function readComposerPreferences(active: AbortSignal) {
     return projectComposerPreferences(
       await readOwnPreferences(config, userId, { signal: active }),
@@ -2288,6 +2303,9 @@ export async function openAccountRestConnection(
       );
     },
     async refreshJoinedTeams(signal?: AbortSignal) {
+      const finishImagePreferenceRead = observeImageDefault(
+        disclosureScope(canonicalServerUrl(serverUrl), userId),
+      );
       let ticket: number | undefined;
       let membership: SavedPostMembership | undefined;
       try {
@@ -2348,6 +2366,7 @@ export async function openAccountRestConnection(
         if (accepted) {
           if (ticket !== undefined && membership && !signal?.aborted)
             savedPosts.publish(ticket, membership);
+          finishImagePreferenceRead();
           // The account can retain a committed update after its route is left.
           for (const listener of workspacePreferenceListeners) listener();
         }
@@ -2434,6 +2453,7 @@ export async function openAccountRestConnection(
           location,
           revision,
           intent,
+          (text) => afterImageCommand(text),
         ),
       );
     },
@@ -2441,9 +2461,11 @@ export async function openAccountRestConnection(
       location: DraftLocation & { teamId: string },
       text: string,
     ) {
-      return readWhileOpen(() =>
-        executeAccountCommand(commands, location, text),
-      );
+      return readWhileOpen(async () => {
+        const result = await executeAccountCommand(commands, location, text);
+        if (result.kind === "executed") afterImageCommand(text);
+        return result;
+      });
     },
     readWorkspaceSettings() {
       return readWhileOpen(async (): Promise<SavedWorkspaceSettings> => {
@@ -2835,6 +2857,69 @@ export async function openAccountRestConnection(
     openCachedPdf(fileId: string) {
       return openCachedPdf(rid, fileId, readWhileOpen);
     },
+    async readPermalinkPost(
+      channelId: string,
+      postId: string,
+      online: boolean,
+      signal: AbortSignal,
+    ) {
+      return withAccountLifetime(async (active) => {
+        const cached = () =>
+          invoke<LocalPost | null>("read_saved_post", {
+            rid,
+            channelId,
+            postId,
+            requireMembership: true,
+          });
+        if (!online) return cached();
+        const load = await historyWriter.begin(channelId);
+        const changes: ReturnType<typeof channelPostChange>[] = [];
+        let denied = false;
+        try {
+          const post = await posts.getPost({ postId }, { signal: active });
+          changes.push(
+            channelPostChange(channelId, postId, post, {
+              embeds: "complete",
+              acknowledgementCoverage: "complete",
+              reminderCoverage: "complete",
+            }),
+          );
+        } catch (error) {
+          if (
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          ) {
+            denied = true;
+            await error.response.body?.cancel();
+          } else {
+            await historyWriter.cancel(load);
+            throw error;
+          }
+        }
+        return historyChanges.publishAfterCommit(async () => {
+          if (active.aborted) {
+            await historyWriter.cancel(load);
+            active.throwIfAborted();
+          }
+          const committed = await invoke<PostEventWrite>(
+            "store_channel_history_changes",
+            { rid, load, changes, archived: denied ? [postId] : [] },
+          );
+          if (committed.kind === "applied") {
+            historyChanges.notify(
+              channelId,
+              signal,
+              committed.changes,
+              undefined,
+              undefined,
+              withheldBodies(committed.archived),
+            );
+          }
+          if (denied) return null;
+          return cached();
+        });
+      }, signal);
+    },
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
@@ -2850,6 +2935,10 @@ export async function openAccountRestConnection(
     },
     async signOut() {
       const result = await invoke<AccountSignOut>("sign_out_account", { rid });
+      if (result.status !== "unconfirmed")
+        clearImageDisclosure(
+          disclosureScope(canonicalServerUrl(serverUrl), userId),
+        );
       if (result.status === "server_confirmed_local_removal_failed") {
         // The server ended this session. Keep the native handle for retrying device cleanup.
         retire(retired ?? "session_unavailable");
@@ -2862,6 +2951,9 @@ export async function openAccountRestConnection(
       const result = await invoke<"removed" | "superseded">(
         "sign_out_on_device",
         { rid },
+      );
+      clearImageDisclosure(
+        disclosureScope(canonicalServerUrl(serverUrl), userId),
       );
       retire(retired === "unknown_connection" ? retired : "cancelled");
       return result;

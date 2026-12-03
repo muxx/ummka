@@ -20,6 +20,7 @@ import { outgoingCopy } from "./outgoing-copy.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
+import { MessageFilesDisclosure } from "./PostImageDisclosure.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import {
@@ -677,11 +678,13 @@ export function TimelinePost({
             />
           )}
         {!edit && Boolean(hasAttachments) && !post.outgoing && (
-          <PublishedAttachments
-            post={post}
-            authorName={name}
-            language={locale}
-          />
+          <MessageFilesDisclosure post={post} language={locale}>
+            <PublishedAttachments
+              post={post}
+              authorName={name}
+              language={locale}
+            />
+          </MessageFilesDisclosure>
         )}
         {!stored.outgoing && (
           <PublishedPostReactions post={stored} surface={surface} />

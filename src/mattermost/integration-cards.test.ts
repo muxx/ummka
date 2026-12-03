@@ -110,3 +110,73 @@ test("invalid optional data stays local and only matching image metadata is copi
     /private|unknown value|field secret|unrelated/u,
   );
 });
+
+test("uses the first server embed and its chosen site image", () => {
+  const result = receivedIntegrationCards(
+    {
+      metadata: {
+        embeds: [
+          {
+            type: "opengraph",
+            url: "https://site.test/a",
+            data: {
+              title: "Title",
+              site_name: "Site",
+              description: "Body",
+              images: [
+                { url: "https://site.test/far", width: 800, height: 640 },
+                { secure_url: "https://site.test/icon", width: 80, height: 80 },
+              ],
+            },
+          },
+          { type: "image", url: "https://site.test/later" },
+        ],
+      },
+    },
+    "complete",
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({
+    linkPreview: { kind: "opengraph", href: "https://site.test/a" },
+    title: "Title",
+    authorName: "Site",
+    image: { url: "https://site.test/icon" },
+  });
+  expect(
+    receivedIntegrationCards(
+      {
+        metadata: {
+          embeds: [
+            { type: "link", url: "https://site.test/bare" },
+            { type: "image", url: "https://site.test/later" },
+          ],
+        },
+      },
+      "complete",
+    ),
+  ).toEqual([]);
+});
+test("persists only the quote reference, even if the server provided the whole source", () => {
+  const data = {
+    post_id: "p".repeat(26),
+    channel_id: "c".repeat(26),
+    team_name: "sever",
+    channel_type: "P",
+    channel_display_name: "Old room",
+    post: { message: "Private quote" },
+  };
+  const cards = receivedIntegrationCards(
+    { metadata: { embeds: [{ type: "permalink", data }] } },
+    "complete",
+  );
+  expect(cards[0]?.linkPreview).toMatchObject({
+    kind: "permalink",
+    postId: data.post_id,
+    channelId: data.channel_id,
+  });
+  expect(JSON.stringify(cards)).not.toContain("Private quote");
+  expect(
+    receivedIntegrationCards({ metadata: { embeds: [] } }, "complete"),
+  ).toEqual([]);
+  expect(receivedIntegrationCards({}, "partial")).toBeUndefined();
+});

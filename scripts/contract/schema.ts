@@ -60,6 +60,7 @@ import {
   correctFlaggedPosts,
   correctHistoryQuery,
   correctHistorySchema,
+  correctPermalinkEmbed,
   correctPostReactionPresence,
   correctRedactedFileCount,
 } from "./history-corrections.ts";
@@ -317,7 +318,10 @@ export function buildSpecification(
     else if (name === "PostMetadata")
       group[name] = correctHistorySchema(
         name,
-        correctRedactedFileCount(source, read("definitions-12.1.0.yaml")),
+        correctPermalinkEmbed(
+          correctRedactedFileCount(source, read("definitions-12.1.0.yaml")),
+          read("definitions-12.1.0.yaml"),
+        ),
       );
     else if (name === "Timezone")
       group[name] = correctProfileTimezone(
