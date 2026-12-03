@@ -575,7 +575,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
     if (snapshot !== "hidden" && snapshot.edge)
-      this.restoreEdgeFocus(pane, snapshot.edge, previous);
+      this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
     else if (
       snapshot !== "hidden" &&
       snapshot.focused &&
@@ -606,6 +606,7 @@ class TimelineScroller extends Component<ScrollProps> {
     pane: HTMLElement,
     direction: TimelineDirection,
     previous: ScrollProps,
+    place: TimelinePlace | null,
   ) {
     const { page, edgeReads } = this.props;
     const read = edgeReads[direction];
@@ -618,21 +619,30 @@ class TimelineScroller extends Component<ScrollProps> {
         ?.focus({ preventScroll: true });
       return;
     }
-    if (!page || page === previous.page) return;
+    if (!page || (page === previous.page && !previous.edgeReads[direction]))
+      return;
     const older = direction === "older";
     const boundary = older
       ? previous.page?.posts.at(-1)
       : previous.page?.posts[0];
     const index = page.posts.findIndex((post) => post.id === boundary?.id);
+    const atEdge =
+      !place?.anchors.length ||
+      place.anchors.some((row) => row.id === boundary?.id);
     const nearest =
-      index < 0
-        ? undefined
-        : (page.posts[index + (older ? 1 : -1)] ?? boundary);
+      index >= 0 && atEdge ? page.posts[index + (older ? 1 : -1)] : undefined;
+    // A cached reprojection can finish a read without advancing its edge.
+    // Resume tab navigation at the currently visible post when that happens.
+    let target = nearest?.id;
+    if (!target) {
+      const { anchors } = measureTimeline(pane);
+      target =
+        (anchors.find((row) => row.offset >= 0) ?? anchors[0])?.id ??
+        boundary?.id;
+    }
     const row =
-      nearest &&
-      pane.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(nearest.id)}"]`,
-      );
+      target &&
+      pane.querySelector<HTMLElement>(`[data-post-id="${CSS.escape(target)}"]`);
     (row || pane).focus({ preventScroll: true });
   }
 

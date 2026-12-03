@@ -17,6 +17,7 @@ import {
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import {
   isTimelineAtEnd,
+  measureTimeline,
   type ReadingPosition,
   readingPosition,
   type TimelinePlace,
@@ -255,14 +256,21 @@ export function createTimelineReader(
     return readingPosition(visible, latest);
   }
 
-  function canShowEdge(page: LocalChannelWindow, before?: ReadingPosition) {
-    if (before === undefined) return true;
+  function canShowEdge(page: LocalChannelWindow, before?: TimelinePlace) {
+    if (!before) return true;
     if (!pane?.clientHeight) return false;
-    const current = position(pane);
-    if (sameReading(before, current)) return true;
-    if (current === "latest") return page.newer.kind === "end";
+    const current = measureTimeline(pane);
+    if (
+      !before.atBottom &&
+      current.atBottom &&
+      state.latest &&
+      page.newer.kind !== "end"
+    )
+      return false;
     const ids = new Set(page.posts.map((row) => row.id));
-    return current.every((id) => ids.has(id));
+    return current.anchors.every(
+      (anchor) => !anchor.published || ids.has(anchor.id),
+    );
   }
 
   async function readChanges() {
@@ -534,7 +542,7 @@ export function createTimelineReader(
     try {
       if (edge && state.page) {
         const page = state.page;
-        const before = pane?.clientHeight ? position(pane) : undefined;
+        const before = pane?.clientHeight ? measureTimeline(pane) : undefined;
         const { direction, postId } = edge;
         publish({
           ...state,
@@ -549,6 +557,7 @@ export function createTimelineReader(
           postId,
           online,
           signal,
+          before?.anchors.filter((row) => row.published).map((row) => row.id),
         );
         if (signal.aborted) return;
         if (result.status === "ready") {

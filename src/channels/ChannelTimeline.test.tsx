@@ -696,6 +696,41 @@ test.each([
   },
 );
 
+test("a deferred edge returns keyboard navigation to the post still being read", () => {
+  const reading = post("reading", 120),
+    first = post("first", 100);
+  const history = {
+    ...page(reading, first),
+    older: { kind: "more" as const, postId: first.id },
+  };
+  const load = vi.fn();
+  const timeline = (current: LocalChannelWindow, busy = false) => (
+    <ChannelTimeline
+      {...base}
+      page={current}
+      onReadEdge={load}
+      edgeReads={busy ? { older: { status: "loading", postId: first.id } } : {}}
+    />
+  );
+  const view = render(timeline(history));
+  const pane = screen.getByRole("region");
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  const edge = screen.getByRole("button", { name: "Show earlier messages" });
+  edge.focus();
+  fireEvent.keyDown(edge, { key: "Home" });
+  view.rerender(timeline(history, true));
+  expect(document.activeElement?.getAttribute("data-channel-edge")).toBe(
+    "older",
+  );
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 200);
+  const row = screen.getByText("reading").closest("article");
+  if (!row) throw Error("Missing reading row");
+  row.getBoundingClientRect = () => new DOMRect(0, 20, 100, 100);
+  view.rerender(timeline(history));
+  view.rerender(timeline({ ...history }));
+  expect(document.activeElement).toBe(row);
+});
+
 test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
   "preserves the visible article across the compact window breakpoint (%s)",
   (change) => {

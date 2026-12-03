@@ -1,6 +1,9 @@
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
-import type { LocalChannelWindow } from "../mattermost/local-history.ts";
+import {
+  type LocalChannelWindow,
+  localHistoryWindowLimit,
+} from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { channelUnreadCounts } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
@@ -189,6 +192,7 @@ export async function readTimelineEdge(
   edgeId: string,
   online: boolean,
   signal: AbortSignal,
+  visible: readonly string[] = [],
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
   const edge = current[direction];
@@ -197,12 +201,28 @@ export async function readTimelineEdge(
   if (edge.kind !== "more" || edge.postId !== edgeId || !boundary)
     return { status: "unavailable" };
   const scope = { channelId, collapsedThreads };
+  // The pane can show more than twenty short messages. Keep the whole
+  // visible span on the existing side, leaving room for at least one new post.
+  const reading = new Set(visible);
+  let overlap = 20;
+  for (const [index, post] of current.posts.entries()) {
+    if (reading.has(post.id))
+      overlap = Math.max(
+        overlap,
+        direction === "older" ? current.posts.length - 1 - index : index,
+      );
+  }
+  overlap = Math.min(overlap, localHistoryWindowLimit - 2);
+  const advance = Math.min(
+    channelPageSize,
+    localHistoryWindowLimit - 1 - overlap,
+  );
   const query = {
     ...scope,
     kind: "around" as const,
     postId: boundary.id,
-    newer: direction === "newer" ? channelPageSize : 20,
-    older: direction === "older" ? channelPageSize : 20,
+    newer: direction === "newer" ? advance : overlap,
+    older: direction === "older" ? advance : overlap,
   };
   const anchorIndex = (page: LocalChannelWindow | null) =>
     page?.posts.findIndex(

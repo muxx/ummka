@@ -760,6 +760,39 @@ test.each([true, false])(
   },
 );
 
+test("a pending newer window keeps a stationary reader outside the old twenty-post overlap", async () => {
+  const native = account();
+  const posts = Array.from({ length: 60 }, (_, i) => ({
+    ...root,
+    id: String(100 + i).padStart(26, "0"),
+  })).reverse();
+  const initial = page(...posts);
+  const added = post("a");
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { request: focus(posts[0]) });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  view.result.current.viewport.current = viewport([posts[30].id, posts[29].id]);
+  const signed =
+    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+  native.refreshChannelHistory.mockReturnValueOnce(signed.promise);
+  let pending: Promise<void> | undefined;
+  act(() => {
+    pending = view.result.current.loadEdge("newer", newer.id);
+  });
+  await waitFor(() =>
+    expect(native.refreshChannelHistory.mock.lastCall?.[0].kind).toBe("after"),
+  );
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "around" ? page(added, ...posts.slice(0, 1 + q.older)) : initial,
+  );
+  await act(async () => {
+    signed.resolve({ kind: "applied" });
+    await pending;
+  });
+  expect(view.result.current.page?.posts).toContain(posts[30]);
+  expect(view.result.current.page?.posts).toContain(added);
+});
+
 test("notifies only the scoped open account and coalesces commits during local reads", async () => {
   const native = account(),
     other = account(2);
