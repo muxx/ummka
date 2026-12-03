@@ -17,7 +17,10 @@ import {
   type ProfileTriggerScope,
   useProfileTrigger,
 } from "./ParticipantProfileDialog.tsx";
-import { PublishedMentionProfiles } from "./PublishedMention.tsx";
+import {
+  PersonReference,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import "./system-event.css";
 
@@ -201,10 +204,8 @@ function Person({
   const { open, card } = useProfileTrigger(person?.profile?.id, scope, locale);
   return open ? (
     <>
-      <button
-        type="button"
-        className="system-event__link"
-        aria-haspopup="dialog"
+      <PersonReference
+        data-self={scope?.userId === id || undefined}
         data-event-profile={`${postId}/${id}`}
         onClick={(event) => {
           const origin = event.currentTarget;
@@ -230,7 +231,7 @@ function Person({
         }}
       >
         <bdi>{label}</bdi>
-      </button>
+      </PersonReference>
       {card}
     </>
   ) : (

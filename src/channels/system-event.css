@@ -1,12 +1,15 @@
 :is(.channel-timeline, .thread-feed) .timeline-post[data-system-event] {
   --published-body-size: 0.9rem;
+  font-size: var(--published-body-size);
+  line-height: 1.48;
   padding-block: 4px;
   color: var(--muted);
 }
 .system-event__icon {
   grid-area: 1 / 1;
   justify-self: center;
-  margin-block-start: 2px;
+  align-self: start;
+  margin-block-start: calc((1lh - 17px) / 2);
 }
 .timeline-post[data-system-event] > .timeline-post-body {
   display: flex;
@@ -27,8 +30,7 @@
 }
 .system-event__text {
   min-width: 0;
-  font-size: 0.9rem;
-  line-height: 1.48;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 .system-event__link {
@@ -42,15 +44,16 @@
   text-decoration: underline;
   text-underline-offset: 0.13em;
 }
-@media (pointer: coarse) {
-  .system-event__link {
-    display: inline-block;
-    min-inline-size: 44px;
-    min-block-size: 44px;
-    max-inline-size: 100%;
-    overflow-wrap: anywhere;
-    vertical-align: middle;
-  }
+.system-event__text time {
+  white-space: nowrap;
+  margin-inline-start: 0.25em;
+}
+.system-event__text button {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.timeline-post[data-system-event] > .timeline-post-body > header:empty {
+  display: none;
 }
 
 /* Every represented post stays measurable for viewport restoration and reading receipts. */

@@ -346,6 +346,23 @@ export function TimelinePost({
     !post.outgoing && !post.rootId && (collapsedThreads || system)
       ? post.threadSummary
       : undefined;
+  const eventPost =
+    system &&
+    !post.outgoing &&
+    post.channelEvent &&
+    !(addressed && search?.postId === post.id)
+      ? post
+      : undefined;
+  const timestamp = !continuation && stamp && (
+    <time
+      dateTime={stamp.dateTime}
+      aria-description={stampTitle}
+      data-tooltip={stampTitle}
+    >
+      {stamp.label}
+      {sending}
+    </time>
+  );
   const showCount = Boolean(summary && summary.replyCount > 0);
   const knownDiscussion =
     system && !post.outgoing && !summary && post.hasSavedEventReply;
@@ -498,16 +515,7 @@ export function TimelinePost({
           {!system && person?.isBot && !continuation && (
             <span className="timeline-bot">{text.bot}</span>
           )}
-          {!continuation && stamp && (
-            <time
-              dateTime={stamp.dateTime}
-              aria-description={stampTitle}
-              data-tooltip={stampTitle}
-            >
-              {stamp.label}
-              {sending}
-            </time>
-          )}
+          {!eventPost && timestamp}
           {post.editAt > 0 && (
             <small className="timeline-edited">
               {showHistory && own && !post.outgoing ? (
@@ -623,17 +631,15 @@ export function TimelinePost({
             {text[priority]}
           </div>
         )}
-        {system &&
-        !post.outgoing &&
-        post.channelEvent &&
-        !(addressed && search?.postId === post.id) ? (
+        {eventPost ? (
           <div className="system-event__text" {...profileFocus}>
             <SystemEventText
-              post={post}
+              post={eventPost}
               author={author}
               locale={locale}
               members={eventMembers}
             />
+            {timestamp && <> {timestamp}</>}
           </div>
         ) : (
           editor ||

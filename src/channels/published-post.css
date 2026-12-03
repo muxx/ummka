@@ -157,13 +157,13 @@
 .published-post a:focus-visible {
   border-radius: 2px;
 }
-.published-post .published-mention {
+:is(.published-post, .system-event__text) .published-mention {
   padding: 0 2px;
   color: var(--accent);
   background: var(--accent-tint);
   border-radius: 4px;
 }
-.published-post button.published-mention {
+:is(.published-post, .system-event__text) button.published-mention {
   border: 0;
   font: inherit;
   cursor: pointer;
@@ -172,22 +172,25 @@
   /* Keep the pressed state on the post when the profile sheet covers it. */
   -webkit-tap-highlight-color: transparent;
 }
-.published-post .published-mention[data-self] {
+:is(.published-post, .system-event__text) .published-mention[data-self] {
   font-weight: 600;
 }
-.published-post button.published-mention:is(:hover, :focus-visible) {
+:is(.published-post, .system-event__text)
+  button.published-mention:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
-.published-post button.published-mention:is(:active, [data-touch-pressed]) {
+:is(.published-post, .system-event__text)
+  button.published-mention:is(:active, [data-touch-pressed]) {
   background: color-mix(in srgb, var(--accent) 22%, var(--canvas));
   text-decoration: underline;
 }
 @media (forced-colors: active) {
   .published-post a:any-link,
-  .published-post button.published-mention {
+  :is(.published-post, .system-event__text) button.published-mention {
     color: LinkText;
   }
-  .published-post button.published-mention[data-self] {
+  :is(.published-post, .system-event__text)
+    button.published-mention[data-self] {
     outline: 1px solid LinkText;
   }
 }
