@@ -286,6 +286,7 @@ export function openNativeRestConnection(serverUrl: string) {
 }
 
 export type SavedProfiles = {
+  ownershipRevision?: string;
   profiles: Record<string, ChannelProfile>;
   usernames: Record<string, string>;
 };
@@ -765,6 +766,7 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
+  let liveLastActiveTime: boolean | undefined;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -905,11 +907,30 @@ export async function openAccountRestConnection(
     const authors = accountProfilesFor(accountLifetime.signal);
     const read = authors.begin(query.usernames.length ? null : query.ids);
     try {
-      const { profiles, usernames, visibility } = await readWhileOpen(() =>
+      const {
+        profiles,
+        usernames,
+        visibility,
+        ambiguousUsernames,
+        ownershipRevision,
+      } = await readWhileOpen(() =>
         invoke<
-          SavedProfiles & { visibility?: Record<string, ProfileVisibility> }
+          SavedProfiles & {
+            visibility?: Record<string, ProfileVisibility>;
+            ambiguousUsernames?: string[];
+          }
         >("read_saved_profiles", { rid, query }),
       );
+      if (ambiguousUsernames && ownershipRevision === undefined)
+        throw "invalid_directory";
+      if (ownershipRevision !== undefined) {
+        authors.observeSavedNames(
+          query.usernames,
+          usernames,
+          ambiguousUsernames ?? [],
+          BigInt(ownershipRevision),
+        );
+      }
       // Another connection can revoke or restore a profile during this
       // account's lifetime. SQLite reads its row and visibility atomically.
       if (visibility) {
@@ -934,10 +955,11 @@ export async function openAccountRestConnection(
         "saved",
       );
       if (visible.length === Object.keys(profiles).length)
-        return { profiles, usernames };
+        return { profiles, usernames, ownershipRevision };
       const accepted = Object.fromEntries(visible);
       return {
         profiles: accepted,
+        ownershipRevision,
         usernames: Object.fromEntries(
           Object.entries(usernames).filter(([, id]) =>
             Object.hasOwn(accepted, id),
@@ -953,6 +975,11 @@ export async function openAccountRestConnection(
       invoke<number>("begin_channel_profile_load", { rid, ...scope }),
     store: (load: number, profiles: ChannelProfile[]) =>
       invoke<{
+        observation: string;
+        nameClaims?: Record<string, string | null>;
+        ownershipRevision?: string;
+        survivingProfiles?: Record<string, ChannelProfile>;
+        ambiguousUsernames?: string[];
         profiles: ChannelProfile[];
         visibility: Record<string, ProfileVisibility>;
       }>("store_channel_profiles", {
@@ -968,21 +995,34 @@ export async function openAccountRestConnection(
     signal: AbortSignal,
     fetchProfiles: () => Promise<ChannelProfile[]>,
   ) {
-    const ids = "exactId" in scope ? [scope.exactId] : [...new Set(scope.ids)];
     const authors = accountProfilesFor(accountLifetime.signal);
-    const publication = authors.begin(ids.length ? ids : null);
+    // Any profile write can also establish a different ID as the surviving owner.
+    const publication = authors.begin(null);
     try {
       return await refreshNavigation(
         signal,
         () => profileLoad.begin(scope),
         fetchProfiles,
         async (load, profiles) => {
-          const { profiles: stored, visibility } = await profileLoad.store(
+          const card =
+            "exactId" in scope ? profiles[0]?.cardDetails : undefined;
+          const {
+            profiles: stored,
+            nameClaims,
+            ownershipRevision,
+            survivingProfiles,
+            ambiguousUsernames,
+            visibility,
+            observation,
+          } = await profileLoad.store(
             load,
-            profiles,
+            card
+              ? profiles.map(({ cardDetails: _details, ...profile }) => profile)
+              : profiles,
           );
           const addressed = Object.keys(visibility);
           if (
+            (nameClaims && ownershipRevision === undefined) ||
             stored.some(({ id }) => !Object.hasOwn(visibility, id)) ||
             ("exactId" in scope &&
               (addressed.length !== 1 ||
@@ -996,11 +1036,25 @@ export async function openAccountRestConnection(
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
           publication.observeVisibility(visibility);
+          publication.observeMentionClaims(
+            nameClaims ?? {},
+            BigInt(ownershipRevision ?? observation),
+            ambiguousUsernames,
+            "exactId" in scope && !stored.length ? scope.exactId : undefined,
+          );
+          if (survivingProfiles)
+            publication.publish(
+              Object.keys(survivingProfiles),
+              (id) => survivingProfiles[id],
+              "saved",
+            );
           publication.publish(
             addressed,
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
+          if (card && "exactId" in scope && accepted.has(scope.exactId))
+            publication.publishCard(scope.exactId, card, BigInt(observation));
           return stored.flatMap(({ id }) => {
             const current = authors.observed(id);
             return current ? [current] : [];
@@ -1016,6 +1070,7 @@ export async function openAccountRestConnection(
   function readAccountRecipient(
     target: ConversationRecipientTarget,
     signal?: AbortSignal,
+    includeCardDetails = false,
   ) {
     return withAccountLifetime(
       (active) =>
@@ -1039,6 +1094,7 @@ export async function openAccountRestConnection(
               );
             return profile;
           },
+          includeCardDetails,
         ),
       signal,
     );
@@ -1600,7 +1656,7 @@ export async function openAccountRestConnection(
     readSavedProfiles,
     readConversationRecipient: readAccountRecipient,
     refreshVisiblePerson(id: string, signal?: AbortSignal) {
-      return readAccountRecipient({ kind: "user-id", id }, signal);
+      return readAccountRecipient({ kind: "user-id", id }, signal, true);
     },
     refreshSavedProfiles(
       query: VisibleProfileQuery,
@@ -1986,8 +2042,12 @@ export async function openAccountRestConnection(
         return {
           ...saved,
           ...(saved.server &&
-            liveFileUpload && {
-              server: { ...saved.server, fileUpload: liveFileUpload },
+            (liveFileUpload || liveLastActiveTime) && {
+              server: {
+                ...saved.server,
+                ...(liveFileUpload && { fileUpload: liveFileUpload }),
+                ...(liveLastActiveTime && { lastActiveTimeEnabled: true }),
+              },
             }),
           ...(liveSyncedDrafts !== undefined && {
             syncedDraftsAllowed: liveSyncedDrafts,
@@ -2113,7 +2173,7 @@ export async function openAccountRestConnection(
             async (
               load,
               {
-                server: { fileUpload, ...server },
+                server: { fileUpload, lastActiveTimeEnabled, ...server },
                 syncedDraftsAllowed,
                 eventAddress,
                 typing,
@@ -2134,6 +2194,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   fileUpload,
+                  lastActiveTimeEnabled,
                   syncedDraftsAllowed,
                   typing,
                   ownProfilePolicy,
@@ -2148,6 +2209,7 @@ export async function openAccountRestConnection(
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveLastActiveTime = published.lastActiveTimeEnabled;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
         liveTyping =

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, vi } from "vitest";
 import { usesMacOSOverlay } from "../build-platform.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
-import type {
-  ObserveProfileAliases,
-  VisibleProfileQuery,
+import {
+  ForbiddenProfileBatch,
+  type ObserveProfileAliases,
+  type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
 
 export function workspaceCommandModifier() {
@@ -57,12 +58,17 @@ export function mockedProfileRefresh(initial: ChannelProfile[] = []) {
       signal?: AbortSignal,
       observe?: ObserveProfileAliases,
     ) {
-      const profiles = await mock(query, signal);
-      if (observe && !signal?.aborted) {
+      const observation = observe?.();
+      const profiles = await mock(query, signal).catch((error: unknown) => {
+        if (error instanceof ForbiddenProfileBatch && !signal?.aborted)
+          observation?.refused(error.usernames);
+        throw error;
+      });
+      if (observation && !signal?.aborted) {
         const matched = new Map(
           profiles.map(({ username, id }) => [username, id]),
         );
-        observe(
+        observation.matched(
           new Map(
             query.usernames.map((name) => [name, matched.get(name) ?? null]),
           ),

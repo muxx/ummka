@@ -953,6 +953,7 @@ function ReactionPeople({
       ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
       [next]?.focus({ preventScroll: true });
   }
+  const Controls = profile ? "div" : "header";
   return createPortal(
     <WindowDialog
       presentation={profile ? "task" : "actions"}
@@ -977,9 +978,9 @@ function ReactionPeople({
         back();
       }}
     >
-      <header
+      <Controls
         className={
-          profile ? "window-dialog__heading" : "post-reaction-people-heading"
+          profile ? "profile-card-controls" : "post-reaction-people-heading"
         }
       >
         {profile && (
@@ -1005,7 +1006,7 @@ function ReactionPeople({
             </svg>
           </button>
         )}
-        <h2>{profile ? scope.text.profile : scope.text.participants}</h2>
+        {!profile && <h2>{scope.text.participants}</h2>}
         <button
           type="button"
           className={profile ? "directory-join-close" : undefined}
@@ -1029,7 +1030,7 @@ function ReactionPeople({
             "×"
           )}
         </button>
-      </header>
+      </Controls>
       {profile ? (
         <ReactionParticipantProfile
           key={profile}

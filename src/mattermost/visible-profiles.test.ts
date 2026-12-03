@@ -126,6 +126,145 @@ test("a forbidden username response identifies only its own wire batch", async (
   ]);
 });
 
+test.each([403, 503])(
+  "a failed username chunk (%i) still confirms a later mention",
+  async (status) => {
+    const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+    const { config, visits } = fixture((_path, keys) =>
+      keys.length === 100
+        ? new Response(null, { status })
+        : Response.json([row(100)]),
+    );
+    const matched = vi.fn();
+    const refused = vi.fn();
+    await expect(
+      loadVisibleProfiles(
+        config,
+        { ids: [], usernames },
+        undefined,
+        undefined,
+        () => ({ matched, refused }),
+      ),
+    ).rejects.toMatchObject({ response: { status } });
+    expect(visits.map((v) => v.keys)).toEqual([
+      usernames.slice(0, 100),
+      usernames.slice(100),
+    ]);
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
+      new Map([[usernames[100], id(100)]]),
+    );
+    if (status === 403)
+      expect(refused).toHaveBeenCalledExactlyOnceWith(usernames.slice(0, 100));
+    else expect(refused).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  [
+    "unreadable JSON",
+    () => new Response("<html>Unavailable</html>"),
+    SyntaxError,
+  ],
+  [
+    "unexpected JSON object",
+    () => Response.json({ message: "Unavailable" }),
+    TypeError,
+  ],
+  [
+    "invalid profile",
+    () => Response.json([{ ...row(1), id: "broken" }]),
+    TypeError,
+  ],
+  ["incomplete response", () => new Response(null, { status: 206 }), TypeError],
+] as const)(
+  "%s in a username response leaves later batches eligible",
+  async (_label, firstResponse, errorType) => {
+    const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+    const { config, visits } = fixture((_path, keys) =>
+      keys.length === 100 ? firstResponse() : Response.json([row(100)]),
+    );
+    const matched = vi.fn();
+    const refused = vi.fn();
+    await expect(
+      loadVisibleProfiles(
+        config,
+        { ids: [], usernames },
+        undefined,
+        undefined,
+        () => ({ matched, refused }),
+      ),
+    ).rejects.toBeInstanceOf(errorType);
+    expect(visits.map((v) => v.keys)).toEqual([
+      usernames.slice(0, 100),
+      [usernames[100]],
+    ]);
+    expect(matched).toHaveBeenCalledExactlyOnceWith(
+      new Map([[usernames[100], id(100)]]),
+    );
+    expect(refused).not.toHaveBeenCalled();
+  },
+);
+
+test("a local profile commit failure leaves the next username batch independent", async () => {
+  const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const { config, visits } = fixture((_path, keys) =>
+    Response.json([row(keys.length === 100 ? 0 : 100)]),
+  );
+  const matched = vi.fn();
+  const refused = vi.fn();
+  let first = true;
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames },
+      undefined,
+      async (_ids, fetch) => {
+        const profiles = await fetch();
+        if (first) {
+          first = false;
+          throw "history_storage_unavailable";
+        }
+        return profiles;
+      },
+      () => ({ matched, refused }),
+    ),
+  ).rejects.toBe("history_storage_unavailable");
+  expect(visits.map((v) => v.keys.length)).toEqual([100, 1]);
+  expect(matched).toHaveBeenCalledExactlyOnceWith(
+    new Map([[usernames[100], id(100)]]),
+  );
+  expect(refused).not.toHaveBeenCalled();
+});
+
+test("a native body-stream network failure leaves later username chunks eligible", async () => {
+  const usernames = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const failure = new TypeError("response stream", { cause: "network" });
+  const { config } = fixture((_path, keys) =>
+    keys.length === 100
+      ? new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(failure);
+            },
+          }),
+        )
+      : Response.json([row(100)]),
+  );
+  const matched = vi.fn();
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames },
+      undefined,
+      undefined,
+      () => ({ matched, refused: vi.fn() }),
+    ),
+  ).rejects.toBe(failure);
+  expect(matched).toHaveBeenCalledExactlyOnceWith(
+    new Map([[usernames[100], id(100)]]),
+  );
+});
+
 test("a later full profile owns a rename while a partial response leaves the earlier full row", async () => {
   for (const [time, expected] of [
     [10, "new-name"],
@@ -234,4 +373,51 @@ test("rejects partial HTTP content for an exact ID batch before publishing any m
     loadVisibleProfiles(config, { ids: [id(0)], usernames: [] }),
   ).rejects.toThrow(TypeError);
   expect(visits).toHaveLength(1);
+});
+
+test("starts each signed username observation after storage and reports its own outcome", async () => {
+  const names = Array.from({ length: 101 }, (_, n) => row(n).username);
+  const events: string[] = [];
+  const { config } = fixture((_path, keys) => {
+    events.push("request");
+    return keys.length === 1
+      ? new Response(null, { status: 403 })
+      : Response.json([row(0)]);
+  });
+  let sequence = 0;
+  await expect(
+    loadVisibleProfiles(
+      config,
+      { ids: [], usernames: names },
+      undefined,
+      async (_ids, fetch) => {
+        events.push("storage");
+        return fetch();
+      },
+      () => {
+        const order = ++sequence;
+        events.push("start " + order);
+        return {
+          matched(aliases) {
+            expect(aliases.get(names[0])).toBe(id(0));
+            events.push("match " + order);
+          },
+          refused(aliases) {
+            expect(aliases).toEqual(names.slice(100));
+            events.push("refuse " + order);
+          },
+        };
+      },
+    ),
+  ).rejects.toBeInstanceOf(ResponseError);
+  expect(events).toEqual([
+    "storage",
+    "start 1",
+    "request",
+    "match 1",
+    "storage",
+    "start 2",
+    "request",
+    "refuse 2",
+  ]);
 });

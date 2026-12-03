@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type ReactNode,
   type RefObject,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -22,6 +23,7 @@ import {
   PaneWidthNotice,
 } from "./PaneWidthControls.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
@@ -42,6 +44,7 @@ type FrameLabels = {
 };
 
 type FrameProps = {
+  compact?: boolean;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -161,6 +164,7 @@ function ChannelListIcon() {
 }
 
 export function ChannelsFrame({
+  compact = false,
   labels,
   teamName,
   teamIcon,
@@ -369,6 +373,12 @@ export function ChannelsFrame({
   );
   const geometry = panes.geometry;
   const inboxSingle = inboxSplit && geometry?.single;
+  const mentions = useContext(PublishedMentionProfiles);
+  const conversationVisible =
+    !(showingPanel && standalonePanel) &&
+    (compact
+      ? visiblePage === "conversation"
+      : !(inboxSingle && visiblePage === "thread"));
   const adjustable =
     split &&
     geometry &&
@@ -715,58 +725,60 @@ export function ChannelsFrame({
             save={panes.save}
           />
         )}
-        <main
-          className="channels-conversation"
-          data-surface="message"
-          aria-labelledby={headingId}
-          onFocusCapture={(event) => {
-            if (event.currentTarget.contains(event.target))
-              lastConversationControl.current = event.target;
-          }}
-          onClickCapture={(event) => {
-            if (event.target instanceof Element) {
-              const control = event.target.closest<HTMLElement>(
-                "button, a[href], [tabindex]",
-              );
-              // A dialog portaled from the feed bubbles here in React.
-              if (control && event.currentTarget.contains(control))
-                lastConversationControl.current = control;
-            }
-          }}
-        >
-          <header className="channels-pane-head">
-            <button
-              type="button"
-              className="channels-mobile-back channels-icon-action"
-              aria-label={conversationBack?.label ?? labels.navigation}
-              onClick={(event) =>
-                conversationBack
-                  ? conversationBack.run()
-                  : onNavigation(event.currentTarget)
+        <PublishedMentionProfiles value={conversationVisible ? mentions : null}>
+          <main
+            className="channels-conversation"
+            data-surface="message"
+            aria-labelledby={headingId}
+            onFocusCapture={(event) => {
+              if (event.currentTarget.contains(event.target))
+                lastConversationControl.current = event.target;
+            }}
+            onClickCapture={(event) => {
+              if (event.target instanceof Element) {
+                const control = event.target.closest<HTMLElement>(
+                  "button, a[href], [tabindex]",
+                );
+                // A dialog portaled from the feed bubbles here in React.
+                if (control && event.currentTarget.contains(control))
+                  lastConversationControl.current = control;
               }
-            >
-              {conversationBack ? (
-                <Chevron direction="back" />
+            }}
+          >
+            <header className="channels-pane-head">
+              <button
+                type="button"
+                className="channels-mobile-back channels-icon-action"
+                aria-label={conversationBack?.label ?? labels.navigation}
+                onClick={(event) =>
+                  conversationBack
+                    ? conversationBack.run()
+                    : onNavigation(event.currentTarget)
+                }
+              >
+                {conversationBack ? (
+                  <Chevron direction="back" />
+                ) : (
+                  <ChannelListIcon />
+                )}
+              </button>
+              {channelHeading ? (
+                channelHeading(headingId, heading)
               ) : (
-                <ChannelListIcon />
+                <h1 id={headingId} ref={heading} tabIndex={-1}>
+                  {channel?.title ?? emptyTitle}
+                </h1>
               )}
-            </button>
-            {channelHeading ? (
-              channelHeading(headingId, heading)
-            ) : (
-              <h1 id={headingId} ref={heading} tabIndex={-1}>
-                {channel?.title ?? emptyTitle}
-              </h1>
-            )}
-            {informationButton && (
-              <div className="pane-header-actions">{informationButton}</div>
-            )}
-          </header>
-          {conversationNotice}
-          {!returnInThread && resultReturn}
-          <div className="channels-conversation-body">{children}</div>
-          {composer}
-        </main>
+              {informationButton && (
+                <div className="pane-header-actions">{informationButton}</div>
+              )}
+            </header>
+            {conversationNotice}
+            {!returnInThread && resultReturn}
+            <div className="channels-conversation-body">{children}</div>
+            {composer}
+          </main>
+        </PublishedMentionProfiles>
         {adjustable &&
           !panes.expanded &&
           geometry.right.min !== geometry.right.max && (
@@ -790,7 +802,15 @@ export function ChannelsFrame({
               : null
           }
         >
-          {sidePanel}
+          <PublishedMentionProfiles
+            value={
+              !sidePanelHidden && (!compact || visiblePage === "details")
+                ? mentions
+                : null
+            }
+          >
+            {sidePanel}
+          </PublishedMentionProfiles>
           {inboxPlaceholder && !showingPanel && !thread && (
             <aside
               className="channels-thread inbox-placeholder"
@@ -872,7 +892,13 @@ export function ChannelsFrame({
                 </button>
               </header>
               {threadReturn ?? (returnInThread && resultReturn)}
-              <div className="channels-pane-body">{thread.content}</div>
+              <div className="channels-pane-body">
+                <PublishedMentionProfiles
+                  value={!compact || visiblePage === "thread" ? mentions : null}
+                >
+                  {thread.content}
+                </PublishedMentionProfiles>
+              </div>
             </aside>
           )}
         </PaneExpansion.Provider>

@@ -10,6 +10,10 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  DisclosureMentionVisibility,
+  useDisclosureMentions,
+} from "./disclosure-mentions.tsx";
+import {
   type DisclosurePosition,
   disclosureControls,
   restoreDisclosurePosition,
@@ -62,13 +66,21 @@ function focusDisclosureAction(button: HTMLButtonElement | null | undefined) {
 // closing. Capture the visible return control before the browser restores focus.
 export function capturePostBodyFocus(control: HTMLElement) {
   const clipped = control.closest(
-    `[${clippedControl}], [data-card-disclosure-clipped]`,
+    `[${clippedControl}], [data-card-disclosure-clipped], [data-mention-clipped]`,
   );
-  const target = clipped
-    ? control
-        .closest("[data-published-disclosure]")
-        ?.querySelector<HTMLButtonElement>("[data-published-disclosure-action]")
-    : control;
+  let target: HTMLElement | null = control;
+  if (clipped) {
+    target = null;
+    let owner = control.closest("[data-published-disclosure]");
+    while (owner && !target) {
+      const action = owner.querySelector<HTMLButtonElement>(
+        ":scope > [data-published-disclosure-action]",
+      );
+      if (action && !action.closest("[inert], [hidden]")) target = action;
+      owner =
+        owner.parentElement?.closest("[data-published-disclosure]") ?? null;
+    }
+  }
   const pane = target?.closest<HTMLElement>(".timeline-scroll");
   const rect = target?.getBoundingClientRect();
   const bounds = pane?.getBoundingClientRect();
@@ -143,6 +155,7 @@ export function PostBodyDisclosure({
   locale: EntryLanguage;
 }) {
   const id = useId();
+  const { permits, measure: measureMentions } = useDisclosureMentions();
   const viewport = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -169,11 +182,26 @@ export function PostBodyDisclosure({
     if (lostFocus) focusDisclosureAction(button.current);
   });
 
+  const publishMentions = useEffectEvent(
+    (text: HTMLDivElement, bounds: DOMRect) => {
+      const { height, width, top } = bounds;
+      if (!width && lastMeasurement.current.overflow) return;
+      const limit = heightLimit();
+      if (!width || height <= limit || expanded) measureMentions(text);
+      else if (
+        folded &&
+        measured.limit === limit &&
+        measureMentions(text, top + limit)
+      )
+        focusDisclosureAction(button.current);
+    },
+  );
   const publishSize = useEffectEvent((text: HTMLDivElement) => {
-    const { height, width } = text.getBoundingClientRect();
-    // A hidden channel keeps its last measurement until it is visible again.
-    if (!width) return;
+    const bounds = text.getBoundingClientRect();
+    const { height, width } = bounds;
     const limit = heightLimit();
+    publishMentions(text, bounds);
+    if (!width) return;
     const overflow = height > limit;
     const previous = lastMeasurement.current;
     if (previous.overflow === overflow && previous.limit === limit) {
@@ -213,6 +241,7 @@ export function PostBodyDisclosure({
     const mutations = new MutationObserver((changes) => {
       keepAuthoredInert(changes);
       reconcileClippedControls();
+      publishMentions(text, text.getBoundingClientRect());
     });
     contentChanges.current = mutations;
     mutations.observe(text, {
@@ -244,6 +273,12 @@ export function PostBodyDisclosure({
     if (clippingHeight !== null) reconcileClippedControls();
   }, [clippingHeight]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new body or expansion can change which handles are readable at the same measured height.
+  useLayoutEffect(() => {
+    const text = body.current;
+    if (text) publishMentions(text, text.getBoundingClientRect());
+  }, [children, expanded, folded, measured.limit]);
+
   useLayoutEffect(() => {
     const place = position.current;
     position.current = null;
@@ -268,7 +303,9 @@ export function PostBodyDisclosure({
         style={!expanded ? { maxBlockSize: measured.limit } : undefined}
       >
         <div className="post-body-disclosure-content" ref={body}>
-          {children}
+          <DisclosureMentionVisibility value={permits}>
+            {children}
+          </DisclosureMentionVisibility>
         </div>
       </div>
       {measured.overflow && (

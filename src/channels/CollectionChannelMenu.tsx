@@ -141,21 +141,24 @@ function ChannelTopicButton({
 }) {
   const { ref, label } = useChannelFieldLabel(topic);
   return (
-    <button
-      type="button"
-      className="conversation-heading-description conversation-heading-topic"
+    <span
+      className="conversation-heading-description conversation-topic"
       id={id}
-      aria-label={`${channelInformationTitle(language)} · ${label}`}
-      aria-expanded={Boolean(openInfoId)}
-      aria-controls={openInfoId}
       data-tooltip={label}
-      data-tooltip-overflow=""
-      onClick={(event) => activate(event.currentTarget)}
+      data-tooltip-overflow="bdi"
     >
+      <button
+        type="button"
+        className="conversation-heading-topic"
+        aria-label={`${channelInformationTitle(language)} · ${label}`}
+        aria-expanded={Boolean(openInfoId)}
+        aria-controls={openInfoId}
+        onClick={(event) => activate(event.currentTarget)}
+      />
       <bdi ref={ref}>
-        <PublishedCompactText content={topic} />
+        <PublishedCompactText content={topic} interactive={language} />
       </bdi>
-    </button>
+    </span>
   );
 }
 
@@ -509,13 +512,23 @@ export function CollectionChannelMenu({
       data-tooltip-overflow={topic ? undefined : ""}
     >
       <bdi>
-        {topic ? <PublishedCompactText content={topic} /> : description}
+        {topic ? (
+          <PublishedCompactText content={topic} interactive={language} />
+        ) : (
+          description
+        )}
       </bdi>
     </span>
   );
   return (
     <div className="collection-channel-menu">
-      <h1 id={headingId} ref={headingRef} tabIndex={-1} aria-label={title}>
+      <h1
+        id={headingId}
+        ref={headingRef}
+        tabIndex={-1}
+        aria-label={title}
+        data-compact-heading={compact || undefined}
+      >
         <button
           type="button"
           ref={trigger}
@@ -550,8 +563,8 @@ export function CollectionChannelMenu({
               <path d="m6 9 6 6 6-6" />
             </svg>
           </span>
-          {compact && topicLine}
         </button>
+        {compact && topicLine}
         {!compact && favorite && <ChannelFavoriteStar action={favorite} />}
       </h1>
       {!compact && topicLine}

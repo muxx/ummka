@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { publishedPostDocument } from "./published-post-document.ts";
 import {
@@ -31,7 +32,12 @@ export function useChannelFieldLabel(content?: CompactPostText) {
   }>();
   useLayoutEffect(() => {
     const target = ref.current;
-    if (!target || !content?.runs.some(({ token }) => token?.kind === "emoji"))
+    if (
+      !target ||
+      !content?.runs.some(
+        ({ token }) => token?.kind === "emoji" || token?.kind === "mention",
+      )
+    )
       return;
     const read = () =>
       setRendered({ content, label: spokenText(target) || content.text });
@@ -54,22 +60,26 @@ export function ChannelFieldText({
   source,
   locale,
   channel,
+  channelId,
   inDialog,
 }: {
   source: string;
   locale: EntryLanguage;
   channel: string;
+  channelId?: string;
   // A modal keeps its scrollable blocks inside its own reading surface.
   inDialog?: boolean;
 }) {
   return (
     <div className="channel-field-text">
-      <PublishedPostBody
-        message={source}
-        locale={locale}
-        authorName={channel}
-        inlineBlocks={inDialog}
-      />
+      <PublishedMentionChannel channelId={channelId}>
+        <PublishedPostBody
+          message={source}
+          locale={locale}
+          authorName={channel}
+          inlineBlocks={inDialog}
+        />
+      </PublishedMentionChannel>
     </div>
   );
 }

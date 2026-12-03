@@ -20,6 +20,7 @@ export async function readConversationRecipient(
   readSaved: (query: VisibleProfileQuery) => Promise<SavedProfiles>,
   signal?: AbortSignal,
   observeExact?: ObserveExactProfile,
+  includeCardDetails = false,
 ) {
   signal?.throwIfAborted();
   let lookup = target;
@@ -72,7 +73,18 @@ export async function readConversationRecipient(
       }
       const user = await response.value();
       signal?.throwIfAborted();
-      const profile = channelProfile(user);
+      const profile: ChannelProfile = channelProfile(user);
+      if (includeCardDetails && !profile.isBot) {
+        profile.cardDetails = {
+          ...(user.email?.trim() && { email: user.email.trim() }),
+          systemAdmin: user.roles?.split(" ").includes("system_admin") === true,
+          showLastActive: !(
+            user.props &&
+            "show_last_active" in user.props &&
+            user.props.show_last_active === "false"
+          ),
+        };
+      }
       if (
         (lookup.kind === "user-id" && profile.id !== lookup.id) ||
         (lookup.kind === "username" && profile.username !== lookup.name) ||

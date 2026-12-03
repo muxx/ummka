@@ -6,6 +6,7 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import {
   type ConversationRecipientTarget,
@@ -209,6 +210,9 @@ test("a visible profile reserves its observation before the exact GET and return
   const { users, fetchApi } = fixture({
     ...row,
     first_name: "Alex",
+    email: "alex@example.org",
+    roles: "system_user system_admin",
+    props: { show_last_active: "false" },
     update_at: 10,
   });
   const wire = users.getUserRaw.bind(users);
@@ -234,16 +238,31 @@ test("a visible profile reserves its observation before the exact GET and return
       rid: 12,
       load: 42,
       profiles: [
-        expect.objectContaining({ id, firstName: "Alex", updateAt: 10 }),
+        expect.objectContaining({
+          id,
+          firstName: "Alex",
+          updateAt: 10,
+        }),
       ],
     }),
   );
   const accepted = { ...known, updateAt: 10, nameObservation: "43" };
+  expect(vi.mocked(invoke).mock.lastCall?.[1]).not.toHaveProperty(
+    "profiles.0.cardDetails",
+  );
   store.resolve({
+    observation: "41",
     profiles: [accepted],
     visibility: { [id]: { grantedThrough: "43", deniedThrough: "0" } },
   });
-  await expect(pending).resolves.toBe(accepted);
+  await expect(pending).resolves.toEqual({
+    ...accepted,
+    cardDetails: {
+      email: "alex@example.org",
+      systemAdmin: true,
+      showLastActive: false,
+    },
+  });
   expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
     `${basePath}/api/v4/users/${id}`,
     expect.objectContaining({ method: "GET" }),
@@ -265,6 +284,7 @@ test.each([403, 404] as const)(
       .mockResolvedValueOnce(12)
       .mockResolvedValueOnce(42)
       .mockResolvedValueOnce({
+        observation: "43",
         profiles: [],
         visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
       });
@@ -459,15 +479,27 @@ test.each(["user-id", "username"] as const)(
     native.mockResolvedValueOnce(12);
     if (kind === "username") native.mockResolvedValueOnce(await saved());
     native.mockResolvedValueOnce(42).mockResolvedValueOnce({
+      observation: "43",
+      ownershipRevision: "44",
+      nameClaims: { [name]: null },
       profiles: [],
-      visibility: { [id]: { grantedThrough: "0", deniedThrough: "43" } },
+      visibility: { [id]: { grantedThrough: "41", deniedThrough: "43" } },
     });
     const account = await openAccountRestConnection(basePath, id);
+    const authors = accountProfilesFor(account.lifetime);
+    const mentions = new Set([name]);
+    authors.pinMentionNames({}, mentions);
+    const selected = authors.selectMentionOwners(mentions);
+    expect(selected().has(name)).toBe(false);
     await expect(
       account.readConversationRecipient(
         kind === "user-id" ? { kind, id } : { kind, name },
       ),
     ).resolves.toBeNull();
+    expect(selected().get(name)).toMatchObject({
+      profile: null,
+      blocksGroup: true,
+    });
     expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
       `${basePath}/api/v4/users/${id}`,
       expect.objectContaining({ method: "GET" }),

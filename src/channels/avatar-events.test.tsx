@@ -85,6 +85,7 @@ test("signed picture delivery follows the open account and reconciles one batch 
         };
         const publication = String(load);
         return {
+          observation: publication,
           profiles: profiles.map((profile) => ({
             ...profile,
             nameObservation: publication,

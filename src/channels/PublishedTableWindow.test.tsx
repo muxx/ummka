@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { ChannelFieldText } from "./ChannelFieldText.tsx";
+import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -99,6 +100,7 @@ afterEach(() => {
   document.removeEventListener("copy", copyPublishedMentions);
   cleanup();
   policy.observe.mockClear();
+  vi.restoreAllMocks();
 });
 
 test("an Android channel dialog renders nested code and tables without a workspace reader", () => {
@@ -219,6 +221,46 @@ test("changes of workspace scope dismiss the open table", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("candidate channel fields register people without borrowing the selected channel’s groups", () => {
+  const register = vi.fn();
+  const scope: MentionProfiles = {
+    account: {
+      lifetime: new AbortController().signal,
+    } as MentionProfiles["account"],
+    register,
+    route: "directory",
+    userId: "u".repeat(26),
+    online: true,
+    unmatched: () => true,
+    groupChannel: "selected",
+    person: () => undefined,
+    group: (name, channel) =>
+      channel === "selected" ? { id: "g".repeat(26), handle: name } : undefined,
+    destination: {
+      format: "username",
+      directory: { value: null, status: "loading" },
+      refresh: vi.fn(),
+      choose: vi.fn(),
+      sessionIssue: vi.fn(),
+    },
+    dialog: vi.fn(),
+  };
+  const { container } = render(
+    <PublishedMentionProfiles value={scope}>
+      <ChannelFieldText
+        source="Ask @ops"
+        locale="en"
+        channel="Candidate"
+        channelId="candidate"
+        inDialog
+      />
+    </PublishedMentionProfiles>,
+  );
+  expect(register).toHaveBeenCalledWith("ops", "candidate");
+  expect(container.textContent).toBe("Ask @ops");
+  expect(container.querySelector('[data-kind="group"]')).toBeNull();
+});
+
 test("a published table previews mention names passively and uses the live post scope after opening", async () => {
   let clipboardPolicy!: (allowed: boolean) => void;
   policy.observe.mockImplementationOnce((report) => {
@@ -239,11 +281,9 @@ test("a published table previews mention names passively and uses the live post 
     route: "thread",
     userId: "b".repeat(26),
     online: true,
-    names: new Set(["vera"]),
+    register: vi.fn(),
     unmatched: () => false,
-    groupsRequested: new Set(),
     groupChannel: undefined,
-    groupScope: () => null,
     person: (name) => (name === "vera" ? vera : undefined),
     group: () => undefined,
     destination: {
@@ -255,8 +295,63 @@ test("a published table previews mention names passively and uses the live post 
     },
     dialog: vi.fn(),
   };
-  const text = "| Owner |\n| --- |\n| **@vera** confirmed |";
-  const { rerender } = render(<Workspace message={text} mentions={mentions} />);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.tagName === "TABLE" ? 600 : 300;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("post-body-disclosure-content"))
+        return new DOMRect(0, 0, 390, 900);
+      if (this.classList.contains("post-body-disclosure-viewport"))
+        return new DOMRect(0, 0, 390, 464);
+      if (this.classList.contains("post-table-preview-grid"))
+        return new DOMRect(5, 350, 300, 300);
+      const handle = this.parentElement?.dataset.disclosureMention;
+      if (handle === "sample")
+        return this.closest("strong")
+          ? new DOMRect(480, 380, 0, 0)
+          : new DOMRect(20, 500, 0, 0);
+      return new DOMRect(
+        handle === "side" ? 480 : 20,
+        handle === "below" ? 700 : 380,
+        0,
+        0,
+      );
+    },
+  );
+  vi.stubGlobal("innerHeight", 820);
+  const text =
+    "| Owner |\n| --- |\n| **@vera** confirmed |" +
+    "\n| @below @side **@sample** @sample |" +
+    "\n| filler |".repeat(12) +
+    "\n| @reader |";
+  const { rerender } = render(
+    <Workspace message={text} mentions={mentions} />,
+    {
+      wrapper: ({ children }) => (
+        <PostBodyDisclosure locale="en">{children}</PostBodyDisclosure>
+      ),
+    },
+  );
+  expect(mentions.register).not.toHaveBeenCalledWith(
+    "sample",
+    mentions.groupChannel,
+  );
+  expect(mentions.register).toHaveBeenCalledWith("vera", mentions.groupChannel);
+  for (const handle of ["below", "side"]) {
+    expect(screen.getByText("@" + handle)).toBeTruthy();
+    expect(mentions.register).not.toHaveBeenCalledWith(
+      handle,
+      mentions.groupChannel,
+    );
+  }
+  expect(mentions.register).not.toHaveBeenCalledWith(
+    "reader",
+    mentions.groupChannel,
+  );
+  expect(screen.queryByText("@reader")).toBeNull();
   const opener = screen.getByRole("button", { name: /^Open table:/u });
   const table = screen.getByRole("table");
   const mini = within(table);
@@ -274,6 +369,15 @@ test("a published table previews mention names passively and uses the live post 
   expect(
     dialog.getByRole("button", { name: "@Vera North" }).closest("strong"),
   ).toBeTruthy();
+  expect(mentions.register).toHaveBeenCalledWith(
+    "reader",
+    mentions.groupChannel,
+  );
+  for (const handle of ["below", "side", "sample"])
+    expect(mentions.register).toHaveBeenCalledWith(
+      handle,
+      mentions.groupChannel,
+    );
   const cell = dialog.getByRole("cell", { name: "@Vera North confirmed" });
   const selection = document.getSelection();
   if (!selection) throw Error("Missing document selection");

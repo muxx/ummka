@@ -1,12 +1,14 @@
 import {
   createContext,
   type PointerEvent,
+  type ReactNode,
   useCallback,
   useContext,
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { DisclosureMention } from "./disclosure-mentions.tsx";
 import {
   type ProfileTriggerScope,
   useProfileTrigger,
@@ -16,28 +18,54 @@ import {
   mentionDisplayName,
   publishedMentionTarget,
 } from "./published-mentions.ts";
-import type { PublishedGroupScope } from "./use-published-mention-groups.ts";
 
 export type MentionProfiles = ProfileTriggerScope & {
-  names: ReadonlySet<string>;
+  register: (
+    handle: string,
+    channel: string | undefined,
+  ) => undefined | (() => void);
   unmatched: (name: string) => boolean;
-  groupsRequested: ReadonlySet<string>;
   groupChannel: string | undefined;
-  groupScope: (channelId: string) => PublishedGroupScope | null;
   person: (name: string) => ChannelProfile | undefined;
-  group: (name: string) => { id: string; handle: string } | undefined;
+  group: (
+    name: string,
+    channel: string | undefined,
+  ) => { id: string; handle: string } | undefined;
 };
 export const PublishedMentionProfiles = createContext<MentionProfiles | null>(
   null,
 );
 export const PublishedMentionActions = createContext(true);
 
+export function PublishedMentionChannel({
+  channelId,
+  enabled = true,
+  children,
+}: {
+  channelId?: string;
+  enabled?: boolean;
+  children: ReactNode;
+}) {
+  const parent = useContext(PublishedMentionProfiles);
+  const scope =
+    !enabled || !parent
+      ? null
+      : parent.groupChannel === channelId
+        ? parent
+        : { ...parent, groupChannel: channelId };
+  return (
+    <PublishedMentionProfiles value={scope}>
+      {children}
+    </PublishedMentionProfiles>
+  );
+}
+
 function resolveMention(node: Mention, scope: MentionProfiles | null) {
   if (!scope || scope.account.lifetime.aborted) return;
   const target = publishedMentionTarget(
     node,
     scope.person,
-    scope.group,
+    (name) => scope.group(name, scope.groupChannel),
     scope.unmatched,
   );
   if (!target) return;
@@ -86,12 +114,21 @@ function MentionLabel({
 export function PublishedMentionText({ node }: { node: Mention }) {
   const scope = useContext(PublishedMentionProfiles);
   const label = publishedPersonMentionLabel(node, scope);
-  if (!label) return node.text;
   return (
-    <>
-      <MentionLabel display={label.name} literal={label.literal} />
-      {label.punctuation}
-    </>
+    <DisclosureMention
+      handle={node.handle}
+      literal={node.text}
+      register={scope?.register}
+    >
+      {label ? (
+        <>
+          <MentionLabel display={label.name} literal={label.literal} />
+          {label.punctuation}
+        </>
+      ) : (
+        node.text
+      )}
+    </DisclosureMention>
   );
 }
 
@@ -108,6 +145,7 @@ export function PublishedMention({
   const person =
     mention?.target.kind === "person" ? mention.target.profile : undefined;
   const source = useRef<HTMLElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
   const rememberSource = useCallback((element: HTMLElement | null) => {
     source.current = element;
   }, []);
@@ -115,7 +153,7 @@ export function PublishedMention({
     person?.id,
     interactive ? profiles : null,
     locale,
-    { key: node.text, element: source, anchored: true },
+    { key: node.text, element: source, fallback: marker, anchored: true },
   );
   let content = retainSource ? (
     <span ref={rememberSource} tabIndex={-1}>
@@ -157,8 +195,16 @@ export function PublishedMention({
   }
   return (
     <>
-      {content}
-      {!sourceDenied && mention?.punctuation}
+      <DisclosureMention
+        handle={node.handle}
+        literal={node.text}
+        marker={marker}
+        register={profiles?.register}
+        channel={profiles?.groupChannel}
+      >
+        {content}
+        {!sourceDenied && mention?.punctuation}
+      </DisclosureMention>
       {card}
     </>
   );

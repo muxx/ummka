@@ -62,6 +62,7 @@
     > header
     > strong {
     font: inherit;
+    font-size: 0.9375rem;
     font-weight: 650;
   }
 }
@@ -158,6 +159,8 @@
   }
 }
 .timeline-bot {
+  position: relative;
+  inset-block-start: -1px;
   color: var(--muted);
   padding-inline: 4px;
   border: 1px solid var(--divider);
@@ -277,10 +280,7 @@
   .timeline-post[data-toolbar-buttons="3"] {
     --timeline-tools-space: 104px;
   }
-  .timeline-post > .timeline-post-body > header,
-  .timeline-post[data-continuation]
-    > .timeline-post-body
-    > .post-body-disclosure {
+  .timeline-post > .timeline-post-body > header {
     padding-inline-end: var(--timeline-tools-space, 0);
   }
   .timeline-post > .timeline-post-body > header {

@@ -9,6 +9,14 @@ import {
 } from "./palette";
 
 describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
+  test("profile presence fills contrast against the card", () => {
+    for (const presence of [auroraColors[mode].presence, "#ffffff"]) {
+      const p = resolvePalette(mode, { ...auroraColors[mode], presence });
+      for (const role of [p["profile-presence"], p["profile-away"]])
+        expect(contrast(role, p.canvas)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test("keeps reading text, links, focus and essential outlines legible", () => {
     const p = resolvePalette(mode);
     for (const background of [

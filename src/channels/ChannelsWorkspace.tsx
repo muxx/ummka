@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   lazy,
+  type ReactNode,
   type RefObject,
   Suspense,
   useCallback,
@@ -68,7 +69,10 @@ import {
   collectionReadingPlace,
 } from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
-import { ConversationTimeline } from "./ConversationTimeline.tsx";
+import {
+  ConversationTimeline,
+  useChannelSwitchFade,
+} from "./ConversationTimeline.tsx";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
@@ -135,10 +139,7 @@ import {
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
-import {
-  unclaimedGroupMentions,
-  visibleMentionNames,
-} from "./published-mentions.ts";
+import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
@@ -185,6 +186,7 @@ import {
   PublishedReactions,
   usePublishedReactions,
 } from "./use-published-reactions.ts";
+import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
@@ -229,6 +231,31 @@ type AccountOverlay =
   | { kind: "account"; focusTeamChoice?: boolean }
   | { kind: "team-from-account" }
   | { kind: "team"; opener: HTMLButtonElement };
+
+function ConversationRoute({
+  hidden,
+  className = "",
+  style,
+  children,
+}: {
+  hidden: boolean;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const mentions = useContext(PublishedMentionProfiles);
+  return (
+    <div
+      hidden={hidden}
+      className={("workspace-conversation-route " + className).trimEnd()}
+      style={style}
+    >
+      <PublishedMentionProfiles value={hidden ? null : mentions}>
+        {children}
+      </PublishedMentionProfiles>
+    </div>
+  );
+}
 
 function roomHeading(name: string, kind?: string) {
   return kind === "O" || kind === "P" ? `# ${name}` : name;
@@ -1229,21 +1256,7 @@ export function ChannelsWorkspace({
   const visibleDraftRows = draftVisible
     ? workingDraftsView.state.value?.drafts
     : undefined;
-  const mentions = useMemo(
-    () =>
-      !directoryDenied &&
-      current?.selectedChannel === chosen &&
-      !["forbidden", "unauthorized", "session"].includes(timeline.status)
-        ? visibleMentionNames(timeline.page?.posts ?? [])
-        : { usernames: [], handles: [] },
-    [
-      chosen,
-      current?.selectedChannel,
-      directoryDenied,
-      timeline.page,
-      timeline.status,
-    ],
-  );
+  const mentions = useRenderedMentions(connection.lifetime);
   const profileQuery = useMemo(() => {
     const visibleRooms = new Set(resultChannelIds);
     for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
@@ -1269,14 +1282,9 @@ export function ChannelsWorkspace({
       visibleRooms,
     );
     const ids = new Set(query.ids);
-    const previewPosts: object[] = [
-      ...(resultItems ?? []),
-      ...(collections.state?.value?.items ?? []),
-    ];
     if (inbox.visible) {
       for (const row of inbox.state?.page.rows ?? []) {
         if (!row.post) continue;
-        previewPosts.push(row.post);
         ids.add(row.post.userId);
         for (const person of row.participantIds.slice(0, 3)) ids.add(person);
       }
@@ -1301,12 +1309,6 @@ export function ChannelsWorkspace({
     return {
       ids: [...ids],
       usernames: [...usernames],
-      mentions: [
-        ...new Set([
-          ...mentions.usernames,
-          ...visibleMentionNames(previewPosts).usernames,
-        ]),
-      ],
     };
   }, [
     userId,
@@ -1324,13 +1326,30 @@ export function ChannelsWorkspace({
     visibleDraftRows,
     draftAddress,
     openedDraft,
-    mentions,
   ]);
-  const saved = useWorkspaceProfiles(
+  const authorsById = useWorkspaceProfiles(
     connection,
-    profileQuery,
+    { ids: profileQuery.ids, usernames: [] },
     online,
     sessionIssue,
+  );
+  const authorsByName = useWorkspaceProfiles(
+    connection,
+    {
+      ids: [],
+      usernames: profileQuery.usernames,
+      mentions: mentions.usernames,
+    },
+    online,
+    sessionIssue,
+    true,
+  );
+  const saved = useMemo(
+    () => ({
+      ...authorsByName,
+      profiles: { ...authorsByName.profiles, ...authorsById.profiles },
+    }),
+    [authorsById, authorsByName],
   );
   const profiles = useMemo(
     () => indexChannelProfiles(Object.values(saved.profiles), saved.usernames),
@@ -2493,6 +2512,17 @@ export function ChannelsWorkspace({
   const historyDenied =
     timeline.notice === "forbidden" ||
     ["forbidden", "session", "unauthorized"].includes(timeline.status);
+  const showTimeline =
+    Boolean(settings) && !historyDenied && timeline.status !== "positionLost";
+  useChannelSwitchFade(
+    chosen,
+    showTimeline &&
+      timeline.page !== null &&
+      !directoryOpen &&
+      !inbox.visible &&
+      !draftVisible,
+    timeline.viewport,
+  );
   const channelHistoryForbidden =
     timeline.status === "forbidden" || timeline.notice === "forbidden";
   const { invalidateChannel } = inbox;
@@ -3618,14 +3648,27 @@ export function ChannelsWorkspace({
       },
     };
   }
-  const groupRequests = unclaimedGroupMentions(
-    mentions.handles,
-    (name) => saved.unmatchedMentions?.has(name) === true,
-  );
+  const unmatched = (name: string) =>
+    saved.unmatchedMentions?.has(name) === true;
+  function requestsFor(channelId: string | undefined) {
+    return channelId
+      ? unclaimedGroupMentions(
+          mentions.channels.get(channelId) ?? [],
+          unmatched,
+        )
+      : [];
+  }
   const groups = usePublishedMentionGroups(
     connection,
     chosen ? groupScope(chosen) : null,
-    groupRequests,
+    requestsFor(chosen ?? undefined),
+  );
+  const otherRoom =
+    panePost?.channelId !== chosen ? panePost?.channelId : undefined;
+  const threadGroups = usePublishedMentionGroups(
+    connection,
+    otherRoom ? groupScope(otherRoom) : null,
+    requestsFor(otherRoom),
   );
   const [mentionDialog, setMentionDialog] = useState<HTMLDialogElement | null>(
     null,
@@ -3635,13 +3678,17 @@ export function ChannelsWorkspace({
     route: presentationScope,
     userId,
     online,
-    names: new Set(profileQuery.mentions),
-    unmatched: (name) => saved.unmatchedMentions?.has(name) === true,
-    groupsRequested: new Set(groupRequests),
+    register: mentions.register,
+    unmatched,
     groupChannel: chosen ?? undefined,
-    groupScope,
-    person: (name) => saved.profiles[saved.mentionUsernames?.[name] ?? ""],
-    group: (name) => groups.get(name),
+    person: (name) =>
+      authorsByName.profiles[authorsByName.mentionUsernames?.[name] ?? ""],
+    group: (name, room) =>
+      room && room === chosen
+        ? groups.get(name)
+        : room && room === otherRoom
+          ? threadGroups.get(name)
+          : undefined,
     destination: profileDestination,
     dialog: setMentionDialog,
   };
@@ -4417,6 +4464,7 @@ export function ChannelsWorkspace({
       onFocusCapture={retainResultControl}
     >
       <ChannelsFrame
+        compact={compact}
         language={language}
         standalonePanel={
           collections.view?.kind === "mentions" &&
@@ -5418,8 +5466,8 @@ export function ChannelsWorkspace({
         }
         composer={
           !draftVisible && (
-            <div
-              className="workspace-conversation-route channel-composer"
+            <ConversationRoute
+              className="channel-composer"
               hidden={directoryOpen || inbox.visible}
               style={
                 returningComposerHeight
@@ -5434,12 +5482,12 @@ export function ChannelsWorkspace({
                 language={language}
               />
               {composer()}
-            </div>
+            </ConversationRoute>
           )
         }
       >
         {inbox.opened && inbox.model && inbox.state && (
-          <div hidden={!inbox.visible} className="workspace-conversation-route">
+          <ConversationRoute hidden={!inbox.visible}>
             <ThreadInboxPane
               online={online}
               visible={inbox.visible && (!compact || page === "conversation")}
@@ -5463,7 +5511,7 @@ export function ChannelsWorkspace({
               author={author}
               channel={inboxRoomName}
             />
-          </div>
+          </ConversationRoute>
         )}
         {draftVisible && (
           <WorkingDraftsPane
@@ -5477,7 +5525,7 @@ export function ChannelsWorkspace({
             open={openWorkingDraft}
           />
         )}
-        <div hidden={!directoryOpen} className="workspace-conversation-route">
+        <ConversationRoute hidden={!directoryOpen}>
           <TeamChannelDirectory
             key={directoryScope}
             ref={directoryReturn}
@@ -5501,9 +5549,8 @@ export function ChannelsWorkspace({
             refresh={directory.retry}
             sessionIssue={sessionIssue}
           />
-        </div>
-        <div
-          className="workspace-conversation-route"
+        </ConversationRoute>
+        <ConversationRoute
           hidden={directoryOpen || inbox.visible || draftVisible}
         >
           {intentionalList && !inbox.visible && (
@@ -5536,73 +5583,68 @@ export function ChannelsWorkspace({
                 : undefined,
               true,
             )}
-          {chosen &&
-            settings &&
-            !historyDenied &&
-            timeline.status !== "positionLost" && (
-              <ConversationTimeline
-                viewport={timeline.viewport}
-                unread={channelUnread}
-                onOpenUnread={timeline.loadUnread}
-                channelId={chosen}
-                connection={connection}
-                latest={timeline.latest}
-                userId={userId}
-                sessionIssue={sessionIssue}
-                page={timeline.page}
-                restoredPosition={
-                  restoration?.place && timeline.page
-                    ? {
-                        requestId: restoration.request.requestId,
-                        place: restoration.place,
-                      }
-                    : undefined
-                }
-                inaccessibleBefore={timeline.firstInaccessiblePostTime}
-                waitingMessage={
-                  !timeline.page &&
-                  (timeline.status === "loading" ||
-                    timeline.status === "refreshing")
-                    ? text.loadingHistory
-                    : undefined
-                }
-                offline={!online}
-                locale={language}
-                author={author}
-                edgeReads={timeline.edges}
-                onReadEdge={timeline.loadEdge}
-                address={
-                  !linkPlacement &&
-                  timeline.focus &&
-                  !timeline.focus.focusedReply
-                    ? timeline.focus
-                    : undefined
-                }
-                onOpenThread={(post) => {
-                  channelLink?.stop("paused");
-                  position?.system?.showPendingActions();
-                  publishedReading?.interrupt();
-                  setClosedRequest(position?.request.requestId ?? null);
-                  collections.close(false);
-                  setInfoChannel(null);
-                  const unread =
-                    !post.rootId &&
-                    inbox.state?.page.rows?.find(
-                      (row) =>
-                        row.id === post.id &&
-                        row.post?.channelId === post.channelId &&
-                        row.unreadReplies > 0,
-                    );
-                  setThread({
-                    post,
-                    unreadFrom: unread ? unread.lastViewedAt : undefined,
-                  });
-                }}
-                openThreadPostId={activeThread?.id}
-                collapsedThreads={settings.collapsedThreads}
-              />
-            )}
-        </div>
+          {chosen && settings && showTimeline && (
+            <ConversationTimeline
+              viewport={timeline.viewport}
+              unread={channelUnread}
+              onOpenUnread={timeline.loadUnread}
+              channelId={chosen}
+              connection={connection}
+              latest={timeline.latest}
+              userId={userId}
+              sessionIssue={sessionIssue}
+              page={timeline.page}
+              restoredPosition={
+                restoration?.place && timeline.page
+                  ? {
+                      requestId: restoration.request.requestId,
+                      place: restoration.place,
+                    }
+                  : undefined
+              }
+              inaccessibleBefore={timeline.firstInaccessiblePostTime}
+              waitingMessage={
+                !timeline.page &&
+                (timeline.status === "loading" ||
+                  timeline.status === "refreshing")
+                  ? text.loadingHistory
+                  : undefined
+              }
+              offline={!online}
+              locale={language}
+              author={author}
+              edgeReads={timeline.edges}
+              onReadEdge={timeline.loadEdge}
+              address={
+                !linkPlacement && timeline.focus && !timeline.focus.focusedReply
+                  ? timeline.focus
+                  : undefined
+              }
+              onOpenThread={(post) => {
+                channelLink?.stop("paused");
+                position?.system?.showPendingActions();
+                publishedReading?.interrupt();
+                setClosedRequest(position?.request.requestId ?? null);
+                collections.close(false);
+                setInfoChannel(null);
+                const unread =
+                  !post.rootId &&
+                  inbox.state?.page.rows?.find(
+                    (row) =>
+                      row.id === post.id &&
+                      row.post?.channelId === post.channelId &&
+                      row.unreadReplies > 0,
+                  );
+                setThread({
+                  post,
+                  unreadFrom: unread ? unread.lastViewedAt : undefined,
+                });
+              }}
+              openThreadPostId={activeThread?.id}
+              collapsedThreads={settings.collapsedThreads}
+            />
+          )}
+        </ConversationRoute>
       </ChannelsFrame>
       {quickSwitch.dialog}
       {activeRecipient && settings && (
@@ -5785,63 +5827,61 @@ export function ChannelsWorkspace({
     </div>
   );
   return (
-    <PublishedLinkNavigation.Provider value={linkNavigation}>
-      <PublishedEmojiAccount value={connection}>
-        <AttachmentWindow value={attachments}>
-          <PublishedReaderWindow value={reader.value}>
-            <SearchPostHighlight value={searchHighlight}>
-              <ComposerEmojiModal value={setComposerEmoji}>
-                <DisplayPreferences value={policy.user?.display}>
-                  <OwnPublishedPost value={ownPublished}>
-                    <PublishedReactions value={publishedReactions}>
-                      <CardImageConnection value={cardImages}>
-                        <PostActionScope value={actions}>
-                          <ProfileAvatars account={connection} online={online}>
-                            <ProfileCardSettings
-                              value={{ workspace, readerZone: own?.timeZone }}
-                            >
-                              <PublishedMentionProfiles value={mentionProfiles}>
+    <ProfileAvatars account={connection} online={online}>
+      <ProfileCardSettings value={{ workspace, readerZone: own?.timeZone }}>
+        <PublishedMentionProfiles value={mentionProfiles}>
+          <PublishedLinkNavigation.Provider value={linkNavigation}>
+            <PublishedEmojiAccount value={connection}>
+              <AttachmentWindow value={attachments}>
+                <PublishedReaderWindow value={reader.value}>
+                  <SearchPostHighlight value={searchHighlight}>
+                    <ComposerEmojiModal value={setComposerEmoji}>
+                      <DisplayPreferences value={policy.user?.display}>
+                        <OwnPublishedPost value={ownPublished}>
+                          <PublishedReactions value={publishedReactions}>
+                            <CardImageConnection value={cardImages}>
+                              <PostActionScope value={actions}>
                                 {content}
-                              </PublishedMentionProfiles>
-                            </ProfileCardSettings>
-                          </ProfileAvatars>
-                        </PostActionScope>
-                      </CardImageConnection>
-                      <div role="status">
-                        {publishedReactions.notice && (
-                          <FeedbackNotice>
-                            {publishedReactions.notice}
-                          </FeedbackNotice>
-                        )}
-                      </div>
-                    </PublishedReactions>
-                    <OwnPostDialogs
-                      language={language}
-                      connection={connection}
-                      hasDraftFiles={(post) =>
-                        composerFiles?.hasDraftFiles({
-                          channelId: post.channelId,
-                          rootId: post.id,
-                        }) ?? false
-                      }
-                    />
+                              </PostActionScope>
+                            </CardImageConnection>
+                            <div role="status">
+                              {publishedReactions.notice && (
+                                <FeedbackNotice>
+                                  {publishedReactions.notice}
+                                </FeedbackNotice>
+                              )}
+                            </div>
+                          </PublishedReactions>
+                          <OwnPostDialogs
+                            language={language}
+                            connection={connection}
+                            hasDraftFiles={(post) =>
+                              composerFiles?.hasDraftFiles({
+                                channelId: post.channelId,
+                                rootId: post.id,
+                              }) ?? false
+                            }
+                          />
+                          <span className="draft-announcement" role="status">
+                            {ownNotice}
+                          </span>
+                        </OwnPublishedPost>
+                      </DisplayPreferences>
+                    </ComposerEmojiModal>
+                  </SearchPostHighlight>
+                  {composerFiles && (
                     <span className="draft-announcement" role="status">
-                      {ownNotice}
+                      {fileAnnouncement}
                     </span>
-                  </OwnPublishedPost>
-                </DisplayPreferences>
-              </ComposerEmojiModal>
-            </SearchPostHighlight>
-            {composerFiles && (
-              <span className="draft-announcement" role="status">
-                {fileAnnouncement}
-              </span>
-            )}
-            <PublishedTableScreen reader={reader} />
-            <PublishedCodeReader reader={reader} />
-          </PublishedReaderWindow>
-        </AttachmentWindow>
-      </PublishedEmojiAccount>
-    </PublishedLinkNavigation.Provider>
+                  )}
+                  <PublishedTableScreen reader={reader} />
+                  <PublishedCodeReader reader={reader} />
+                </PublishedReaderWindow>
+              </AttachmentWindow>
+            </PublishedEmojiAccount>
+          </PublishedLinkNavigation.Provider>
+        </PublishedMentionProfiles>
+      </ProfileCardSettings>
+    </ProfileAvatars>
   );
 }

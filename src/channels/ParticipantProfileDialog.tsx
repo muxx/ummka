@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
 import { isDialogBackdrop, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -123,25 +124,15 @@ function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
   const width = Math.max(0, Math.min(328, rightBound - leftBound));
   dialog.style.width = `${width}px`;
   dialog.style.left = `${Math.max(leftBound, Math.min(anchor.left, rightBound - width))}px`;
-  const body = dialog.querySelector<HTMLElement>(".profile-card-body");
-  const header = dialog.querySelector<HTMLElement>("header");
-  const height = (body?.scrollHeight ?? 0) + (header?.offsetHeight ?? 0) + 2;
-  const belowTop = Math.max(
-    topBound,
-    Math.min(anchor.bottom + gap, bottomBound),
-  );
-  const aboveBottom = Math.max(
-    topBound,
-    Math.min(anchor.top - gap, bottomBound),
-  );
+  dialog.style.maxHeight = `min(72dvh, 620px, ${Math.max(0, bottomBound - topBound)}px)`;
+  const height = dialog.getBoundingClientRect().height;
+  const belowTop = anchor.bottom + gap;
+  const aboveBottom = anchor.top - gap;
   const below = bottomBound - belowTop;
   const above = aboveBottom - topBound;
-  const opensBelow = height <= below || below >= above;
-  dialog.style.top = opensBelow ? `${belowTop}px` : "auto";
-  dialog.style.bottom = opensBelow
-    ? "auto"
-    : `${window.innerHeight - aboveBottom}px`;
-  dialog.style.maxHeight = `min(72dvh, 620px, ${opensBelow ? below : above}px)`;
+  const top =
+    height <= below || below >= above ? belowTop : aboveBottom - height;
+  dialog.style.top = `${Math.max(topBound, Math.min(top, bottomBound - height))}px`;
 }
 
 function ParticipantProfileDialog({
@@ -176,14 +167,14 @@ function ParticipantProfileDialog({
     register(element);
     closeButton.current?.focus({ preventScroll: true });
     return () => {
+      const target = origin.isConnected
+        ? origin
+        : (sourceRef?.current ?? fallback?.current);
+      const returnFocus =
+        restore.current && target ? capturePostBodyFocus(target) : undefined;
       element.close();
       register(null);
-      if (restore.current) {
-        const target = origin.isConnected
-          ? origin
-          : (sourceRef?.current ?? fallback?.current);
-        target?.focus({ preventScroll: true });
-      }
+      returnFocus?.();
     };
   }, [origin, register, sourceRef, fallback]);
   useLayoutEffect(() => {
@@ -199,8 +190,9 @@ function ParticipantProfileDialog({
     if (!element || !anchor) return;
     const viewport = window.visualViewport;
     const measure = () => {
-      const target = sourceRef?.current ?? origin;
-      if (target.isConnected) placeCard(element, target);
+      const target =
+        sourceRef?.current ?? (origin.isConnected ? origin : fallback?.current);
+      if (target?.isConnected) placeCard(element, target);
     };
     const size =
       typeof ResizeObserver !== "undefined"
@@ -216,10 +208,10 @@ function ParticipantProfileDialog({
       window.removeEventListener("resize", measure);
       viewport?.removeEventListener("resize", measure);
       viewport?.removeEventListener("scroll", measure);
-      for (const property of ["width", "left", "top", "bottom", "max-height"])
+      for (const property of ["width", "left", "top", "max-height"])
         element.style.removeProperty(property);
     };
-  }, [origin, anchor, sourceRef]);
+  }, [origin, anchor, sourceRef, fallback]);
 
   function dismiss() {
     restore.current = true;
@@ -252,8 +244,7 @@ function ParticipantProfileDialog({
         dismiss();
       }}
     >
-      <header className="window-dialog__heading">
-        <h2>{text.profile}</h2>
+      <div className="profile-card-controls">
         <button
           type="button"
           ref={closeButton}
@@ -263,7 +254,7 @@ function ParticipantProfileDialog({
         >
           <span aria-hidden="true">×</span>
         </button>
-      </header>
+      </div>
       <ReactionParticipantProfile
         account={scope.account}
         userId={scope.userId}

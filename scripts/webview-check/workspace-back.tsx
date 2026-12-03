@@ -425,12 +425,27 @@ export async function verifyWorkspaceBack(
         target: { value: "window fixture" },
       }),
     );
-    flushSync(() =>
-      fireEvent.click(form.getByRole("button", { name: "Search" })),
-    );
-    const resultsNode = await ui.findByRole(
-      "complementary",
-      { name: "Search results" },
+    const submit = form.getByRole<HTMLButtonElement>("button", {
+      name: "Search",
+    });
+    await waitFor(() => {
+      if (submit.disabled)
+        throw Error("The toolbar search is not ready to submit");
+    });
+    flushSync(() => fireEvent.click(submit));
+    const resultsNode = await waitFor(
+      () => {
+        const results = ui.queryByRole("complementary", {
+          name: "Search results",
+        });
+        if (!results) {
+          const issue = form.queryByRole("alert")?.textContent;
+          throw Error(
+            issue || "The submitted toolbar search has not opened its results",
+          );
+        }
+        return results;
+      },
       { timeout: 10000 },
     );
     if (

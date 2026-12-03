@@ -3,13 +3,7 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import {
-  hasPublishedMessage,
-  type PublishedBlock,
-  type PublishedInline,
-  publishedPostDocument,
-} from "./published-post-document.ts";
-
+import type { PublishedInline } from "./published-post-document.ts";
 export type PublishedMention = Extract<PublishedInline, { kind: "mention" }>;
 type Group = { id: string; handle: string };
 type Special = "all" | "channel" | "here";
@@ -29,43 +23,11 @@ function* localCandidates(handle: string) {
     yield handle.slice(0, end);
 }
 
-function* mentions(
-  document: readonly PublishedBlock[],
-): Generator<PublishedMention> {
-  function* inlines(
-    nodes: readonly PublishedInline[],
-  ): Generator<PublishedMention> {
-    for (const node of nodes) {
-      if (node.kind === "mention") yield node;
-      else if ("children" in node) yield* inlines(node.children);
-    }
-  }
-
-  for (const block of document) {
-    if ("children" in block) yield* inlines(block.children);
-    else if (block.kind === "quote") yield* mentions(block.blocks);
-    else if (block.kind === "list") {
-      for (const item of block.items) yield* mentions(item.blocks);
-    } else if (block.kind === "table") {
-      for (const row of [block.header, ...block.rows])
-        for (const cell of row) yield* inlines(cell);
-    }
-  }
-}
-
-export function visibleMentionNames(posts: readonly object[]) {
-  const handles = new Set<string>();
-  const names = new Set<string>();
-  for (const post of posts) {
-    if (!hasPublishedMessage(post) || !post.message.includes("@")) continue;
-    for (const { handle } of mentions(publishedPostDocument(post))) {
-      for (const name of localCandidates(handle)) {
-        handles.add(handle);
-        names.add(name);
-      }
-    }
-  }
-  return { usernames: [...names].sort(), handles: [...handles].sort() };
+export function requestedMentionNames(handles: Iterable<string>) {
+  const usernames = new Set<string>();
+  for (const handle of handles)
+    for (const name of localCandidates(handle)) usernames.add(name);
+  return [...usernames].sort();
 }
 
 export function mentionDisplayName(
@@ -79,9 +41,10 @@ export function unclaimedGroupMentions(
   handles: readonly string[],
   unmatched: (name: string) => boolean,
 ) {
-  return handles.filter((handle) =>
-    [...localCandidates(handle)].every(unmatched),
-  );
+  return handles.filter((handle) => {
+    const candidates = [...localCandidates(handle)];
+    return candidates.length > 0 && candidates.every(unmatched);
+  });
 }
 
 export function publishedMentionTarget(

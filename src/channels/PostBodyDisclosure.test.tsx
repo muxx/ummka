@@ -1,8 +1,17 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { DisclosureMention } from "./disclosure-mentions.tsx";
+import { IntegrationCardDisclosure } from "./IntegrationCardDisclosure.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import * as markdown from "./published-post-document.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
@@ -402,3 +411,175 @@ test("retains a channel row’s choice after edits and keeps the same post in an
   expect(channelAction.isConnected).toBe(false);
   expect(threadAction.isConnected).toBe(false);
 });
+
+test("a folded message mounts only readable mentions and restores its tail on expansion", async () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 600, 1500);
+      return new DOMRect(
+        0,
+        this.closest("[data-disclosure-mention=tail]") ? 1400 : 20,
+        100,
+        18,
+      );
+    },
+  );
+  render(
+    <PostBodyDisclosure locale="en">
+      <DisclosureMention handle="first" literal="@first">
+        First profile
+      </DisclosureMention>
+      <DisclosureMention handle="tail" literal="@tail">
+        Tail profile
+      </DisclosureMention>
+    </PostBodyDisclosure>,
+  );
+  expect(screen.getByText("First profile")).toBeTruthy();
+  expect(screen.getByText("@tail")).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Show full message" }));
+  expect(screen.getByText("Tail profile")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Collapse message" }));
+  expect(screen.getByText("@tail")).toBeTruthy();
+});
+
+test.each(["post", "attachment"])(
+  "a nested content change moves a mention across a fixed %s cutoff",
+  async (surface) => {
+    const cutoff = surface === "post" ? 720 : 360;
+    const range = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const r = range();
+      r.getClientRects = () =>
+        [new DOMRect(0, cutoff - 20, 50, 20)] as unknown as DOMRectList;
+      return r;
+    });
+    const remove = vi.fn();
+    const register = vi.fn(() => remove);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (
+          this.classList.contains(contentClass) ||
+          this.classList.contains("published-card-body")
+        )
+          return new DOMRect(0, 0, 390, 1018);
+        if (this.classList.contains(viewportClass))
+          return new DOMRect(0, 0, 390, 720);
+        const resolved = document.querySelector("[data-emoji-cell] img");
+        return new DOMRect(15, resolved ? cutoff - 20 : cutoff + 20, 0, 0);
+      },
+    );
+    const table = (
+      <table>
+        <tbody>
+          <tr>
+            <td data-emoji-cell="">:custom:</td>
+          </tr>
+          <tr>
+            <td>
+              <DisclosureMention
+                handle="sample"
+                literal="@sample"
+                register={register}
+              >
+                Sample
+              </DisclosureMention>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    );
+    const result = render(
+      surface === "post" ? (
+        <PostBodyDisclosure locale="en">{table}</PostBodyDisclosure>
+      ) : (
+        <IntegrationCardDisclosure locale="en" label="Synthetic attachment">
+          {table}
+        </IntegrationCardDisclosure>
+      ),
+    );
+    const cell = result.getByText(":custom:");
+    expect(register).not.toHaveBeenCalled();
+    await act(async () => cell.replaceChildren(document.createElement("img")));
+    expect(register).toHaveBeenCalledWith("sample", undefined);
+    await act(async () => cell.replaceChildren(":custom:"));
+    expect(remove).toHaveBeenCalledOnce();
+  },
+);
+
+test("resolving a handle across the fold keeps its registration stable", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains(contentClass))
+        return new DOMRect(0, 0, 340, 900);
+      if (this.classList.contains(viewportClass))
+        return new DOMRect(0, 0, 340, 720);
+      const top =
+        this.hasAttribute("data-mention-origin") || this.textContent === "@jo"
+          ? 705
+          : 727;
+      return new DOMRect(0, top, 100, 18);
+    },
+  );
+  const register = vi.fn();
+  const view = render(
+    <PostBodyDisclosure locale="en">
+      <DisclosureMention handle="jo" literal="@jo">
+        <span ref={register}>Joseph Longname</span>
+      </DisclosureMention>
+    </PostBodyDisclosure>,
+  );
+  for (let frame = 0; frame < 7; frame++) {
+    resized();
+    expect(view.container.querySelector("[data-mention-clipped]")).toBeNull();
+    expect(screen.getByText("Joseph Longname")).toBeTruthy();
+  }
+  expect(register).toHaveBeenCalledOnce();
+});
+
+test.each([718, 722])(
+  "a resize transfers focus when the mention marker is clipped and its button starts at %i px",
+  (buttonTop) => {
+    let height = 500;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains(contentClass))
+          return new DOMRect(0, 0, 500, height);
+        if (this.classList.contains(viewportClass))
+          return new DOMRect(0, 0, 500, Math.min(720, height));
+        return new DOMRect(
+          0,
+          height <= 720
+            ? 100
+            : this.hasAttribute("data-mention-origin")
+              ? 720
+              : buttonTop,
+          110,
+          18,
+        );
+      },
+    );
+    const scroll = vi.fn();
+    const previous = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    onTestFinished(() => {
+      HTMLElement.prototype.scrollIntoView = previous;
+    });
+    render(
+      <PostBodyDisclosure locale="en">
+        <DisclosureMention handle="tail" literal="@tail">
+          <button type="button">Tail profile</button>
+        </DisclosureMention>
+      </PostBodyDisclosure>,
+    );
+    screen.getByRole("button", { name: "Tail profile" }).focus();
+    height = 800;
+    resized();
+    expect(screen.getByText("@tail")).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Show full message" }),
+    );
+    expect(scroll).toHaveBeenCalledOnce();
+  },
+);

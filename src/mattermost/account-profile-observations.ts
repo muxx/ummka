@@ -65,6 +65,7 @@ type ProfileObserver = {
 type Entry = {
   profile: ChannelProfile;
   source: Source;
+  cardOrder?: bigint;
   verifiedBy: WeakSet<object>;
   ownEdits?: OwnProfileEdits;
   grantedThrough: bigint;
@@ -136,6 +137,38 @@ function eligibleProfiles(ids: readonly string[] | null) {
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
+  // An ID without a profile retains an exact claim across an ID refusal.
+  // A refused username has neither, and only a newer signed match may restore it.
+  type Binding = {
+    order: number;
+    id?: string;
+    profile?: ChannelProfile;
+    claimFloor?: bigint;
+    // Reads can advance without changing ownership or signed group eligibility.
+    lookup?: { revision: bigint; id: string | null; ambiguous: boolean };
+    ambiguous?: boolean;
+    refused?: boolean;
+  };
+  const mentionOwners = new Map<string, Binding>();
+  const visibleNames = new Map<object, ReadonlySet<string>>();
+  function isMentionVisible(name: string) {
+    return [...visibleNames.values()].some((names) => names.has(name));
+  }
+  function trimMentions() {
+    if (mentionOwners.size <= retainedProfiles) return false;
+    const views = [...visibleNames.values()];
+    const dormant: string[] = [];
+    // A denied username has no cached profile. Its signed decision lives
+    // until a newer match or the end of this account session.
+    for (const [name, binding] of mentionOwners) {
+      if (!binding.refused && !views.some((names) => names.has(name)))
+        dormant.push(name);
+    }
+    const excess = dormant.length - retainedProfiles;
+    if (excess <= 0) return false;
+    for (const name of dormant.slice(0, excess)) mentionOwners.delete(name);
+    return true;
+  }
   const active = new Map<object, ReadonlySet<string>>();
   const listeners = new Set<() => void>();
   const reads = new Set<{
@@ -144,6 +177,7 @@ export function createWarmAuthorProfiles() {
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
     confirmedDuringRead: Map<string, bigint>;
+    cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
   }>();
@@ -169,12 +203,140 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
+  function applyOwnershipSnapshot(
+    name: string,
+    revision: bigint,
+    id: string | null,
+    ambiguous: boolean,
+  ) {
+    const prior = mentionOwners.get(name);
+    if (
+      (!prior && !isMentionVisible(name)) ||
+      revision < (prior?.claimFloor ?? 0n) ||
+      revision < (prior?.lookup?.revision ?? 0n)
+    )
+      return;
+    const binding = prior ?? { order: 0 };
+    const previous = binding.lookup;
+    binding.lookup = { revision, id, ambiguous };
+    if (!prior) mentionOwners.set(name, binding);
+    return {
+      binding,
+      ownershipChanged: previous
+        ? previous.id !== id || previous.ambiguous !== ambiguous
+        : id === null,
+    };
+  }
+
+  function conflictsWithSnapshot(
+    binding: Binding | undefined,
+    id: string,
+    revision: bigint,
+  ) {
+    const lookup = binding?.lookup;
+    return lookup && revision <= lookup.revision && lookup.id !== id;
+  }
+
+  function withholdName(
+    binding: Binding,
+    revision: bigint,
+    ambiguous: boolean,
+    deniedId?: string,
+  ) {
+    if (
+      binding.claimFloor === revision &&
+      !binding.profile &&
+      binding.id === deniedId &&
+      Boolean(binding.ambiguous) === ambiguous
+    )
+      return false;
+    binding.claimFloor = revision;
+    binding.id = deniedId;
+    binding.profile = undefined;
+    binding.ambiguous = ambiguous;
+    return true;
+  }
+  function recordClaim(
+    name: string,
+    id: string,
+    grant: bigint,
+    committed = false,
+  ) {
+    const binding = mentionOwners.get(name);
+    const floor = binding?.claimFloor ?? 0n;
+    if (!grant || grant < floor || conflictsWithSnapshot(binding, id, grant))
+      return false;
+    if (grant === floor) {
+      // A projected profile can arrive before the native ownership receipt.
+      if (!committed || !binding || binding.id || binding.refused) return false;
+      binding.id = id;
+      binding.ambiguous = false;
+      return true;
+    }
+    if (binding?.id === id) {
+      binding.claimFloor = grant;
+      return false;
+    }
+    if (
+      grant <= wholeProfileOrder(binding?.profile) ||
+      (!binding && !isMentionVisible(name))
+    )
+      return false;
+    mentionOwners.set(name, {
+      lookup: binding?.lookup,
+      order: binding?.order ?? 0,
+      id: committed && !binding?.refused ? id : undefined,
+      ambiguous: !committed && binding?.ambiguous,
+      claimFloor: grant,
+      refused: binding?.refused,
+    });
+    return true;
+  }
+
+  function reconcileOwner(name: string, id: string, revision: bigint) {
+    const changed = recordClaim(name, id, revision, true);
+    const binding = mentionOwners.get(name);
+    const accepted = rows.get(id);
+    // The profile body and its username receipt may arrive in either order.
+    if (
+      binding?.id !== id ||
+      binding.claimFloor !== revision ||
+      binding.refused ||
+      !accepted?.profile ||
+      accepted.profile.username !== name ||
+      accepted.profile.deleteAt ||
+      accepted.grantedThrough === 0n ||
+      binding.profile === accepted.profile
+    )
+      return changed;
+    binding.profile = accepted.profile;
+    return true;
+  }
+
   function observed(id: string) {
     const entry = rows.get(id);
     return entry?.profile &&
       (entry.grantedThrough > 0n || entry.source !== "saved")
       ? entry.profile
       : null;
+  }
+
+  function updateCard(
+    id: string,
+    entry: Entry,
+    details: ChannelProfile["cardDetails"],
+    order: bigint,
+    deniedThrough = entry.deniedThrough,
+  ) {
+    const profile = { ...entry.profile };
+    if (details) profile.cardDetails = details;
+    else delete profile.cardDetails;
+    rows.set(id, { ...entry, profile, cardOrder: order, deniedThrough });
+    for (const binding of mentionOwners.values()) {
+      if (binding.id === id && binding.profile) binding.profile = profile;
+    }
+    for (const observer of profileObservers) observer.changed(id, profile);
+    changed();
   }
 
   function applyOwnEdit(
@@ -259,6 +421,171 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
+    pinMentionNames(owner: object, names: ReadonlySet<string>) {
+      if (closed) return;
+      if (names.size) visibleNames.set(owner, names);
+      else visibleNames.delete(owner);
+      if (trimMentions()) changed();
+    },
+    selectMentionOwners(names: ReadonlySet<string>) {
+      type Snapshot = {
+        profile: ChannelProfile | null | undefined;
+        lookup?: Binding["lookup"];
+        order: number;
+        blocksGroup: boolean;
+        withholdsAlias: boolean;
+        ownershipRevision: bigint;
+      };
+      let selected = new Map<string, Snapshot>();
+      let seen = -1;
+      return () => {
+        if (seen === revision) return selected;
+        seen = revision;
+        const next = new Map<string, Snapshot>();
+        for (const name of names) {
+          const binding = mentionOwners.get(name);
+          if (!binding) continue;
+          const previous = selected.get(name);
+          const lookupOnly =
+            binding.lookup &&
+            !binding.order &&
+            binding.claimFloor === undefined;
+          const profile = lookupOnly ? undefined : (binding.profile ?? null);
+          const blocksGroup = Boolean(binding.ambiguous || binding.id);
+          const withholdsAlias =
+            !profile && Boolean(binding.refused || blocksGroup);
+          const ownershipRevision = binding.claimFloor ?? 0n;
+          next.set(
+            name,
+            previous?.order === binding.order &&
+              previous.profile === profile &&
+              previous.lookup === binding.lookup &&
+              previous.blocksGroup === blocksGroup &&
+              previous.withholdsAlias === withholdsAlias &&
+              previous.ownershipRevision === ownershipRevision
+              ? previous
+              : {
+                  profile,
+                  lookup: binding.lookup,
+                  order: binding.order,
+                  blocksGroup,
+                  withholdsAlias,
+                  ownershipRevision,
+                },
+          );
+        }
+        if (
+          next.size !== selected.size ||
+          [...next].some(([name, row]) => selected.get(name) !== row)
+        )
+          selected = next;
+        return selected;
+      };
+    },
+    clearWarmMentionProfiles() {
+      let removed = false;
+      for (const [name, binding] of mentionOwners) {
+        if (binding.profile) {
+          // A disconnect ends the signed lookup cycle. SQLite's ordered
+          // username binding still applies to aliases held by open windows.
+          if (binding.lookup)
+            mentionOwners.set(name, { order: 0, lookup: binding.lookup });
+          else mentionOwners.delete(name);
+          removed = true;
+        }
+      }
+      if (removed) changed();
+    },
+    observeSavedNames(
+      names: readonly string[],
+      owners: Readonly<Record<string, string>>,
+      ambiguous: readonly string[],
+      revision: bigint,
+    ) {
+      if (closed) return;
+      let updated = false;
+      for (const name of names) {
+        const id = Object.hasOwn(owners, name) ? owners[name] : null;
+        const contested = ambiguous.includes(name);
+        const snapshot = applyOwnershipSnapshot(name, revision, id, contested);
+        if (!snapshot) continue;
+        const { binding, ownershipChanged } = snapshot;
+        // A read advances the ordering fence even when a signed target stays
+        // valid. Only an ownership change invalidates a pane's earlier lookup.
+        const changedOwner = binding.profile
+          ? binding.profile.id !== id
+          : ownershipChanged;
+        if (id !== null) {
+          if (changedOwner && reconcileOwner(name, id, revision))
+            updated = true;
+        } else if (
+          (contested || (changedOwner && (!binding.id || binding.profile))) &&
+          withholdName(binding, revision, contested)
+        )
+          updated = true;
+      }
+      if (updated) changed();
+    },
+    nextMentionOrder: () => ++observationOrder,
+    observeMentionMatch(name: string, order: number) {
+      if (closed) return;
+      const prior = mentionOwners.get(name);
+      // The signed response orders refusals as soon as its chunk commits.
+      // Publishing the target still requires the current saved name binding.
+      if (prior) prior.order = Math.max(prior.order, order);
+      else {
+        mentionOwners.set(name, { order });
+        trimMentions();
+      }
+    },
+    rememberMention(
+      name: string,
+      order: number,
+      profile?: ChannelProfile,
+      matched = false,
+      snapshotOrder = profile?.nameObservation,
+    ) {
+      const revision = BigInt(snapshotOrder ?? "0");
+      if (closed) return;
+      const previous = mentionOwners.get(name);
+      if (previous && previous.order > order) return;
+      // Reusing a saved alias keeps its label but adds no signed evidence.
+      const signedOrder = !profile || matched ? order : (previous?.order ?? 0);
+      if (profile) {
+        const current = rows.get(profile.id);
+        if (
+          current &&
+          (!current.profile ||
+            current.profile.username !== name ||
+            current.profile.deleteAt)
+        )
+          return;
+        if (previous?.refused && !matched) return;
+        if (
+          revision < (previous?.claimFloor ?? 0n) ||
+          conflictsWithSnapshot(previous, profile.id, revision)
+        )
+          return;
+        if (wholeProfileOrder(previous?.profile) > wholeProfileOrder(profile))
+          return;
+        if (previous?.profile === profile && previous.order === signedOrder) {
+          previous.claimFloor = revision;
+          return;
+        }
+      }
+      mentionOwners.delete(name);
+      mentionOwners.set(name, {
+        lookup: previous?.lookup,
+        order: signedOrder,
+        id: profile?.id,
+        profile,
+        claimFloor: profile ? revision : previous?.claimFloor,
+        refused: !profile,
+        ambiguous: !profile && previous?.ambiguous,
+      });
+      trimMentions();
+      changed();
+    },
     observed,
     confirmed(id: string) {
       const profile = observed(id);
@@ -276,12 +603,75 @@ export function createWarmAuthorProfiles() {
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
         confirmedDuringRead: new Map<string, bigint>(),
+        cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
       };
       const receipts = new Map<string, ProfileVisibility>();
+      let aliasReceipt: Readonly<Record<string, string | null>> | undefined;
       if (!closed) reads.add(pending);
       return {
+        order: readOrder,
+        observeMentionClaims(
+          claims: Readonly<Record<string, string | null>>,
+          revision: bigint,
+          ambiguousNames: readonly string[] = [],
+          withdrawnId?: string,
+        ) {
+          if (!reads.has(pending)) return;
+          aliasReceipt = claims;
+          let replaced = false;
+          for (const [name, id] of Object.entries(claims)) {
+            const ambiguous = ambiguousNames.includes(name);
+            const snapshot = applyOwnershipSnapshot(
+              name,
+              revision,
+              id,
+              ambiguous,
+            );
+            if (id !== null) {
+              // A later read can already have confirmed this commit's owner.
+              const current = mentionOwners.get(name)?.lookup;
+              if (
+                current?.id === id &&
+                reconcileOwner(name, id, current.revision)
+              )
+                replaced = true;
+            } else if (
+              snapshot &&
+              withholdName(snapshot.binding, revision, ambiguous, withdrawnId)
+            ) {
+              replaced = true;
+            }
+          }
+          if (replaced) changed();
+        },
+        publishCard(
+          id: string,
+          details: NonNullable<ChannelProfile["cardDetails"]>,
+          order: bigint,
+        ) {
+          const entry = rows.get(id);
+          if (
+            !reads.has(pending) ||
+            !entry?.profile ||
+            entry.profile.isBot ||
+            entry.profile.deleteAt ||
+            order <= entry.deniedThrough ||
+            order <= (pending.deniedThrough.get(id) ?? 0n) ||
+            order <= (entry.cardOrder ?? 0n) ||
+            order <= (pending.cardDuringRead.get(id) ?? 0n)
+          )
+            return;
+          for (const active of reads) {
+            if (
+              active.visible.has(id) &&
+              order > (active.cardDuringRead.get(id) ?? 0n)
+            )
+              active.cardDuringRead.set(id, order);
+          }
+          updateCard(id, entry, details, order);
+        },
         laterEditValues(id: string) {
           const entry = rows.get(id);
           const values: PatchUserRequest = {};
@@ -317,6 +707,20 @@ export function createWarmAuthorProfiles() {
             receipts.set(id, observation);
             const order = BigInt(observation.deniedThrough);
             if (!order) continue;
+            const entry = rows.get(id);
+            if (
+              entry?.profile &&
+              entry.grantedThrough > order &&
+              entry.deniedThrough < order
+            ) {
+              // This refusal predates the winning body but can supersede its live card.
+              if ((entry.cardOrder ?? 0n) <= order)
+                updateCard(id, entry, undefined, order, order);
+              else {
+                entry.deniedThrough = order;
+                changed();
+              }
+            }
             for (const active of reads) {
               if (
                 active.visible.has(id) &&
@@ -449,12 +853,22 @@ export function createWarmAuthorProfiles() {
                 ownEdits = ownEditsAfter(ownEdits, readOrder);
                 pending.ownEdits?.delete(id);
               }
+              // Profile body observations carry no live contact metadata.
+              const profile =
+                !candidate.cardDetails &&
+                !candidate.isBot &&
+                !candidate.deleteAt &&
+                prior?.profile.cardDetails
+                  ? { ...candidate, cardDetails: prior.profile.cardDetails }
+                  : candidate;
               next = {
-                profile: ownEdits
-                  ? withOwnEdits(candidate, ownEdits)
-                  : candidate,
+                profile: ownEdits ? withOwnEdits(profile, ownEdits) : profile,
                 ownEdits,
                 source: observedSource,
+                cardOrder:
+                  candidate.isBot || candidate.deleteAt
+                    ? grant
+                    : prior?.cardOrder,
                 verifiedBy,
                 grantedThrough: grant,
                 deniedThrough: denial,
@@ -463,6 +877,39 @@ export function createWarmAuthorProfiles() {
             } else if (lane === "server" || previousState?.profile === null) {
               next = { profile: null, deniedThrough: denial };
               for (const active of reads) active.ownEdits?.delete(id);
+            }
+            // Keep a known ID through a refusal so a later accepted exact grant can restore it.
+            if (lane !== "saved" || grant > 0n) {
+              for (const [name, binding] of mentionOwners) {
+                if (binding.id === id) {
+                  const value = next?.profile;
+                  if (
+                    value?.username === name &&
+                    ((binding.lookup && binding.lookup.id !== id) ||
+                      (aliasReceipt && aliasReceipt[name] !== id))
+                  )
+                    continue;
+                  if (grant > (binding.claimFloor ?? 0n))
+                    binding.claimFloor = grant;
+                  if (value && (value.username !== name || value.deleteAt)) {
+                    mentionOwners.set(name, {
+                      lookup: binding.lookup,
+                      order: binding.order,
+                      claimFloor: binding.claimFloor,
+                    });
+                    replaced = true;
+                  } else if (binding.profile !== value) {
+                    binding.profile = value ?? undefined;
+                    replaced = true;
+                  }
+                }
+              }
+              if (
+                !aliasReceipt &&
+                next?.profile &&
+                recordClaim(next.profile.username, id, grant)
+              )
+                replaced = true;
             }
             rows.delete(id);
             if (next !== undefined) rows.set(id, next);
@@ -527,6 +974,8 @@ export function createWarmAuthorProfiles() {
       for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
+      mentionOwners.clear();
+      visibleNames.clear();
       active.clear();
       for (const observer of profileObservers) observer.close();
       profileObservers.clear();

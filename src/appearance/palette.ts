@@ -29,6 +29,7 @@ const lightAccent = "#22706a";
 const surfaces = {
   light: {
     canvas: "#ffffff",
+    "profile-away": "#916617",
     text: "#18222f",
     muted: "#556171",
     "quote-text": "#4b5767",
@@ -57,6 +58,7 @@ const surfaces = {
   },
   dark: {
     canvas: "#121a25",
+    "profile-away": "#ddac42",
     text: "#e8edf3",
     muted: "#a5b1c0",
     "quote-text": "#b7c1cd",
@@ -129,6 +131,10 @@ function colorsFor(
   const weight = mode === "light" ? 0.36 : 0.26;
   return {
     ...surface,
+    "profile-presence":
+      contrast(presence, surface.canvas) >= 3
+        ? presence
+        : mix(presence, 0.45, surface.text),
     "reaction-ink-rgb": rgb(surface.text).join(", "),
     navigation,
     selected,
