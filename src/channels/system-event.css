@@ -1,7 +1,8 @@
 :is(.channel-timeline, .thread-feed) .timeline-post[data-system-event] {
   --published-body-size: 0.9rem;
   font-size: var(--published-body-size);
-  line-height: 1.48;
+  --event-line-height: 1.48;
+  line-height: var(--event-line-height);
   padding-block: 4px;
   color: var(--muted);
 }
@@ -9,7 +10,7 @@
   grid-area: 1 / 1;
   justify-self: center;
   align-self: start;
-  margin-block-start: calc((1lh - 17px) / 2);
+  margin-block-start: calc((1em * var(--event-line-height) - 17px) / 2);
 }
 .timeline-post[data-system-event] > .timeline-post-body {
   display: flex;
@@ -43,6 +44,14 @@
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 0.13em;
+}
+@media (pointer: coarse) {
+  .system-event__link {
+    display: inline-flex;
+    align-items: flex-start;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
 }
 .system-event__text time {
   white-space: nowrap;

@@ -181,7 +181,7 @@
 }
 :is(.published-post, .system-event__text)
   button.published-mention:is(:active, [data-touch-pressed]) {
-  background: color-mix(in srgb, var(--accent) 22%, var(--canvas));
+  background: color-mix(in srgb, var(--accent) 15%, var(--canvas));
   text-decoration: underline;
 }
 @media (forced-colors: active) {
