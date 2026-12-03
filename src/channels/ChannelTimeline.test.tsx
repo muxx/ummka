@@ -1059,10 +1059,49 @@ test("an outward gesture loads a short window without a scroll event", () => {
   expect(load).not.toHaveBeenCalled();
   fireEvent.wheel(pane, { deltaY: -60 });
   fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 40 }] });
+  fireEvent.touchMove(pane, { touches: [{ clientX: 20, clientY: 65 }] });
   fireEvent.keyDown(pane, { key: "PageUp" });
   expect(load.mock.calls).toEqual([
     ["older", "before"],
     ["newer", "after"],
     ["older", "before"],
+    ["older", "before"],
   ]);
 });
+
+test.each(["released pointer", "pending wheel"])(
+  "a permalink jump cannot reuse a %s to paginate",
+  (source) => {
+    const history = page(post("first", 10), post("last", 20));
+    history.older = { kind: "more", postId: "before" };
+    history.newer = { kind: "more", postId: "after" };
+    const load = vi.fn();
+    const view = (address?: { requestId: number; anchorId: string }) => (
+      <ChannelTimeline
+        {...base}
+        page={history}
+        address={address}
+        onReadEdge={load}
+      />
+    );
+    const { rerender } = render(view());
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1000 },
+    });
+    pane.scrollTop = 800;
+    fireEvent.scroll(pane);
+    if (source === "released pointer") {
+      fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
+      fireEvent.pointerUp(pane, { pointerType: "mouse", button: 0 });
+    } else fireEvent.wheel(pane, { deltaY: -120 });
+    rerender(view({ requestId: 1, anchorId: "first" }));
+    expect(document.activeElement).toBe(
+      screen.getByText("first").closest("article"),
+    );
+    pane.scrollTop = 0;
+    fireEvent.scroll(pane);
+    expect(load).not.toHaveBeenCalled();
+  },
+);

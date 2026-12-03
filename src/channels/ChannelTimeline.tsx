@@ -149,7 +149,7 @@ type ScrollSnapshot = ReadingSnapshot & {
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   private userScrollTop?: number;
-  private touchStart?: { x: number; y: number };
+  private touchPoint?: { x: number; y: number; scrolling: boolean };
 
   private startUserScroll(delta = 0) {
     const pane = this.pane.current;
@@ -207,6 +207,7 @@ class TimelineScroller extends Component<ScrollProps> {
         `[data-post-id="${CSS.escape(id)}"]`,
       );
     if (!pane || !row) return false;
+    this.userScrollTop = undefined;
     this.lastCorrection = undefined;
     this.followedEndAt = undefined;
     row.focus({ preventScroll: true });
@@ -220,6 +221,7 @@ class TimelineScroller extends Component<ScrollProps> {
   }
   focusUnread(id: string, loaded = false) {
     const pane = this.pane.current;
+    this.userScrollTop = undefined;
     if (!pane || !focusLiveUnread(pane, id, loaded)) return false;
     this.cancelArrival();
     this.lastCorrection = undefined;
@@ -311,6 +313,7 @@ class TimelineScroller extends Component<ScrollProps> {
     disclosure: (place) => {
       const pane = this.pane.current;
       if (place.pane !== pane) return;
+      this.userScrollTop = undefined;
       restoreDisclosurePosition(place);
       this.lastCorrection = undefined;
       this.followedEndAt = undefined;
@@ -577,6 +580,7 @@ class TimelineScroller extends Component<ScrollProps> {
     place: TimelinePlace | null,
     fragment?: ReadingFragment,
   ) {
+    this.userScrollTop = undefined;
     const restored = this.props.restoredPosition;
     const returning = restored && restored.requestId !== this.restoredRequest;
     if (returning) {
@@ -649,23 +653,43 @@ class TimelineScroller extends Component<ScrollProps> {
           }}
           onTouchStartCapture={({ touches }) => {
             const finger = touches[0];
-            this.touchStart =
+            this.touchPoint =
               touches.length === 1
-                ? { x: finger.clientX, y: finger.clientY }
+                ? { x: finger.clientX, y: finger.clientY, scrolling: false }
                 : undefined;
           }}
           onTouchMoveCapture={({ touches }) => {
-            const start = this.touchStart;
+            const previous = this.touchPoint;
+            if (touches.length !== 1) {
+              this.touchPoint = undefined;
+              return;
+            }
+            if (!previous) return;
             const finger = touches[0];
-            if (!start || touches.length !== 1) return;
-            const delta = start.y - finger.clientY;
+            const delta = previous.y - finger.clientY;
+            const horizontal = Math.abs(previous.x - finger.clientX);
             if (
-              Math.abs(delta) > Math.max(8, Math.abs(start.x - finger.clientX))
+              !previous.scrolling &&
+              Math.abs(delta) <= Math.max(8, horizontal)
             )
-              this.startUserScroll(delta);
+              return;
+            this.touchPoint = {
+              x: finger.clientX,
+              y: finger.clientY,
+              scrolling: true,
+            };
+            if (Math.abs(delta) > horizontal) this.startUserScroll(delta);
           }}
-          onPointerDownCapture={(event) => {
-            if (event.target === event.currentTarget) this.startUserScroll();
+          onPointerDown={(event) => {
+            if (
+              event.pointerType === "mouse" &&
+              event.button === 0 &&
+              event.target === event.currentTarget
+            )
+              this.startUserScroll();
+          }}
+          onPointerUp={(event) => {
+            if (event.pointerType === "mouse") this.userScrollTop = undefined;
           }}
           onKeyDown={(event) => {
             if (

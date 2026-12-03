@@ -9061,6 +9061,18 @@ test("a visible archived counter opens the list without making a write", async (
   expect(account.addOwnReaction).not.toHaveBeenCalled();
 });
 
+test("holding a channel message opens its actions while scroll pagination is enabled", async () => {
+  mount(true, true);
+  const body = await screen.findByText(root.message);
+  mockPointerHit(() => body);
+  const touch = { pointerType: "touch", pointerId: 7, isPrimary: true };
+  fireEvent.pointerDown(body, touch);
+  expect(
+    await screen.findByRole("dialog", { name: "Message actions" }),
+  ).toBeTruthy();
+  fireEvent.pointerUp(body, touch);
+});
+
 test("releasing the long press cannot select the person underneath it", async () => {
   const first = channelProfile({
     id: foreign,
