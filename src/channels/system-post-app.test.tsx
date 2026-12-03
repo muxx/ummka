@@ -1520,28 +1520,47 @@ test("a startup directory error lets a user decline the queued link", async () =
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
 });
 
-test("the empty team screen lets a pending lookup release the next link", async () => {
-  queue.push({ id: "first", href: href(root.id) });
-  const { account } = boot();
-  account.readJoinedTeams.mockResolvedValue({ teams: [], selectedTeam: null });
-  account.readPostDestination.mockImplementationOnce(
-    () => new Promise<never>(() => undefined),
-  );
-  await screen.findByText("You haven’t joined any teams on this server yet.");
-  await waitFor(() =>
-    expect(account.readPostDestination).toHaveBeenCalledOnce(),
-  );
-  act(() => enqueue("next", href(reply.id)));
-  expect(acks).toEqual([]);
-  closeLink();
-  await waitFor(() =>
-    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-      root.id,
-      reply.id,
-    ]),
-  );
-  expect(acks.map(({ id }) => id)).toEqual(["first"]);
-});
+test.each(["empty directory", "no selected team"] as const)(
+  "a settled startup with $0 lets a pending lookup release the next link",
+  async (state) => {
+    queue.push({ id: "first", href: href(root.id) });
+    const { account } = boot({ initialTeam: null });
+    if (state === "empty directory")
+      account.readJoinedTeams.mockResolvedValue({
+        teams: [],
+        selectedTeam: null,
+      });
+    account.readPostDestination.mockImplementationOnce(
+      () => new Promise<never>(() => undefined),
+    );
+    if (state === "empty directory") {
+      await screen.findByText(
+        "You haven’t joined any teams on this server yet.",
+      );
+    } else {
+      await screen.findByRole("heading", { name: "Choose a team" });
+      expect(
+        screen.queryByText("You haven’t joined any teams on this server yet."),
+      ).toBeNull();
+    }
+    const decline = await screen.findByRole("button", {
+      name: "Don’t open this link",
+    });
+    await waitFor(() =>
+      expect(account.readPostDestination).toHaveBeenCalledOnce(),
+    );
+    act(() => enqueue("next", href(reply.id)));
+    expect(acks).toEqual([]);
+    fireEvent.click(decline);
+    await waitFor(() =>
+      expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+        root.id,
+        reply.id,
+      ]),
+    );
+    expect(acks[0]?.id).toBe("first");
+  },
+);
 
 test.skipIf(isMobile)(
   "copy feedback gets space while a link error is open",
