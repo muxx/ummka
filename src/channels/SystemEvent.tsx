@@ -1,4 +1,13 @@
-import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type Dispatch,
+  Fragment,
+  type SetStateAction,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
@@ -14,6 +23,48 @@ type Member = Extract<
 >;
 
 export type GroupedMember = Member & { postId: string };
+
+export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
+export const EventProfileFocus = createContext<Dispatch<
+  SetStateAction<EventProfileGroup | null>
+> | null>(null);
+export function useEventProfileFocus(
+  id: string | undefined,
+  members?: readonly GroupedMember[],
+) {
+  const hold = useContext(EventProfileFocus);
+  const inside = useRef(false);
+  return {
+    onFocusCapture(event: React.FocusEvent<HTMLDivElement>) {
+      if (
+        !id ||
+        !hold ||
+        !(event.target instanceof Element) ||
+        !event.target.closest('button[aria-haspopup="dialog"], dialog')
+      )
+        return;
+      inside.current = true;
+      hold((current) =>
+        current?.id === id
+          ? current
+          : {
+              id,
+              members:
+                members && new Set(members.map((member) => member.postId)),
+            },
+      );
+    },
+    onBlurCapture() {
+      if (!inside.current || !hold || !id) return;
+      inside.current = false;
+      // Focus goes through the portal when the profile opens, and back to the name on close.
+      queueMicrotask(() => {
+        if (!inside.current)
+          hold((current) => (current?.id === id ? null : current));
+      });
+    },
+  };
+}
 
 export function EventIcon({ type }: { type: string }) {
   const path =

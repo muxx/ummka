@@ -37,6 +37,7 @@ import {
   EventIcon,
   type GroupedMember,
   SystemEventText,
+  useEventProfileFocus,
 } from "./SystemEvent.tsx";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
 import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
@@ -265,6 +266,7 @@ export function TimelinePost({
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
   const system = !post.outgoing && isChannelSystemEvent(post.type);
+  const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const postElement = useRef<HTMLElement>(null);
@@ -622,7 +624,7 @@ export function TimelinePost({
         !post.outgoing &&
         post.channelEvent &&
         !(addressed && search?.postId === post.id) ? (
-          <div className="system-event__text">
+          <div className="system-event__text" {...profileFocus}>
             <SystemEventText
               post={post}
               author={author}

@@ -1,8 +1,12 @@
-import { type ReactNode, useContext, useMemo } from "react";
+import { type ReactNode, useContext, useMemo, useState } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
-import type { GroupedMember } from "./SystemEvent.tsx";
+import {
+  EventProfileFocus,
+  type EventProfileGroup,
+  type GroupedMember,
+} from "./SystemEvent.tsx";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 
 import {
@@ -123,6 +127,9 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
+  const [profileGroup, setProfileGroup] = useState<EventProfileGroup | null>(
+    null,
+  );
   const formats = useMemo(
     () => ({
       key: new Intl.DateTimeFormat("sv-SE", {
@@ -181,7 +188,10 @@ export function TimelineDays({
       own ? timelinePostPresentation(post, own, surface).post : post,
     );
     const first =
-      separateEvents && !separateEvents.has(post.id) && valid
+      separateEvents &&
+      !separateEvents.has(post.id) &&
+      valid &&
+      (!profileGroup || profileGroup.id !== post.id || profileGroup.members)
         ? eligibleAddition(post)
         : undefined;
     if (first && separateEvents) {
@@ -195,6 +205,9 @@ export function TimelineDays({
           next.channelId !== first.channelId ||
           (nextIndex > index && nextIndex === boundary?.index) ||
           separateEvents.has(next.id) ||
+          (nextIndex > index && next.id === profileGroup?.id) ||
+          (profileGroup?.id === post.id &&
+            !profileGroup.members?.has(next.id)) ||
           !Number.isFinite(next.createAt) ||
           next.createAt < first.createAt ||
           next.createAt - first.createAt >= 300_000 ||
@@ -218,7 +231,7 @@ export function TimelineDays({
     previous = valid ? member : undefined;
   }
   return (
-    <>
+    <EventProfileFocus.Provider value={setProfileGroup}>
       {boundary?.index === 0 && boundary.node}
       {days.map(({ key, full, label, iso, rows }) => (
         <div key={key} className="timeline-day-group">
@@ -238,6 +251,6 @@ export function TimelineDays({
         boundary.index > 0 &&
         boundary.index === messages.length &&
         boundary.node}
-    </>
+    </EventProfileFocus.Provider>
   );
 }
