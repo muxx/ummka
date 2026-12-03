@@ -52,16 +52,16 @@ fn save_windowed<R: Runtime>(window: &WebviewWindow<R>) {
     };
     // Tauri owns the NSWindow and dispatches its native events on the main thread.
     let native = unsafe { &*pointer.cast::<NSWindow>() };
-    save_frame(native);
-}
-
-fn save_frame(native: &NSWindow) {
     if !native.isVisible()
         || native.isMiniaturized()
         || native.styleMask().contains(NSWindowStyleMask::FullScreen)
     {
         return;
     }
+    save_frame(native);
+}
+
+fn save_frame(native: &NSWindow) {
     let zoomed = native.isZoomed();
     if !zoomed {
         native.saveFrameUsingName(ns_string!("MainWindow"));
@@ -71,7 +71,8 @@ fn save_frame(native: &NSWindow) {
 
 pub(crate) fn save_before_fullscreen<R: Runtime>(app: &AppHandle<R>, native: &NSWindow) {
     if enabled(app) {
-        // The native frame is still windowed even though Tao has begun the transition.
+        // WillEnter reports the windowed frame as AppKit starts changing Spaces.
+        // The live-event visibility and mode guards do not apply at this boundary.
         save_frame(native);
     }
 }

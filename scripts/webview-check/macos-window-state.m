@@ -108,6 +108,13 @@ static BOOL saved_mode(NSString *domain, CFStringRef key, Boolean *valid) {
     return CFPreferencesGetAppBooleanValue(key, bundleId, valid);
 }
 
+static void report_saved_frame(NSString *domain, NSString *step) {
+    CFStringRef bundleId = (__bridge CFStringRef)domain;
+    CFPreferencesAppSynchronize(bundleId);
+    id saved = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("NSWindow Frame MainWindow"), bundleId));
+    printf("%s: %s\n", step.UTF8String, [[saved description] UTF8String] ?: "no saved frame");
+}
+
 static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
     __block id window;
     wait_for(@"a completed fullscreen transition", ^BOOL{
@@ -145,6 +152,7 @@ int main(int argc, char **argv) {
             set_attribute(window, kAXPositionAttribute, (__bridge CFTypeRef)CFBridgingRelease(position));
             expect_frame(app, ordinary, @"Changed the ordinary frame");
             quit(process);
+            report_saved_frame(domain, @"Ordinary frame after Quit");
 
             process = launch(bundle);
             app = accessibility_app(process);
@@ -163,21 +171,17 @@ int main(int argc, char **argv) {
             expect_frame(app, zoomed, @"Restored the zoomed frame");
             zoom(process, app);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after unzooming");
-            // The accessibility frame changes before AppKit finishes the Zoom action.
-            wait_for(@"unzooming to be recorded", ^BOOL{
-                Boolean valid = false;
-                BOOL zoomed = saved_mode(domain, CFSTR("MainWindowZoomed"), &valid);
-                return valid && !zoomed;
-            });
             set_attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen"), kCFBooleanTrue);
             expect_fullscreen(app, domain, ordinary.size.width);
             quit(process);
+            report_saved_frame(domain, @"Ordinary frame after quitting fullscreen");
 
             require(!saved_mode(domain, CFSTR("MainWindowZoomed"), NULL),
                 @"Entering fullscreen from the ordinary frame must preserve the ordinary zoom setting");
             process = launch(bundle);
             app = accessibility_app(process);
             window = expect_fullscreen(app, domain, ordinary.size.width);
+            report_saved_frame(domain, @"Ordinary frame after restoring fullscreen");
             set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after restoring and leaving fullscreen");
             // AppKit restores the frame before it posts the completion notification.
