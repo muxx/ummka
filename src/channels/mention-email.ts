@@ -3,15 +3,20 @@ import { type MarkedToken, marked, type Token } from "marked";
 
 // A visible dot-atom can span decoded references and Markdown escape tokens.
 // Terminal periods belong to the surrounding prose, including an ellipsis.
-const emailDomain =
-  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
+const domainDot = "[.。．｡]";
+const domainLabel = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]*[\p{L}\p{N}\p{M}])?`;
+const domainCandidate = String.raw`[\p{L}\p{N}\p{M}._。．｡-]+`;
+const emailDomain = new RegExp(
+  `^(?:${domainLabel}${domainDot})+${domainLabel}${domainDot}*$`,
+  "u",
+);
 const emailLocalPart =
   /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
 const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
 const addressLiteral = String.raw`\[(?:(?:\d{1,3}\.){3}\d{1,3}|IPv6:[a-f0-9:.]+)\]`;
 export const possibleEmailQuote = new RegExp(emailQuote, "iu");
 const quotedEmail = new RegExp(
-  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|[a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
+  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|${domainCandidate}(?::${domainCandidate})?)`,
   "giu",
 );
 
@@ -55,7 +60,10 @@ export function* quotedEmailSpans(source: string) {
   }
 }
 
-const hostAtStart = new RegExp(`^(?:${addressLiteral}|[a-z0-9.-]+)`, "iu");
+const hostAtStart = new RegExp(
+  `^(?:${addressLiteral}|${domainCandidate})`,
+  "iu",
+);
 
 /** Inline formatting belongs to the address. Code, links and line breaks separate it. */
 export function quotedEmailSource(

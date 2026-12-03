@@ -198,12 +198,16 @@ test("a bare @ inside a sentence lists the sections and completes at the caret",
   expect(field.selectionStart).toBe(field.value.length);
 });
 
-test("Enter preserves an edited address with a Markdown-encoded domain", async () => {
+test("Enter preserves an edited address with an encoded or internationalized domain", async () => {
   const mentions = source();
   render(<Editor mentions={mentions} edited />);
   const field = input();
   field.focus();
-  for (const address of ['"two words"@he&#46;re', String.raw`first!@he\.re`]) {
+  for (const address of [
+    '"two words"@he&#46;re',
+    String.raw`first!@he\.re`,
+    "first!@he.рф",
+  ]) {
     typeAt(field, address, address.indexOf("@he") + 3);
     await settle();
     expect(screen.queryByRole("listbox")).toBeNull();
