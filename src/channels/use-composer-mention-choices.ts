@@ -175,8 +175,8 @@ export function useComposerMentionChoices({
   const currentGroups = scoped(groups);
   const choices = composerMentionChoices({
     term,
-    people: currentPeople,
-    groups: currentGroups,
+    people: currentPeople?.rows,
+    groups: currentGroups?.rows,
     channelMentions: source.channelPermission === "allowed",
     edited,
     language,

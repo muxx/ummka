@@ -78,8 +78,8 @@ test.each([
 test("orders non-empty sections and lets channel mentions follow permission and prefix", () => {
   const choices = composerMentionChoices({
     term: "",
-    people: { term: "", rows: { users: [alice], outOfChannel: [bob, alice] } },
-    groups: { term: "", rows: [docs, design] },
+    people: { users: [alice], outOfChannel: [bob, alice] },
+    groups: [docs, design],
     channelMentions: true,
     edited: false,
     language: "ru",
@@ -129,10 +129,10 @@ test("orders non-empty sections and lets channel mentions follow permission and 
 
 test("rows read for an earlier term stay only while they still match", () => {
   const people = {
-    term: "",
-    rows: { users: [alice, bob], outOfChannel: [] },
+    users: [alice, bob],
+    outOfChannel: [],
   };
-  const groups = { term: "", rows: [design, docs] };
+  const groups = [design, docs];
   const shown = (term: string) =>
     composerMentionChoices({
       term,
@@ -147,19 +147,6 @@ test("rows read for an earlier term stay only while they still match", () => {
   expect(shown("бо")).toEqual(["bob"]);
   expect(shown("док")).toEqual(["docs"]);
   expect(shown("zz")).toEqual([]);
-
-  // The server is the authority for its own term, including matches the
-  // client cannot see.
-  expect(
-    composerMentionChoices({
-      term: "zz",
-      people: { term: "zz", rows: { users: [alice], outOfChannel: [] } },
-      groups: null,
-      channelMentions: false,
-      edited: false,
-      language: "ru",
-    }).map(({ handle }) => handle),
-  ).toEqual(["alice"]);
 });
 
 test("orders full and prefix matches before segment matches inside each section", () => {
@@ -167,16 +154,10 @@ test("orders full and prefix matches before segment matches inside each section"
   const choices = composerMentionChoices({
     term: "alex",
     people: {
-      term: "alex",
-      rows: {
-        users: [],
-        outOfChannel: handles.map((name) => person(name, name)),
-      },
+      users: [],
+      outOfChannel: handles.map((name) => person(name, name)),
     },
-    groups: {
-      term: "alex",
-      rows: handles.map((name) => ({ ...design, name })),
-    },
+    groups: handles.map((name) => ({ ...design, name })),
     channelMentions: true,
     edited: false,
     language: "en",
@@ -211,7 +192,7 @@ test.each(["engineering", "-engineering", "tools", "ws", "delivery"])(
     expect(
       composerMentionChoices({
         term,
-        groups: { term, rows: [group] },
+        groups: [group],
         channelMentions: false,
         edited: false,
         language: "en",

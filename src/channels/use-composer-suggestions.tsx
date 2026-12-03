@@ -391,7 +391,8 @@ export function useComposerSuggestions({
     if (!eligible || !layout) return;
     const list = popup.current;
     const row = activeId && list?.ownerDocument.getElementById(activeId);
-    if (list && row) {
+    if (!list || !row) return;
+    const reveal = () => {
       const viewport = list.getBoundingClientRect();
       const bounds = row.getBoundingClientRect();
       const heading = row.parentElement?.querySelector(
@@ -403,7 +404,11 @@ export function useComposerSuggestions({
           0,
           bounds.top - headingHeight - viewport.top - list.clientTop,
         ) || Math.max(0, bounds.bottom - viewport.bottom);
-    }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [activeId, eligible, layout]);
   const missingText = missing ? copy[language].missing(missing) : "";
 

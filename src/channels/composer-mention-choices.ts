@@ -146,8 +146,6 @@ export function mentionAvatarName(person: MentionPerson) {
   return full || person.nickname.trim() || person.username;
 }
 
-type Answer<T> = { term: string; rows: T };
-
 /**
  * Builds the @ list in a fixed section order. Rows read for an earlier term
  * stay visible only while they still match the current term.
@@ -161,19 +159,17 @@ export function composerMentionChoices({
   language,
 }: {
   term: string;
-  people?: Answer<{
+  people?: {
     users: readonly MentionPerson[];
     outOfChannel: readonly MentionPerson[];
-  }> | null;
-  groups?: Answer<readonly SuggestedMentionGroup[]> | null;
+  } | null;
+  groups?: readonly SuggestedMentionGroup[] | null;
   channelMentions: boolean;
   edited: boolean;
   language: EntryLanguage;
 }): MentionChoice[] {
-  const exact = people?.term === term;
   const profileTerm = withoutAccents(term);
-  const keep = (person: MentionPerson) =>
-    exact || personMatches(person, profileTerm);
+  const keep = (person: MentionPerson) => personMatches(person, profileTerm);
   const person =
     (section: "members" | "outside") =>
     (row: MentionPerson): MentionChoice => ({
@@ -190,16 +186,16 @@ export function composerMentionChoices({
   const byPrefix = (left: MentionChoice, right: MentionChoice) =>
     handleRank(left.handle) - handleRank(right.handle);
   const named = new Set<string>();
-  const members = (people?.rows.users ?? [])
+  const members = (people?.users ?? [])
     .filter(keep)
     .map(person("members"))
     .sort(byPrefix);
   for (const row of members) named.add(row.handle);
-  const outside = (people?.rows.outOfChannel ?? [])
+  const outside = (people?.outOfChannel ?? [])
     .filter((row) => keep(row) && !named.has(row.username))
     .map(person("outside"))
     .sort(byPrefix);
-  const groupChoices = (groups?.rows ?? [])
+  const groupChoices = (groups ?? [])
     .filter((group) => groupMatches(group, term))
     .sort((a, b) => a.name.localeCompare(b.name, "en"))
     .map(

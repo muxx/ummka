@@ -363,6 +363,36 @@ test("Enter prefers the typed handle to an earlier segment match in the server r
   expect(field.value).toBe("@alex ");
 });
 
+test("a delayed substring-only result does not replace @here on Enter", async () => {
+  const mentions = source();
+  let resolve!: (rows: {
+    users: MentionPerson[];
+    outOfChannel: MentionPerson[];
+  }) => void;
+  mentions.account.readMentionPeople.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@her");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople).toHaveBeenCalledOnce(),
+  );
+  await act(async () =>
+    resolve({
+      users: [person(11, "fisher")],
+      outOfChannel: [person(12, "mother")],
+    }),
+  );
+  expect(labels()).toEqual(["@here. Уведомит тех, кто в сети"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@here ");
+});
+
 test("a refined search keeps an accented name selected when groups settle first", async () => {
   const alvaro = person(13, "releaselead", "Álvaro");
   const mentions = source([alvaro, mallory]);
@@ -493,7 +523,7 @@ test("keyboard scrolling keeps any active member below the sticky section headin
 test("a full-width trigger accepts a multiword search and the completed handle closes the search", async () => {
   const mentions = source();
   mentions.account.readMentionPeople.mockResolvedValue({
-    users: [alice],
+    users: [{ ...alice, lastName: "Лидделл" }],
     outOfChannel: [],
   });
   render(<Editor mentions={mentions} />);
