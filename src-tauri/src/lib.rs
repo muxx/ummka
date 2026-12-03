@@ -1,4 +1,6 @@
 mod app_error;
+#[cfg(target_os = "macos")]
+mod app_updates;
 pub mod authentication;
 mod browser_ipc;
 mod channels_links;
@@ -40,6 +42,20 @@ fn context<R: Runtime>() -> Context<R> {
 }
 
 fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<App<R>> {
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(app_updates::PendingUpdate::default())
+        .on_menu_event(app_updates::menu_event);
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<R>::new("app-updates")
+            .setup(|_, api| {
+                api.register_android_plugin("muxx.ummka", "AppUpdatesPlugin")?;
+                Ok(())
+            })
+            .build(),
+    );
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<R>::new("clipboard-policy")
@@ -72,6 +88,14 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             window_chrome::read_desktop_window_chrome,
+            #[cfg(target_os = "macos")]
+            app_updates::enable_update_menu,
+            #[cfg(target_os = "macos")]
+            app_updates::check_app_update,
+            #[cfg(target_os = "macos")]
+            app_updates::download_app_update,
+            #[cfg(target_os = "macos")]
+            app_updates::install_app_update,
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,

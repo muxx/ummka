@@ -4,6 +4,11 @@
         <provider android:name=".DocumentSourceFixture" android:authorities="${applicationId}.sourcecheck" android:exported="false" />
         <activity android:name=".BrowserCheckActivity" android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.INSTALL_PACKAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />

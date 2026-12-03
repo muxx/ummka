@@ -3,6 +3,7 @@ import type { OwnPresence } from "../channels/use-own-presence.ts";
 import { workspaceCopy } from "../channels/workspace-copy";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import { UpdateEntry } from "../updates/AppUpdates";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
 import { OwnPresenceMenu, presenceMenuCopy } from "./OwnPresenceMenu.tsx";
@@ -267,6 +268,7 @@ export function AccountSessionWindow({
             >
               {ownProfileCopy[language].mine}
             </button>
+            <UpdateEntry account onSelect={onDismiss} />
             {presenceAllowed && (
               <button
                 ref={presenceButton}

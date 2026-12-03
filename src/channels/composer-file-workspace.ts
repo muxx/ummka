@@ -170,6 +170,7 @@ export function createComposerFileWorkspace(
       retried = undefined;
       if (snapshot.channelDenial) forbid(place);
       hasSnapshot = true;
+      hasSelection = snapshot.files.length > 0;
       publish({
         files: snapshot.files,
         ...(snapshot.retainedFileIds && {
@@ -242,6 +243,10 @@ export function createComposerFileWorkspace(
     const draft = {
       place,
       snapshot: () => view,
+      needsFileSession: () =>
+        view.busy ||
+        view.files.length > 0 ||
+        (hasSelection && view.syncFailed !== null),
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => {
@@ -431,6 +436,11 @@ export function createComposerFileWorkspace(
       signal.throwIfAborted();
       if (closed) throw "cancelled";
       return result;
+    },
+    hasUnsentAttachments() {
+      return Array.from(drafts.values()).some((draft) =>
+        draft.needsFileSession(),
+      );
     },
     hasDraftFiles(place: DraftLocation) {
       const key = JSON.stringify([place.channelId, place.rootId ?? null]);

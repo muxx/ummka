@@ -1,0 +1,447 @@
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { version } from "../../package.json";
+import {
+  isAndroid,
+  updatesFromGitHub,
+  usesMacOSOverlay,
+} from "../build-platform";
+import type { EntryLanguage } from "../entry/language";
+import {
+  checkUpdate,
+  downloadUpdate,
+  installUpdate,
+  nativeUpdateMenu,
+  openInstallSettings,
+} from "./client";
+import "./updates.css";
+
+const words = {
+  ru: {
+    entry: "Проверить обновления",
+    menu: "Обновления Ummka",
+    area: "Обновления Ummka",
+    current: `Установлена Ummka ${version}`,
+    checking: "Проверяем обновления…",
+    offer: (v: string) => `Доступна Ummka ${v}`,
+    download: "Скачать",
+    downloading: (v: string) => `Загружаем Ummka ${v}…`,
+    ready: (v: string) => `Ummka ${v} загружена`,
+    restart: "Перезапустить",
+    install: "Установить",
+    applying: "Устанавливаем обновление…",
+    moveApp:
+      "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
+    files: "Отправьте или удалите вложения из черновиков",
+    editing: "Завершите редактирование сообщения",
+    failedDraft: "Не удалось сохранить черновик",
+    failedCheck: "Не удалось проверить обновления",
+    failedDownload: "Не удалось скачать обновление",
+    failedInstall: "Не удалось установить обновление",
+    missingDownload: "Скачайте обновление ещё раз",
+    retry: "Повторить",
+    permission: "Разрешите установку из Ummka",
+    settings: "Открыть настройки",
+    hide: "Скрыть до следующей проверки",
+  },
+  en: {
+    entry: "Check for updates",
+    menu: "Ummka updates",
+    area: "Ummka updates",
+    current: `Ummka ${version} is up to date`,
+    checking: "Checking for updates…",
+    offer: (v: string) => `Ummka ${v} is available`,
+    download: "Download",
+    downloading: (v: string) => `Downloading Ummka ${v}…`,
+    ready: (v: string) => `Ummka ${v} downloaded`,
+    restart: "Restart",
+    install: "Install",
+    applying: "Installing update…",
+    moveApp: "Quit Ummka, move it to Applications in Finder, then reopen it",
+    files: "Send or remove the attachments in your drafts",
+    editing: "Finish editing the message",
+    failedDraft: "Couldn’t save the draft",
+    failedCheck: "Couldn’t check for updates",
+    failedDownload: "Couldn’t download the update",
+    failedInstall: "Couldn’t install the update",
+    missingDownload: "Download the update again",
+    retry: "Retry",
+    permission: "Allow installs from Ummka",
+    settings: "Open settings",
+    hide: "Hide until the next check",
+  },
+};
+type Phase =
+  | "checking"
+  | "current"
+  | "offer"
+  | "moveApp"
+  | "downloading"
+  | "ready"
+  | "applying"
+  | "files"
+  | "editing"
+  | "failedDraft"
+  | "failedCheck"
+  | "failedDownload"
+  | "missingDownload"
+  | "failedInstall"
+  | "permission";
+export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
+type Notice = {
+  text: string;
+  action?: string;
+  run?: (saveDrafts?: SaveUpdateDrafts) => void;
+};
+const Updates = createContext<{
+  manual: () => void;
+  dismiss: () => void;
+  notice: Notice | null;
+  installing: boolean;
+  language: EntryLanguage;
+} | null>(null);
+
+export function UpdateEntry({
+  account = false,
+  onSelect,
+}: {
+  account?: boolean;
+  onSelect?: () => void;
+}) {
+  const update = useContext(Updates);
+  if (!update) return null;
+  const w = words[update.language];
+  return (
+    <button
+      type="button"
+      className={account ? "entry-secondary" : "app-update-entry"}
+      data-update-focus-target={!account || undefined}
+      onClick={() => {
+        onSelect?.();
+        update.manual();
+      }}
+    >
+      {account ? w.menu : w.entry}
+    </button>
+  );
+}
+export function useInstallingUpdate() {
+  return useContext(Updates)?.installing ?? false;
+}
+function preventInteraction(event: {
+  key?: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}) {
+  if (event.key === "Tab") return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+export function useUpdateInteractionLock() {
+  const installing = useInstallingUpdate();
+  return installing
+    ? {
+        inert: true,
+        onClickCapture: preventInteraction,
+        onPointerDownCapture: preventInteraction,
+        onContextMenuCapture: preventInteraction,
+        onKeyDownCapture: preventInteraction,
+      }
+    : {};
+}
+export function UpdateNotice({
+  saveDrafts,
+}: {
+  saveDrafts?: SaveUpdateDrafts;
+}) {
+  const update = useContext(Updates);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
+    const strip = controls?.parentElement;
+    if (!strip) return;
+    return () => {
+      const previous = previousFocus.current;
+      previousFocus.current = null;
+      if (!strip.contains(document.activeElement)) return;
+      previous?.focus({ preventScroll: true });
+      if (!previous || document.activeElement !== previous) {
+        strip.parentElement
+          ?.querySelector<HTMLElement>("[data-update-focus-target]")
+          ?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  const close = useRef<HTMLButtonElement>(null);
+  const actionRef = useCallback((button: HTMLButtonElement | null) => {
+    if (button)
+      return () => {
+        if (document.activeElement === button) close.current?.focus();
+      };
+  }, []);
+  if (!update) return null;
+  const { notice } = update;
+  const w = words[update.language];
+  return (
+    <section
+      onFocusCapture={(event) => {
+        const from = event.relatedTarget;
+        if (
+          from instanceof HTMLElement &&
+          from !== document.body &&
+          !event.currentTarget.contains(from)
+        ) {
+          previousFocus.current = from;
+        }
+      }}
+      className={notice ? "app-update-strip" : "app-update-idle"}
+      data-android={isAndroid || undefined}
+      aria-label={notice ? w.area : undefined}
+    >
+      <p role="status">{notice?.text}</p>
+      {notice && (
+        <span className="app-update-actions" ref={controlsRef}>
+          {notice.action && (
+            <button
+              type="button"
+              ref={actionRef}
+              aria-disabled={!notice.run || undefined}
+              onClick={() => notice.run?.(saveDrafts)}
+            >
+              {notice.action}
+            </button>
+          )}
+          <button
+            ref={close}
+            className="update-dismiss"
+            aria-disabled={update.installing || undefined}
+            type="button"
+            aria-label={w.hide}
+            data-tooltip={w.hide}
+            onClick={update.dismiss}
+          >
+            ×
+          </button>
+        </span>
+      )}
+    </section>
+  );
+}
+export function AppUpdates({
+  language,
+  children,
+}: {
+  language: EntryLanguage;
+  children: ReactNode;
+}) {
+  if (!updatesFromGitHub || !(usesMacOSOverlay || isAndroid)) return children;
+  return <UpdateProvider language={language}>{children}</UpdateProvider>;
+}
+const day = 24 * 60 * 60 * 1000;
+function UpdateProvider({
+  language,
+  children,
+}: {
+  language: EntryLanguage;
+  children: ReactNode;
+}) {
+  const [versionOffered, setVersionOffered] = useState("");
+  const [phase, setPhase] = useState<Phase | null>("checking");
+  const [visible, setVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const busy = useRef(false);
+  const downloaded = useRef(false);
+  const manualCheck = useRef(false);
+  const dismissed = useRef(false);
+  const last = useRef(0);
+  const installing = phase === "applying";
+  useLayoutEffect(() => {
+    if (!installing) return;
+    // The update strip sits outside the inert workspace. Its keys must not navigate underneath it.
+    function keepWorkspacePosition(event: KeyboardEvent) {
+      if (event.key === "Tab") return;
+      event.stopImmediatePropagation();
+      if (event.key === "Escape") event.preventDefault();
+    }
+    window.addEventListener("keydown", keepWorkspacePosition, true);
+    return () =>
+      window.removeEventListener("keydown", keepWorkspacePosition, true);
+  }, [installing]);
+  const check = useCallback(async (manual: boolean) => {
+    if (manual) {
+      manualCheck.current = true;
+      dismissed.current = false;
+      setVisible(true);
+    }
+    if (busy.current) return;
+    last.current = Date.now();
+    if (downloaded.current) {
+      dismissed.current = false;
+      setVisible(true);
+      return;
+    }
+    busy.current = true;
+    manualCheck.current = manual;
+    dismissed.current = false;
+    if (manual) setPhase("checking");
+    setRefreshing(true);
+    try {
+      const result = await checkUpdate();
+      downloaded.current = result?.downloaded ?? false;
+      setVersionOffered(result?.version ?? "");
+      if (result?.readOnlyVolume) setPhase("moveApp");
+      else
+        setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
+      setVisible(
+        !dismissed.current && (result !== null || manualCheck.current),
+      );
+    } catch {
+      if (manualCheck.current) {
+        setPhase("failedCheck");
+        setVisible(!dismissed.current);
+      } else {
+        setPhase((previous) => (previous === "current" ? null : previous));
+      }
+    } finally {
+      busy.current = false;
+      setRefreshing(false);
+    }
+  }, []);
+  const manual = useCallback(() => void check(true), [check]);
+  useEffect(() => {
+    if (!usesMacOSOverlay) return;
+    const subscription = nativeUpdateMenu(language === "ru", manual);
+    void subscription.catch(console.error);
+    return () => {
+      void subscription.then(
+        (remove) => remove(),
+        () => {},
+      );
+    };
+  }, [language, manual]);
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden && Date.now() - last.current >= day)
+        void check(false);
+    };
+    tick();
+    const timer = window.setInterval(tick, 60000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [check]);
+  const dismiss = () => {
+    if (phase === "applying") return;
+    dismissed.current = true;
+    setVisible(false);
+  };
+  const download = async () => {
+    if (!versionOffered || busy.current) return;
+    busy.current = true;
+    setPhase("downloading");
+    try {
+      await downloadUpdate(versionOffered);
+      downloaded.current = true;
+      setPhase("ready");
+    } catch {
+      setPhase("failedDownload");
+    } finally {
+      busy.current = false;
+    }
+  };
+  const install = async (saveDrafts?: SaveUpdateDrafts) => {
+    if (!versionOffered || busy.current) return;
+    busy.current = true;
+    setPhase("applying");
+    try {
+      if (phase === "permission") {
+        const { allowed } = await openInstallSettings();
+        setPhase(allowed ? "ready" : "permission");
+      } else {
+        try {
+          const drafts = await saveDrafts?.();
+          if (drafts && drafts !== "ready") {
+            setPhase(drafts);
+            return;
+          }
+        } catch {
+          setPhase("failedDraft");
+          return;
+        }
+        const status = await installUpdate(versionOffered);
+        if (status === "missingDownload") downloaded.current = false;
+        if (status === "installer") setPhase("ready");
+        else if (status !== "restarting") setPhase(status);
+      }
+    } catch {
+      setPhase("failedInstall");
+    } finally {
+      busy.current = false;
+    }
+  };
+  const w = words[language];
+  function notice(): Notice | null {
+    switch (phase) {
+      case null:
+        return null;
+      case "offer":
+        return {
+          text: w.offer(versionOffered),
+          action: w.download,
+          run: download,
+        };
+      case "downloading":
+        return { text: w.downloading(versionOffered), action: w.download };
+      case "applying":
+        return { text: w.applying, action: isAndroid ? w.install : w.restart };
+      case "editing":
+      case "files":
+        return { text: w[phase], action: w.retry, run: install };
+      case "failedDraft":
+        return { text: w.failedDraft, action: w.retry, run: install };
+      case "ready":
+        return {
+          text: w.ready(versionOffered),
+          action: isAndroid ? w.install : w.restart,
+          run: install,
+        };
+      case "permission":
+        return { text: w.permission, action: w.settings, run: install };
+      case "failedCheck":
+        return { text: w.failedCheck, action: w.retry, run: manual };
+      case "failedDownload":
+        return { text: w.failedDownload, action: w.retry, run: download };
+      case "missingDownload":
+        return { text: w.missingDownload, action: w.download, run: download };
+      case "failedInstall":
+        return { text: w.failedInstall, action: w.retry, run: install };
+      default:
+        return { text: w[phase] };
+    }
+  }
+  const currentNotice = visible ? notice() : null;
+  if (currentNotice && refreshing) currentNotice.run = undefined;
+  return (
+    <Updates.Provider
+      value={{
+        manual,
+        dismiss,
+        installing,
+        notice: currentNotice,
+        language,
+      }}
+    >
+      {children}
+    </Updates.Provider>
+  );
+}

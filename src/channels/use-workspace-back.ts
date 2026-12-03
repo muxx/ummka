@@ -2,6 +2,7 @@ import { onBackButtonPress } from "@tauri-apps/api/app";
 import { useEffect, useEffectEvent } from "react";
 
 import { isAndroid } from "../build-platform.ts";
+import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
 
 // An open workspace modal owns Back even when its focused submit button was removed.
 function openDialog() {
@@ -19,8 +20,11 @@ export function useWorkspaceBack(
   back: (() => void) | null,
   nativeBack = back,
 ) {
-  const active = modal || back !== null || (isAndroid && nativeBack !== null);
+  const installing = useInstallingUpdate();
+  const active =
+    installing || modal || back !== null || (isAndroid && nativeBack !== null);
   const handle = useEffectEvent((action: "escape" | "native") => {
+    if (installing) return true;
     const dialog = openDialog();
     if (dialog) {
       dialog.dispatchEvent(new Event("cancel", { cancelable: true }));

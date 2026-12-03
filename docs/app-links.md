@@ -46,11 +46,7 @@ Use exact DNS names. Installation prefix segments support letters, digits, under
 
 ## Android site association
 
-Publish `/.well-known/assetlinks.json` on each host over HTTPS as `application/json`, without redirects. Use package `muxx.ummka` and the SHA-256 fingerprint of the certificate that signs the distributed APK. The current GitHub release key has the fingerprint below. Add the statement to any existing statements. [Android App Links](https://developer.android.com/training/app-links/configure-assetlinks)
-
-```json
-[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"muxx.ummka","sha256_cert_fingerprints":["73:48:55:DB:B8:EB:43:9C:B3:C0:D4:36:EF:A8:49:41:6B:AD:08:E4:40:27:48:76:23:DD:1F:0A:29:EC:BB:FD"]}}]
-```
+Publish `/.well-known/assetlinks.json` on each host over HTTPS as `application/json`, without redirects. Use package `muxx.ummka` and the SHA-256 fingerprint of the certificate that signs the distributed APK. Add the GitHub release statement to any existing statements. [Release association file](assetlinks.json) · [Android App Links](https://developer.android.com/training/app-links/configure-assetlinks)
 
 ## Verify the release
 

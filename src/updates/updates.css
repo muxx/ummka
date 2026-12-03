@@ -1,0 +1,94 @@
+.app-update-idle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.app-update-strip {
+  --keyboard-focus: var(--link);
+  --focus-offset: -2px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 1px solid var(--divider);
+  font:
+    500 13px / 1.35 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+.app-update-actions {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+.app-update-strip p {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-update-strip button,
+.app-update-entry {
+  color: var(--link);
+  font: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.app-update-strip button {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.app-update-strip button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.app-update-strip button:not([aria-disabled="true"]):hover {
+  background: var(--row-hover);
+}
+.app-update-strip .update-dismiss {
+  width: 28px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 19px;
+  font-weight: 400;
+}
+.app-update-entry {
+  --keyboard-focus: currentColor;
+  --focus-offset: -2px;
+  margin-left: auto;
+  max-width: 55%;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+}
+.app-update-strip[data-android] {
+  min-height: 48px;
+  padding: 0 4px 0 12px;
+  gap: 4px;
+}
+.channels-frame > .app-update-strip[data-android] {
+  padding-left: calc(12px + env(safe-area-inset-left));
+  padding-right: calc(4px + env(safe-area-inset-right));
+}
+.app-update-strip[data-android] button {
+  min-height: 44px;
+}
+.app-update-strip[data-android] .update-dismiss {
+  width: 44px;
+}
