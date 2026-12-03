@@ -262,7 +262,8 @@ export function openThreadReplyWindow(
   const canShow = (post: Pick<LocalPost, "id" | "createAt">) =>
     (post.createAt > cutoff || confirmedBelowCutoff.has(post.id)) &&
     !deleted.has(post.id) &&
-    !withheld.has(post.id);
+    !withheld.has(post.id) &&
+    !awaitingBody.has(post.id);
 
   function preparePageAuthors(
     root: LocalPost,

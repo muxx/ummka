@@ -1590,6 +1590,46 @@ test.each(["close", "forbidden", "deleted"] as const)(
   },
 );
 
+test("a restored pane keeps a cached page winner hidden until the reply itself is confirmed", async () => {
+  const prior = { ...local("a", 160), updateAt: 245, message: "Cached edit" };
+  const old = openThreadReplyWindow(
+    { readThreadPage: async () => page([prior]) },
+    scope,
+  );
+  await old.open();
+  old.restrictHistory({ kind: "body", postId: rootId });
+  const saved = old.restoredWindow([
+    { ...local("r", 120), rootId: null, kind: "save" },
+  ]);
+  expect(saved?.awaitingBody).toEqual([prior.id]);
+  const next = cursor(prior);
+  const readThreadPage = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ...page([], next),
+      replies: [{ ...wire(prior), storedBody: prior }],
+    })
+    .mockResolvedValueOnce(page([local("z", 140)]));
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    saved,
+  );
+  await reader.open();
+  expect(messages(reader)).toEqual([]);
+  await reader.more("up");
+  expect(readThreadPage.mock.calls[1][0].cursor).toEqual(next);
+  expect(messages(reader)).toEqual(["z"]);
+  reader.confirmBodies([
+    { ...prior, kind: "save", message: "Newly confirmed edit" },
+  ]);
+  expect(messages(reader)).toEqual(["z", "Newly confirmed edit"]);
+  reader.close();
+  old.close();
+});
+
 test("a current committed reply returns to its mounted thread after an archive refusal", async () => {
   const hidden = local("a", 160);
   const other = local("b", 170);
