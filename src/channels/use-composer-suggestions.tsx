@@ -214,7 +214,9 @@ export function useComposerSuggestions({
       pickedMention?.from === term.from &&
       eligible.message.startsWith(pickedMention.text, term.from) &&
       (pickedMention.text.endsWith(" ") ||
-        eligible.start === term.from + pickedMention.text.length)
+        (channel
+          ? eligible.start >= term.from + pickedMention.text.length
+          : eligible.start === term.from + pickedMention.text.length))
     )
       return null;
     return { kind: channel ? "channel" : "mention", term } as const;

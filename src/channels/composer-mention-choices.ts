@@ -84,7 +84,7 @@ export function composerChannelTerm(
   message: string,
   caret: number,
 ): MentionTerm | null {
-  const match = /(?:^|[\s([{"'«“‘>*_])(~((?:[^\s~][^~\r\n]*)?))$/u.exec(
+  const match = /(?:^|[^\p{L}\p{M}\p{N}\\/~])(~((?:[^\s~][^~\r\n]*)?))$/u.exec(
     message.slice(0, caret),
   );
   // A later emoji trigger starts its own suggestion list.

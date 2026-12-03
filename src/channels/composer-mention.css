@@ -41,7 +41,7 @@
 .composer-channel__option .draft-command-title,
 .composer-channel__option .draft-command-description {
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .composer-mention__option[aria-selected="true"] .draft-command-title {
   font-weight: 700;

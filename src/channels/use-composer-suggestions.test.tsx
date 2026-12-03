@@ -862,6 +862,24 @@ test("a later person trigger takes over after a channel, including after selecti
   typeAt(field, "See ~qa (@ali");
   expect(await screen.findByRole("option", { name: /@alice/ })).toBeTruthy();
 });
+test("a channel after punctuation stays completed as the caret advances", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "See:~диз—next", 8);
+  expect(
+    await screen.findByRole("option", { name: /~design-review/ }),
+  ).toBeTruthy();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("See:~design-review—next");
+  typeAt(field, field.value, "See:~design-review—".length);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  typeAt(field, field.value + " ~диз");
+  expect(
+    await screen.findByRole("option", { name: /~design-review/ }),
+  ).toBeTruthy();
+});
 test("stale signed matches disappear on term or permission changes; archives belong only to members", async () => {
   const mentions = channelSource();
   mentions.channels.archives = true;
