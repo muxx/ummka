@@ -48,6 +48,7 @@ export function useSidebarCategoryCatalog({
   online,
   snapshot,
   orderRead,
+  beginRead,
   unavailable,
   access,
   publish,
@@ -58,10 +59,11 @@ export function useSidebarCategoryCatalog({
   teamId: string;
   online: boolean;
   snapshot: TeamSidebar | null;
+  beginRead: () => number;
   orderRead: ReturnType<typeof createSidebarReadQueue>;
   unavailable: boolean;
   access: { readonly revision: number };
-  publish: (sidebar: TeamSidebar) => void;
+  publish: (sidebar: TeamSidebar, confirmation: number) => void;
   deny: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -203,6 +205,7 @@ export function useSidebarCategoryCatalog({
     return orderRead(async () => {
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
+      const confirmation = beginRead();
       const refreshed = expected
         ? await connection.refreshTeamSidebar(teamId, signal, expected)
         : await connection.refreshTeamSidebar(teamId, signal);
@@ -210,7 +213,8 @@ export function useSidebarCategoryCatalog({
       const sidebar = await connection.readTeamSidebar(teamId);
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
-      if (sidebar && accept(sidebar)) current.current.publish(sidebar);
+      if (sidebar && accept(sidebar))
+        current.current.publish(sidebar, confirmation);
       return sidebar;
     });
   }

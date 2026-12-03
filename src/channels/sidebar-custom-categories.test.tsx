@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   ChannelsApi,
   Configuration,
@@ -1321,52 +1321,69 @@ test.each(["destination", "selected channel"] as const)(
   },
 );
 
-test("an uncertain category move reads the signed list without writing again", async () => {
-  const { account, remote } = start();
-  await draft();
-  await create("Teams");
-  fireEvent.click(save());
-  await screen.findByRole("region", { name: "Teams" });
-  const pending = deferred();
-  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
-    await pending.promise;
-    moveInsideCatalog(remote, team, id, ids);
-    throw new TypeError("Connection lost", { cause: "network" });
-  });
-  account.refreshTeamSidebar.mockRejectedValueOnce(
-    new TypeError("Read failed", { cause: "network" }),
-  );
-  const first = (await openMove("Home")).getByRole("button", { name: "Teams" });
-  fireEvent.click(first);
-  const whileSending = (await openMove("Home")).getByRole("button", {
-    name: "Teams",
-  });
-  expect(whileSending.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(whileSending);
-  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
-  await act(async () => pending.release());
-  await screen.findAllByText(
-    "Could not confirm the move. Check the category list.",
-  );
-  const check = moveMenu().getByRole("button", { name: "Check the list" });
-  check.focus();
-  await userEvent.setup().keyboard("{Enter}");
-  expect(
-    await within(screen.getByRole("region", { name: "Teams" })).findByRole(
-      "button",
-      {
-        name: "Home",
-      },
-    ),
-  ).toBeTruthy();
-  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
-  expect(document.activeElement).toBe(
-    within(screen.getByRole("region", { name: "Teams" })).getByRole("button", {
-      name: "Actions for Home",
-    }),
-  );
-  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
-});
+test.each(["keyboard", "foreground"])(
+  "an uncertain category move is confirmed by %s without writing again",
+  async (trigger) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const { account, remote } = start();
+    await draft();
+    await create("Teams");
+    fireEvent.click(save());
+    await screen.findByRole("region", { name: "Teams" });
+    const pending = deferred();
+    account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+      await pending.promise;
+      moveInsideCatalog(remote, team, id, ids);
+      throw new TypeError("Connection lost", { cause: "network" });
+    });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new TypeError("Read failed", { cause: "network" }),
+    );
+    const first = (await openMove("Home")).getByRole("button", {
+      name: "Teams",
+    });
+    fireEvent.click(first);
+    const whileSending = (await openMove("Home")).getByRole("button", {
+      name: "Teams",
+    });
+    expect(whileSending.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(whileSending);
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+    await act(async () => pending.release());
+    await screen.findAllByText(
+      "Could not confirm the move. Check the category list.",
+    );
+    const check = moveMenu().getByRole("button", { name: "Check the list" });
+    check.focus();
+    if (trigger === "keyboard") await userEvent.setup().keyboard("{Enter}");
+    else {
+      focus.mockReturnValue(false);
+      fireEvent(window, new Event("blur"));
+      focus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    }
+    await screen.findAllByText("Moved 1 to “Teams”.");
+    expect(
+      await within(screen.getByRole("region", { name: "Teams" })).findByRole(
+        "button",
+        {
+          name: "Home",
+        },
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
+    expect(document.activeElement).toBe(
+      within(screen.getByRole("region", { name: "Teams" })).getByRole(
+        "button",
+        {
+          name: "Actions for Home",
+        },
+      ),
+    );
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  },
+);
 
 test.each([
   ["another client deleted Teams", true],

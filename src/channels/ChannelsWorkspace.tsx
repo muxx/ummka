@@ -823,17 +823,21 @@ export function ChannelsWorkspace({
     team.id,
   ]);
   const sidebarReadAttempt = useRef(0);
+  const beginSidebarRead = useCallback(() => {
+    const attempt =
+      workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
+    sidebarReadAttempt.current = attempt;
+    return attempt;
+  }, [workingDrafts]);
   const refresh = useCallback(
     (signal: AbortSignal) =>
       orderSidebarRead(async () => {
         signal.throwIfAborted();
-        const attempt =
-          workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
-        sidebarReadAttempt.current = attempt;
+        const attempt = beginSidebarRead();
         const stored = await connection.refreshTeamSidebar(team.id, signal);
         return stored ? attempt : undefined;
       }),
-    [connection, team.id, workingDrafts, orderSidebarRead],
+    [connection, team.id, beginSidebarRead, orderSidebarRead],
   );
   const storedDirectory = useWorkspaceRead(
     connection,
@@ -902,14 +906,15 @@ export function ChannelsWorkspace({
       };
   }, []);
   const publishFavoriteSidebar = useCallback(
-    (sidebar: TeamSidebar) => {
+    (sidebar: TeamSidebar, confirmation: number) => {
       captureSidebarFocus();
-      publishSidebar(sidebar);
+      publishSidebar(sidebar, confirmation);
     },
     [publishSidebar, captureSidebarFocus],
   );
   const sidebarCatalog = useSidebarCategoryCatalog({
     orderRead: orderSidebarRead,
+    beginRead: beginSidebarRead,
     connection,
     teamId: team.id,
     online,
@@ -3361,7 +3366,7 @@ export function ChannelsWorkspace({
     const lifetime = AbortSignal.any([owner.signal, connection.lifetime]);
     readChecks.current = createReadStateChecks(
       lifetime,
-      channelVisitsFor(connection).enqueue,
+      channelVisitsFor(connection).afterPending,
       reportReadFailure,
     );
     return () => {

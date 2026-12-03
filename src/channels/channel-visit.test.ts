@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   channelVisitQueue,
+  channelVisitsFor,
   useChannelVisit,
   useVisitedSidebar,
 } from "./channel-visit.ts";
@@ -132,6 +133,15 @@ test("a signed visit updates only its visible row until an equally recent catalo
       sidebar.data.channels[1],
     );
     expect(hook.result.current?.data.categories).toBe(sidebar.data.categories);
+    const previous = hook.result.current;
+    act(() =>
+      channelVisitsFor(account).publish({
+        channelId: "A",
+        order: "9",
+        counts: { ...counts, lastViewedAt: 5 },
+      }),
+    );
+    expect(hook.result.current).toBe(previous);
     const fresh = { ...sidebar, memberOrders: { A: "11" } };
     hook.rerender({ snapshot: fresh, owner: account });
     expect(hook.result.current).toBe(fresh);

@@ -142,11 +142,11 @@ export function useWorkspaceRead<T, Confirmation>(
   // Reuse a fresh snapshot stored by another request for this workspace. The
   // ordinary observer may still be reading a snapshot from before that write.
   const publish = useCallback(
-    (value: T) => {
+    (value: T, confirmation?: Confirmation) => {
       const active = observer.current;
       if (!active || active.request !== request) return;
       active.controller.abort();
-      record({ value, status: "ready" }, true);
+      record({ value, status: "ready" }, true, confirmation);
     },
     [request, record],
   );

@@ -19,7 +19,7 @@ function retryDelay(error: unknown, delay: number) {
 // other notices. A newer check of the same scope replaces the delayed one.
 export function createReadStateChecks(
   owner: AbortSignal,
-  enqueue: (read: () => Promise<void>) => Promise<void>,
+  afterPending: (read: () => Promise<void>) => Promise<void>,
   report: (error: unknown) => void,
 ): ReadStateCheck {
   type Attempt = { timer?: ReturnType<typeof setTimeout> };
@@ -49,7 +49,7 @@ export function createReadStateChecks(
           if (pending.get(key) !== attempt) return;
           attempt.timer = setTimeout(
             () => {
-              void enqueue(() =>
+              void afterPending(() =>
                 check(owner, Math.min(30_000, delay * 2)),
               ).catch((cause) => {
                 if (!owner.aborted) report(cause);

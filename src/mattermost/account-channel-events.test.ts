@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
+import { channelVisitsFor } from "../channels/channel-visit.ts";
 import { createReadStateChecks } from "../channels/read-state-checks.ts";
 import {
   accountChannelEvents,
@@ -47,7 +48,9 @@ test.each([403, 404, 503])(
       userId = "u".repeat(26);
     const started = deferred<(packet: unknown) => void>();
     const stopped = deferred<void>(),
-      release = deferred<void>();
+      release = deferred<void>(),
+      retryStarted = deferred<void>(),
+      releaseRetry = deferred<void>();
     const acknowledgements: string[] = [];
     vi.mocked(invoke)
       .mockImplementation(async (op, args) => {
@@ -69,7 +72,7 @@ test.each([403, 404, 503])(
           case "read_state_teams":
             return (args as { channels: string[] | null }).channels === null
               ? { [team]: [], [denied]: [] }
-              : { [team]: [channel, denied] };
+              : { [team]: (args as { channels: string[] }).channels };
           case "begin_sidebar_load":
           case "begin_channel_member_load":
             return 1;
@@ -87,6 +90,10 @@ test.each([403, 404, 503])(
         if (channelId === denied && ++memberAttempts === 1) {
           await release.promise;
           throw new ResponseError(new Response(null, { status }));
+        }
+        if (channelId === denied && memberAttempts === 2) {
+          retryStarted.resolve();
+          await releaseRetry.promise;
         }
         return {
           userId,
@@ -106,17 +113,24 @@ test.each([403, 404, 503])(
     );
     const owner = new AbortController();
     const report = vi.fn();
-    const check = createReadStateChecks(owner.signal, (task) => task(), report);
+    const visits = channelVisitsFor(account);
+    const check = createReadStateChecks(
+      owner.signal,
+      visits.afterPending,
+      report,
+    );
     const publish = vi.fn(),
       following = vi.fn();
     const done = account.observeChannelEvents(async (notice, signal) => {
       if (notice.kind === "ownReadChange" && notice.scope === "channelViews") {
-        await account.refreshReadSidebars(
-          team,
-          Object.keys(notice.channelTimes),
-          signal,
-          publish,
-          check,
+        await visits.enqueue(() =>
+          account.refreshReadSidebars(
+            team,
+            Object.keys(notice.channelTimes),
+            signal,
+            publish,
+            check,
+          ),
         );
       } else if (notice.kind === "reconcile") {
         await account.refreshReadSidebars(team, null, signal, publish, check);
@@ -169,6 +183,28 @@ test.each([403, 404, 503])(
       );
       expect(following).toHaveBeenCalledExactlyOnceWith(next);
       if (status === 503) {
+        await retryStarted.promise;
+        send({
+          kind: "notice",
+          receipt: "other-channel",
+          generation: 0,
+          notice: {
+            kind: "ownReadChange",
+            scope: "channelViews",
+            channelTimes: { [channel]: 56 },
+          },
+        });
+        send({
+          kind: "notice",
+          receipt: "post",
+          generation: 0,
+          notice: created,
+        });
+        await vi.waitFor(() =>
+          expect(acknowledgements.slice(-2)).toEqual(["other-channel", "post"]),
+        );
+        expect(following).toHaveBeenLastCalledWith(created);
+        releaseRetry.resolve();
         await vi.waitFor(
           () => {
             expect(publish).toHaveBeenLastCalledWith(
@@ -179,7 +215,7 @@ test.each([403, 404, 503])(
           { timeout: 3000 },
         );
         expect(member.mock.calls.map(([request]) => request.channelId)).toEqual(
-          [channel, denied, denied],
+          [channel, denied, denied, channel],
         );
       }
       expect(report).not.toHaveBeenCalled();
@@ -188,6 +224,7 @@ test.each([403, 404, 503])(
         expect.anything(),
       );
     } finally {
+      releaseRetry.resolve();
       release.resolve();
       owner.abort();
       await done;

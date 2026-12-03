@@ -37,11 +37,18 @@ export function channelVisitQueue(account: View) {
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
   function publish(mark: ChannelVisitReceipt) {
+    const previous = marks.get(mark.channelId);
+    if (previous && BigInt(mark.order) <= BigInt(previous.order)) return;
     marks = new Map(marks).set(mark.channelId, mark);
     for (const listener of listeners) listener();
   }
   return {
     enqueue,
+    // Passive retries wait for writes already in flight. SQLite reserves the
+    // observation order before each GET so later writes can still proceed.
+    afterPending<T>(read: () => Promise<T>) {
+      return tail.then(read);
+    },
     publish,
     snapshot: () => marks,
     subscribe(listener: () => void) {
