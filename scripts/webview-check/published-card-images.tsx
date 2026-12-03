@@ -242,6 +242,25 @@ export async function checkPublishedCardImages(port: string) {
         "The image must fit inside the viewport with padding and native download",
       );
     }
+    const control = base + "/api/v4/system/ping?action=";
+    const before = await (
+      await account.fetchApi(control + "replace-card-file")
+    ).json();
+    try {
+      const download = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Download "]',
+      );
+      if (!download) throw Error("The image has no save action");
+      flushSync(() => fireEvent.click(download));
+      await visible('[role="dialog"] [role="alert"]');
+      const after = await (await account.fetchApi(control + "counts")).json();
+      if (after.files.a !== before.files.a + 1)
+        throw Error("Saving the original must read the signed source again");
+      if (dialog.querySelector("img")?.src !== viewer)
+        throw Error("A changed original replaced the picture already open");
+    } finally {
+      await account.fetchApi(control + "restore-card-file");
+    }
     if (navigator.userAgent.includes("Android")) await nativeBack();
     else flushSync(() => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => {
