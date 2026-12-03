@@ -14,6 +14,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import * as androidMotion from "../appearance/android-screen-motion.ts";
+import * as buildPlatform from "../build-platform.ts";
 import { isAndroid } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
@@ -29,6 +30,7 @@ import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
+import * as updateClient from "../updates/client.ts";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import {
   bookmark,
@@ -3567,6 +3569,60 @@ test("a late rejected refresh from a closed account cannot sign out a newly open
   expect(opener.isConnected).toBe(true);
   expect(previous.account.signOutOnDevice).not.toHaveBeenCalled();
   expect(next.account.signOutOnDevice).not.toHaveBeenCalled();
+});
+
+test("file search navigation stays on the same result until the installer handoff ends", async () => {
+  let fail!: (error: Error) => void;
+  const stubs = [
+    vi.spyOn(buildPlatform, "updatesFromGitHub", "get").mockReturnValue(true),
+    vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!isAndroid),
+    vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
+    vi
+      .spyOn(updateClient, "checkUpdate")
+      .mockResolvedValue({ version: "0.1.6", downloaded: true }),
+    vi.spyOn(updateClient, "installUpdate").mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    ),
+  ];
+  onTestFinished(() => {
+    for (const stub of stubs) stub.mockRestore();
+  });
+  const { account } = fixture();
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  fireEvent.click(await results.findByRole("button", { name: "Load more" }));
+  await results.findByRole("button", {
+    name: "Show message with file second.pdf",
+  });
+  fireEvent.click(
+    results.getByRole("button", { name: "Show message with file first.pdf" }),
+  );
+  const group = within(
+    await screen.findByRole("group", { name: "«window» · Files" }),
+  );
+  const position = group.getByRole("status");
+  expect(position.textContent).toBe("1 of 2");
+  const button = screen.getByRole("button", {
+    name: isAndroid ? "Install" : "Restart",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(updateClient.installUpdate).toHaveBeenCalledOnce(),
+  );
+  const next = { key: "g", code: "KeyG", ...workspaceCommandModifier() };
+  fireEvent.keyDown(button, next);
+  expect(account.readFileAnchor).toHaveBeenCalledTimes(1);
+  await act(async () => fail(new Error("installer unavailable")));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(position.textContent).toBe("1 of 2");
+  fireEvent.keyDown(retry, next);
+  await waitFor(() => expect(position.textContent).toBe("2 of 2"));
 });
 
 test("dropping offline during a collection step preserves the verified result and disables both inputs", async () => {

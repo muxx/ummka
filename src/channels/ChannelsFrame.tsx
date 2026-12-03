@@ -15,6 +15,8 @@ import {
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { SaveUpdateDrafts } from "../updates/AppUpdates";
+import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
 import { PanelState } from "./PanelState.tsx";
 import {
   PaneExpansion,
@@ -45,6 +47,7 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
+  saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
   teamIcon?: TeamIconSource;
@@ -165,6 +168,7 @@ function ChannelListIcon() {
 
 export function ChannelsFrame({
   compact = false,
+  saveDrafts,
   labels,
   teamName,
   teamIcon,
@@ -230,6 +234,7 @@ export function ChannelsFrame({
   const lastConversationControl = useRef<HTMLElement>(null);
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
+  const interactionLock = useUpdateInteractionLock();
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
@@ -583,6 +588,7 @@ export function ChannelsFrame({
     >
       {panes.storageUnavailable && <PaneWidthNotice language={language} />}
       <header
+        {...interactionLock}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -632,6 +638,7 @@ export function ChannelsFrame({
             ref={accountRef}
             aria-haspopup={accountRef ? "dialog" : undefined}
             className="channels-account"
+            data-update-focus-target
             data-profile={accountReady ? "ready" : "pending"}
             type="button"
             onClick={onAccount}
@@ -663,7 +670,9 @@ export function ChannelsFrame({
           </button>
         </div>
       </header>
+      <UpdateNotice saveDrafts={saveDrafts} />
       <div
+        {...interactionLock}
         className="channels-panes"
         data-page={visiblePage}
         data-android-route={

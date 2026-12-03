@@ -23,6 +23,7 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -51,6 +52,8 @@ import {
   sidebarPreferences,
   workspaceServerPolicy,
 } from "../mattermost/workspace-preferences.ts";
+import { AppUpdates } from "../updates/AppUpdates";
+import * as updateClient from "../updates/client";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
@@ -170,6 +173,7 @@ function mount(
   collapsed: boolean,
   online = true,
   options: {
+    updateReady?: boolean;
     archived?: boolean;
     direct?: "D" | "G";
     directProfile?: ReturnType<typeof channelProfile>;
@@ -199,6 +203,10 @@ function mount(
     editWindowSeconds?: string;
     eventSlot?: { current: OpenEventTarget | null };
     typing?: boolean;
+    fileActions?: Pick<
+      DraftFileOwner,
+      "choose" | "read" | "startUpload" | "remove"
+    >;
     workingDrafts?: Pick<
       DraftFileOwner,
       "readWorkingDrafts" | "readWorkingDraft" | "adoptWorkingServerDraft"
@@ -322,11 +330,11 @@ function mount(
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
     ...emptyNavigationDrafts(),
-    ...(options.workingDrafts && {
+    ...((options.workingDrafts || options.fileActions) && {
       openDraftFileWorkspace: vi.fn(async () => ({
+        ...(await emptyNavigationDrafts().openDraftFileWorkspace()),
         ...options.workingDrafts,
-        read: async () => ({ files: [], channelDenial: null }),
-        close: async () => {},
+        ...options.fileActions,
       })),
       subscribeToDraftChanges: vi.fn(() => vi.fn()),
       refreshStoredSyncedDrafts: vi.fn(async () => true),
@@ -618,6 +626,11 @@ function mount(
         value: workspaceServerPolicy(
           {
             ...(options.workingDrafts && { AllowSyncedDrafts: "true" }),
+            ...(options.fileActions && {
+              EnableFileAttachments: "true",
+              EnableMobileFileUpload: "true",
+              MaxFileSize: "100",
+            }),
             ...(options.mentionGroups && {
               EnableCustomGroups: "true",
               EnableConfirmNotificationsToChannel: "true",
@@ -667,7 +680,11 @@ function mount(
       content
     );
   };
-  const view = render(renderWorkspace(online));
+  const view = render(renderWorkspace(online), {
+    wrapper: options.updateReady
+      ? ({ children }) => <AppUpdates language="en">{children}</AppUpdates>
+      : undefined,
+  });
   let reactionObservation = 1000;
   return {
     ...connection,
@@ -10269,6 +10286,153 @@ test.skipIf(!isAndroid).each(["channel", "thread"])(
     }
   },
 );
+
+test("the update waits for an inline ArrowUp edit and protects both composers throughout installation", async () => {
+  const tearDown = [
+    vi.spyOn(buildPlatform, "updatesFromGitHub", "get").mockReturnValue(true),
+    vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!buildPlatform.isAndroid),
+    vi.spyOn(updateClient, "nativeUpdateMenu").mockResolvedValue(() => {}),
+    vi
+      .spyOn(updateClient, "checkUpdate")
+      .mockResolvedValue({ version: "0.1.6", downloaded: true }),
+  ];
+  const handoff = deferred<"installer" | "restarting">();
+  const installer = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    for (const stub of tearDown) stub.mockRestore();
+    installer.mockRestore();
+  });
+  const file = {
+    id: "selected-id",
+    document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+    upload: {
+      kind: "ready",
+      id: "server-file-id",
+      name: "notes.txt",
+      size: "16",
+    },
+  } as const;
+  let attached = false;
+  const fileActions = {
+    choose: vi.fn<DraftFileOwner["choose"]>().mockImplementation(async () => {
+      attached = true;
+      return [{ kind: "added", file }];
+    }),
+    startUpload: vi.fn<DraftFileOwner["startUpload"]>().mockResolvedValue(file),
+    read: vi.fn<DraftFileOwner["read"]>().mockImplementation(async () => ({
+      files: attached ? [file] : [],
+      channelDenial: null,
+    })),
+    remove: vi.fn<DraftFileOwner["remove"]>().mockImplementation(async () => {
+      attached = false;
+    }),
+  };
+  mount(true, true, {
+    directoryPermissions: [
+      ...ownPostRights,
+      "upload_file",
+      "add_reaction",
+      "remove_reaction",
+    ],
+    updateReady: true,
+    reactions: [fixtureReaction(root.id, "heart", foreign)],
+    fileActions,
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing root row");
+  fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(reply.message);
+  const draft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  draft.focus();
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  const edit = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  fireEvent.change(edit, { target: { value: "Unfinished inline edit" } });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: buildPlatform.isAndroid ? "Install" : "Restart",
+    }),
+  );
+  await screen.findByText("Finish editing the message");
+  expect(edit.value).toBe("Unfinished inline edit");
+  expect(installer).not.toHaveBeenCalled();
+  const form = edit.closest("form");
+  if (!form) throw Error("Missing edit form");
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  const channelDraft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+  const replyDraft = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(channelDraft, { target: { value: "Keep this draft" } });
+  fireEvent.click(pane.getByRole("button", { name: "Attach a file" }));
+  const remove = await pane.findByRole("button", { name: "Remove notes.txt" });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Send or remove the attachments in your drafts");
+  expect(installer).not.toHaveBeenCalled();
+  expect(attached).toBe(true);
+  fireEvent.click(remove);
+  await waitFor(() =>
+    expect(pane.queryByRole("button", { name: "Remove notes.txt" })).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+  );
+  const badge = within(row).getByRole("button", { name: /^Reaction heart,/ });
+  expect(
+    fireEvent.pointerDown(badge, { pointerType: "touch", isPrimary: true }),
+  ).toBe(false);
+  expect(fireEvent.contextMenu(badge)).toBe(false);
+  expect(
+    screen.queryByRole("dialog", { name: "Reaction participants" }),
+  ).toBeNull();
+  const shortcut = {
+    key: "k",
+    code: "KeyK",
+    ctrlKey: buildPlatform.isAndroid,
+    metaKey: !buildPlatform.isAndroid,
+  };
+  fireEvent.keyDown(document, shortcut);
+  expect(document.querySelector(".quick-switch-dialog[open]")).toBeNull();
+  const updateAction = screen.getByRole("button", {
+    name: buildPlatform.isAndroid ? "Install" : "Restart",
+  });
+  updateAction.focus();
+  expect(fireEvent.keyDown(updateAction, { key: "Escape" })).toBe(false);
+  expect(replyDraft.isConnected).toBe(true);
+  if (buildPlatform.isAndroid) {
+    expect(androidBack).toBeTypeOf("function");
+    await act(async () => androidBack?.());
+    expect(replyDraft.isConnected).toBe(true);
+  }
+  const user = userEvent.setup();
+  channelDraft.focus();
+  await user.tab();
+  expect(document.activeElement).not.toBe(channelDraft);
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(channelDraft);
+  expect(channelDraft.readOnly).toBe(true);
+  expect(replyDraft.readOnly).toBe(true);
+  fireEvent.change(channelDraft, { target: { value: "Too late" } });
+  fireEvent.change(replyDraft, { target: { value: "Too late" } });
+  expect(channelDraft.value).toBe("Keep this draft");
+  expect(replyDraft.value).toBe("");
+  await act(async () =>
+    handoff.resolve(buildPlatform.isAndroid ? "installer" : "restarting"),
+  );
+});
 
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });

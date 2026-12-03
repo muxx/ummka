@@ -1,0 +1,373 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  flushVisibleDrafts,
+  openVisibleDraft,
+} from "../channels/open-visible-draft";
+import {
+  AppUpdates,
+  type SaveUpdateDrafts,
+  UpdateEntry,
+  UpdateNotice,
+} from "./AppUpdates";
+import {
+  checkUpdate,
+  downloadUpdate,
+  installUpdate,
+  type Offer,
+  openInstallSettings,
+} from "./client";
+
+vi.mock("../build-platform", () => ({
+  isAndroid: true,
+  usesMacOSOverlay: false,
+  updatesFromGitHub: true,
+}));
+vi.mock("./client", () => ({
+  checkUpdate: vi.fn(),
+  downloadUpdate: vi.fn(),
+  installUpdate: vi.fn(),
+  openInstallSettings: vi.fn(),
+}));
+beforeEach(() => vi.resetAllMocks());
+afterEach(cleanup);
+function mount(saveDrafts?: SaveUpdateDrafts) {
+  render(
+    <AppUpdates language="ru">
+      <UpdateNotice saveDrafts={saveDrafts} />
+      <textarea aria-label="Черновик" />
+      <UpdateEntry />
+    </AppUpdates>,
+  );
+}
+function click(label: string) {
+  fireEvent.click(screen.getByRole("button", { name: label }));
+}
+const available: Offer = { version: "0.1.6", downloaded: false };
+test("an arriving release leaves focus in the editor and stays dismissed until the next check", async () => {
+  let found!: (offer: Offer) => void;
+  vi.mocked(checkUpdate)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          found = resolve;
+        }),
+    )
+    .mockResolvedValue(available);
+  mount();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  fireEvent.change(editor, { target: { value: "Черновик" } });
+  await act(async () => found(available));
+  await screen.findByText("Доступна Ummka 0.1.6");
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Доступна Ummka 0.1.6");
+  expect(document.activeElement).toBe(editor);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  click("Скрыть до следующей проверки");
+  expect(screen.queryByText("Доступна Ummka 0.1.6")).toBeNull();
+  click("Проверить обновления");
+  await screen.findByText("Доступна Ummka 0.1.6");
+  expect((editor as HTMLTextAreaElement).value).toBe("Черновик");
+});
+test("a daily refresh keeps keyboard focus on the existing offer", async () => {
+  let finish!: (offer: Offer) => void;
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(available)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  mount();
+  const button = await screen.findByRole("button", { name: "Скачать" });
+  button.focus();
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    fireEvent(document, new Event("visibilitychange"));
+    expect(checkUpdate).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => finish(available));
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(button);
+  } finally {
+    tomorrow.mockRestore();
+  }
+});
+
+test("a failed daily check clears the previous manual up-to-date result", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(null);
+  await act(async () => mount());
+  click("Проверить обновления");
+  await screen.findByText(/Установлена Ummka/);
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  vi.mocked(checkUpdate).mockRejectedValueOnce(new Error("offline"));
+  const tomorrow = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    expect(checkUpdate).toHaveBeenCalledTimes(3);
+    expect(
+      screen.queryByRole("region", { name: "Обновления Ummka" }),
+    ).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(document.activeElement).toBe(editor);
+  } finally {
+    tomorrow.mockRestore();
+  }
+});
+
+test("a read-only installation shows the Finder move instruction before downloading", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue({
+    ...available,
+    readOnlyVolume: true,
+  });
+  mount();
+  await screen.findByText(/перенесите её в «Программы»/);
+  expect(screen.queryByRole("button", { name: "Скачать" })).toBeNull();
+  expect(downloadUpdate).not.toHaveBeenCalled();
+  click("Скрыть до следующей проверки");
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test("downloading alone does not install, Android can resume after source settings and retry after cancel", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  vi.mocked(installUpdate)
+    .mockResolvedValueOnce("permission")
+    .mockResolvedValueOnce("installer");
+  vi.mocked(openInstallSettings)
+    .mockResolvedValueOnce({ allowed: false })
+    .mockResolvedValueOnce({ allowed: true });
+  mount();
+  await screen.findByText("Доступна Ummka 0.1.6");
+  click("Скачать");
+  await screen.findByText("Ummka 0.1.6 загружена");
+  expect(installUpdate).not.toHaveBeenCalled();
+  click("Установить");
+  await screen.findByText("Разрешите установку из Ummka");
+  click("Открыть настройки");
+  await screen.findByRole("button", { name: "Открыть настройки" });
+  click("Открыть настройки");
+  await screen.findByRole("button", { name: "Установить" });
+  click("Установить");
+  await waitFor(() => expect(installUpdate).toHaveBeenCalledTimes(2));
+  expect(downloadUpdate).toHaveBeenCalledTimes(1);
+  expect(openInstallSettings).toHaveBeenCalledTimes(2);
+});
+test("closing the strip during a request keeps its late result hidden", async () => {
+  let fail!: () => void;
+  vi.mocked(checkUpdate)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    )
+    .mockResolvedValue(null);
+  mount();
+  click("Проверить обновления");
+  expect(checkUpdate).toHaveBeenCalledTimes(1);
+  click("Скрыть до следующей проверки");
+  await act(async () => fail());
+  expect(screen.getByRole("status").textContent).toBe("");
+  click("Проверить обновления");
+  await screen.findByText(/Установлена Ummka/);
+});
+
+test("retries the pinned installation offline and offers a new download when the cache is missing", async () => {
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce({ ...available, downloaded: true })
+    .mockRejectedValue(new Error("offline"));
+  vi.mocked(installUpdate)
+    .mockRejectedValueOnce(new Error("installer unavailable"))
+    .mockResolvedValueOnce("missingDownload");
+  mount();
+  await screen.findByText("Ummka 0.1.6 загружена");
+  click("Установить");
+  await screen.findByText("Не удалось установить обновление");
+  click("Повторить");
+  await screen.findByText("Скачайте обновление ещё раз");
+  click("Скачать");
+  await screen.findByText("Ummka 0.1.6 загружена");
+  expect(checkUpdate).toHaveBeenCalledTimes(1);
+  expect(installUpdate).toHaveBeenNthCalledWith(2, "0.1.6");
+  expect(downloadUpdate).toHaveBeenCalledWith("0.1.6");
+});
+
+test("keeps keyboard focus on the same action throughout download", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  let finish!: () => void;
+  vi.mocked(downloadUpdate).mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  mount();
+  const button = await screen.findByRole("button", { name: "Скачать" });
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText("Загружаем Ummka 0.1.6…");
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(downloadUpdate).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(await screen.findByRole("button", { name: "Установить" })).toBe(
+    button,
+  );
+  expect(document.activeElement).toBe(button);
+});
+
+test("installation waits for channel and thread drafts, keeping a failed write available for retry", async () => {
+  const store = {
+    readDraft: vi.fn().mockResolvedValue({ message: "", revision: null }),
+    saveDraft: vi.fn(),
+    submitDraft: vi.fn(),
+  };
+  const channel = openVisibleDraft(store, { channelId: "channel" });
+  const thread = openVisibleDraft(store, {
+    channelId: "channel",
+    rootId: "thread",
+  });
+  const [composer, reply] = await Promise.all([channel.opened, thread.opened]);
+  vi.mocked(checkUpdate).mockResolvedValue({ ...available, downloaded: true });
+  vi.mocked(installUpdate).mockResolvedValue("installer");
+  mount(async () => {
+    await flushVisibleDrafts(store);
+    return "ready";
+  });
+  await screen.findByText("Ummka 0.1.6 загружена");
+  let ack!: () => void;
+  let reject!: () => void;
+  store.saveDraft.mockImplementation(
+    ({ message, rootId }) =>
+      new Promise((resolve, fail) => {
+        if (rootId) reject = () => fail(new Error("storage"));
+        else
+          ack = () =>
+            resolve({ kind: "saved", draft: { message, revision: "c1" } });
+      }),
+  );
+  composer.edit("channel draft");
+  reply.edit("thread draft");
+  const pendingWrite = composer.flush();
+  click("Установить");
+  await waitFor(() => expect(store.saveDraft).toHaveBeenCalledTimes(2));
+  click("Скрыть до следующей проверки");
+  expect(screen.getByText("Устанавливаем обновление…")).toBeTruthy();
+  expect(installUpdate).not.toHaveBeenCalled();
+  await act(async () => {
+    ack();
+    await pendingWrite;
+  });
+  expect(installUpdate).not.toHaveBeenCalled();
+  await act(async () => reject());
+  await screen.findByText("Не удалось сохранить черновик");
+  expect(reply.getSnapshot().message).toBe("thread draft");
+  expect(installUpdate).not.toHaveBeenCalled();
+  store.saveDraft.mockResolvedValueOnce({
+    kind: "conflict",
+    draft: { message: "other draft", revision: "t1" },
+  });
+  click("Повторить");
+  await waitFor(() => expect(reply.getSnapshot().conflict).toBe(true));
+  expect(installUpdate).not.toHaveBeenCalled();
+  store.saveDraft.mockResolvedValueOnce({
+    kind: "saved",
+    draft: { message: "thread draft", revision: "t2" },
+  });
+  await reply.keepLocal("t1");
+  click("Повторить");
+  await waitFor(() =>
+    expect(installUpdate).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+  );
+  channel.close();
+  thread.close();
+});
+
+test("a daily offline check and a manual check keep the downloaded candidate available", async () => {
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(available)
+    .mockRejectedValue(new Error("offline"));
+  vi.mocked(installUpdate).mockResolvedValue("installer");
+  mount();
+  await screen.findByText("Доступна Ummka 0.1.6");
+  click("Скачать");
+  await screen.findByText("Ummka 0.1.6 загружена");
+  click("Скрыть до следующей проверки");
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86400001);
+  try {
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await screen.findByRole("button", { name: "Установить" });
+    click("Скрыть до следующей проверки");
+    click("Проверить обновления");
+    click("Установить");
+    await waitFor(() =>
+      expect(installUpdate).toHaveBeenCalledExactlyOnceWith("0.1.6"),
+    );
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+test("focus moves to Dismiss when a manual retry removes its action", async () => {
+  let finish!: () => void;
+  vi.mocked(checkUpdate)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(null);
+        }),
+    );
+  await act(async () => mount());
+  click("Проверить обновления");
+  const retry = await screen.findByRole("button", { name: "Повторить" });
+  retry.focus();
+  fireEvent.click(retry);
+  const close = screen.getByRole("button", {
+    name: "Скрыть до следующей проверки",
+  });
+  expect(document.activeElement).toBe(close);
+  await act(async () => finish());
+  await screen.findByText(/Установлена Ummka/);
+  expect(document.activeElement).toBe(close);
+});
+
+test("keyboard dismissal restores the editor or the visible manual check control", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  mount();
+  const closeLabel = "Скрыть до следующей проверки";
+  const close = await screen.findByRole("button", { name: closeLabel });
+  const manual = screen.getByRole("button", { name: "Проверить обновления" });
+  close.focus();
+  fireEvent.click(close);
+  expect(document.activeElement).toBe(manual);
+  fireEvent.click(manual);
+  const action = await screen.findByRole("button", { name: "Скачать" });
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  action.focus();
+  const nextClose = screen.getByRole("button", { name: closeLabel });
+  nextClose.focus();
+  fireEvent.click(nextClose);
+  expect(document.activeElement).toBe(editor);
+});

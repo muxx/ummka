@@ -1,0 +1,145 @@
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    thread,
+};
+use tauri_plugin_updater::UpdaterExt;
+
+const ARCHIVE: &[u8] = include_bytes!("fixture/update.tar.gz");
+const SIGNATURE: &str = include_str!("fixture/update.tar.gz.sig");
+const PUBLIC_KEY: &str = include_str!("fixture/public.key");
+
+#[test]
+fn detects_a_read_only_installation_volume() {
+    // The sealed macOS system volume has the same read-only mount flag as App Translocation.
+    assert!(super::read_only_volume(std::path::Path::new("/System/Library")).unwrap());
+    let writable = tempfile::tempdir().unwrap();
+    assert!(!super::read_only_volume(writable.path()).unwrap());
+}
+
+#[tokio::test]
+async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Ummka.app");
+    let resources = bundle.join("Contents/Resources");
+    fs::create_dir_all(&resources).unwrap();
+    let marker = resources.join("version");
+    fs::write(&marker, "old release").unwrap();
+
+    for (version, archive, key, succeeds) in [
+        ("9.0.1", ARCHIVE, PUBLIC_KEY, false),
+        ("9.0.0", &ARCHIVE[1..], PUBLIC_KEY, false),
+        ("9.0.0", ARCHIVE, release_key().as_str(), false),
+        ("9.0.0", ARCHIVE, PUBLIC_KEY, true),
+    ] {
+        let updater = serve_update(
+            &bundle,
+            version.to_owned(),
+            archive.to_vec(),
+            SIGNATURE.to_owned(),
+            key,
+        );
+        let offer = updater.check().await.unwrap().unwrap();
+        let result = offer.download_and_install(|_, _| {}, || {}).await;
+        assert_eq!(result.is_ok(), succeeds, "{result:?}");
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            if succeeds {
+                "new release"
+            } else {
+                "old release"
+            }
+        );
+    }
+}
+
+fn release_key() -> String {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.macos.conf.json")).unwrap();
+    config["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+#[ignore = "the release job supplies the staged signed archive"]
+async fn verifies_staged_release_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Ummka.app");
+    fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+    let file = std::env::var("UMMKA_UPDATE_ARCHIVE").unwrap();
+    let updater = serve_update(
+        &bundle,
+        std::env::var("UMMKA_UPDATE_VERSION").unwrap(),
+        fs::read(&file).unwrap(),
+        fs::read_to_string(format!("{file}.sig")).unwrap(),
+        &release_key(),
+    );
+    let update = updater
+        .check()
+        .await
+        .unwrap()
+        .expect("release must be offered");
+    update
+        .download(|_, _| {}, || {})
+        .await
+        .expect("archive and signed version must match the shipped public key");
+}
+
+fn serve_update(
+    bundle: &std::path::Path,
+    version: String,
+    archive: Vec<u8>,
+    signature: String,
+    key: &str,
+) -> tauri_plugin_updater::Updater {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let endpoint = format!("{base}/latest.json");
+    thread::spawn(move || {
+        let manifest = serde_json::json!({
+                "version": version,
+                "platforms":{"darwin-aarch64":{"url":format!("{base}/update.tar.gz"),"signature":signature.trim()}}
+            }).to_string();
+        for (path, bytes) in [
+            ("/latest.json", manifest.as_bytes()),
+            ("/update.tar.gz", archive.as_slice()),
+        ] {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(request.starts_with(&format!("GET {path} ")));
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                bytes.len()
+            )
+            .unwrap();
+            client.write_all(bytes).unwrap();
+        }
+    });
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    context.config_mut().plugins.0.insert("updater".into(), serde_json::json!({
+        "pubkey":key.trim(), "requireSignedVersion":true, "dangerousInsecureTransportProtocol":true, "endpoints":[endpoint]
+    }));
+    let app = tauri::test::mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    app.updater_builder()
+        .no_proxy()
+        .target("darwin-aarch64")
+        .timeout(std::time::Duration::from_secs(5))
+        .executable_path(bundle.join("Contents/MacOS/ummka"))
+        .build()
+        .unwrap()
+}

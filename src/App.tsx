@@ -14,6 +14,7 @@ import {
   createThreadReadCoordination,
   type ThreadReadCoordination,
 } from "./mattermost/thread-read-coordination";
+import { AppUpdates } from "./updates/AppUpdates";
 
 type DeviceLaunch = Awaited<ReturnType<typeof getDeviceLaunchContext>>;
 type Launch =
@@ -59,15 +60,17 @@ export function App({ language }: { language: EntryLanguage }) {
   }, [entry]);
   const inbox = useSystemPermalink(language, reopen);
   return (
-    <EntryRoute
-      key={entry.attempt}
-      language={language}
-      reopen={reopen}
-      recheckPrepared={recheckPrepared}
-      inbox={inbox}
-      signedIn={entry.signedIn}
-      threadReads={threadReads}
-    />
+    <AppUpdates language={language}>
+      <EntryRoute
+        key={entry.attempt}
+        language={language}
+        reopen={reopen}
+        recheckPrepared={recheckPrepared}
+        inbox={inbox}
+        signedIn={entry.signedIn}
+        threadReads={threadReads}
+      />
+    </AppUpdates>
   );
 }
 function EntryRoute({

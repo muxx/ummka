@@ -98,6 +98,8 @@ jobs:
           UMMKA_CHECK_EXTERNAL_HANDOFF: "1"
       - name: Compile the production macOS binary for signing
         if: github.ref_type == 'tag'
+        env:
+          UMMKA_RELEASE_UPDATES: "1"
         run: npm run tauri -- build --no-bundle -- --locked
       - name: Sign and notarize the macOS release
         if: github.ref_type == 'tag'
@@ -114,6 +116,32 @@ jobs:
       - name: Package the signed macOS release
         if: github.ref_type == 'tag'
         run: make package-macos
+      - name: Sign the notarized macOS update archive
+        if: github.ref_type == 'tag'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing updater signing key}"
+          bundle=src-tauri/target/release/bundle/macos
+          xcrun stapler validate "$bundle/Ummka.app"
+          archive=artifacts/ummka-macos-arm64.app.tar.gz
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$bundle" Ummka.app
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" "$archive"
+      - name: Verify the release archive with the installed updater key
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          UMMKA_UPDATE_ARCHIVE="$PWD/artifacts/ummka-macos-arm64.app.tar.gz" UMMKA_UPDATE_VERSION="${RELEASE_TAG#v}" \
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib app_updates::tests::verifies_staged_release_archive -- --ignored --exact
+      - name: Upload the signed update
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ummka-macos-update
+          path: artifacts/ummka-macos-arm64.app.tar.gz*
+          if-no-files-found: error
       - name: Verify and open the unpacked macOS app twice offline
         shell: bash
         run: |
@@ -238,8 +266,10 @@ jobs:
       - name: Build the Android release APK
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         env:
+          UMMKA_RELEASE_UPDATES: "1"
           UMMKA_APP_LINK_HOSTS: ${{ vars.UMMKA_APP_LINK_HOSTS }}
         run: |
+          TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx
           node scripts/release-app-links.ts android
           npm run tauri -- android build --apk --target aarch64 -- --locked
       - name: Sign the Android release APK
@@ -260,7 +290,10 @@ jobs:
           "$apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias ummka \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --out "$apk" \
             src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
-          "$apksigner" verify "$apk"
+          bash scripts/check-android-release-signer.sh "$apk"
+          debug_status=0
+          bash scripts/check-android-release-signer.sh artifacts/ummka-android-arm64-debug.apk || debug_status=$?
+          test "$debug_status" -eq 3
       - name: Verify release APK contents
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         env:
@@ -268,6 +301,9 @@ jobs:
         run: |
           set -o pipefail
           apk=artifacts/ummka-android-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/ummka-apk.txt"
+          sed -n "s/^package: name='muxx.ummka' versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/ummka-apk.txt" > artifacts/android-version-code
+          test -s artifacts/android-version-code
           sh scripts/check-pdfium-apk.sh "$apk" arm64-v8a
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml |
             node scripts/release-app-links.ts verify-android
@@ -275,7 +311,9 @@ jobs:
         if: github.ref_type == 'tag' && matrix.task == 'check-android-package'
         with:
           name: ummka-android-arm64-release
-          path: artifacts/ummka-android-arm64.apk
+          path: |
+            artifacts/ummka-android-arm64.apk
+            artifacts/android-version-code
           if-no-files-found: error
 
   publish:
@@ -294,10 +332,21 @@ jobs:
         with:
           name: ummka-android-arm64-release
           path: downloads
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ummka-macos-update
+          path: downloads
       - name: Publish the signed macOS app and Android APK
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" downloads/ummka-macos-arm64.zip downloads/ummka-android-arm64.apk \
+          cd downloads
+          archive=ummka-macos-arm64.app.tar.gz
+          jq -n --arg version "${RELEASE_TAG#v}" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$archive" \
+            --arg sig "$(cat "$archive.sig")" --argjson code "$(cat android-version-code)" \
+            --arg sha "$(sha256sum ummka-android-arm64.apk | cut -d ' ' -f1)" \
+            '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
+          gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk "$archive" "$archive.sig" latest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Ummka $RELEASE_TAG"
