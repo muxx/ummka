@@ -1012,3 +1012,53 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
   );
   expect(signal.aborted).toBe(true);
 });
+
+test("saving a cold Android PDF waits for the reader's existing acquisition", async () => {
+  const r = readerFixture(async () => false);
+  let ready!: (value: { status: "ready"; size: bigint }) => void;
+  r.acquire.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        ready = resolve;
+      }),
+  );
+  const save = vi.fn().mockResolvedValue(undefined);
+  setup([pdf()], "en", true, {
+    ...r.connection,
+    saveCachedAttachment: undefined,
+    saveMessageFile: save,
+  });
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("button", { name: /Cancel download of/ });
+  const button = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Download Roadmap.pdf",
+  });
+  fireEvent.click(button);
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => ready({ status: "ready", size: 12n }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(r.acquire).toHaveBeenCalledTimes(1);
+});
+
+test("one photo reserves its scaled dimensions before pixel data arrives", () => {
+  setup([
+    message({
+      files: [
+        {
+          id: a,
+          name: "photo.png",
+          mimeType: "image/png",
+          width: 900,
+          height: 600,
+        },
+      ],
+    }),
+  ]);
+  const button = screen.getByRole("button", {
+    name: "Open attachment photo.png",
+  });
+  expect(button.style.width).toBe("480px");
+  expect(
+    parseFloat(button.style.getPropertyValue("--photo-height")),
+  ).toBeCloseTo(66.67);
+});

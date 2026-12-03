@@ -218,6 +218,42 @@ export function PdfReader({
     setNotice(null);
     subscriber.current?.start();
   }
+  async function saveOriginal(signal: AbortSignal) {
+    signal.throwIfAborted();
+    let observer: ReturnType<ReaderConnection["observeOriginal"]> | undefined;
+    let cancel: (() => void) | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        cancel = () => reject("cancelled");
+        signal.addEventListener("abort", cancel, { once: true });
+        observer = connection.observeOriginal(fileId, (original) => {
+          switch (original.status) {
+            case "ready":
+              resolve();
+              break;
+            case "checking":
+            case "receiving":
+              break;
+            case "missing":
+              if (online) {
+                // Initial notification can run before observeOriginal returns.
+                queueMicrotask(() => {
+                  if (!signal.aborted) observer?.start();
+                });
+              } else reject("missing");
+              break;
+            default:
+              reject(original.status);
+          }
+        });
+      });
+      signal.throwIfAborted();
+      return await download?.(signal);
+    } finally {
+      if (cancel) signal.removeEventListener("abort", cancel);
+      observer?.close();
+    }
+  }
   const action = save ? text.save : text.external;
   const systemButton = (inState: boolean) =>
     hasAction && (
@@ -318,7 +354,7 @@ export function PdfReader({
           <h2 id={heading}>{name}</h2>
           {visible && systemButton(false)}
           {download && !save && (
-            <MediaSave name={name} language={language} save={download} />
+            <MediaSave name={name} language={language} save={saveOriginal} />
           )}
           <button
             className="pdf-close"

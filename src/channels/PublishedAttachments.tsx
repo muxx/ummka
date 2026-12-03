@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   createContext,
   useCallback,
   useContext,
@@ -726,6 +727,13 @@ export function PublishedAttachments({
                     window.forScope(signal),
                   )
               : undefined;
+          const photoSize =
+            !gallery && item.width && item.height
+              ? ({
+                  width: Math.min(item.width, (320 * item.width) / item.height),
+                  "--photo-height": (100 * item.height) / item.width + "%",
+                } as CSSProperties)
+              : undefined;
           const downloadOnly =
             save &&
             !isPicture(item) &&
@@ -736,6 +744,8 @@ export function PublishedAttachments({
               {onlyPictures ? (
                 <button
                   className="media-photo"
+                  style={photoSize}
+                  data-sized-photo={photoSize ? true : undefined}
                   type="button"
                   data-file-id={item.id}
                   data-navigation-file={
