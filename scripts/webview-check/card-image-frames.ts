@@ -148,10 +148,11 @@ type PictureResult = {
   picture: { sourceWidth: number; sourceHeight: number; format: number };
 };
 
-async function readGrantFrame(origin: string, path: string): Promise<Frame> {
+async function readGrantFrame(url: string): Promise<Frame> {
+  const path = new URL(url).pathname.slice(1);
   const img = new Image();
   img.crossOrigin = "anonymous";
-  img.src = `${origin}/${path}`;
+  img.src = url;
   await img.decode();
   const result = await invoke<PictureResult>("image_source_result", { path });
   check(result?.status === 200, "Wrong card URL status");
@@ -181,6 +182,10 @@ async function readGrantFrame(origin: string, path: string): Promise<Frame> {
     format,
     pixels: context.getImageData(0, 0, width, height).data,
   };
+}
+
+export async function checkRedCardPixel(url: string) {
+  sample(await readGrantFrame(url), 0, 0, [255, 0, 0, 255]);
 }
 
 export async function checkCardImageFrames(port: string) {
@@ -441,11 +446,11 @@ export async function checkCardImageFrames(port: string) {
         // No reader remains to poll the shared timeout. The next grant must retry.
         await command(peer, "closed", "post");
       }
-      checkPng(await readGrantFrame(origin, path));
+      checkPng(await readGrantFrame(`${origin}/${path}`));
       for (const card of [1, 5]) {
         const raster = await grant(card);
         try {
-          const frame = await readGrantFrame(origin, raster);
+          const frame = await readGrantFrame(`${origin}/${raster}`);
           if (card === 1) checkJpeg(frame);
           else {
             check(

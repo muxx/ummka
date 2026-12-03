@@ -92,6 +92,8 @@ export function ChannelFilesPanel(props: Props) {
     history,
     channelId,
     online,
+    keepRowsOffline: true,
+    owner: account,
     id: fileId,
     async load(page, signal) {
       const result = await readChannelFilesPage(

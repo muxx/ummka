@@ -14,6 +14,7 @@ import {
   cardFramePeer,
   cardFrameRetiringTarget,
 } from "./card-image-fixture.ts";
+import { checkRedCardPixel } from "./card-image-frames.ts";
 
 const { channelId, postId } = cardFrameRetiringTarget;
 const author = () => ({ name: "Release fixture" });
@@ -129,21 +130,17 @@ function Fixture({
 const firstImage =
   '[data-published-card="0"] [data-card-role="image"][data-state="ready"]';
 
-function expectRed(canvas: HTMLCanvasElement | null, surface: string) {
-  const context = canvas?.getContext("2d");
-  if (!canvas || !context) throw Error(`Missing ${surface} pixel context`);
-  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+async function expectPicture(image: HTMLImageElement | null, surface: string) {
+  if (!image) throw Error("Missing " + surface);
+  await image.decode();
   if (
-    canvas.width !== 4 ||
-    canvas.height !== 2 ||
-    r !== 255 ||
-    g !== 0 ||
-    b !== 0 ||
-    a !== 255
+    image.naturalWidth !== 4 ||
+    image.naturalHeight !== 2 ||
+    !image.src.includes("ummka-image")
   )
-    throw Error(
-      `${surface} selected ${canvas.width}×${canvas.height}, rgba(${r},${g},${b},${a})`,
-    );
+    throw Error("Unexpected " + surface + " representation");
+  await checkRedCardPixel(image.src);
+  return image.src;
 }
 
 export async function checkPublishedCardImages(port: string) {
@@ -194,7 +191,7 @@ export async function checkPublishedCardImages(port: string) {
     const first = await visible<HTMLButtonElement>(
       `${active} ${firstImage} button`,
     );
-    expectRed(first.querySelector("canvas"), "Channel card 0");
+    await expectPicture(first.querySelector("img"), "Channel card 0");
     for (const role of ["thumbnail", "authorIcon", "footerIcon"]) {
       const icon = await visible(
         `${active} [data-card-role="${role}"][data-ready]`,
@@ -222,7 +219,12 @@ export async function checkPublishedCardImages(port: string) {
     const dialog = await visible<HTMLDialogElement>(
       ".published-card-viewer[open]",
     );
-    expectRed(dialog.querySelector("canvas"), "Thread card 0 viewer");
+    const viewer = await expectPicture(
+      dialog.querySelector("img"),
+      "Thread card 0 viewer",
+    );
+    if (viewer !== trigger.querySelector("img")?.src)
+      throw Error("Viewer lost the selected card source");
     if (dialog.querySelector("footer")?.textContent !== "image/png · Preview")
       throw Error("Viewer did not show the format of its decoded PNG");
     if (navigator.userAgent.includes("Android")) await nativeBack();

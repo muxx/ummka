@@ -16,6 +16,7 @@ export function useImageAddress(
     address: ImageAddress;
     signal: AbortSignal;
   }>();
+  const [unavailable, setUnavailable] = useState<ImageTarget>();
   useLayoutEffect(() => {
     const cell = target.current;
     if (!source || !sources || !lifetime || lifetime.aborted || !cell) return;
@@ -30,7 +31,9 @@ export function useImageAddress(
           if (!owner.signal.aborted)
             setShown({ target: source, address, signal: owner.signal });
         },
-        () => {},
+        () => {
+          if (!owner.signal.aborted) setUnavailable(source);
+        },
       );
     };
     let observer: IntersectionObserver | undefined;
@@ -62,6 +65,9 @@ export function useImageAddress(
   return {
     target,
     address,
+    unavailable: Boolean(
+      source && unavailable === source && !lifetime?.aborted,
+    ),
     signal: shown?.target === source ? shown?.signal : undefined,
   };
 }

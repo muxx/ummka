@@ -35,7 +35,7 @@
   display: block;
   overflow: hidden;
 }
-.published-card-decoration canvas {
+.published-card-decoration img {
   inline-size: 100%;
   block-size: 100%;
   object-fit: cover;
@@ -87,7 +87,7 @@
 .published-card-image-open:focus-visible {
   outline-offset: -3px;
 }
-.published-card-image-open canvas {
+.published-card-image-open img {
   inline-size: 100%;
   block-size: 100%;
   min-block-size: 0;
@@ -112,7 +112,7 @@
     min-block-size: 44px;
   }
 }
-.attachment-details.published-card-viewer {
+.attachment-details.published-card-viewer:not([data-presentation="screen"]) {
   inline-size: min(900px, calc(100vw - 24px));
 }
 .published-card-viewer-picture {
@@ -120,7 +120,7 @@
   place-items: center;
   padding-block-end: 12px;
 }
-.published-card-viewer-picture canvas {
+.published-card-viewer-picture img {
   max-inline-size: 100%;
   max-block-size: 65vh;
   object-fit: contain;
@@ -132,7 +132,7 @@
   color: var(--muted);
 }
 
-.published-card-image:not([data-state="ready"]) canvas,
+.published-card-image:not([data-state="ready"]) img,
 .published-card-image[data-state="loading"] button:not(:focus) {
   display: none;
 }

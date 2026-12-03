@@ -24,8 +24,8 @@ import "./published-card-images.css";
 
 type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;
-type ReadRequest = Parameters<NativeView["readFrame"]>[0];
-type Frame = NonNullable<Awaited<ReturnType<NativeView["readFrame"]>>>;
+type ReadRequest = Parameters<NativeView["readImage"]>[0];
+type Frame = NonNullable<Awaited<ReturnType<NativeView["readImage"]>>>;
 type Role = ReadRequest["role"];
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
@@ -62,15 +62,12 @@ function openObservation(
     active.throwIfAborted();
     if (!retry) {
       view ??= connection.openCardImageView(target, owner);
-      return (await view).readFrame({ ...place, updateAt }, active);
+      return (await view).readImage({ ...place, updateAt }, active);
     }
     // A deliberate retry can confirm the post again without interrupting other roles.
     const attempt = await connection.openCardImageView(target, active);
-    try {
-      return await attempt.readFrame({ ...place, updateAt }, active);
-    } finally {
-      await attempt.close().catch(() => {});
-    }
+    // The attempt owns the image address for as long as this place remains visible.
+    return attempt.readImage({ ...place, updateAt }, active);
   };
 }
 
@@ -179,20 +176,9 @@ function imageBounds(role: Role) {
   };
 }
 
-function paint(canvas: HTMLCanvasElement, frame: Frame) {
-  canvas.width = frame.width;
-  canvas.height = frame.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw Error("Canvas unavailable");
-  ctx.putImageData(
-    new ImageData(frame.pixels, frame.width, frame.height),
-    0,
-    0,
-  );
-}
-
 function CardImageViewer({
   source,
+  onError,
   origin,
   close,
   label,
@@ -200,7 +186,8 @@ function CardImageViewer({
   format,
   size,
 }: {
-  source: HTMLCanvasElement;
+  source: string;
+  onError: () => void;
   origin: HTMLButtonElement;
   close: () => void;
   label: string;
@@ -209,18 +196,13 @@ function CardImageViewer({
   size: Size;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const heading = useId();
   const summary = useId();
   const report = useContext(CardImageConnection)?.modal;
   useLayoutEffect(() => {
     const view = dialog.current;
-    const picture = canvas.current;
-    if (!view || !picture) return;
+    if (!view) return;
     const previous = document.activeElement;
-    picture.width = source.width;
-    picture.height = source.height;
-    picture.getContext("2d")?.drawImage(source, 0, 0);
     view.showModal();
     report?.(view);
     return () => {
@@ -240,7 +222,7 @@ function CardImageViewer({
             restoreFocus();
         });
     };
-  }, [source, origin, report]);
+  }, [origin, report]);
 
   return createPortal(
     <WindowDialog
@@ -261,10 +243,10 @@ function CardImageViewer({
         </button>
       </header>
       <div className="published-card-viewer-picture">
-        <canvas
-          ref={canvas}
-          role="img"
-          aria-label={label}
+        <img
+          src={source}
+          onError={onError}
+          alt={label}
           style={{ aspectRatio: `${size.width} / ${size.height}` }}
         />
       </div>
@@ -279,7 +261,13 @@ function CardImageViewer({
 type ImageState =
   | { kind: "loading"; reservedFailure?: true }
   | { kind: "failure" | "absent" }
-  | { kind: "ready"; read: ReadFrame; size: Size; format: Frame["format"] };
+  | {
+      kind: "ready";
+      read: ReadFrame;
+      size: Size;
+      url: string;
+      format: Frame["format"];
+    };
 
 export function PublishedCardImage({
   images,
@@ -298,7 +286,6 @@ export function PublishedCardImage({
 }) {
   const text = copy[locale];
   const large = role === "image";
-  const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const scroll = useRef<{
     pane: HTMLElement;
@@ -317,8 +304,7 @@ export function PublishedCardImage({
   const canLoad = state.kind !== "failure" && state.kind !== "absent";
 
   useEffect(() => {
-    const element = canvas.current;
-    if (!read || !element || !canLoad) return;
+    if (!read || !canLoad) return;
     const request = new AbortController();
     const deliberate = retry !== retried.current;
     retried.current = retry;
@@ -342,12 +328,13 @@ export function PublishedCardImage({
           commit({ kind: "absent" });
           return;
         }
-        paint(element, frame);
+
         commit({
           kind: "ready",
           read,
           size: { width: frame.sourceWidth, height: frame.sourceHeight },
           format: frame.format,
+          url: frame.url,
         });
       })
       .catch(() => {
@@ -355,8 +342,6 @@ export function PublishedCardImage({
       });
     return () => {
       request.abort();
-      element.width = 0;
-      element.height = 0;
     };
   }, [read, retry, role, card, large, canLoad, owner]);
 
@@ -369,6 +354,10 @@ export function PublishedCardImage({
     if (delta) setTimelineScrollTop(anchor.pane, anchor.pane.scrollTop + delta);
   });
 
+  function displayFailed() {
+    setState((current) => (current === state ? { kind: "failure" } : current));
+    open(undefined);
+  }
   if (state.kind === "absent") return null;
   if (!large)
     return (
@@ -379,7 +368,7 @@ export function PublishedCardImage({
         data-ready={ready || undefined}
         aria-hidden="true"
       >
-        <canvas ref={canvas} width={0} height={0} />
+        {ready && <img src={state.url} alt="" onError={displayFailed} />}
       </span>
     );
   const size = state.kind === "ready" ? state.size : hint;
@@ -429,11 +418,12 @@ export function PublishedCardImage({
         }}
       >
         {failed && text.retry}
-        <canvas ref={canvas} width={0} height={0} />
+        {ready && <img src={state.url} alt="" onError={displayFailed} />}
       </button>
-      {ready && opening && opening.read === read && canvas.current && (
+      {ready && opening && opening.read === read && (
         <CardImageViewer
-          source={canvas.current}
+          source={state.url}
+          onError={displayFailed}
           origin={opening.button}
           close={() => open(undefined)}
           label={label}

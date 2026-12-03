@@ -180,9 +180,11 @@ export async function checkAttachmentImages(online: boolean) {
           `image URL status ${result.status}, expected ${status}`,
         );
         if (!decoded) return;
+        const { variant } = request;
         check(
-          image.naturalWidth === 4 && image.naturalHeight === 2,
-          "internal thumbnail URL",
+          image.naturalWidth === (variant === "preview" ? 48 : 4) &&
+            image.naturalHeight === (variant === "preview" ? 32 : 2),
+          "internal " + variant + " URL",
         );
       } finally {
         await invoke("revoke_image_source", { path });
@@ -216,6 +218,12 @@ export async function checkAttachmentImages(online: boolean) {
         wide.pixels.length === 4 * 2896 * 362,
       "bounded wide image",
     );
+    const preview = {
+      ...box,
+      variant: "preview" as const,
+      access: online ? ("obtain" as const) : ("cache" as const),
+    };
+    await Promise.all([checkAddress(preview), checkAddress(preview)]);
     const jpeg = await signed.readAttachmentImage({
       ...box,
       variant: "preview",
