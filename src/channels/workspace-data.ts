@@ -190,20 +190,77 @@ export function workspaceProfileQuery(
 }
 
 export const channelPageSize = 60;
-type TimelineConnection = Pick<
+type EventCountConnection = Pick<
   Connection,
-  "readChannelWindow" | "refreshChannelHistory" | "readPostAnchor"
+  "refreshChannelHistory" | "readPostAnchor" | "subscribeToChannelHistory"
 >;
+type TimelineConnection = EventCountConnection &
+  Pick<Connection, "readChannelWindow">;
 export type RevisitedWindowObserver = {
   showSaved: (page: LocalChannelWindow) => void;
   restrict: (access: LiveHistoryAccess) => void;
 };
+
+// An unscoped refusal has no SQLite publication. Apply it only while a newer
+// signed body has not already restored this post in the reader.
+async function recheckEvent(
+  connection: EventCountConnection,
+  channelId: string,
+  postId: string,
+  signal: AbortSignal,
+  restrict?: RevisitedWindowObserver["restrict"],
+): Promise<"checked" | "verifyChannel"> {
+  let confirmed = false;
+  let started: number;
+  const unsubscribe = connection.subscribeToChannelHistory(
+    channelId,
+    (_source, changes, _order, dispatch) => {
+      if (dispatch !== undefined && dispatch < started) return;
+      if (
+        changes?.some(
+          (change) =>
+            change.kind === "save" &&
+            !change.cachedProjection &&
+            change.id === postId,
+        )
+      )
+        confirmed = true;
+    },
+  );
+  const hide = () => {
+    if (!confirmed) restrict?.({ kind: "unavailable", postId });
+  };
+  try {
+    const anchor = await retryPostObservation(
+      () => {
+        started = performance.now();
+        confirmed = false;
+        return connection.readPostAnchor(postId, signal);
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    if (anchor.deleted) hide();
+    return "checked";
+  } catch (error) {
+    signal.throwIfAborted();
+    if (
+      !(error instanceof ResponseError) ||
+      ![403, 404].includes(error.response.status)
+    )
+      throw error;
+    void error.response.body?.cancel().catch(() => {});
+    // The account publishes a committed archive in SQLite observation order.
+    if (isArchivedPostResponse(error)) return "checked";
+    hide();
+    return "verifyChannel";
+  } finally {
+    unsubscribe();
+  }
+}
 // A previously confirmed window remains readable during a temporary refusal.
 export async function refreshRevisitedHistory(
-  connection: Pick<
-    TimelineConnection,
-    "refreshChannelHistory" | "readPostAnchor"
-  >,
+  connection: EventCountConnection,
   query: Parameters<TimelineConnection["refreshChannelHistory"]>[0],
   events: readonly string[],
   signal: AbortSignal,
@@ -220,43 +277,31 @@ export async function refreshRevisitedHistory(
       // confirmed count covers an event, even when its channel page succeeded.
       let confirmedChannel = false;
       for (const id of unconfirmed) {
-        try {
-          const anchor = await retryPostObservation(
-            () => connection.readPostAnchor(id, signal),
+        const status = await recheckEvent(
+          connection,
+          query.channelId,
+          id,
+          signal,
+          restrict,
+        );
+        if (status === "verifyChannel" && !confirmedChannel) {
+          const proof = await connection.refreshChannelHistory(
+            {
+              kind: "latest",
+              channelId: query.channelId,
+              collapsedThreads: query.collapsedThreads,
+              perPage: 1,
+            },
             signal,
           );
           signal.throwIfAborted();
-          if (anchor.deleted) restrict?.({ kind: "unavailable", postId: id });
-        } catch (error) {
-          signal.throwIfAborted();
-          if (
-            !(error instanceof ResponseError) ||
-            ![403, 404].includes(error.response.status)
-          )
-            throw error;
-          void error.response.body?.cancel().catch(() => {});
-          // The account publishes a committed archive in SQLite observation order.
-          if (isArchivedPostResponse(error)) continue;
-          restrict?.({ kind: "unavailable", postId: id });
-          if (!confirmedChannel) {
-            const proof = await connection.refreshChannelHistory(
-              {
-                kind: "latest",
-                channelId: query.channelId,
-                collapsedThreads: query.collapsedThreads,
-                perPage: 1,
-              },
-              signal,
-            );
-            signal.throwIfAborted();
-            if (proof.kind !== "applied") return proof;
-            if (proof.firstInaccessiblePostTime)
-              restrict?.({
-                kind: "cutoff",
-                time: proof.firstInaccessiblePostTime,
-              });
-            confirmedChannel = true;
-          }
+          if (proof.kind !== "applied") return proof;
+          if (proof.firstInaccessiblePostTime)
+            restrict?.({
+              kind: "cutoff",
+              time: proof.firstInaccessiblePostTime,
+            });
+          confirmedChannel = true;
         }
       }
     }

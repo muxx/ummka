@@ -44,6 +44,7 @@ const change = (
 });
 function account() {
   return {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
     readPostAnchor:
       vi.fn<Parameters<typeof readTimelineEdge>[0]["readPostAnchor"]>(),
     refreshChannelHistory: vi

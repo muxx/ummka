@@ -480,6 +480,84 @@ test.each(["archived", "recovered", "deleted", "lost channel"] as const)(
     ).toEqual(archived ? ["before"] : ["before", "latest"]);
   },
 );
+test("a newer signed body survives an older unscoped refusal", async () => {
+  const native = account();
+  const event = { ...old, type: "system_add_to_channel" };
+  const recovered = {
+    ...event,
+    message: "Recovered",
+    updateAt: event.updateAt + 1,
+  };
+  native.readChannelWindow.mockResolvedValue(page(root, event));
+  const point = deferred<never>();
+  native.readPostAnchor.mockReturnValue(point.promise);
+  const view = open(native, {
+    request: { kind: "restore", requestId: 1, position: [root.id] },
+  });
+  await waitFor(() => expect(native.readPostAnchor).toHaveBeenCalledOnce());
+  view.result.current.viewport.current = viewport([root.id, event.id]);
+  native.readChannelWindow.mockResolvedValue(page(root, recovered));
+  act(() =>
+    native.notify(
+      channelId,
+      undefined,
+      [{ ...recovered, kind: "save" }],
+      undefined,
+      performance.now(),
+    ),
+  );
+  await waitFor(() =>
+    expect(view.result.current.page?.posts).toEqual([root, recovered]),
+  );
+  await act(async () => point.reject(denied(403)));
+  expect(native.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual([
+    "before",
+    "latest",
+  ]);
+  expect(view.result.current.page?.posts).toEqual([root, recovered]);
+});
+
+test("losing the old cursor during a background count keeps the surviving visible rows", async () => {
+  const native = account();
+  const event = { ...old, type: "system_add_to_channel" };
+  const initial = page(root);
+  const expanded = page(root, event);
+  const survivor = page(event);
+  native.readChannelWindow
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue(expanded);
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  view.rerender({ request: focus(), online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const count = deferred<{ kind: "superseded" }>();
+  native.refreshChannelHistory.mockReturnValueOnce(count.promise);
+  let edge: Promise<void> | undefined;
+  act(() => {
+    edge = view.result.current.loadEdge("older", old.id);
+  });
+  await waitFor(() => expect(view.result.current.page).toBe(expanded));
+  view.result.current.viewport.current = viewport([event.id]);
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "around" && q.postId === root.id ? null : survivor,
+  );
+  act(() =>
+    native.notify(channelId, undefined, [
+      { kind: "remove", id: root.id, channelId },
+    ]),
+  );
+  await waitFor(() => expect(view.result.current.page).toBe(survivor));
+  await act(async () => {
+    count.resolve({ kind: "superseded" });
+    await edge;
+  });
+  expect(view.result.current).toMatchObject({
+    status: "ready",
+    page: survivor,
+    edges: {},
+  });
+});
+
 test("restoring an event without a paging cursor keeps its readable neighbor after a point 404", async () => {
   const native = account();
   const event = { ...old, type: "system_add_to_channel" };

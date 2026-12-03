@@ -595,7 +595,10 @@ export function createTimelineReader(
         } else if (result.status === "inaccessible") {
           clearPage(result.status, result.firstInaccessiblePostTime);
         } else if (result.status === "missing") {
-          clearPage("unavailable");
+          // A background count read may outlive its paging cursor. The
+          // displayed window now follows the ordinary live reading position.
+          if (savedWasShown) changed = true;
+          else clearPage("unavailable");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
