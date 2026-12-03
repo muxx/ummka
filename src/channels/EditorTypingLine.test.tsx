@@ -1,0 +1,60 @@
+import { act, render, screen } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { createEditorTyping } from "../mattermost/editor-typing.ts";
+import { EditorTypingLine } from "./EditorTypingLine.tsx";
+
+test("renewing a bot signal keeps a single activity beside human typing", () => {
+  const life = new AbortController();
+  const state = createEditorTyping(life.signal);
+  const channelId = "c".repeat(26);
+  const person = (id: string) =>
+    id === "bot"
+      ? { name: "Сборщик", isBot: true }
+      : { name: "Дарья", isBot: false };
+  const entry = (userId: string) =>
+    state.apply(
+      { kind: "typing", channelId, rootId: null, userId, ageMs: 0 },
+      "5000",
+    );
+  const view = render(
+    <EditorTypingLine
+      read={state.view}
+      channelId={channelId}
+      author={person}
+      language="ru"
+    />,
+  );
+  try {
+    act(() => {
+      entry("bot");
+      entry("human");
+      entry("bot");
+    });
+    expect(screen.getAllByText("работает")).toHaveLength(1);
+    expect(screen.getAllByText("печатает")).toHaveLength(1);
+    act(() =>
+      state.apply(
+        {
+          kind: "posts",
+          changes: [
+            {
+              kind: "created",
+              channelId,
+              rootId: null,
+              postId: "post",
+              authorId: "bot",
+              audience: { mentioned: false, following: false },
+              notification: {},
+            },
+          ],
+        },
+        "5000",
+      ),
+    );
+    expect(screen.queryByText("работает")).toBeNull();
+    expect(screen.getByText("печатает")).toBeTruthy();
+  } finally {
+    view.unmount();
+    life.abort();
+  }
+});
