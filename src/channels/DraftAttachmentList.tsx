@@ -256,7 +256,7 @@ function AttachmentTile({
             upload?.kind === "processing" ? label.processing : undefined
           }
         >
-          <span style={{ inlineSize: `${percent ?? 0}%` }} />
+          <span style={{ width: `${percent ?? 0}%` }} />
         </div>
       )}
       {(upload?.kind === "selected" ||

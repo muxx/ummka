@@ -99,7 +99,7 @@ export async function checkChannelFilePicker(
     });
     await waitFor(() =>
       check(
-        progress.getAttribute("aria-valuetext") === "Server processing",
+        progress.getAttribute("aria-valuetext") === "Processing",
         "The held upload must show processing",
       ),
     );

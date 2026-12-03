@@ -132,7 +132,8 @@
   background: var(--accent);
 }
 .draft-attachment[data-thumbnail] {
-  padding-inline-start: 51px;
+  flex-basis: 232px;
+  padding-left: 51px;
 }
 .draft-attachment__name .draft-attachment__thumbnail {
   position: absolute;
@@ -140,8 +141,8 @@
   top: 9px;
   display: grid;
   place-items: center;
-  inline-size: 34px;
-  block-size: 34px;
+  width: 34px;
+  height: 34px;
   overflow: hidden;
   border-radius: 4px;
 }
@@ -227,7 +228,7 @@ button.draft-attachment__name:hover span,
 }
 @media (prefers-reduced-motion: no-preference) {
   .draft-attachment__progress span {
-    transition: inline-size 180ms ease-out;
+    transition: width 180ms ease-out;
   }
 }
 @media (max-width: 740px), (pointer: coarse) {
