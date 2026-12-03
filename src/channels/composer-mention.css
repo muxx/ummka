@@ -1,0 +1,102 @@
+.own-post-editor {
+  position: relative;
+}
+.draft-command-popup[data-placement="below"] {
+  inset-block-end: auto;
+  inset-block-start: calc(100% + 4px);
+  transform: none;
+}
+.composer-mention__section + .composer-mention__section {
+  margin-block-start: 4px;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--divider);
+}
+.composer-mention__heading {
+  position: sticky;
+  inset-block-start: -4px;
+  z-index: 1;
+  padding: 6px 10px 4px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.composer-mention .composer-mention__option {
+  grid-template-columns: 24px auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  padding-block: 4px;
+  min-block-size: 32px;
+}
+.composer-mention__option .draft-command-title,
+.composer-mention__option .draft-command-description {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.composer-mention__option .draft-command-title {
+  font-weight: 500;
+}
+.composer-mention__option[aria-selected="true"] .draft-command-title {
+  font-weight: 700;
+}
+@media (forced-colors: active) {
+  .composer-mention__option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.composer-mention__option .draft-command-description {
+  font-size: inherit;
+}
+.composer-mention__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  background: var(--row-hover);
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+.composer-mention__avatar[data-presence]::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  box-sizing: content-box;
+  border: 2px solid var(--canvas);
+  border-radius: 50%;
+  background: var(--presence, #81c79d);
+}
+.composer-mention__avatar[data-presence="away"]::after {
+  background: var(--presence-away, #ddac42);
+}
+.composer-mention__avatar[data-presence="dnd"]::after {
+  background: #d35768;
+}
+.composer-mention__avatar[data-presence="offline"]::after,
+.composer-mention__avatar[data-presence="ooo"]::after {
+  right: -1px;
+  bottom: -1px;
+  width: 4px;
+  height: 4px;
+  border: 1.5px solid var(--muted);
+  background: var(--canvas);
+}
+@media (max-width: 740px), (pointer: coarse) {
+  .composer-mention .composer-mention__option {
+    min-block-size: 48px;
+  }
+}
+
+.composer-mention__notice .panel-state {
+  margin: 0;
+  padding: 6px 10px;
+  min-block-size: 0;
+}

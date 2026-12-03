@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -35,6 +36,7 @@ import {
   type ComposerDraftFiles,
   isFileTransferring,
 } from "./composer-file-workspace.ts";
+import { composerPostMentions } from "./composer-mentions.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
@@ -46,10 +48,12 @@ import { EditorTypingLine } from "./EditorTypingLine.tsx";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
+import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import {
   type ComposerCommandSource,
-  useComposerCommandSuggestions,
-} from "./use-composer-command-suggestions.tsx";
+  type ComposerMentionSource,
+  useComposerSuggestions,
+} from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import { type DraftSendContext, useDraftSend } from "./use-draft-send.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
@@ -63,6 +67,7 @@ type FieldProps = {
   formattingKey?: FormattingBarContext;
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
+  mentions?: ComposerMentionSource;
   editLast?: (field: HTMLTextAreaElement) => boolean;
   upload?: ReturnType<
     typeof import("./channel-upload-policy.ts").channelUploadCapability
@@ -204,6 +209,7 @@ function DraftField({
   const {
     attachments,
     commands,
+    mentions,
     editLast,
     upload,
     selections,
@@ -217,13 +223,6 @@ function DraftField({
     keys,
   } = editing;
   const typingTeam = sendContext?.post.team?.id ?? null;
-  useLiveChannelAudience(
-    typing,
-    online && typing?.composerTyping?.enabled() ? channelId : null,
-    online,
-    typingTeam,
-    sessionIssue,
-  );
   const inactiveField = useRef<HTMLTextAreaElement>(null);
   // Edit actions keep the writable ref. React clears it when the same node
   // becomes read-only, so a completion from the old editor loses ownership.
@@ -303,6 +302,34 @@ function DraftField({
       : null;
   const pending =
     state.stored.commandPending && state.message === state.stored.message;
+  const wide = useMemo(
+    () =>
+      !deletedRoot && (!state.message.startsWith("/") || textRevision)
+        ? composerPostMentions(state.message).channel
+        : [],
+    [deletedRoot, state.message, textRevision],
+  );
+  const postContext = sendContext?.post;
+  const needsAudience =
+    wide.length > 0 &&
+    postContext?.channelPermission === "allowed" &&
+    postContext.settings !== undefined;
+  const audience = useLiveChannelAudience(
+    typing,
+    online && (typing?.composerTyping?.enabled() || needsAudience)
+      ? channelId
+      : null,
+    online,
+    typingTeam,
+    sessionIssue,
+  ).value;
+  const quiet = quietMentionNotice(
+    language,
+    wide,
+    postContext,
+    audience.status === "ready" ? audience.value : undefined,
+  );
+  const quietId = `${id}-quiet-mention`;
   const resultText =
     feedback && (!pending || answer?.kind === "answered")
       ? draftActionFeedback(feedback, language)
@@ -382,8 +409,9 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
-  const suggestions = useComposerCommandSuggestions({
-    source: commands,
+  const suggestions = useComposerSuggestions({
+    commands,
+    mentions,
     location: editor.location,
     field: fieldRef,
     language,
@@ -738,9 +766,14 @@ function DraftField({
           readOnly={installing || sending.runningCommand || Boolean(pending)}
           {...suggestions.fieldProps}
           aria-describedby={
-            state.conflict
-              ? id + "-hint"
-              : suggestions.fieldProps["aria-describedby"]
+            [
+              state.conflict
+                ? id + "-hint"
+                : suggestions.fieldProps["aria-describedby"],
+              quiet && quietId,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
           }
           value={state.message}
           onKeyDown={(event) => {
@@ -803,8 +836,8 @@ function DraftField({
           onCompositionEnd={(event) =>
             suggestions.composition(event.currentTarget, false)
           }
-          onBlur={() => {
-            suggestions.dismiss();
+          onBlur={(event) => {
+            suggestions.blur(event);
             void editor.flush().catch(() => {});
           }}
         />
@@ -884,6 +917,9 @@ function DraftField({
           language={language}
           disabled={toolsDisabled}
         />
+        <p className="draft-quiet-mention" id={quietId} role="status">
+          {quiet}
+        </p>
         <div className="draft-send-row">
           <ComposerToolButtons
             language={language}
@@ -935,7 +971,11 @@ function DraftField({
             className="draft-send"
             type="button"
             aria-label={labelSend}
-            aria-describedby={blockedByFiles ? fileStateId : undefined}
+            aria-describedby={
+              [blockedByFiles && fileStateId, quiet && quietId]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             aria-disabled={Boolean(holdId) || undefined}
             data-tooltip={labelSend}
             disabled={

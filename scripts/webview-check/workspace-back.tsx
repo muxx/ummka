@@ -11,7 +11,10 @@ import {
   checkChannelFilePicker,
   checkThreadFilePicker,
 } from "./composer-file-picker.ts";
-import { checkComposerTools } from "./composer-tools.ts";
+import {
+  checkComposerMentionPicker,
+  checkComposerTools,
+} from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
@@ -802,6 +805,9 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   await fixtureStep("channel-file-picker", () =>
     checkChannelFilePicker(channel, server, port),
+  );
+  await fixtureStep("channel-mention-picker", () =>
+    checkComposerMentionPicker(host, channel),
   );
   flushSync(() =>
     fireEvent.input(channel, {

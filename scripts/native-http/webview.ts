@@ -4938,6 +4938,7 @@ export function webviewServers(
           "live-license/client",
         );
       expected.push(
+        "live-composer-mention-people",
         "directory-page",
         "directory-query",
         "directory-join",

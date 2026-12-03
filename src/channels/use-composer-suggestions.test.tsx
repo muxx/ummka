@@ -1,0 +1,742 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { marked } from "marked";
+import { useRef, useState } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { MentionPerson } from "../mattermost/mention-people.ts";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import {
+  mentionableText,
+  mentionHandles,
+} from "../mattermost/post-mentions.ts";
+import {
+  type ComposerCommandSource,
+  type ComposerMentionSource,
+  useComposerSuggestions,
+} from "./use-composer-suggestions.tsx";
+import "./workspace-dom.test-utils.ts";
+
+afterEach(cleanup);
+
+const id = (n: number) => String(n).padStart(26, "a");
+const person = (
+  n: number,
+  username: string,
+  firstName = "",
+  nickname = "",
+) => ({
+  id: id(n),
+  username,
+  firstName,
+  lastName: "",
+  nickname,
+  remoteUsername: "",
+});
+const alice = person(10, "alice", "Алиса");
+const bob = person(11, "bob", "", "Боб");
+const mallory = person(12, "mallory", "Мэллори");
+const design = {
+  id: id(20),
+  name: "design",
+  displayName: "Дизайн",
+  source: "custom",
+  remoteId: null,
+  allowReference: true,
+  deleteAt: 0,
+};
+
+type Account = ComposerMentionSource["account"];
+
+function source(members = [alice], outside = [bob]) {
+  const named = (rows: MentionPerson[], term: string) =>
+    rows.filter(({ username }) => username.startsWith(term));
+  return {
+    teamId: id(2),
+    account: {
+      readMentionPeople: vi.fn<Account["readMentionPeople"]>(
+        async (_team, _channel, term) => ({
+          users: named(members, term),
+          outOfChannel: named(outside, term),
+        }),
+      ),
+      searchMentionGroups: vi.fn<Account["searchMentionGroups"]>(async () => [
+        design,
+      ]),
+      readAssociatedMentionGroups: vi.fn<
+        Account["readAssociatedMentionGroups"]
+      >(async () => []),
+      readMentionGroupCounts: vi.fn<Account["readMentionGroupCounts"]>(),
+    },
+    channel: { id: id(1), groupConstrained: false },
+    team: { id: id(2), groupConstrained: false },
+    groups: { ldapGroups: false, customGroups: true },
+    channelPermission: "allowed",
+    groupPermission: "allowed",
+  } satisfies ComposerMentionSource;
+}
+
+function Editor({
+  mentions,
+  commands,
+  edited,
+  online = true,
+  sessionIssue = () => {},
+}: {
+  mentions?: ComposerMentionSource;
+  commands?: ComposerCommandSource;
+  edited?: boolean;
+  online?: boolean;
+  sessionIssue?: (issue: "session" | "unauthorized") => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [message, setMessage] = useState("");
+  const suggestions = useComposerSuggestions({
+    commands,
+    mentions,
+    edited,
+    location: { channelId: id(1) },
+    field,
+    language: "ru",
+    online,
+    enabled: true,
+    message,
+    change: setMessage,
+    sessionIssue,
+  });
+  return (
+    <div className={edited ? "own-post-editor" : "draft-box"}>
+      {suggestions.panel}
+      <textarea
+        ref={field}
+        aria-label="Сообщение"
+        value={message}
+        {...suggestions.fieldProps}
+        onChange={(event) => {
+          suggestions.type(event.currentTarget);
+          setMessage(event.currentTarget.value);
+        }}
+        onSelect={(event) => suggestions.select(event.currentTarget)}
+        onCompositionStart={(event) =>
+          suggestions.composition(event.currentTarget, true)
+        }
+        onCompositionEnd={(event) =>
+          suggestions.composition(event.currentTarget, false)
+        }
+        onKeyDown={(event) => {
+          suggestions.keyDown(event);
+        }}
+        onBlur={suggestions.blur}
+      />
+    </div>
+  );
+}
+
+const input = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Сообщение" });
+function listViewport() {
+  const panel = screen.getByRole("listbox").parentElement;
+  if (!panel) throw Error("Missing suggestion popup");
+  return panel;
+}
+function typeAt(field: HTMLTextAreaElement, value: string, caret?: number) {
+  fireEvent.change(field, { target: { value } });
+  if (caret === undefined) return;
+  // React derives onSelect from key and pointer events around a caret move.
+  field.setSelectionRange(caret, caret);
+  fireEvent.keyUp(field, { key: "ArrowLeft" });
+}
+const options = () => screen.queryAllByRole("option");
+const labels = () => options().map((row) => row.getAttribute("aria-label"));
+const settle = () =>
+  act(() => new Promise((done) => window.setTimeout(done, 200)));
+
+test("a bare @ inside a sentence lists the sections and completes at the caret", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Привет @, как дела", 8);
+  const list = await screen.findByRole("listbox", {
+    name: "Подсказки редактора",
+  });
+  await waitFor(() => expect(options()).toHaveLength(6));
+  expect(
+    within(list)
+      .getAllByRole("group")
+      .map((group) => group.getAttribute("aria-label")),
+  ).toEqual(["В канале", "Группы", "Специальные упоминания", "Вне канала"]);
+  expect(labels()).toEqual([
+    "@alice. Алиса",
+    "@design. Дизайн",
+    "@here. Уведомит тех, кто в сети",
+    "@channel. Уведомит весь канал",
+    "@all. Уведомит весь канал",
+    "@bob. (Боб)",
+  ]);
+  expect(mentions.account.readMentionPeople).toHaveBeenCalledExactlyOnceWith(
+    id(2),
+    id(1),
+    "",
+    expect.any(AbortSignal),
+  );
+  expect(mentions.account.searchMentionGroups).toHaveBeenCalledExactlyOnceWith(
+    "",
+    expect.any(AbortSignal),
+  );
+  expect(field.getAttribute("aria-activedescendant")).toBe(options()[0].id);
+
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(field.getAttribute("aria-activedescendant")).toBe(options()[5].id);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("Привет @bob , как дела");
+  expect(field.selectionStart).toBe(12);
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  typeAt(field, "Привет @bob , как дела @al");
+  const row = await screen.findByRole("option", { name: "@alice. Алиса" });
+  fireEvent.pointerDown(row);
+  fireEvent.click(row);
+  expect(field.value).toBe("Привет @bob , как дела @alice ");
+  expect(document.activeElement).toBe(field);
+  expect(field.selectionStart).toBe(field.value.length);
+});
+
+test("Enter preserves an edited address with an encoded or internationalized domain", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} edited />);
+  const field = input();
+  field.focus();
+  for (const address of [
+    '"two words"@he&#46;re',
+    String.raw`first!@he\.re`,
+    "first!@he.рф",
+    "**First!**@he.рф",
+  ]) {
+    typeAt(field, address, address.indexOf("@he") + 3);
+    await settle();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+    expect(field.value).toBe(address);
+  }
+  expect(mentions.account.readMentionPeople).not.toHaveBeenCalled();
+});
+
+test("code, addresses, IME and commands keep their own input", async () => {
+  const mentions = source();
+  const commands = {
+    teamId: id(2),
+    catalog: [{ trigger: "away", autoComplete: true, autoCompleteDesc: "" }],
+    read: vi.fn<ComposerCommandSource["read"]>().mockResolvedValue([]),
+  };
+  const view = render(<Editor mentions={mentions} commands={commands} />);
+  const field = input();
+  field.focus();
+  const read = mentions.account.readMentionPeople;
+  typeAt(field, "`@al`", 4);
+  typeAt(field, "mail@al");
+  typeAt(field, "```\n@al");
+  typeAt(field, "/away @al");
+  await settle();
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.compositionStart(field);
+  typeAt(field, "@al");
+  const aliceOption = await screen.findByRole("option", {
+    name: "@alice. Алиса",
+  });
+  expect(fireEvent.keyDown(field, { key: "Enter", isComposing: true })).toBe(
+    true,
+  );
+  expect(field.value).toBe("@al");
+  fireEvent.click(aliceOption);
+  fireEvent.compositionEnd(field);
+  expect(field.value).toBe("@alice ");
+  typeAt(field, "/");
+  expect(labels()).toEqual(["/away"]);
+
+  // A saved post edit has no commands, so a leading slash is plain text.
+  view.rerender(<Editor mentions={mentions} edited />);
+  typeAt(input(), "/away @al");
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  typeAt(input(), "/away @");
+  await screen.findByRole("option", { name: "@channel. Весь канал" });
+  expect(labels()).toContain("@here. Те, кто в сети");
+});
+
+test("a late answer for an old term, channel or policy never reaches the list", async () => {
+  const mentions = source([alice, mallory]);
+  const read = mentions.account.readMentionPeople;
+  let release!: (rows: { users: MentionPerson[]; outOfChannel: [] }) => void;
+  read.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        release = done;
+      }),
+  );
+  const view = render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@m");
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const first = read.mock.calls[0][3];
+  typeAt(field, "@a");
+  expect(first?.aborted).toBe(true);
+  await act(async () => release({ users: [mallory], outOfChannel: [] }));
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  expect(labels()).toEqual(["@alice. Алиса", "@all. Уведомит весь канал"]);
+
+  // Another channel shares the account but not the earlier people.
+  read.mockImplementationOnce(() => new Promise(() => {}));
+  const moved = {
+    ...mentions,
+    channel: { id: id(9), groupConstrained: false },
+  };
+  view.rerender(<Editor mentions={moved} />);
+  expect(labels()).toEqual(["@all. Уведомит весь канал"]);
+  await waitFor(() =>
+    expect(read).toHaveBeenLastCalledWith(
+      id(2),
+      id(9),
+      "a",
+      expect.any(AbortSignal),
+    ),
+  );
+
+  // Losing a permission removes what it allowed before any new answer.
+  view.rerender(
+    <Editor mentions={{ ...moved, channelPermission: "denied" }} />,
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+test("groups follow the permission and a refused read leaves no people", async () => {
+  const mentions = source();
+  const issue = vi.fn();
+  const view = render(
+    <Editor
+      mentions={{ ...mentions, groupPermission: "denied" }}
+      sessionIssue={issue}
+    />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  expect(labels()).not.toContain("@design. Дизайн");
+  expect(mentions.account.searchMentionGroups).not.toHaveBeenCalled();
+
+  mentions.account.readMentionPeople.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 401 })),
+  );
+  view.rerender(
+    <Editor
+      mentions={{ ...mentions, channelPermission: "unknown" }}
+      sessionIssue={issue}
+    />,
+  );
+  await waitFor(() => expect(labels()).toEqual(["@design. Дизайн"]));
+  expect(issue).toHaveBeenCalledExactlyOnceWith("unauthorized");
+
+  // Offline, only the local special mentions remain and nothing is read.
+  view.rerender(<Editor mentions={mentions} online={false} />);
+  expect(labels()).toEqual([
+    "@here. Уведомит тех, кто в сети",
+    "@channel. Уведомит весь канал",
+    "@all. Уведомит весь канал",
+  ]);
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(field.value).toBe("@");
+});
+
+test("Enter prefers the typed handle to an earlier segment match in the server response", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople.mockResolvedValue({
+    users: [person(11, "aa-alex"), person(12, "alex")],
+    outOfChannel: [],
+  });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@alex");
+  await screen.findByRole("option", { name: "@aa-alex" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@alex",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alex ");
+});
+
+test("a delayed substring-only result does not replace @here on Enter", async () => {
+  const mentions = source();
+  let resolve!: (rows: {
+    users: MentionPerson[];
+    outOfChannel: MentionPerson[];
+  }) => void;
+  mentions.account.readMentionPeople.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@her");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople).toHaveBeenCalledOnce(),
+  );
+  await act(async () =>
+    resolve({
+      users: [person(11, "fisher")],
+      outOfChannel: [person(12, "mother")],
+    }),
+  );
+  expect(labels()).toEqual(["@here. Уведомит тех, кто в сети"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@here ");
+});
+
+test("the mention search shows first loading, a retryable failure and a confirmed empty result", async () => {
+  const mentions = source();
+  const read = mentions.account.readMentionPeople;
+  read
+    .mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce({ users: [], outOfChannel: [] });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@zz");
+  expect(screen.getByRole("status").textContent).toBe("Ищем адресатов…");
+  const button = await screen.findByRole("button", { name: "Повторить" });
+  expect(screen.getByRole("status").textContent).toBe(
+    "Не удалось загрузить подсказки.",
+  );
+  fireEvent.keyDown(field, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(field);
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("Адресаты не найдены."),
+  );
+  expect(read.mock.calls.map((call) => call[2])).toEqual(["zz", "zz"]);
+  expect(field.value).toBe("@zz");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+test("matching options remain selectable while a slow refresh is announced", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  mentions.account.readMentionPeople.mockReturnValueOnce(new Promise(() => {}));
+  typeAt(field, "@a");
+  expect(screen.getByRole("status").textContent).toBe("");
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Обновляем подсказки…",
+      ),
+    { timeout: 2200 },
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+});
+
+test.each([
+  ["**", "**"],
+  ["_", "_"],
+  ["~~", "~~"],
+  ["[", "](https://example.test)"],
+])(
+  "completion keeps the Markdown closing delimiter %s adjacent to the handle",
+  async (open, close) => {
+    render(<Editor mentions={source()} edited />);
+    const field = input();
+    field.focus();
+    const before = "Hello " + open + "@al";
+    typeAt(field, before + close + "!", before.length);
+    await screen.findByRole("option", { name: "@alice. Алиса" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("Hello " + open + "@alice" + close + "!");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  },
+);
+
+test("Enter keeps a literal underscore suffix separate from the selected handle", async () => {
+  render(<Editor mentions={source()} edited />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Hello @al_notes", "Hello @al".length);
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("Hello @alice _notes");
+});
+
+test.each([
+  ["_", "_", "*", "*"],
+  ["__hi ", "__", "**hi ", "**"],
+  ["> _hi\n> ", "_", "> *hi\n> ", "*"],
+  ["___", "___", "***", "***"],
+  ["__outer _", "_ tail__", "**outer *", "* tail**"],
+  ["_outer __", "__ tail_", "*outer **", "** tail*"],
+])(
+  "underscore emphasis keeps the complete published handle in %s",
+  async (open, close, left, right) => {
+    render(<Editor mentions={source([person(13, "alice_")])} edited />);
+    const field = input();
+    field.focus();
+    typeAt(field, open + "@al" + close, open.length + 3);
+    await screen.findByRole("option", { name: "@alice_" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe(left + "@alice_" + right);
+    const spans = (text: string) => {
+      const tags: string[] = [];
+      marked.walkTokens(lexPostMarkdown(text), (token) => {
+        if (token.type === "strong" || token.type === "em")
+          tags.push(token.type);
+      });
+      return tags;
+    };
+    expect(spans(field.value)).toEqual(spans(open + "@al" + close));
+    expect(
+      mentionHandles(mentionableText(field.value)).groupCandidates,
+    ).toEqual(["alice_"]);
+  },
+);
+
+test("an accent-only local member match survives a settled empty refined read", async () => {
+  const mentions = source([person(13, "buildbot", "Áron")]);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@buildbot. Áron" });
+  typeAt(field, "@a");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe("a"),
+  );
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@buildbot",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@buildbot ");
+});
+
+test("a space between names retains the matching person throughout refinement", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople
+    .mockResolvedValueOnce({
+      users: [{ ...alice, firstName: "Alice", lastName: "Liddell" }],
+      outOfChannel: [],
+    })
+    .mockReturnValueOnce(new Promise(() => {}));
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@Alice");
+  await screen.findByRole("option", { name: "@alice. Alice Liddell" });
+  typeAt(field, "@Alice ");
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@alice",
+  );
+  typeAt(field, "@Alice L");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe(
+      "alice l",
+    ),
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+});
+
+test("a refined search keeps an accented name selected when groups settle first", async () => {
+  const alvaro = person(13, "releaselead", "Álvaro");
+  const mentions = source([alvaro, mallory]);
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@design. Дизайн" });
+  await screen.findByRole("option", { name: "@mallory. Мэллори" });
+  mentions.account.readMentionPeople.mockReturnValueOnce(new Promise(() => {}));
+  mentions.account.searchMentionGroups.mockResolvedValueOnce([
+    { ...design, name: "art", displayName: "Art" },
+  ]);
+  typeAt(field, "@a");
+  await screen.findByRole("option", { name: "@art. Art" });
+  expect(
+    screen.queryByRole("option", { name: "@mallory. Мэллори" }),
+  ).toBeNull();
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@releaselead",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@releaselead ");
+});
+
+test("matching groups remain available when a refined people search settles first", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  await screen.findByRole("option", { name: "@design. Дизайн" });
+  mentions.account.searchMentionGroups.mockReturnValueOnce(
+    new Promise(() => {}),
+  );
+  mentions.account.readMentionPeople.mockResolvedValueOnce({
+    users: [person(11, "dana")],
+    outOfChannel: [],
+  });
+  typeAt(field, "@d");
+  await screen.findByRole("option", { name: "@dana" });
+  fireEvent.click(screen.getByRole("option", { name: "@design. Дизайн" }));
+  expect(field.value).toBe("@design ");
+});
+
+test("incoming people do not change a special mention selected with the keyboard", async () => {
+  const mentions = source();
+  let resolve!: (value: {
+    users: MentionPerson[];
+    outOfChannel: MentionPerson[];
+  }) => void;
+  mentions.account.readMentionPeople.mockReturnValue(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@channel",
+  );
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople).toHaveBeenCalled(),
+  );
+  const list = listViewport();
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  const channel = screen.getByRole("option", { selected: true });
+  channel.getBoundingClientRect = () => new DOMRect(0, 340, 390, 48);
+  await act(async () => resolve({ users: [alice], outOfChannel: [bob] }));
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  expect(list.scrollTop).toBe(128);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@channel ");
+});
+
+test("an inline edit sizes its picker to the history scroller", () => {
+  const view = render(
+    <div className="channels-conversation">
+      <div className="timeline-scroll">
+        <Editor mentions={source()} edited />
+      </div>
+    </div>,
+  );
+  const field = input();
+  const pane = view.container.querySelector<HTMLElement>(
+    ".channels-conversation",
+  );
+  const history = view.container.querySelector<HTMLElement>(".timeline-scroll");
+  const editor = view.container.querySelector<HTMLElement>(".own-post-editor");
+  if (!pane || !history || !editor) throw Error("Missing inline edit fixture");
+  const rect = (y: number, height: number) => new DOMRect(0, y, 390, height);
+  pane.getBoundingClientRect = () => rect(0, 700);
+  history.getBoundingClientRect = () => rect(50, 260);
+  editor.getBoundingClientRect = () => rect(150, 147);
+  field.focus();
+  typeAt(field, "@");
+  const list = listViewport();
+  Object.defineProperty(list, "scrollHeight", { value: 240 });
+  fireEvent.scroll(history);
+  expect(list.dataset.placement).toBeUndefined();
+  expect(list.style.getPropertyValue("--draft-command-space")).toBe("96px");
+  editor.getBoundingClientRect = () => rect(60, 100);
+  fireEvent.scroll(history);
+  expect(list.dataset.placement).toBe("below");
+  expect(list.style.getPropertyValue("--draft-command-space")).toBe("146px");
+});
+
+test("the pending inline picker opens on the side that fits its eventual results", async () => {
+  const members = Array.from({ length: 18 }, (_, i) =>
+    person(i + 50, "person" + i),
+  );
+  const mentions = source(members);
+  const view = render(
+    <div className="channels-conversation">
+      <div className="timeline-scroll">
+        <Editor mentions={mentions} edited />
+      </div>
+    </div>,
+  );
+  const rect = (y: number, height: number) => new DOMRect(0, y, 390, height);
+  for (const [selector, y, height] of [
+    [".channels-conversation", 0, 500],
+    [".timeline-scroll", 50, 345],
+    [".own-post-editor", 116, 100],
+  ] as const) {
+    const element = view.container.querySelector(selector);
+    if (!element) throw new Error("Missing " + selector);
+    element.getBoundingClientRect = () => rect(y, height);
+  }
+  const field = input();
+  field.focus();
+  typeAt(field, "@person");
+  const panel = view.container.querySelector<HTMLElement>(
+    ".draft-command-popup",
+  );
+  expect(panel?.dataset.placement).toBe("below");
+  await screen.findByRole("option", { name: "@person17" });
+  expect(panel?.dataset.placement).toBe("below");
+  expect(panel?.style.getPropertyValue("--draft-command-space")).toBe("175px");
+});
+
+test("keyboard scrolling keeps any active member below the sticky section heading", async () => {
+  render(<Editor mentions={source([alice, mallory])} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@");
+  const second = await screen.findByRole("option", { name: /@mallory/ });
+  const list = listViewport();
+  const heading = within(list).getByText("В канале");
+  list.getBoundingClientRect = () => new DOMRect(0, 100, 390, 160);
+  heading.getBoundingClientRect = () => new DOMRect(0, 100, 390, 25);
+  second.getBoundingClientRect = () => new DOMRect(0, 100, 390, 48);
+  list.scrollTop = 90;
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(field.getAttribute("aria-activedescendant")).toBe(second.id);
+  expect(list.scrollTop).toBe(65);
+});
+
+test("a full-width trigger accepts a multiword search and the completed handle closes the search", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople.mockResolvedValue({
+    users: [{ ...alice, lastName: "Лидделл" }],
+    outOfChannel: [],
+  });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "＠Алиса Ли");
+  await screen.findByRole("option", { name: /@alice/ });
+  expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe(
+    "алиса ли",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+  typeAt(field, "@alice привет");
+  expect(screen.queryByRole("listbox")).toBeNull();
+});

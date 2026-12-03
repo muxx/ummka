@@ -17,19 +17,19 @@ test.each([
     kind: "channel",
     mentions: ["@channel"],
     title: "@channel уведомит весь канал",
-    description: "11 человек в 3 часовых поясах.",
+    description: "11 человек в 3 часовых поясах",
   },
   {
     kind: "here",
     mentions: ["@here"],
     title: "@here уведомит всех в сети",
-    description: "До 11 человек в 3 часовых поясах.",
+    description: "до 11 человек в 3 часовых поясах",
   },
   {
     kind: "groups",
     mentions: ["@docs", "@release"],
     title: "@docs и @release уведомят группы",
-    description: "Не меньше 11 человек в 3 часовых поясах.",
+    description: "не меньше 11 человек в 3 часовых поясах",
   },
 ] as const)(
   "shows the $kind audience, focuses Send and handles Escape inside the conversation",
@@ -68,6 +68,7 @@ test.each([
     fireEvent.keyDown(send, { key: "Escape" });
     expect(cancel).toHaveBeenCalledOnce();
     expect(outer).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(send, { key: "Enter", repeat: true })).toBe(false);
     fireEvent.click(send);
     expect(confirm).toHaveBeenCalledOnce();
   },
@@ -88,8 +89,8 @@ test("uses the conversation name and omits a single time zone", () => {
       cancel={vi.fn()}
     />,
   );
-  expect(screen.getByText(/Up to 6 people/).textContent).toContain(
-    "conversation “Ada, Lin”",
+  expect(screen.getByText(/up to 6 people/).textContent).toContain(
+    "Conversation “Ada, Lin”",
   );
   expect(screen.queryByText(/time zone/)).toBeNull();
 });

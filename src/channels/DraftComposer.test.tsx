@@ -25,7 +25,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
-import type { ComposerCommandSource } from "./use-composer-command-suggestions.tsx";
+import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -2048,4 +2048,108 @@ test("removing a retained tile waits for its own text save and keeps later typin
     view.unmount();
     workspace.close();
   }
+});
+
+test("the composer describes a suppressed broadcast before send and removes the notice for code or a command", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  const post = {
+    ...props.sendContext.post,
+    channelPermission: "denied" as const,
+  };
+  render(
+    <DraftComposer {...props} sendContext={{ ...props.sendContext, post }} />,
+  );
+  const input = await field();
+  const notice = input
+    .closest(".draft-box")
+    ?.querySelector(".draft-quiet-mention");
+  expect(notice?.getAttribute("role")).toBe("status");
+  expect(notice?.textContent).toBe("");
+  expect(
+    input.getAttribute("aria-describedby")?.split(" ") ?? [],
+  ).not.toContain(notice?.id);
+  for (const token of ["@all", "@channel", "@here"]) {
+    fireEvent.change(input, { target: { value: token } });
+    const text = screen.getByText(
+      `${token} никого не уведомит: нет права упоминать весь канал.`,
+    );
+    expect(text).toBe(notice);
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+      text.id,
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Отправить сообщение" })
+        .getAttribute("aria-describedby"),
+    ).toContain(text.id);
+  }
+  for (const value of ["`@all`", "/me @here", "https://example.org/@channel"]) {
+    fireEvent.change(input, { target: { value } });
+    expect(screen.queryByText(/никого не уведомит/)).toBeNull();
+  }
+  expect(post.account.readChannelMemberCount).not.toHaveBeenCalled();
+});
+
+test("the channel composer completes @ from its signed scope without sending", async () => {
+  const { connection } = storage();
+  const readMentionPeople = vi.fn().mockResolvedValue({
+    users: [
+      {
+        id: "u".repeat(26),
+        username: "alice",
+        firstName: "Алиса",
+        lastName: "",
+        nickname: "",
+        remoteUsername: "",
+      },
+    ],
+    outOfChannel: [],
+  });
+  const props = {
+    ...inputs(connection),
+    online: true,
+    mentions: {
+      teamId: "t".repeat(26),
+      account: {
+        readMentionPeople,
+        searchMentionGroups: vi.fn(),
+        readAssociatedMentionGroups: vi.fn(),
+        readMentionGroupCounts: vi.fn(),
+      },
+      channel: { id: "c".repeat(26) },
+      team: null,
+      groups: undefined,
+      channelPermission: "denied" as const,
+      groupPermission: "denied" as const,
+    },
+  };
+  render(<DraftComposer {...props} />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: "Привет @al" } });
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("Привет @alice ");
+  const now = vi
+    .spyOn(performance, "now")
+    .mockReturnValue(performance.now() + 1500);
+  try {
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    });
+  } finally {
+    now.mockRestore();
+  }
+  fireEvent.keyUp(input, { key: "Enter" });
+  expect(input.value).toBe("Привет @alice ");
+  expect(readMentionPeople).toHaveBeenCalledExactlyOnceWith(
+    "t".repeat(26),
+    "c".repeat(26),
+    "al",
+    expect.any(AbortSignal),
+  );
+  expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
+  expect(props.sendContext.route).not.toHaveBeenCalled();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
 });

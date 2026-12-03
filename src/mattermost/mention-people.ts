@@ -3,16 +3,22 @@ import {
   UserAutocompleteFromJSON,
   type UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { profileNames } from "./channel-profiles.ts";
+import { profileNames, profilePictureVersion } from "./channel-profiles.ts";
 
 const limit = 25;
 
-function mentionPerson(user: User) {
+export type MentionPerson = ReturnType<typeof profileNames> & {
+  lastPictureUpdate?: number;
+};
+
+function mentionPerson(user: User): MentionPerson {
   if (!user) throw new TypeError("Invalid Mattermost mention profile.");
   const person = profileNames(user);
   if (!/^[a-z0-9._:-]{1,64}$/u.test(person.username))
     throw new TypeError("Invalid Mattermost mention username.");
-  return person;
+  // The picture version lets the shared avatar cache reuse a permitted image.
+  const lastPictureUpdate = profilePictureVersion(user);
+  return lastPictureUpdate === null ? person : { ...person, lastPictureUpdate };
 }
 
 export async function readMentionPeople(

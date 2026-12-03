@@ -6,6 +6,12 @@ import {
   lexPostMarkdown,
 } from "../mattermost/post-markdown-lexer.ts";
 
+import {
+  followsEmailLocalPart,
+  inlineEmailSource,
+  possibleEmailQuote,
+  quotedEmailSpans,
+} from "./mention-email.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
@@ -76,27 +82,6 @@ function adjacentToWord(text: string) {
   return /[\p{L}\p{N}\p{M}@]$/u.test(text.slice(Math.max(0, end - 2), end));
 }
 
-// A visible dot-atom can span decoded references and Markdown escape tokens.
-// Terminal periods belong to the surrounding prose, including an ellipsis.
-const emailDomain =
-  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.*$/iu;
-const emailLocalPart =
-  /(?:[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+\.)*[\p{L}\p{N}\p{M}!#$%&'*+/=?^_`{|}~-]+$/u;
-const emailQuote = '(?:"|&(?:quot|#0*34|#x0*22);)';
-const addressLiteral = String.raw`\[(?:(?:\d{1,3}\.){3}\d{1,3}|IPv6:[a-f0-9:.]+)\]`;
-const possibleEmailQuote = new RegExp(emailQuote, "iu");
-const quotedEmail = new RegExp(
-  String.raw`${emailQuote}(?:\\[^\r\n]|(?!${emailQuote})[^\\\r\n])*(?:\\)?${emailQuote}@(${addressLiteral}|[a-z0-9._-]+(?::[a-z0-9._-]+)?)`,
-  "giu",
-);
-
-function followsEmailLocalPart(prefix: string, handle: string) {
-  if (!emailDomain.test(handle)) return false;
-  // An email local part is at most 64 octets.
-  const suffix = prefix.slice(-64);
-  return emailLocalPart.test(suffix);
-}
-
 function continuesMention(
   source: string,
   end: number,
@@ -159,69 +144,14 @@ function appendAuthoredText(
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
-  const chunks: string[] = [];
-  let length = 0;
-  function collect(tokens: readonly Token[]) {
-    for (const token of tokens as readonly MarkedToken[]) {
-      if (
-        token.type === "strong" ||
-        token.type === "em" ||
-        token.type === "del"
-      ) {
-        collect(token.tokens);
-        continue;
-      }
-      let raw = "\n";
-      if (
-        (token.type === "text" && !token.escaped) ||
-        (token.type === "link" && token.autolink)
-      ) {
-        // An implicit link can split the raw local part. Include its source
-        // before deciding which pieces of authored text can become actions.
-        offsets.set(token, length);
-        raw = token.raw;
-      } else if (token.type === "escape") {
-        // Keep the escape so a quoted pair cannot end an address early.
-        raw = token.raw;
-      }
-      chunks.push(raw);
-      length += raw.length;
-    }
-  }
-  collect(inlines);
-  const raw = chunks.join("");
-  const rawOffsets: number[] = [];
-  let visible = "";
-  // Markdown escapes and HTML entities change offsets in the displayed domain.
-  // Keep the address scanner's ranges in the coordinate space of the lexer.
-  for (const match of raw.matchAll(
-    /&(?:#[0-9]+|#x[\da-f]+|[a-z][a-z0-9]+);|\\[!-/:-@[-`{-~]|[\s\S]/giu,
-  )) {
-    const part = match[0];
-    const text = part.startsWith("&")
-      ? decodeHTMLStrict(part)
-      : part.startsWith("\\") &&
-          part.length === 2 &&
-          !['"', "\\"].includes(part[1])
-        ? part[1]
-        : part;
-    for (let i = 0; i < text.length; i++) rawOffsets.push(match.index);
-    visible += text;
-  }
-  rawOffsets.push(raw.length);
-  const addresses = visible.matchAll(quotedEmail);
+  const addresses = quotedEmailSpans(inlineEmailSource(inlines, offsets));
   let address = addresses.next().value;
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);
     if (offset === undefined) return false;
     const start = offset + index;
-    while (address && start >= rawOffsets[address.index + address[0].length])
-      address = addresses.next().value;
-    return (
-      !!address &&
-      start >= rawOffsets[address.index] &&
-      (address[1].startsWith("[") || emailDomain.test(address[1]))
-    );
+    while (address && start >= address.end) address = addresses.next().value;
+    return !!address && start >= address.start;
   };
 }
 

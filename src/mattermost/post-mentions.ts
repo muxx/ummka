@@ -8,7 +8,7 @@ type ComposerMentions = {
 };
 
 /** Adjacent text and escapes form words. Formatting boundaries separate them. */
-export function mentionableText(message: string): string {
+export function mentionableText(message: string | Token[]): string {
   const pieces: string[] = [];
   function visit(token: Token) {
     if (
@@ -37,7 +37,9 @@ export function mentionableText(message: string): string {
     }
     pieces.push(" ");
   }
-  lexPostMarkdown(message).forEach(visit);
+  const tokens =
+    typeof message === "string" ? lexPostMarkdown(message) : message;
+  tokens.forEach(visit);
   return pieces.join("");
 }
 

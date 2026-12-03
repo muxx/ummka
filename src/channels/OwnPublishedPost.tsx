@@ -44,6 +44,7 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import {
   OwnPublishedPost,
@@ -292,6 +293,18 @@ export function OwnPostInlineEditor({
     });
   }, [files, language, tools.previewRef]);
   const previewing = tools.preview && !unavailable;
+  const suggestions = useComposerSuggestions({
+    mentions: actions.mentions(post),
+    edited: true,
+    location: { channelId: post.channelId, rootId: post.rootId ?? undefined },
+    field,
+    language,
+    online: actions.online,
+    enabled: !locking && !hidden && !previewing && !tools.emoji,
+    message,
+    change: changeMessage,
+    sessionIssue: actions.sessionIssue,
+  });
   const problems = {
     refused: text.editRefused,
     expired: text.editExpired,
@@ -355,6 +368,7 @@ export function OwnPostInlineEditor({
           disabled={locking}
         />
       )}
+      {!unavailable && suggestions.panel}
       <textarea
         ref={field}
         hidden={previewing}
@@ -362,9 +376,29 @@ export function OwnPostInlineEditor({
         value={message}
         readOnly={locking}
         aria-label={text.editField}
-        aria-describedby={held ? description : quiet ? help : undefined}
-        onChange={(event) => changeMessage(event.currentTarget.value)}
+        {...suggestions.fieldProps}
+        aria-describedby={
+          [
+            held ? description : quiet ? help : undefined,
+            suggestions.fieldProps["aria-describedby"],
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+        onChange={(event) => {
+          suggestions.type(event.currentTarget);
+          changeMessage(event.currentTarget.value);
+        }}
+        onSelect={(event) => suggestions.select(event.currentTarget)}
+        onCompositionStart={(event) =>
+          suggestions.composition(event.currentTarget, true)
+        }
+        onCompositionEnd={(event) =>
+          suggestions.composition(event.currentTarget, false)
+        }
+        onBlur={suggestions.blur}
         onKeyDown={(event) => {
+          if (suggestions.keyDown(event)) return;
           const decision = composerEnter(event.nativeEvent, {
             message: event.currentTarget.value,
             caret: event.currentTarget.selectionStart,
