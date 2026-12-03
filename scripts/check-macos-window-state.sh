@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 if [[ $# -eq 0 ]]; then
     # Tauri uses the embedded identifier for its data directory and Keychain scope.
-    config=$(printf '{"identifier":"%s","productName":"Ummka Window State Check"}' "$domain")
+    config=$(printf '{"identifier":"%s","productName":"Ummka Window State Check","bundle":{"macOS":{"infoPlist":null}}}' "$domain")
     npm run tauri -- build --bundles app --config "$config" -- --locked
     source_bundle='src-tauri/target/release/bundle/macos/Ummka Window State Check.app'
 else
