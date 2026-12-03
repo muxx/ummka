@@ -103,6 +103,7 @@ pub struct SidebarLoad {
     owner: HistoryOwner,
     team: String,
     id: [u8; 16],
+    observation: i64,
 }
 
 macro_rules! sidebar_channel_columns {
@@ -110,10 +111,10 @@ macro_rules! sidebar_channel_columns {
         "sidebar_channel.channel_id, sidebar_channel.kind, sidebar_channel.name,
          sidebar_channel.display_name, sidebar_channel.header, sidebar_channel.purpose,
          sidebar_channel.delete_at, sidebar_channel.last_post_at, sidebar_channel.last_root_post_at,
-         sidebar_channel.total_msg_count, sidebar_channel.total_msg_count_root,
-         sidebar_channel.last_viewed_at, sidebar_channel.msg_count, sidebar_channel.msg_count_root,
-         sidebar_channel.mention_count, sidebar_channel.mention_count_root,
-         sidebar_channel.urgent_mention_count, sidebar_channel.muted, sidebar_channel.create_at,
+         channel_read_state.total_msg_count, channel_read_state.total_msg_count_root,
+         channel_read_state.last_viewed_at, channel_read_state.msg_count, channel_read_state.msg_count_root,
+         channel_read_state.mention_count, channel_read_state.mention_count_root,
+         channel_read_state.urgent_mention_count, sidebar_channel.muted, sidebar_channel.create_at,
          sidebar_channel.roles, sidebar_channel.shared, sidebar_channel.group_constrained"
     };
 }
@@ -121,18 +122,33 @@ macro_rules! sidebar_channel_columns {
 const READ_CHANNELS: &str = concat!(
     "SELECT ",
     sidebar_channel_columns!(),
-    " FROM sidebar_channel WHERE team_id = ?1 ORDER BY position"
+    " FROM sidebar_channel LEFT JOIN channel_read_state USING (channel_id) WHERE team_id = ?1 ORDER BY position"
 );
 const WORKING_PERSONAL_CHANNEL: &str = concat!(
     "SELECT ",
     sidebar_channel_columns!(),
     " FROM sidebar_channel
+      LEFT JOIN channel_read_state USING (channel_id)
       JOIN sidebar_team USING (team_id)
       JOIN joined_team USING (team_id)
       WHERE sidebar_channel.channel_id = ?2 AND sidebar_channel.kind IN ('D','G')
         AND sidebar_channel.delete_at = 0 AND sidebar_team.published = 1
       ORDER BY (team_id = ?1) DESC, team_id LIMIT 1"
 );
+const STORE_MEMBER_COUNTS: &str = "INSERT INTO channel_read_state
+    (channel_id, member_order, last_viewed_at, msg_count, msg_count_root, mention_count,
+     mention_count_root, urgent_mention_count)
+    VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+    ON CONFLICT(channel_id) DO UPDATE SET member_order=excluded.member_order,
+        last_viewed_at=excluded.last_viewed_at, msg_count=excluded.msg_count,
+        msg_count_root=excluded.msg_count_root, mention_count=excluded.mention_count,
+        mention_count_root=excluded.mention_count_root, urgent_mention_count=excluded.urgent_mention_count
+    WHERE excluded.member_order > channel_read_state.member_order";
+const STORE_CHANNEL_TOTALS: &str = "INSERT INTO channel_read_state
+    (channel_id, total_order, total_msg_count, total_msg_count_root) VALUES (?1,?2,?3,?4)
+    ON CONFLICT(channel_id) DO UPDATE SET total_order=excluded.total_order,
+        total_msg_count=excluded.total_msg_count, total_msg_count_root=excluded.total_msg_count_root
+    WHERE excluded.total_order > channel_read_state.total_order";
 const READ_CATEGORIES: &str =
     "SELECT category_id, kind, display_name, sorting, collapsed, muted FROM sidebar_category
     WHERE team_id = ?1 ORDER BY position";
@@ -254,13 +270,14 @@ impl SidebarData {
         })
     }
 
-    fn replace(&self, tx: &Transaction<'_>, team: &str) -> rusqlite::Result<()> {
+    fn replace(&self, tx: &Transaction<'_>, team: &str, observation: i64) -> rusqlite::Result<()> {
         tx.execute("DELETE FROM sidebar_category WHERE team_id = ?1", [team])?;
         tx.execute("DELETE FROM sidebar_channel WHERE team_id = ?1", [team])?;
         let mut channel = tx.prepare_cached("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,
-            delete_at,last_post_at,last_root_post_at,total_msg_count,total_msg_count_root,last_viewed_at,msg_count,msg_count_root,
-            mention_count,mention_count_root,urgent_mention_count,muted,create_at,roles,shared,group_constrained)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)")?;
+            delete_at,last_post_at,last_root_post_at,muted,create_at,roles,shared,group_constrained)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)")?;
+        let mut totals = tx.prepare_cached(STORE_CHANNEL_TOTALS)?;
+        let mut member = tx.prepare_cached(STORE_MEMBER_COUNTS)?;
         for (position, c) in (0_i64..).zip(&self.channels) {
             channel.execute(params![
                 team,
@@ -274,19 +291,27 @@ impl SidebarData {
                 c.delete_at,
                 c.last_post_at,
                 c.last_root_post_at,
-                c.total_msg_count,
-                c.total_msg_count_root,
-                c.last_viewed_at,
-                c.msg_count,
-                c.msg_count_root,
-                c.mention_count,
-                c.mention_count_root,
-                c.urgent_mention_count,
                 c.muted,
                 c.create_at,
                 c.roles,
                 c.shared,
                 c.group_constrained
+            ])?;
+            totals.execute(params![
+                c.id,
+                observation,
+                c.total_msg_count,
+                c.total_msg_count_root
+            ])?;
+            member.execute(params![
+                c.id,
+                observation,
+                c.last_viewed_at,
+                c.msg_count,
+                c.msg_count_root,
+                c.mention_count,
+                c.mention_count_root,
+                c.urgent_mention_count
             ])?;
         }
         let mut category = tx.prepare_cached("INSERT INTO sidebar_category(team_id,position,category_id,kind,display_name,sorting,collapsed,muted)
@@ -338,20 +363,22 @@ impl AccountHistory {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);
         }
-        let id = self.write(|tx| {
-            tx.query_row(
+        let reservation = self.write(|tx| {
+            let id = tx.query_row(
                 "INSERT INTO sidebar_team(team_id,pending,selection_version)
             SELECT team_id,randomblob(16),lower(hex(randomblob(16))) FROM joined_team WHERE team_id = ?1
             ON CONFLICT(team_id) DO UPDATE SET pending = excluded.pending RETURNING pending",
                 [team],
                 |row| row.get(0),
             )
-            .optional()
+            .optional()?;
+            id.map(|id| Ok((id, super::posts::reserve_observation(tx)?))).transpose()
         })?;
-        Ok(id.map(|id| SidebarLoad {
+        Ok(reservation.map(|(id, observation)| SidebarLoad {
             owner: self.owner.clone(),
             team: team.to_owned(),
             id,
+            observation,
         }))
     }
 
@@ -369,7 +396,7 @@ impl AccountHistory {
         self.write(|tx| {
             let changed = tx.execute("UPDATE sidebar_team SET pending = NULL, published = 1 WHERE team_id = ?1 AND pending = ?2",params![load.team,load.id])?;
             if changed == 0 { return Ok(false); }
-            data.replace(tx,&load.team)?;
+            data.replace(tx,&load.team,load.observation)?;
             // A lagging replica can still list a channel after this account confirmed its departure.
             tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1 AND channel_id IN
                 (SELECT channel_id FROM channel_membership_change WHERE team_id=?1 AND departed=1)", [&load.team])?;
