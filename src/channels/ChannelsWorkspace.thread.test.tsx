@@ -10384,6 +10384,14 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   await waitFor(() =>
     expect(installer).toHaveBeenCalledExactlyOnceWith("0.1.6"),
   );
+  const shortcut = {
+    key: "k",
+    code: "KeyK",
+    ctrlKey: buildPlatform.isAndroid,
+    metaKey: !buildPlatform.isAndroid,
+  };
+  fireEvent.keyDown(document, shortcut);
+  expect(document.querySelector(".quick-switch-dialog[open]")).toBeNull();
   const user = userEvent.setup();
   channelDraft.focus();
   await user.tab();

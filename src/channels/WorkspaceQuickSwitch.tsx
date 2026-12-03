@@ -26,6 +26,7 @@ import { routeChannelsLink } from "../mattermost/route-channels-link.ts";
 import { sidebarCategoryName } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { useInstallingUpdate } from "../updates/AppUpdates.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -510,6 +511,7 @@ export function useWorkspaceQuickSwitch(
     origin: HTMLElement,
   ) => Promise<void>,
 ) {
+  const installing = useInstallingUpdate();
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   function closeForNavigation() {
@@ -541,6 +543,7 @@ export function useWorkspaceQuickSwitch(
     }
   }, [open]);
   useEffect(() => {
+    if (installing) return;
     function shortcut(event: KeyboardEvent) {
       if (
         event.isComposing ||
@@ -565,7 +568,7 @@ export function useWorkspaceQuickSwitch(
     }
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, [open, show, dismiss]);
+  }, [open, show, dismiss, installing]);
   return {
     show,
     trigger: (

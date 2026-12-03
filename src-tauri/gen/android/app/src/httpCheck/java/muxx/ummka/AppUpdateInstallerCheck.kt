@@ -28,7 +28,10 @@ internal fun checkAppUpdateInstaller(context: Context) {
     val apk = File(folder, "verified.apk")
     try {
         File(context.applicationInfo.sourceDir).copyTo(apk, overwrite = true)
+        val interrupted = File.createTempFile("update-", ".part", folder)
+        interrupted.writeBytes(byteArrayOf(1))
         retireInstalledUpdates(context, folder, code - 1)
+        check(!interrupted.exists())
         check(apk.isFile)
         retireInstalledUpdates(context, folder, code)
         check(!apk.exists())

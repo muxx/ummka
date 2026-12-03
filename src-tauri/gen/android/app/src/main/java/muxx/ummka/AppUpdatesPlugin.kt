@@ -37,7 +37,12 @@ internal fun updateInstallerIntent(context: Context, apk: Uri): Intent {
 
 @Suppress("DEPRECATION")
 internal fun retireInstalledUpdates(context: Context, folder: File, installedCode: Long) {
-    folder.listFiles { file -> file.extension == "apk" }?.forEach { file ->
+    folder.listFiles()?.forEach { file ->
+        if (file.extension == "part") {
+            check(file.delete())
+            return@forEach
+        }
+        if (file.extension != "apk") return@forEach
         val archive = context.packageManager.getPackageArchiveInfo(file.path, 0)
         if (archive == null || archive.packageName != context.packageName ||
             PackageInfoCompat.getLongVersionCode(archive) <= installedCode) {
