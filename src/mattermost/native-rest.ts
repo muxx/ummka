@@ -2342,6 +2342,7 @@ export async function openAccountRestConnection(
         disclosureScope(canonicalServerUrl(serverUrl), userId),
       );
       let ticket: number | undefined;
+      let sourceTeams = new Set<string>();
       let membership: SavedPostMembership | undefined;
       try {
         const active = accountSignal(signal);
@@ -2369,8 +2370,10 @@ export async function openAccountRestConnection(
                     userId,
                     directory.preferences,
                   );
+                  const teams = projectJoinedTeams(directory);
+                  sourceTeams = new Set(teams.map((team) => team.name));
                   return {
-                    teams: projectJoinedTeams(directory),
+                    teams,
                     ...(recoveryCheck !== undefined && { recoveryCheck }),
                     preferences: {
                       ...(await atDirectoryStep("sidebar", () =>
@@ -2399,6 +2402,10 @@ export async function openAccountRestConnection(
           ),
         );
         if (accepted) {
+          historyChanges.reconcileSources({
+            kind: "roster",
+            teams: sourceTeams,
+          });
           if (ticket !== undefined && membership && !signal?.aborted)
             savedPosts.publish(ticket, membership);
           finishImagePreferenceRead();

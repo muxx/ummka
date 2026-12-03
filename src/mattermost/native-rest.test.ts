@@ -108,78 +108,6 @@ test("a replaced account discards a managed category map returned by its old con
   }
 });
 
-test("the signed account observer publishes closed-channel revocations and confirmed display preferences", async () => {
-  const receive = vi
-    .fn<
-      ReturnType<
-        typeof eventBridge.accountChannelEvents
-      >["observeChannelEvents"]
-    >()
-    .mockResolvedValue();
-  const bridge = vi
-    .spyOn(eventBridge, "accountChannelEvents")
-    .mockReturnValue({ observeChannelEvents: receive, sendTyping: vi.fn() });
-  ipc.mockResolvedValueOnce(27);
-  const base = "https://chat.example.test";
-  const user = "u".repeat(26);
-  const source = "c".repeat(26),
-    destination = "d".repeat(26),
-    postId = "p".repeat(26);
-  const account = await openAccountRestConnection(base, user);
-  const sourceChanged = vi.fn(),
-    otherChanged = vi.fn();
-  const setting = imageDisclosure(
-    disclosureScope(base, user),
-    postId,
-    "image",
-    true,
-  );
-  try {
-    account.subscribeToChannelHistory(
-      source,
-      vi.fn(),
-      undefined,
-      sourceChanged,
-    );
-    account.subscribeToChannelHistory(
-      destination,
-      vi.fn(),
-      undefined,
-      otherChanged,
-    );
-    const viewed = vi.fn().mockResolvedValue(undefined);
-    await account.observeChannelEvents(viewed, account.lifetime);
-    const listener = receive.mock.calls[0][0];
-    await listener(
-      {
-        kind: "posts",
-        changes: [{ kind: "deleted", postId, channelId: source, rootId: null }],
-      },
-      account.lifetime,
-    );
-    expect(sourceChanged).toHaveBeenCalledWith({ kind: "deleted", postId });
-    await listener(
-      { kind: "ownChannelMembership", change: "left", channelId: source },
-      account.lifetime,
-    );
-    expect(sourceChanged).toHaveBeenCalledTimes(2);
-    expect(otherChanged).not.toHaveBeenCalled();
-    await listener({ kind: "reconcile" }, account.lifetime);
-    expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
-    expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
-    setting.toggle(true);
-    await listener(
-      { kind: "collapsePreference", collapsed: true },
-      account.lifetime,
-    );
-    expect(setting.read()).toBe(false);
-  } finally {
-    await account.close();
-    bridge.mockRestore();
-    localStorage.clear();
-  }
-});
-
 test("connections to the same account share commits and release their own listeners", async () => {
   ipc.mockResolvedValueOnce(27).mockResolvedValueOnce(28);
   const account = await openAccountRestConnection(
@@ -2400,6 +2328,13 @@ test("a directory commit notifies only its live account's workspace preference l
     emojiTone: "default",
     recentSchedule: null,
   });
+  const sourceNotice = vi.fn();
+  owner.subscribeToChannelHistory(
+    "c".repeat(26),
+    () => {},
+    undefined,
+    sourceNotice,
+  );
   const first = vi.fn();
   const released = vi.fn();
   const foreign = vi.fn();
@@ -2436,6 +2371,10 @@ test("a directory commit notifies only its live account's workspace preference l
     changedRoute.abort();
     commit(true);
     await expect(accepted).resolves.toBe(true);
+    expect(sourceNotice).toHaveBeenCalledWith({
+      kind: "roster",
+      teams: new Set(),
+    });
     expect(first).toHaveBeenCalledOnce();
     expect(released).not.toHaveBeenCalled();
     expect(foreign).not.toHaveBeenCalled();
@@ -4694,5 +4633,77 @@ test("only a committed signed username or an exact omission reaches the alias ob
     lookup.mockRestore();
     ipc.mockResolvedValueOnce(undefined);
     await account.close();
+  }
+});
+
+test("the signed account observer publishes closed-channel revocations and confirmed display preferences", async () => {
+  const receive = vi
+    .fn<
+      ReturnType<
+        typeof eventBridge.accountChannelEvents
+      >["observeChannelEvents"]
+    >()
+    .mockResolvedValue();
+  const bridge = vi
+    .spyOn(eventBridge, "accountChannelEvents")
+    .mockReturnValue({ observeChannelEvents: receive, sendTyping: vi.fn() });
+  ipc.mockResolvedValueOnce(27);
+  const base = "https://chat.example.test";
+  const user = "u".repeat(26);
+  const source = "c".repeat(26),
+    destination = "d".repeat(26),
+    postId = "p".repeat(26);
+  const account = await openAccountRestConnection(base, user);
+  const sourceChanged = vi.fn(),
+    otherChanged = vi.fn();
+  const setting = imageDisclosure(
+    disclosureScope(base, user),
+    postId,
+    "image",
+    true,
+  );
+  try {
+    account.subscribeToChannelHistory(
+      source,
+      vi.fn(),
+      undefined,
+      sourceChanged,
+    );
+    account.subscribeToChannelHistory(
+      destination,
+      vi.fn(),
+      undefined,
+      otherChanged,
+    );
+    const viewed = vi.fn().mockResolvedValue(undefined);
+    await account.observeChannelEvents(viewed, account.lifetime);
+    const listener = receive.mock.calls[0][0];
+    await listener(
+      {
+        kind: "posts",
+        changes: [{ kind: "deleted", postId, channelId: source, rootId: null }],
+      },
+      account.lifetime,
+    );
+    expect(sourceChanged).toHaveBeenCalledWith({ kind: "deleted", postId });
+    await listener(
+      { kind: "ownChannelMembership", change: "left", channelId: source },
+      account.lifetime,
+    );
+    expect(sourceChanged).toHaveBeenCalledTimes(2);
+    expect(otherChanged).not.toHaveBeenCalled();
+    await listener({ kind: "reconcile" }, account.lifetime);
+    expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
+    expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
+    setting.toggle(true);
+    await listener(
+      { kind: "collapsePreference", collapsed: true },
+      account.lifetime,
+    );
+    expect(setting.read()).toBe(false);
+  } finally {
+    await account.close();
+    bridge.mockRestore();
+    localStorage.clear();
   }
 });

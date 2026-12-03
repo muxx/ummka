@@ -180,41 +180,58 @@ test("a denial from the initiating signed read supersedes a concurrent cached pr
   expect(screen.queryByText("Private release")).toBeNull();
 });
 
-test("an edit refreshes the source, deleting its root removes the quoted reply", async () => {
-  const parent = "r".repeat(26);
-  const read = vi.fn().mockResolvedValue({ ...source, rootId: parent });
-  let changed!: NonNullable<
-    Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
-  >;
-  renderQuote({
-    readPermalinkPost: read,
-    readSavedProfiles: vi
-      .fn()
-      .mockResolvedValue({ profiles: {}, usernames: {} }),
-    readVisibleProfiles: vi.fn().mockResolvedValue([]),
-    subscribeToChannelHistory: (
-      _channel,
-      _listener,
-      _previews,
-      sourceChanged,
-    ) => {
-      if (!sourceChanged) throw Error("Missing source invalidation");
-      changed = sourceChanged;
-      return () => {};
-    },
-  });
-  expect(await screen.findByText("Private release")).toBeTruthy();
-  read.mockResolvedValue({
-    ...source,
-    rootId: parent,
-    message: "Edited source",
-  });
-  await act(async () => changed({ kind: "edited", postId: reference.postId }));
-  expect(await screen.findByText("Edited source")).toBeTruthy();
-  expect(read.mock.lastCall?.[2]).toBe(true);
-  await act(async () => changed({ kind: "deleted", postId: parent }));
-  expect(screen.queryByText("Edited source")).toBeNull();
-});
+test.each(["server deletion", "local deletion", "team roster"])(
+  "a confirmed %s removes a mounted reply quote",
+  async (via) => {
+    let published!: Parameters<
+      WorkspaceConnection["subscribeToChannelHistory"]
+    >[1];
+    const parent = "r".repeat(26);
+    const read = vi.fn().mockResolvedValue({ ...source, rootId: parent });
+    let changed!: NonNullable<
+      Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
+    >;
+    renderQuote({
+      readPermalinkPost: read,
+      readSavedProfiles: vi
+        .fn()
+        .mockResolvedValue({ profiles: {}, usernames: {} }),
+      readVisibleProfiles: vi.fn().mockResolvedValue([]),
+      subscribeToChannelHistory: (
+        _channel,
+        listener,
+        _previews,
+        sourceChanged,
+      ) => {
+        if (!sourceChanged) throw Error("Missing source invalidation");
+        published = listener;
+        changed = sourceChanged;
+        return () => {};
+      },
+    });
+    expect(await screen.findByText("Private release")).toBeTruthy();
+    read.mockResolvedValue({
+      ...source,
+      rootId: parent,
+      message: "Edited source",
+    });
+    await act(async () =>
+      changed({ kind: "edited", postId: reference.postId }),
+    );
+    expect(await screen.findByText("Edited source")).toBeTruthy();
+    expect(read.mock.lastCall?.[2]).toBe(true);
+    await act(async () => {
+      if (via === "local deletion")
+        published(undefined, [
+          { kind: "remove", id: parent, channelId: reference.channelId },
+        ]);
+      else if (via === "team roster")
+        changed({ kind: "roster", teams: new Set() });
+      else changed({ kind: "deleted", postId: parent });
+    });
+    expect(screen.queryByText("Edited source")).toBeNull();
+  },
+);
 
 test("a root deletion before the first source response fences the captured reply", async () => {
   const parent = "r".repeat(26);

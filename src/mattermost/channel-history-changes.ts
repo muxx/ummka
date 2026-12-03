@@ -21,6 +21,7 @@ type PreviewObserver = {
   apply(result: CheckedThreadPreviews): void;
 };
 type SourceChange =
+  | { kind: "roster"; teams: ReadonlySet<string> }
   | { kind: "deleted" | "edited"; postId: string }
   | { kind: "joined" | "left" | "reconcile" };
 type Subscription = {
@@ -92,10 +93,10 @@ export function createChannelHistoryChanges(account?: string) {
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
     },
-    reconcileSources() {
+    reconcileSources(change: SourceChange = { kind: "reconcile" }) {
       for (const listeners of channels.values())
         for (const listener of listeners.values())
-          listener.sourceChanged?.({ kind: "reconcile" });
+          listener.sourceChanged?.(change);
     },
     mountedPreviews(channelId: string) {
       const byId = new Map<string, Preview>();

@@ -9,6 +9,7 @@ import type {
   LinkPreview,
 } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { useAccountHourCycle } from "./display-preferences.ts";
 import {
   MediaPreferences,
   PostImageDisclosure,
@@ -49,6 +50,7 @@ function Permalink({
   reference: Reference;
   language: EntryLanguage;
 }) {
+  const hourCycle = useAccountHourCycle();
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const [quoted, setQuoted] = useState<{
@@ -61,10 +63,11 @@ function Permalink({
     const { connection, online, nameFormat } = account;
     const owner = new AbortController();
     let revision = 0;
+    let teamVisible = true;
     let signedRead: number | undefined;
     let sourceRoot: string | null | undefined;
     async function read(remote: boolean) {
-      if (!remote && signedRead === revision) return;
+      if (!teamVisible || (!remote && signedRead === revision)) return;
       const version = ++revision;
       if (remote) signedRead = version;
       setQuoted(undefined);
@@ -109,9 +112,36 @@ function Permalink({
         if (signedRead === version) signedRead = undefined;
       }
     }
+    function invalidate() {
+      revision++;
+      setQuoted(undefined);
+    }
+    function removed(ids: string[]) {
+      if (
+        ids.includes(reference.postId) ||
+        (sourceRoot && ids.includes(sourceRoot))
+      ) {
+        invalidate();
+        return true;
+      }
+      if (ids.length && sourceRoot === undefined) {
+        invalidate();
+        void read(online);
+        return true;
+      }
+      return false;
+    }
     const unsubscribe = connection.subscribeToChannelHistory(
       reference.channelId,
       (source, changes, _order, _started, _reaction, access) => {
+        if (
+          removed(
+            changes
+              ?.filter((row) => row.kind === "remove")
+              .map((row) => row.id) ?? [],
+          )
+        )
+          return;
         if (
           access?.some(
             (item) => "postId" in item && item.postId === reference.postId,
@@ -133,22 +163,22 @@ function Permalink({
       },
       undefined,
       (change) => {
-        if (
-          change.kind === "left" ||
-          (change.kind === "deleted" &&
-            (change.postId === reference.postId ||
-              change.postId === sourceRoot))
-        ) {
-          revision++;
-          setQuoted(undefined);
+        if (change.kind === "roster") {
+          if (reference.channelType !== "O" && reference.channelType !== "P")
+            return;
+          const previous = teamVisible;
+          teamVisible = change.teams.has(reference.team);
+          if (!teamVisible) invalidate();
+          else if (!previous) void read(online);
+        } else if (change.kind === "deleted") {
+          removed([change.postId]);
+        } else if (change.kind === "left") {
+          invalidate();
         } else if (
           change.kind === "joined" ||
           change.kind === "reconcile" ||
           (change.kind === "edited" && change.postId === reference.postId)
         ) {
-          void read(online);
-        } else if (change.kind === "deleted" && sourceRoot === undefined) {
-          revision++;
           void read(online);
         }
       },
@@ -185,7 +215,8 @@ function Permalink({
           {quoted.author}{" "}
           <time dateTime={new Date(quoted.post.createAt).toISOString()}>
             {new Date(quoted.post.createAt).toLocaleTimeString(language, {
-              hour: "2-digit",
+              hour: "numeric",
+              hourCycle,
               minute: "2-digit",
             })}
           </time>
