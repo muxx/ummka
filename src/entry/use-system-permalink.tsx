@@ -819,7 +819,7 @@ export function useSystemPermalink(
       blockingStartup,
     }: {
       visibleServer?: string | null;
-      blockingStartup?: true;
+      blockingStartup?: boolean;
     } = {},
   ) {
     if (!state) return null;
@@ -833,6 +833,7 @@ export function useSystemPermalink(
         !state.showActions &&
         !state.pendingDecline &&
         !needsSignIn &&
+        !blockingStartup &&
         !otherServer) ||
       (state.kind === "switching" &&
         state.initialCheck &&

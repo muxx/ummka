@@ -195,7 +195,10 @@ function EntryRoute({
   const notice =
     signInLink || (resultInEntry && inbox.entryResult)
       ? null
-      : inbox.notice(needsSignIn, { visibleServer: address });
+      : inbox.notice(needsSignIn, {
+          visibleServer: address,
+          blockingStartup: launch === "reading",
+        });
   function screen() {
     if (launch === "reading")
       return (

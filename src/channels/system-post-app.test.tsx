@@ -1499,13 +1499,51 @@ test("a device launch error lets the user release the queued link", async () => 
       throw new Error("Unavailable startup storage");
     },
   });
-  const decline = await screen.findByRole("button", {
+  await screen.findByRole("alert");
+  const decline = screen.getByRole("button", {
     name: "Don’t open this link",
   });
-  expect(screen.getByRole("alert")).toBeTruthy();
   expect(account.readPostDestination).not.toHaveBeenCalled();
   fireEvent.click(decline);
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["launch"]));
+});
+
+test("a routed cold link can be declined while the device account is still loading", async () => {
+  queue.push({ id: "first", href: href(reply.id) });
+  const held = deferred();
+  const launch = vi.fn(async () => {
+    await held.promise;
+    return {
+      status: "ready" as const,
+      serverUrl: base,
+      userId: user,
+      installations: saved,
+    };
+  });
+  const { account } = fixture({ launch });
+  await waitFor(() =>
+    expect(
+      vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+        ?.deliveryId,
+    ).toBe("first"),
+  );
+  expect(launch).toHaveBeenCalledOnce();
+  expect(screen.getByText("Opening Ummka…")).toBeTruthy();
+  act(() => enqueue("next", href(root.id)));
+  closeLink();
+  await waitFor(() =>
+    expect(
+      vi.mocked(useSystemPermalink).mock.results.at(-1)?.value.request
+        ?.deliveryId,
+    ).toBe("next"),
+  );
+  expect(acks.map(({ id }) => id)).toEqual(["first"]);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  );
+  expect(acks[1]?.row).toBe(root.id);
 });
 
 test("a failed launch after changing servers presents one decline", async () => {
