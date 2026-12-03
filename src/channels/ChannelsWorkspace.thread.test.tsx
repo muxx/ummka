@@ -14086,6 +14086,24 @@ test.each([true, false])(
       general,
     );
     expect(account.recordChannelUnread).toHaveBeenCalledTimes(1);
+    const held =
+      deferred<Awaited<ReturnType<Connection["recordChannelUnread"]>>>();
+    account.recordChannelUnread.mockReturnValueOnce(held.promise);
+    fireEvent.click(await rowActions(root.message));
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+    );
+    await waitFor(() =>
+      expect(account.recordChannelUnread).toHaveBeenCalledTimes(2),
+    );
+    expect(screen.getByRole("separator", { name: "Unread messages" })).toBe(
+      divider,
+    );
+    await act(async () => held.reject(new Error("lost second receipt")));
+    await screen.findByRole("button", { name: "Check unread mark" });
+    expect(screen.getByRole("separator", { name: "Unread messages" })).toBe(
+      divider,
+    );
   },
 );
 
@@ -14536,6 +14554,135 @@ test.each(["channel", "thread"])(
       await waitFor(() => expect(document.activeElement).toBe(opener));
     } finally {
       mobile.mockRestore();
+    }
+  },
+);
+
+test.each(["reply", "header", "list"])(
+  "a forbidden manual mark from the %s hides the open thread",
+  async (source) => {
+    const account = mount(true, true);
+    let row: HTMLElement | null = null;
+    if (source === "list") {
+      const post = inboxRow(account);
+      account.readFollowedThreads.mockResolvedValue({
+        items: [{ ...inboxItem(post), unreadReplies: 0 }],
+        nextBefore: null,
+      });
+      account.readThreadPage.mockResolvedValue({
+        ...page,
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies: [{ ...reply, rootId: post.id, channelId: post.channelId }],
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      const entry = await screen.findByRole("button", {
+        name: /Review this build/,
+      });
+      row = entry.closest("li");
+      fireEvent.click(entry);
+    } else {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    }
+    const panel = await screen.findByRole("complementary", { name: "Thread" });
+    const pane = within(panel);
+    await pane.findByText(reply.message);
+    account.markThreadUnreadFromPost.mockImplementationOnce(
+      async (_team, _post, _signal, send) => {
+        send?.();
+        throw new ResponseError(new Response(null, { status: 403 }));
+      },
+    );
+    if (source === "reply") {
+      fireEvent.click(await rowActions(reply.message, panel));
+      fireEvent.click(
+        (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+      );
+    } else {
+      fireEvent.click(
+        (row ? within(row) : pane).getByRole("button", {
+          name: "Discussion actions",
+        }),
+      );
+      fireEvent.click(
+        within(
+          await screen.findByRole("dialog", { name: "Discussion actions" }),
+        ).getByRole("button", { name: "Mark as unread" }),
+      );
+    }
+    await waitFor(() =>
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+    );
+    await waitFor(() => expect(pane.queryByText(reply.message)).toBeNull());
+    expect(
+      pane.queryByRole("textbox", { name: "Reply in thread…" }),
+    ).toBeNull();
+  },
+);
+
+test.each([true, false])(
+  "a signed missing membership unlocks only an explicit retry (membership: %s)",
+  async (missing) => {
+    const account = mount(true);
+    account.markThreadUnreadFromPost.mockImplementationOnce(
+      async (_team, _post, _signal, send) => {
+        send?.();
+        throw Error("Lost response");
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(reply.message);
+    const header = await pane.findByRole("button", {
+      name: "Discussion actions",
+    });
+    async function option(name: string) {
+      fireEvent.click(header);
+      return within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      ).getByRole("button", { name });
+    }
+    fireEvent.click(await option("Mark as unread"));
+    await waitFor(() =>
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
+    );
+    account.readFollowedThreadState.mockRejectedValueOnce(
+      new ResponseError(
+        Response.json(
+          {
+            id: missing
+              ? "app.user.get_thread_membership_for_user.not_found"
+              : "app.user.get_threads_for_user.not_found",
+            status_code: 404,
+          },
+          { status: 404 },
+        ),
+      ),
+    );
+    fireEvent.click(await option("Check read status"));
+    if (missing)
+      await pane.findByText("Checked: you aren’t following this thread");
+    else await screen.findByText("Couldn’t update the read status.");
+    const again = await option(
+      missing ? "Mark as unread" : "Check read status",
+    );
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    if (missing) {
+      account.markThreadUnreadFromPost.mockResolvedValue({
+        id: root.id,
+        lastViewedAt: reply.createAt - 1,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      });
+      fireEvent.click(again);
+      await pane.findByRole("separator", { name: "Unread replies" });
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2);
     }
   },
 );

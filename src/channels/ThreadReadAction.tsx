@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
@@ -143,7 +144,8 @@ export function ThreadReadAction({
           report(text.checkingMark);
           const mark = await command.observe(account.lifetime);
           if (!available()) return;
-          model.observeRead(mark);
+          if (mark) model.observeRead(mark);
+          else model.observeMissingMembership(row.id);
           report(text.markChecked, true);
           return;
         }
@@ -180,6 +182,10 @@ export function ThreadReadAction({
         return;
       }
       const failure = workspaceFailure(error, "network");
+      if (error instanceof ResponseError && error.response.status === 403) {
+        model.revokeRoot(row.id);
+        return;
+      }
       if (failure === "unauthorized" || failure === "session")
         sessionIssue(failure);
       report(text.markFailed);

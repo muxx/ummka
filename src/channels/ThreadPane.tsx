@@ -105,6 +105,7 @@ const copy = {
     personalLate: "An earlier read request may still mark this thread as read.",
     viewCheck: "Check read status",
     viewChecking: "Checking read status…",
+    viewCheckedMissing: "Checked: you aren’t following this thread",
     viewCheckedRead: "Checked: the thread isn’t marked unread",
     viewCheckedUnread: "Checked: the thread is marked unread",
   },
@@ -132,6 +133,7 @@ const copy = {
       "Предыдущий просмотр ещё может отметить обсуждение прочитанным.",
     viewCheck: "Проверить отметку",
     viewChecking: "Проверяем отметку…",
+    viewCheckedMissing: "Проверили: вы не подписаны на этот тред",
     viewCheckedRead: "Проверили: тред не отмечен непрочитанным",
     viewCheckedUnread: "Проверили: тред отмечен непрочитанным",
   },
@@ -736,6 +738,7 @@ function ThreadContent({
           );
     target?.focus({ preventScroll: true });
   }, [wantedFocus]);
+  const missingMembership = manual?.status === "checked" && !manual.mark;
   const manualCheck =
     manual?.status === "unknown" || manual?.status === "checked";
   const needsCheck = Boolean(review || manualCheck);
@@ -754,16 +757,18 @@ function ThreadContent({
           : undefined;
     statusText = checking
       ? text.viewChecking
-      : !checked
-        ? text.viewUnconfirmed
-        : checked.unreadReplies
-          ? text.viewCheckedUnread
-          : text.viewCheckedRead;
+      : missingMembership
+        ? text.viewCheckedMissing
+        : !checked
+          ? text.viewUnconfirmed
+          : checked.unreadReplies
+            ? text.viewCheckedUnread
+            : text.viewCheckedRead;
   }
   const observed = review?.mark;
   const boundary = observed?.lastViewedAt ?? lastViewedAt;
   const position =
-    (manual?.mark ?? observed)?.unreadReplies === 0
+    missingMembership || (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition(
           boundary !== undefined
@@ -775,6 +780,7 @@ function ThreadContent({
     (position?.kind === "found"
       ? position.postId
       : !observed &&
+          !missingMembership &&
           manual?.mark?.unreadReplies !== 0 &&
           unseenReply?.reader === reader
         ? unseenReply.id

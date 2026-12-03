@@ -211,13 +211,13 @@ export function useChannelVisit(
       return;
     scope.pending = true;
     scope.held = true;
-    setManual({ scope, status: "writing", postId: ownManual?.postId });
-    const uncertain = {
+    const pending = {
+      ...ownManual,
       scope,
-      status: "unknown" as const,
-      postId: ownManual?.postId,
       attempted: { id: postId, createAt },
     };
+    setManual({ ...pending, status: "writing" });
+    const uncertain = { ...pending, status: "unknown" as const };
     queue.select(teamId, null, true, receive);
     try {
       return await queue.enqueue(async () => {
@@ -243,7 +243,7 @@ export function useChannelVisit(
           if (cause === "unauthorized" || cause === "session")
             sessionIssue(cause);
           else if (cause === "forbidden") {
-            scope.held = Boolean(ownManual?.postId);
+            scope.held = Boolean(ownManual);
             setManual(ownManual);
           } else setManual(uncertain);
           throw error;

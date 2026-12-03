@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { canonicalServerUrl } from "./server-url.ts";
@@ -10,6 +11,7 @@ type Transport = Pick<
   | "markThreadUnreadFromPost"
   | "readFollowedThreadState"
 >;
+type Membership = Awaited<ReturnType<Transport["readFollowedThreadState"]>>;
 type Target = Parameters<Transport["readFollowedThreadState"]>[0];
 type ReadState = Awaited<ReturnType<Transport["markFollowedThreadRead"]>>;
 type AutoReadReview =
@@ -43,9 +45,7 @@ type Outcome =
   | NotSent;
 type ManualTarget = {
   manual: (command: Manual, afterUnknown?: Unknown) => Promise<Outcome>;
-  observe: (
-    signal?: AbortSignal,
-  ) => ReturnType<Transport["readFollowedThreadState"]>;
+  observe: (signal?: AbortSignal) => Promise<Membership | null>;
   getUncertainty: () => Unknown | undefined;
 };
 type Running = { action: Action; sent: boolean; cancel: () => void };
@@ -77,6 +77,19 @@ function accessRefused(outcome: Outcome) {
   return outcome.kind === "refused" && outcome.error.response.status !== 400;
 }
 
+async function missingMembership(error: unknown) {
+  if (!(error instanceof ResponseError) || error.response.status !== 404)
+    return false;
+  const body = await error.response
+    .clone()
+    .json()
+    .catch(() => null);
+  if (body?.id !== "app.user.get_thread_membership_for_user.not_found")
+    return false;
+  void releaseErrorBody(error);
+  return true;
+}
+
 // The App retains unresolved writes across team and RID changes.
 export function createThreadReadCoordination(deadlineMs = 15_000) {
   const roots = new Map<string, Root>();
@@ -96,7 +109,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
         {
           channelId: string;
           commands: ManualTarget;
-          accept: (mark: ReadState, postId?: string, checked?: boolean) => void;
+          accept: (
+            mark: ReadState | null,
+            postId?: string,
+            checked?: boolean,
+          ) => void;
           detach: () => void;
         }
       >();
@@ -138,7 +155,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
         visit(
           target: Target,
           onManual?: (
-            mark: ReadState,
+            mark: ReadState | null,
             postId?: string,
             checked?: boolean,
           ) => void,
@@ -336,9 +353,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                     "AbortError",
                   );
               }
-              let state: Awaited<
-                ReturnType<Transport["readFollowedThreadState"]>
-              >;
+              let state: Membership | null;
               try {
                 state = await connection.readFollowedThreadState(
                   target,
@@ -346,15 +361,23 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 );
               } catch (error) {
                 assertCurrent();
-                if (root.autoReview?.kind === "observed")
-                  publishAutoReview({
-                    kind: "unconfirmed",
-                    mark: root.autoReview.mark,
-                  });
-                throw error;
+                const absent =
+                  unknown &&
+                  unknown.action !== "auto" &&
+                  (await missingMembership(error));
+                assertCurrent();
+                if (!absent) {
+                  if (root.autoReview?.kind === "observed")
+                    publishAutoReview({
+                      kind: "unconfirmed",
+                      mark: root.autoReview.mark,
+                    });
+                  throw error;
+                }
+                state = null;
               }
               assertCurrent();
-              if (root.autoReview)
+              if (root.autoReview && state)
                 publishAutoReview({ kind: "observed", mark: state });
               if (unknown && unknown === root.unknown) {
                 root.checked = unknown;
@@ -362,6 +385,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   const post = unknown.post;
                   const selected =
                     post &&
+                    state &&
                     state.unreadReplies > 0 &&
                     state.lastViewedAt === post.createAt - 1
                       ? post.id

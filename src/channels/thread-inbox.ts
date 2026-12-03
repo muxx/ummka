@@ -806,6 +806,7 @@ export function openThreadInbox(
     ) {
       if (!closed && pages[filter].rows) positions[filter] = position;
     },
+    isRootDenied: (id: string) => deniedRoots.has(id),
     isRootLimited: (id: string) => Boolean(roots.get(id)?.limitedChannel),
     isRootUnavailable: (id: string) =>
       deniedRoots.has(id) ||
@@ -952,6 +953,12 @@ export function openThreadInbox(
         ),
       );
       if (changed) void confirmRead(mark);
+    },
+    observeMissingMembership(id: string) {
+      if (
+        tabs.some((filter) => pages[filter].rows?.some((row) => row.id === id))
+      )
+        void this.confirmUnfollow(id);
     },
     confirmUnfollow(id: string) {
       if (retainedReadId === id) retainedReadId = null;

@@ -160,9 +160,9 @@ test("an observation cannot release a lost auto PUT, even if the old write appli
     reason: "previous-unknown",
     previous: { action: "auto" },
   });
-  expect((await proof.visit.observe()).unreadReplies).toBe(1);
+  expect((await proof.visit.observe())?.unreadReplies).toBe(1);
   proof.applyRead(timestamp(proof));
-  expect((await proof.visit.observe()).unreadReplies).toBe(0);
+  expect((await proof.visit.observe())?.unreadReplies).toBe(0);
   expect(await proof.visit.auto(observer().signal)).toMatchObject({
     kind: "not-sent",
     reason: "previous-unknown",
@@ -485,7 +485,7 @@ test("a list command on the open root shares the visit and suppresses repeat aut
     reason: "busy",
   });
   expect(proof.writes).toHaveLength(1);
-  expect((await proof.visit.observe()).id).toBe(target.rootId);
+  expect((await proof.visit.observe())?.id).toBe(target.rootId);
 });
 
 test("opening a list row during its write delivers the receipt and holds automatic reading in its pane", async () => {

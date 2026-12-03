@@ -68,14 +68,27 @@ export function useThreadPaneRead(
   }>();
   const [commandMark, setCommandMark] = useState<Mark>();
   const manualPending = useRef(false);
-  const [denied, setDenied] = useState(false);
+  const denied = useSyncExternalStore(
+    useCallback(
+      (listener) => inbox?.subscribe(listener) ?? (() => {}),
+      [inbox],
+    ),
+    () => inbox?.isRootDenied(rootId) ?? false,
+  );
+  useLayoutEffect(() => {
+    if (denied) visit?.revoke();
+  }, [denied, visit]);
   useLayoutEffect(() => {
     if (!inbox || !reads) return;
     const active = reads.visit(
       { teamId, channelId, rootId },
       (mark, postId, checked) => {
-        setCommandMark(mark);
-        setManual({ status: checked ? "checked" : "confirmed", mark, postId });
+        setCommandMark(mark ?? undefined);
+        setManual({
+          status: checked ? "checked" : "confirmed",
+          mark: mark ?? undefined,
+          postId,
+        });
       },
     );
     setVisit(active);
@@ -96,7 +109,6 @@ export function useThreadPaneRead(
         onRevoked?.();
         active.revoke();
         inbox?.revokeRoot(rootId);
-        setDenied(true);
       }
     },
     [inbox, rootId, sessionIssue],
@@ -115,7 +127,7 @@ export function useThreadPaneRead(
     const request = new AbortController();
     void visit.observe(request.signal).then(
       (mark) => {
-        if (!request.signal.aborted) setObservation(mark);
+        if (!request.signal.aborted) setObservation(mark ?? "missing");
       },
       (error: unknown) => {
         if (request.signal.aborted) return;
@@ -166,7 +178,7 @@ export function useThreadPaneRead(
     const previous = visit.getUncertainty();
     if (
       previous &&
-      manual?.status !== "checked" &&
+      reads?.actionState(rootId) === "check" &&
       visit.getAutoReview()?.kind !== "observed"
     ) {
       setManual((old) => ({ ...old, status: "unknown" }));
@@ -196,9 +208,7 @@ export function useThreadPaneRead(
       } else {
         setManual((old) => ({ ...old, status: "refused" }));
         if ("error" in result && result.error) {
-          const issue = workspaceFailure(result.error, "network");
-          if (issue === "session" || issue === "unauthorized")
-            sessionIssue(issue);
+          handleError(result.error, visit);
         }
       }
     } finally {
@@ -215,8 +225,12 @@ export function useThreadPaneRead(
     )
       return;
     try {
-      const { following: _following, ...mark } = await visit.observe(signal);
+      const mark = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
+        if (!mark) {
+          inbox.observeMissingMembership(rootId);
+          return;
+        }
         if (
           manual?.status === "unknown" &&
           visit.getUncertainty()?.action === "auto"
@@ -229,16 +243,18 @@ export function useThreadPaneRead(
       if (!signal.aborted) handleError(error, visit, onRevoked);
     }
   }
-  const mark =
-    manual?.mark ??
-    listed ??
-    (typeof observation === "object" ? observation : undefined);
+  const missing = manual?.status === "checked" && !manual.mark;
+  const mark = missing
+    ? undefined
+    : (manual?.mark ??
+      listed ??
+      (typeof observation === "object" ? observation : undefined));
   const known = commandMark ?? mark;
   const action = known
     ? known.unreadReplies > 0
       ? ("read" as const)
       : ("unread" as const)
-    : observation === "missing"
+    : missing || observation === "missing"
       ? ("unread" as const)
       : undefined;
   return {
