@@ -51,7 +51,7 @@ export function useEventProfileDialog(
   const scope = useContext(PublishedMentionProfiles);
   const [opening, setOpening] = useState<
     EventProfileRequest & {
-      returnControl: () => HTMLButtonElement | null;
+      returnControl: () => HTMLElement | null;
     }
   >();
   const post = opening && messages.find((row) => row.id === opening.postId);
@@ -70,14 +70,24 @@ export function useEventProfileDialog(
   }, [opening, active]);
   function present(request: EventProfileRequest) {
     const list = request.origin.closest(".timeline-day-group")?.parentElement;
-    const key = request.origin.dataset.eventProfile;
+    const key = `${request.postId}/${request.id}`;
     setOpening({
       ...request,
-      returnControl: () =>
-        Array.from(
-          list?.querySelectorAll<HTMLButtonElement>("[data-event-profile]") ??
-            [],
-        ).find((button) => button.dataset.eventProfile === key) ?? null,
+      returnControl: () => {
+        const article = list
+          ?.querySelector(`[data-post-id="${CSS.escape(request.postId)}"]`)
+          ?.closest("article");
+        if (!article) return null;
+        return (
+          article.querySelector<HTMLElement>(
+            `[data-event-profile="${CSS.escape(key)}"]`,
+          ) ??
+          article.querySelector<HTMLElement>(
+            ".system-event__link[aria-expanded]",
+          ) ??
+          article
+        );
+      },
     });
   }
   return {

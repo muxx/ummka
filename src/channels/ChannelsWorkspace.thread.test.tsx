@@ -1250,13 +1250,18 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
-test.each(["third addition", "pin"] as const)(
+test.each(["third addition", "pin", "group split"] as const)(
   "an event profile and keyboard focus survive a %s in the live history",
   async (change) => {
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
-    const people = ["amy", "bob", "cam"].map((username, index) =>
+    const split = change === "group split";
+    const names = split
+      ? ["amy", "bob", "cam", "dan", "eve", "fay"]
+      : ["amy", "bob", "cam"];
+    const people = names.map((username, index) =>
       channelProfile({ id: String(index + 1).repeat(26), username }),
     );
+    const profile = people[split ? 4 : 1];
     const events: LocalPost[] = people.map((profile, index) => ({
       ...root,
       id: String(index + 4).repeat(26),
@@ -1274,17 +1279,19 @@ test.each(["third addition", "pin"] as const)(
     }));
     const account = mount(true, true, {
       additionalProfiles: people,
-      additionalPosts: (change === "pin"
-        ? [...events]
-        : events.slice(0, 2)
+      additionalPosts: (change === "third addition"
+        ? events.slice(0, 2)
+        : [...events]
       ).reverse(),
     });
-    account.refreshVisiblePerson.mockResolvedValue(people[1]);
-    if (change === "pin")
+    account.refreshVisiblePerson.mockResolvedValue(profile);
+    if (change !== "third addition")
       fireEvent.click(
-        await screen.findByRole("button", { name: "and 2 others" }),
+        await screen.findByRole("button", {
+          name: `and ${people.length - 1} others`,
+        }),
       );
-    const name = await screen.findByRole("button", { name: "bob" });
+    const name = await screen.findByRole("button", { name: profile.username });
     fireEvent.click(name);
     const dialog = await screen.findByRole("dialog");
     const close = within(dialog).getByRole("button", { name: "Close" });
@@ -1292,7 +1299,9 @@ test.each(["third addition", "pin"] as const)(
     account.readChannelWindow.mockResolvedValue({
       posts: events
         .map((row, i) =>
-          change === "pin" && i === 1 ? { ...row, isPinned: true } : row,
+          change !== "third addition" && i === (split ? 2 : 1)
+            ? { ...row, isPinned: true }
+            : row,
         )
         .reverse(),
       newer: { kind: "end" },
@@ -1305,11 +1314,17 @@ test.each(["third addition", "pin"] as const)(
         document.querySelector(`[data-post-id="${events[2].id}"]`),
       ).toBeTruthy(),
     );
-    if (change === "pin")
+    if (change !== "third addition")
       await vi.waitFor(() => expect(name.isConnected).toBe(false));
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(document.activeElement).toBe(close);
     fireEvent.click(close);
+    if (split) {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "and 2 others" }),
+      );
+      return;
+    }
     if (change === "pin") {
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "bob" }),
