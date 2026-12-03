@@ -40,9 +40,12 @@ function TypingGroup({
         ? "Working"
         : "Typing";
     return (
-      <span>
-        {label}: {people.length}
-      </span>
+      <>
+        <span className="typing-name-list" title={label}>
+          {label}
+        </span>
+        <span>: {people.length}</span>
+      </>
     );
   }
   const visible = people.slice(0, limit);
