@@ -157,13 +157,15 @@
 .published-post a:focus-visible {
   border-radius: 2px;
 }
-:is(.published-post, .system-event__text) .published-mention {
+.published-post .published-mention,
+.system-event__text .published-mention {
   padding: 0 2px;
   color: var(--accent);
   background: var(--accent-tint);
   border-radius: 4px;
 }
-:is(.published-post, .system-event__text) button.published-mention {
+.published-post button.published-mention,
+.system-event__text button.published-mention {
   border: 0;
   font: inherit;
   cursor: pointer;
@@ -172,25 +174,33 @@
   /* Keep the pressed state on the post when the profile sheet covers it. */
   -webkit-tap-highlight-color: transparent;
 }
-:is(.published-post, .system-event__text) .published-mention[data-self] {
+.published-post .published-mention[data-self],
+.system-event__text .published-mention[data-self] {
   font-weight: 600;
 }
-:is(.published-post, .system-event__text)
-  button.published-mention:is(:hover, :focus-visible) {
+.published-post button.published-mention:hover,
+.system-event__text button.published-mention:hover {
   text-decoration: underline;
 }
-:is(.published-post, .system-event__text)
-  button.published-mention:is(:active, [data-touch-pressed]) {
+.published-post button.published-mention:active,
+.system-event__text button.published-mention:active,
+.published-post button.published-mention[data-touch-pressed],
+.system-event__text button.published-mention[data-touch-pressed] {
   background: color-mix(in srgb, var(--accent) 15%, var(--canvas));
+  text-decoration: underline;
+}
+.published-post button.published-mention:focus-visible,
+.system-event__text button.published-mention:focus-visible {
   text-decoration: underline;
 }
 @media (forced-colors: active) {
   .published-post a:any-link,
-  :is(.published-post, .system-event__text) button.published-mention {
+  .published-post button.published-mention,
+  .system-event__text button.published-mention {
     color: LinkText;
   }
-  :is(.published-post, .system-event__text)
-    button.published-mention[data-self] {
+  .published-post button.published-mention[data-self],
+  .system-event__text button.published-mention[data-self] {
     outline: 1px solid LinkText;
   }
 }

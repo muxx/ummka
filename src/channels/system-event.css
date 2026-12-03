@@ -1,4 +1,5 @@
-:is(.channel-timeline, .thread-feed) .timeline-post[data-system-event] {
+.channel-timeline .timeline-post[data-system-event],
+.thread-feed .timeline-post[data-system-event] {
   --published-body-size: 0.9rem;
   font-size: var(--published-body-size);
   --event-line-height: 1.48;
@@ -10,7 +11,7 @@
   grid-area: 1 / 1;
   justify-self: center;
   align-self: start;
-  margin-block-start: calc((1em * var(--event-line-height) - 17px) / 2);
+  margin-top: calc((1em * var(--event-line-height) - 17px) / 2);
 }
 .timeline-post[data-system-event] > .timeline-post-body {
   display: flex;
@@ -49,8 +50,8 @@
   .system-event__link {
     display: inline-flex;
     align-items: flex-start;
-    min-inline-size: 44px;
-    min-block-size: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 .system-event__text time {
