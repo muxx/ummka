@@ -4977,6 +4977,7 @@ dependencies = [
  "objc2-authentication-services",
  "objc2-foundation",
  "percent-encoding",
+ "png",
  "reqwest",
  "reqwest-websocket",
  "rusqlite",

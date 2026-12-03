@@ -1,11 +1,13 @@
 //! Internal URLs are scoped to a WebView, a signed connection, and one grant.
+use super::image_resource_raster::{PictureInfo, Raster, RasterSource};
 use super::{
     exchange::{ExchangeError, Session},
     session,
 };
 use crate::rest::is_mattermost_id;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::sync::Mutex;
 use tauri::{
     Manager, Resource, ResourceId, Runtime, Webview,
     http::{Request, Response, StatusCode},
@@ -43,11 +45,59 @@ impl ImageSource {
     }
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RequestedImage {
+    Remote(ImageSource),
+    Raster(RasterSource),
+}
+
+enum Content {
+    Remote { route: String, source: ImageSource },
+    Raster(Raster),
+}
+
+#[derive(Default, Serialize, Clone, Copy)]
+pub(crate) struct ImageResult {
+    status: u16,
+    picture: Option<PictureInfo>,
+}
+
+#[derive(Default)]
+struct ServedImage {
+    result: ImageResult,
+    card_digest: Option<[u8; 32]>,
+}
+
+impl ServedImage {
+    fn record(
+        &mut self,
+        status: StatusCode,
+        picture: Option<PictureInfo>,
+        digest: Option<[u8; 32]>,
+    ) -> Result<(), StatusCode> {
+        if let Some(first) = self.card_digest {
+            // A failed refetch must not replace the metadata of an already decoded image.
+            if status == StatusCode::OK && (digest != Some(first) || picture != self.result.picture)
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+        } else {
+            self.result = ImageResult {
+                status: status.as_u16(),
+                picture,
+            };
+            self.card_digest = digest;
+        }
+        Ok(())
+    }
+}
+
 struct Grant {
     nonce: Uuid,
-    route: String,
-    source: ImageSource,
+    content: Content,
     lifetime: CancellationToken,
+    result: Mutex<ServedImage>,
 }
 impl Resource for Grant {}
 
@@ -55,21 +105,33 @@ impl Resource for Grant {}
 pub(crate) fn grant_image_source<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
-    source: ImageSource,
+    source: RequestedImage,
 ) -> Result<String, ExchangeError> {
     let owner = session(&webview, rid)?;
     if owner.http.account().is_none() {
         return Err(ExchangeError::UnknownConnection);
     }
-    let route = source.route().ok_or(ExchangeError::Transport(
-        crate::rest::TransportError::OperationDenied,
-    ))?;
+    let (content, lifetime) = match source {
+        RequestedImage::Remote(source) => {
+            let route = source.route().ok_or(ExchangeError::Transport(
+                crate::rest::TransportError::OperationDenied,
+            ))?;
+            (
+                Content::Remote { source, route },
+                owner.lifetime.child_token(),
+            )
+        }
+        RequestedImage::Raster(source) => {
+            let (raster, lifetime) = source.bind(&owner)?;
+            (Content::Raster(raster), lifetime)
+        }
+    };
     let nonce = Uuid::new_v4();
     let grant = owner.open_resources()?.add(Grant {
         nonce,
-        route,
-        source,
-        lifetime: owner.lifetime.child_token(),
+        content,
+        lifetime,
+        result: Default::default(),
     });
     Ok(format!("{rid}/{grant}/{nonce}"))
 }
@@ -114,11 +176,40 @@ fn resolve<R: Runtime>(view: &Webview<R>, path: &str) -> Option<(Arc<Session>, A
     (grant.nonce == nonce).then_some((owner, grant))
 }
 
+#[tauri::command]
+pub(crate) fn image_source_result<R: Runtime>(
+    webview: Webview<R>,
+    path: String,
+) -> Option<ImageResult> {
+    let (_, grant) = resolve(&webview, &path)?;
+    if grant.lifetime.is_cancelled() {
+        return None;
+    }
+    Some(grant.result.lock().unwrap().result)
+}
+
+#[cfg(any(test, target_os = "android"))]
+async fn before_deadline<T>(
+    deadline: tokio::time::Instant,
+    cancel: &CancellationToken,
+    work: impl std::future::Future<Output = Result<T, StatusCode>>,
+) -> Result<T, StatusCode> {
+    tokio::time::timeout_at(deadline, work)
+        .await
+        .unwrap_or_else(|_| {
+            cancel.cancel();
+            Err(StatusCode::GATEWAY_TIMEOUT)
+        })
+}
+
 pub(crate) fn serve<R: Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
+    // Wry 0.57.3 gives Android custom-scheme handlers 30 seconds in total.
+    #[cfg(target_os = "android")]
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
     let resource = (|| {
         if ctx.webview_label() != "main"
             || request.method() != "GET"
@@ -133,18 +224,64 @@ pub(crate) fn serve<R: Runtime>(
         responder.respond(failure(StatusCode::FORBIDDEN));
         return;
     };
+    #[cfg(target_os = "macos")]
+    let app = ctx.app_handle().clone();
+    let sessions = ctx
+        .app_handle()
+        .state::<crate::sessions::AccountSessions>()
+        .inner()
+        .clone();
     tauri::async_runtime::spawn(async move {
+        let request = grant.lifetime.child_token();
+        let work = async {
+            match &grant.content {
+                Content::Remote { route, source } => read_image(&owner.http, route, source)
+                    .await
+                    .map(|response| (response, None)),
+                Content::Raster(raster) => raster.read(&owner.http, &sessions, &request).await,
+            }
+        };
+        #[cfg(target_os = "android")]
+        let work = before_deadline(deadline, &request, work);
         let response = tokio::select! {
             biased;
             _ = grant.lifetime.cancelled() => Err(StatusCode::FORBIDDEN),
-            response = read_image(&owner.http, &grant.route, &grant.source) => response,
+            response = work => response,
         };
-        let response = if grant.lifetime.is_cancelled() {
-            Err(StatusCode::FORBIDDEN)
-        } else {
-            response
+        // Hash card pixels off the window thread; other image sources have no card metadata.
+        let digest = response.as_ref().ok().and_then(|(response, picture)| {
+            use sha2::{Digest, Sha256};
+            picture.map(|_| <[u8; 32]>::from(Sha256::digest(response.body())))
+        });
+        let deliver = move || {
+            let generation = owner.http.hold_image_delivery();
+            let live = owner.open_resources();
+            let response = if generation.is_none() || live.is_err() || grant.lifetime.is_cancelled()
+            {
+                Err(StatusCode::FORBIDDEN)
+            } else {
+                response
+            };
+            let (response, picture) = response.unwrap_or_else(|status| (failure(status), None));
+            let recorded = grant.result.lock().unwrap().record(
+                response.status(),
+                picture,
+                digest.filter(|_| picture.is_some()),
+            );
+            let response = match recorded {
+                Ok(()) => response,
+                Err(status) => failure(status),
+            };
+            responder.respond(response);
+            drop(live);
+            drop(generation);
         };
-        responder.respond(response.unwrap_or_else(failure));
+        // WKWebView may synchronously enter the main thread during handoff.
+        // Acquire the session lock there, so revocation cannot block that handoff.
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(deliver);
+        #[cfg(not(target_os = "macos"))]
+        deliver();
     });
 }
 
@@ -348,8 +485,7 @@ async fn read_image(
             BoundedBodyError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             BoundedBodyError::Network => StatusCode::BAD_GATEWAY,
         })?;
-    if body.is_empty() || (!matches!(source, ImageSource::Emoji { .. }) && !valid_png(&body))
-    {
+    if body.is_empty() || (!matches!(source, ImageSource::Emoji { .. }) && !valid_png(&body)) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
     Ok(response.body(body).expect("validated response headers"))
@@ -366,6 +502,36 @@ fn valid_png(body: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn card_result_keeps_its_first_decoded_representation_across_refetches() {
+        let mut served = ServedImage::default();
+        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+        assert_eq!(
+            served.record(StatusCode::OK, None, Some([2; 32])),
+            Err(StatusCode::CONFLICT)
+        );
+        served.record(StatusCode::BAD_GATEWAY, None, None).unwrap();
+        assert_eq!(served.result.status, 200);
+        served.record(StatusCode::OK, None, Some([1; 32])).unwrap();
+    }
+    #[tokio::test]
+    async fn stalled_request_releases_its_turn_and_leaves_the_grant_retryable() {
+        let grant = CancellationToken::new();
+        let request = grant.child_token();
+        let lock = tokio::sync::Mutex::new(());
+        let work = async {
+            let _reservation = lock.lock().await;
+            std::future::pending::<Result<(), StatusCode>>().await
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(5);
+        assert_eq!(
+            before_deadline(deadline, &request, work).await,
+            Err(StatusCode::GATEWAY_TIMEOUT)
+        );
+        assert!(request.is_cancelled());
+        assert!(!grant.is_cancelled());
+        assert!(lock.try_lock().is_ok());
+    }
     #[test]
     fn only_known_image_routes_and_exact_versions_are_admitted() {
         let id = "u".repeat(26);
@@ -413,10 +579,10 @@ mod tests {
         tauri::async_runtime::block_on(sessions.activate(base, &user, "fixture-token")).unwrap();
         let anon = crate::rest::RestConnection::new(base).unwrap();
         let rid = main.resources_table().add(Session::new(anon));
-        let source = ImageSource::Team {
+        let source = RequestedImage::Remote(ImageSource::Team {
             id: "t".repeat(26),
             version: 3,
-        };
+        });
         assert!(grant_image_source(main.as_ref().clone(), rid, source.clone()).is_err());
         let signed = tauri::async_runtime::block_on(
             crate::rest::RestConnection::new(base)

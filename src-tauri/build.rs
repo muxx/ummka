@@ -54,6 +54,7 @@ fn main() {
         "acknowledge_channels_link",
         "open_rest_connection",
         "grant_image_source",
+        "image_source_result",
         "revoke_image_source",
         "prepare_original_viewer",
         "show_original_viewer",

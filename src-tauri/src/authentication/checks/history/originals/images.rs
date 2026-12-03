@@ -41,10 +41,15 @@ pub(super) async fn check(
             let _stop = abort.clone().drop_guard();
             signal(http, base, "image-held").await?;
             assert!(cache.open_representation(IMAGE, Preview).await?.is_none());
-            assert!(matches!(
-                cache.obtain_representation(IMAGE, Preview, &cancel).await,
-                Err(OriginalError::Busy)
-            ));
+            let stop_waiter = CancellationToken::new();
+            let waiting = cache.obtain_representation(IMAGE, Preview, &stop_waiter);
+            tokio::pin!(waiting);
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("second preview did not wait for the transfer"),
+                _ = std::future::ready(()) => stop_waiter.cancel(),
+            }
+            assert!(matches!(waiting.await, Err(OriginalError::Cancelled)));
             let (original, thumbnail) = tokio::join!(
                 cache.obtain(IMAGE, &cancel),
                 cache.obtain_representation(IMAGE, Thumbnail, &cancel)
@@ -52,6 +57,14 @@ pub(super) async fn check(
             assert_digest(&mut original?)?;
             expect_text(thumbnail?, "Cache/v/thumbnail")?;
             assert!(cache.open_representation(IMAGE, Preview).await?.is_none());
+            let queued = cache.obtain_representation(IMAGE, Preview, &cancel);
+            tokio::pin!(queued);
+            tokio::select! {
+                biased;
+                _ = &mut queued => panic!("a second transfer started before cancellation"),
+                _ = std::future::ready(()) => abort.cancel(),
+            }
+            expect_text(queued.await?, "Cache/v/preview")?;
             CheckResult::Ok(())
         });
     observed?;
@@ -61,9 +74,12 @@ pub(super) async fn check(
             TransportError::OperationInterrupted
         )))
     ));
-    assert!(cache.open_representation(IMAGE, Preview).await?.is_none());
-    let preview = cache.obtain_representation(IMAGE, Preview, &cancel).await?;
-    expect_text(preview, "Cache/v/preview")?;
+    let (left, right) = tokio::join!(
+        cache.obtain_representation(IMAGE, Preview, &cancel),
+        cache.obtain_representation(IMAGE, Preview, &cancel),
+    );
+    expect_text(left?, "Cache/v/preview")?;
+    expect_text(right?, "Cache/v/preview")?;
     for (representation, text) in [
         (Thumbnail, "Cache/v/thumbnail"),
         (Preview, "Cache/v/preview"),

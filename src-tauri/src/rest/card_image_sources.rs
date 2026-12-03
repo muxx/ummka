@@ -12,7 +12,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fmt,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
@@ -133,7 +136,7 @@ pub struct CardImageObservation {
     window: Arc<CardImageWindow>,
     update_at: i64,
     lifetime: CancellationToken,
-    confirmation: OnceLock<PendingConfirmation>,
+    confirmation: Mutex<Option<PendingConfirmation>>,
 }
 
 struct ConfirmedCardImages {
@@ -141,8 +144,10 @@ struct ConfirmedCardImages {
     cards: SignedCardImages,
 }
 
-type PendingConfirmation =
-    Shared<BoxFuture<'static, Result<Arc<ConfirmedCardImages>, CardImageError>>>;
+struct PendingConfirmation {
+    ready: Shared<BoxFuture<'static, Result<Arc<ConfirmedCardImages>, CardImageError>>>,
+    expired: Arc<AtomicBool>,
+}
 
 impl CardImageWindow {
     pub fn observe(
@@ -167,7 +172,7 @@ impl CardImageWindow {
             window: self.clone(),
             update_at,
             lifetime,
-            confirmation: OnceLock::new(),
+            confirmation: Mutex::default(),
         })
     }
 
@@ -212,6 +217,10 @@ impl CardImageWindow {
 }
 
 impl CardImageObservation {
+    pub(crate) fn lifetime(&self) -> CancellationToken {
+        self.lifetime.child_token()
+    }
+
     /// Return sources in requested order using one GET for the entire observation.
     pub async fn select(
         &self,
@@ -284,29 +293,56 @@ impl CardImageObservation {
     }
 
     async fn confirmed_current(&self) -> Result<Arc<ConfirmedCardImages>, CardImageError> {
-        let confirmed = self
-            .confirmation
-            .get_or_init(|| {
+        let pending = {
+            let mut slot = self.confirmation.lock().unwrap();
+            if slot
+                .as_ref()
+                .is_some_and(|pending| pending.expired.load(Ordering::Acquire))
+            {
+                slot.take();
+            }
+            slot.get_or_insert_with(|| {
                 // The observation owns its signed GET even when its first role stops waiting.
                 let window = self.window.clone();
                 let lifetime = self.lifetime.clone();
                 let update_at = self.update_at;
+                let expired = Arc::new(AtomicBool::new(false));
+                #[cfg(target_os = "android")]
+                let mark_expired = expired.clone();
                 let task = tauri::async_runtime::spawn(async move {
+                    let lookup = window.confirm(update_at);
+                    #[cfg(target_os = "android")]
+                    let lookup = async {
+                        // Allow the replacement before dropping the expired signed request.
+                        tokio::pin!(lookup);
+                        match tokio::time::timeout(std::time::Duration::from_secs(20), &mut lookup)
+                            .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                mark_expired.store(true, Ordering::Release);
+                                Err(CardImageError::Status(504))
+                            }
+                        }
+                    };
                     tokio::select! {
                         biased;
                         _ = lifetime.cancelled() => Err(window.inactive()),
-                        result = window.confirm(update_at) => result,
+                        result = lookup => result,
                     }
                 });
-                async move {
+                let ready = async move {
                     task.await
                         .map_err(|_| TransportError::OperationInterrupted)?
                 }
                 .boxed()
-                .shared()
+                .shared();
+                PendingConfirmation { ready, expired }
             })
+            .ready
             .clone()
-            .await?;
+        };
+        let confirmed = pending.await?;
         let before = &confirmed.visibility;
         let current = self.window.visibility().await?;
         check_version(&current, self.update_at)?;

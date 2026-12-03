@@ -143,6 +143,46 @@ async function command(account: Account, action = "counts", slot = "") {
   };
 }
 
+type PictureResult = {
+  status: number;
+  picture: { sourceWidth: number; sourceHeight: number; format: number };
+};
+
+async function readGrantFrame(origin: string, path: string): Promise<Frame> {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.src = `${origin}/${path}`;
+  await img.decode();
+  const result = await invoke<PictureResult>("image_source_result", { path });
+  check(result?.status === 200, "Wrong card URL status");
+  const { sourceWidth, sourceHeight, format: tag } = result.picture;
+  const format =
+    tag === 1
+      ? "image/png"
+      : tag === 2
+        ? "image/jpeg"
+        : tag === 4
+          ? "image/webp"
+          : undefined;
+  check(format, `Unexpected card source format ${tag}`);
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  check(context, "Missing canvas");
+  context.drawImage(img, 0, 0);
+  return {
+    sourceWidth,
+    sourceHeight,
+    width,
+    height,
+    format,
+    pixels: context.getImageData(0, 0, width, height).data,
+  };
+}
+
 export async function checkCardImageFrames(port: string) {
   const base = `https://127.0.0.1:${port}/card-frames`;
   const account = await openAccountRestConnection(base, cardFrameOwner);
@@ -367,6 +407,125 @@ export async function checkCardImageFrames(port: string) {
       "Peer account lost its independent observation",
     );
     await surviving.close();
+
+    const view = await invoke<number>("open_card_image_view", {
+      rid: peer.rid,
+      target: cardFrameRetiringTarget,
+    });
+    const grant = (card = initial.card) =>
+      invoke<string>("grant_image_source", {
+        rid: peer.rid,
+        source: { kind: "card", view, ...initial, card },
+      });
+    const [path, unrequested] = await Promise.all([grant(), grant()]);
+    const origin =
+      import.meta.env.UMMKA_PLATFORM === "android"
+        ? "http://ummka-image.localhost"
+        : "ummka-image://localhost";
+    try {
+      if (import.meta.env.UMMKA_PLATFORM === "android") {
+        await command(peer, "arm", "post");
+        const stalled = await grant();
+        const image = new Image();
+        image.src = `${origin}/${stalled}`;
+        const decoded = image.decode().then(
+          () => true,
+          () => false,
+        );
+        try {
+          await command(peer, "wait", "post");
+        } finally {
+          await invoke("revoke_image_source", { path: stalled });
+        }
+        check(!(await decoded), "Revoked card grant produced an image");
+        // No reader remains to poll the shared timeout. The next grant must retry.
+        await command(peer, "closed", "post");
+      }
+      checkPng(await readGrantFrame(origin, path));
+      for (const card of [1, 5]) {
+        const raster = await grant(card);
+        try {
+          const frame = await readGrantFrame(origin, raster);
+          if (card === 1) checkJpeg(frame);
+          else {
+            check(
+              frame.format === "image/webp" &&
+                frame.sourceWidth === 24 &&
+                frame.sourceHeight === 48 &&
+                frame.width === 24 &&
+                frame.height === 48,
+              "Wrong animated card format or oriented bounds",
+            );
+            sample(frame, 0, 0, [0, 0, 0, 0]);
+            sample(frame, 16, 13, [223, 31, 45, 255], 2);
+            sample(frame, 8, 29, [10, 221, 70, 180], 2);
+          }
+        } finally {
+          await invoke("revoke_image_source", { path: raster });
+        }
+      }
+      await command(peer, "replace-card-file");
+      try {
+        // Use the ordinary image mode after the CORS pixel read. WebKit may
+        // still reuse the first decoded image; Android requests it again.
+        const repeat = new Image();
+        repeat.src = `${origin}/${path}`;
+        const reused = await repeat.decode().then(
+          () => true,
+          () => false,
+        );
+        if (reused) {
+          check(
+            repeat.naturalWidth === 4 && repeat.naturalHeight === 2,
+            "Reused card URL changed image",
+          );
+        }
+        const retained = await invoke<PictureResult>("image_source_result", {
+          path,
+        });
+        check(
+          retained.status === 200 &&
+            retained.picture.sourceWidth === 4 &&
+            retained.picture.sourceHeight === 2,
+          "Refetch replaced the metadata of a decoded card",
+        );
+        const retry = new Image();
+        const fresh = await grant();
+        try {
+          retry.src = `${origin}/${fresh}`;
+          await retry.decode();
+          const replacement = await invoke<PictureResult>(
+            "image_source_result",
+            { path: fresh },
+          );
+          check(
+            replacement.picture.sourceWidth === 24 &&
+              replacement.picture.format === 2,
+            "A fresh card URL did not load the changed source",
+          );
+        } finally {
+          await invoke("revoke_image_source", { path: fresh });
+        }
+      } finally {
+        await command(peer, "restore-card-file");
+      }
+      await invoke("close_card_image_view", { rid: peer.rid, view });
+      const stale = new Image();
+      stale.src = `${origin}/${unrequested}`;
+      check(
+        !(await stale.decode().then(
+          () => true,
+          () => false,
+        )),
+        "Closed card view served a fresh request",
+      );
+    } finally {
+      await Promise.all(
+        [path, unrequested].map((path) =>
+          invoke("revoke_image_source", { path }),
+        ),
+      );
+    }
   } finally {
     await Promise.all([account.close(), peer.close(), unsigned.close()]);
   }

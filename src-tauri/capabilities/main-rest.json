@@ -8,6 +8,7 @@
   "permissions": [
     "allow-open-rest-connection",
     "allow-grant-image-source",
+    "allow-image-source-result",
     "allow-revoke-image-source",
     "allow-get-current-account-id",
     "allow-list-account-ids",

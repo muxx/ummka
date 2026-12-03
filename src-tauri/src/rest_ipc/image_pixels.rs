@@ -167,14 +167,14 @@ pub(crate) fn cancel_attachment_image<R: Runtime>(
     Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ImageRequest {
-    file_id: String,
+    pub(super) file_id: String,
     variant: Variant,
     access: Access,
-    max_width: i32,
-    max_height: i32,
+    pub(super) max_width: i32,
+    pub(super) max_height: i32,
 }
 
 #[tauri::command]
@@ -191,36 +191,12 @@ pub(crate) async fn read_attachment_image<R: Runtime>(
         .get::<ImageOperation>(operation)
         .map_err(|_| ImageError::Closed)?;
     pending.start()?;
-    let work = async {
-        if !is_mattermost_id(&request.file_id) {
-            return Err(ImageError::Invalid);
-        }
-        if request.max_width <= 0 || request.max_height <= 0 {
-            return Err(ImageError::Bounds);
-        }
-        let cache = owner.http.original_cache(&sessions).await?;
-        let variant = request.variant.into();
-        let file = match request.access {
-            Access::Cache => cache.open_representation(&request.file_id, variant).await?,
-            Access::Obtain => Some(
-                cache
-                    .obtain_representation(&request.file_id, variant, &pending.cancel)
-                    .await?,
-            ),
-        };
-        let bytes = if let Some(file) = file {
-            pdf::decode_image(pending.cancel.clone(), move || {
-                pdf::image_pixels(file, request.max_width, request.max_height)
-            })
-            .await?
-        } else {
-            Vec::new()
-        };
-        // Check the exact durable history generation again, including replacement from a second process.
-        cache.check_current_owner().await?;
-        Ok(tauri::ipc::Response::new(bytes))
-    };
-    let result = while_active(&pending.cancel, work).await;
+    let result = while_active(
+        &pending.cancel,
+        representation(&owner.http, &sessions, &request, &pending.cancel),
+    )
+    .await
+    .map(tauri::ipc::Response::new);
     let mut resources = owner.open_resources()?;
     resources
         .take::<ImageOperation>(operation)
@@ -237,4 +213,41 @@ async fn while_active<T>(
         _ = cancel.cancelled() => Err(ImageError::Closed),
         result = work => result,
     }
+}
+
+pub(super) async fn representation(
+    http: &crate::rest::RestConnection,
+    sessions: &AccountSessions,
+    request: &ImageRequest,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>, ImageError> {
+    if !is_mattermost_id(&request.file_id) {
+        return Err(ImageError::Invalid);
+    }
+    if request.max_width <= 0 || request.max_height <= 0 {
+        return Err(ImageError::Bounds);
+    }
+    let cache = http.original_cache(sessions).await?;
+    let variant = request.variant.into();
+    let file = match request.access {
+        Access::Cache => cache.open_representation(&request.file_id, variant).await?,
+        Access::Obtain => Some(
+            cache
+                .obtain_representation(&request.file_id, variant, cancel)
+                .await?,
+        ),
+    };
+    let width = request.max_width;
+    let height = request.max_height;
+    let bytes = if let Some(file) = file {
+        pdf::decode_image(cancel.clone(), move || {
+            pdf::image_pixels(file, width, height)
+        })
+        .await?
+    } else {
+        Vec::new()
+    };
+    // Check the exact durable history generation again, including replacement from a second process.
+    cache.check_current_owner().await?;
+    Ok(bytes)
 }

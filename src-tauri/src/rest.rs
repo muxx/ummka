@@ -325,6 +325,10 @@ impl RestConnection {
         Ok(crate::realtime::AccountEvents::new(self))
     }
 
+    pub(crate) fn hold_image_delivery(&self) -> Option<impl Drop + '_> {
+        self.account.as_ref()?.hold_image_delivery()
+    }
+
     pub(crate) fn account(&self) -> Option<&Account> {
         self.account.as_deref().map(AccountSession::account)
     }

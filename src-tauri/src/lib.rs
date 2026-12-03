@@ -104,6 +104,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
             rest_ipc::image_resource::grant_image_source,
+            rest_ipc::image_resource::image_source_result,
             rest_ipc::image_resource::revoke_image_source,
             #[cfg(target_os = "android")]
             rest_ipc::original_viewer::prepare_original_viewer,

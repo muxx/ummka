@@ -41,6 +41,7 @@ import { collectionWindowFixture } from "./collection-window.ts";
 import { composerFilePickerFixture } from "./composer-file-picker.ts";
 import { customEmojiCatalogFixture } from "./custom-emoji-catalog.ts";
 import { draftWorkspaceFixture } from "./draft-workspace.ts";
+import { signedImageFixture } from "./file-transfer.ts";
 import { formattingPreferencesFixture } from "./formatting-preferences.ts";
 import { respondToGroupAssociations } from "./group-associations.ts";
 import { respondToGroupAudience } from "./group-audience.ts";
@@ -89,6 +90,7 @@ export function webviewServers(
     ["24", ["stale-team-image", "25"]],
     ["25", ["removed-team-image", "0"]],
     ["26", ["retired-team-image", "26"]],
+    ["30", ["revoked-team-resource", "30"]],
   ]);
   const exactProfiles = new Map([
     ["/team/chat/api/v4/users/username/fixture", "exact-username"],
@@ -1972,24 +1974,40 @@ export function webviewServers(
         );
       return;
     }
+    if (
+      signedImageFixture(
+        req,
+        res,
+        "/team/chat/api/v4/",
+        "Bearer fixture-prefixed-session",
+      )
+    )
+      return;
     const teamImage = url.pathname.match(
-      /^\/team\/chat(\/command-suggestions-peer)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/image$/,
+      /^\/team\/chat(\/command-suggestions-peer|\/image-lifetime)?\/api\/v4\/teams\/([A-Za-z0-9]{26})\/image$/,
     );
     if (teamImage) {
-      const [, peer, team] = teamImage;
+      const [, scope, team] = teamImage;
       assert.equal(team, teamId);
       assert.equal(req.method, "GET");
-      assert.equal(
-        req.headers.authorization,
-        peer
-          ? "Bearer fixture-command-suggestions-peer"
-          : "Bearer fixture-prefixed-session",
-      );
+      if (scope === "/image-lifetime") {
+        assert.match(
+          req.headers.authorization ?? "",
+          /^Bearer fixture-team-image-(owner|peer)$/,
+        );
+      } else {
+        assert.equal(
+          req.headers.authorization,
+          scope
+            ? "Bearer fixture-command-suggestions-peer"
+            : "Bearer fixture-prefixed-session",
+        );
+      }
       assert.equal(req.headers.cookie, undefined);
       assert.equal(await text(req), "");
       const version = url.searchParams.get("_");
       assert.equal(url.search, `?_=${version}`);
-      if (peer) {
+      if (scope === "/command-suggestions-peer") {
         assert.equal(version, "23");
         visits.push("denied-team-image");
         res
@@ -2017,9 +2035,16 @@ export function webviewServers(
         return;
       }
       if (version === "23" || version === "27") {
-        visits.push(
-          version === "27" ? "team-image-resource" : "signed-team-image",
-        );
+        if (scope === "/image-lifetime")
+          visits.push(
+            req.headers.authorization === "Bearer fixture-team-image-peer"
+              ? "peer-team-image-generation"
+              : "owner-team-image-generation",
+          );
+        else
+          visits.push(
+            version === "27" ? "team-image-resource" : "signed-team-image",
+          );
         res
           .writeHead(200, { "Content-Type": "image/png", ETag: version })
           .end(
@@ -4563,6 +4588,9 @@ export function webviewServers(
         "stale-team-image",
         "removed-team-image",
         "retired-team-image",
+        "owner-team-image-generation",
+        "peer-team-image-generation",
+        "revoked-team-resource",
         "account-logout-confirmed",
         "account-logout-unconfirmed",
         "account-first",

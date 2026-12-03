@@ -108,6 +108,8 @@ pub(crate) struct OriginalAttempt {
     lock: PathBuf,
     partial: PathBuf,
     ready: PathBuf,
+    // Release waiting readers after Drop has removed the on-disk reservation.
+    pub(crate) image_turn: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl Drop for OriginalAttempt {
@@ -214,6 +216,7 @@ impl AccountHistory {
             let guard = private_file().create(true).truncate(false).open(&lock)?;
             reserve_named(&guard, &lock)?;
             let attempt = OriginalAttempt {
+                image_turn: None,
                 _guard: guard,
                 lock,
                 partial: pending.join(name),
