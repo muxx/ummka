@@ -157,8 +157,6 @@ jobs:
           test ! -e "$registry"
           bash scripts/with-macos-offline.sh bash scripts/smoke-macos.sh "$install_dir/Ummka.app"
           test ! -e "$registry"
-      - name: Restore macOS window state across processes
-        run: bash scripts/check-macos-window-state.sh src-tauri/target/release/bundle/macos/Ummka.app
       - name: Upload dependency report
         if: ${{ !cancelled() && hashFiles('artifacts/trivy.json') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

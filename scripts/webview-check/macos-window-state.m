@@ -102,10 +102,10 @@ static id accessibility_app(NSRunningApplication *app) {
     return CFBridgingRelease(AXUIElementCreateApplication(app.processIdentifier));
 }
 
-static BOOL saved_fullscreen(NSString *domain, Boolean *valid) {
+static BOOL saved_mode(NSString *domain, CFStringRef key, Boolean *valid) {
     CFStringRef bundleId = (__bridge CFStringRef)domain;
     CFPreferencesAppSynchronize(bundleId);
-    return CFPreferencesGetAppBooleanValue(CFSTR("MainWindowFullscreen"), bundleId, valid);
+    return CFPreferencesGetAppBooleanValue(key, bundleId, valid);
 }
 
 static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
@@ -115,7 +115,7 @@ static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
         if (![attribute(window, CFSTR("AXFullScreen")) boolValue]) return NO;
         CGRect current = frame(window);
         if (CGRectIsNull(current) || current.size.width <= ordinaryWidth) return NO;
-        return saved_fullscreen(domain, NULL);
+        return saved_mode(domain, CFSTR("MainWindowFullscreen"), NULL);
     });
     return window;
 }
@@ -163,10 +163,18 @@ int main(int argc, char **argv) {
             expect_frame(app, zoomed, @"Restored the zoomed frame");
             zoom(process, app);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after unzooming");
+            // The accessibility frame changes before AppKit finishes the Zoom action.
+            wait_for(@"unzooming to be recorded", ^BOOL{
+                Boolean valid = false;
+                BOOL zoomed = saved_mode(domain, CFSTR("MainWindowZoomed"), &valid);
+                return valid && !zoomed;
+            });
             set_attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen"), kCFBooleanTrue);
             expect_fullscreen(app, domain, ordinary.size.width);
             quit(process);
 
+            require(!saved_mode(domain, CFSTR("MainWindowZoomed"), NULL),
+                @"Entering fullscreen from the ordinary frame must preserve the ordinary zoom setting");
             process = launch(bundle);
             app = accessibility_app(process);
             window = expect_fullscreen(app, domain, ordinary.size.width);
@@ -175,13 +183,13 @@ int main(int argc, char **argv) {
             // AppKit restores the frame before it posts the completion notification.
             wait_for(@"the fullscreen exit to be recorded", ^BOOL{
                 Boolean valid = false;
-                BOOL fullscreen = saved_fullscreen(domain, &valid);
+                BOOL fullscreen = saved_mode(domain, CFSTR("MainWindowFullscreen"), &valid);
                 return valid && !fullscreen;
             });
             quit(process);
 
             Boolean valid = false;
-            BOOL fullscreen = saved_fullscreen(domain, &valid);
+            BOOL fullscreen = saved_mode(domain, CFSTR("MainWindowFullscreen"), &valid);
             require(valid && !fullscreen, @"Leaving fullscreen must save the ordinary mode before relaunch");
             process = launch(bundle);
             app = accessibility_app(process);
