@@ -9,6 +9,7 @@ type ImageRequest = {
   readers: number;
 };
 type StoredImage = {
+  id: string;
   image: Blob;
   cached: boolean;
   readers: number;
@@ -22,6 +23,7 @@ const maxBytes = 12 * 1024 * 1024;
 export function shareCustomEmojiImages(
   read: (id: string, signal: AbortSignal) => Promise<CustomEmojiImage>,
   lifetime: AbortSignal,
+  missing?: (id: string) => void,
 ) {
   const pending = new Map<string, ImageRequest>();
   const ready = new Map<string, StoredImage>();
@@ -44,6 +46,21 @@ export function shareCustomEmojiImages(
     { once: true },
   );
 
+  function invalidate(id: string) {
+    const cached = ready.get(id);
+    if (cached) {
+      ready.delete(id);
+      bytes -= cached.image.size;
+      cached.cached = false;
+    }
+    for (const image of urls) if (image.id === id) revoke(image);
+    const entry = pending.get(id);
+    if (entry) {
+      pending.delete(id);
+      entry.owner.abort(new DOMException("Emoji image removed", "AbortError"));
+    }
+  }
+
   function remember(id: string, image: Blob) {
     if (image.size > maxBytes) return;
     while (ready.size >= maxImages || bytes + image.size > maxBytes) {
@@ -55,7 +72,7 @@ export function shareCustomEmojiImages(
       stored.cached = false;
       if (!stored.readers) revoke(stored);
     }
-    ready.set(id, { image, cached: true, readers: 0 });
+    ready.set(id, { id, image, cached: true, readers: 0 });
     bytes += image.size;
   }
 
@@ -64,15 +81,16 @@ export function shareCustomEmojiImages(
     const entry: ImageRequest = {
       owner,
       readers: 0,
-      result: read(id, owner.signal)
-        .then((result) => {
-          if (pending.get(id) === entry && result.kind === "found")
-            remember(id, result.image);
-          return result;
-        })
-        .finally(() => {
-          if (pending.get(id) === entry) pending.delete(id);
-        }),
+      result: read(id, owner.signal).then((result) => {
+        if (pending.get(id) === entry) {
+          if (result.kind === "found") remember(id, result.image);
+          if (result.kind === "missing") {
+            pending.delete(id);
+            missing?.(id);
+          }
+        }
+        return result;
+      }),
     };
     pending.set(id, entry);
     return entry;
@@ -109,12 +127,17 @@ export function shareCustomEmojiImages(
     id: string,
     signal?: AbortSignal,
   ): Promise<CustomEmojiImage> {
-    const active = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
-    active.throwIfAborted();
+    lifetime.throwIfAborted();
+    signal?.throwIfAborted();
     const cached = cachedImage(id);
     if (cached) return { kind: "found", image: cached.image };
 
     const entry = pending.get(id) ?? request(id);
+    const active = AbortSignal.any(
+      signal
+        ? [lifetime, entry.owner.signal, signal]
+        : [lifetime, entry.owner.signal],
+    );
     entry.readers++;
     // The shared fetch stays alive as long as at least one reader still needs it.
     let attached = true;
@@ -136,6 +159,7 @@ export function shareCustomEmojiImages(
       active.addEventListener("abort", abort, { once: true });
     });
     try {
+      // Keep the request visible to invalidation until its last reader settles.
       if (active.aborted) abort();
       const result = await Promise.race([entry.result, cancelled]);
       active.throwIfAborted();
@@ -146,5 +170,5 @@ export function shareCustomEmojiImages(
     }
   }
 
-  return Object.assign(readShared, { borrow });
+  return Object.assign(readShared, { borrow, invalidate });
 }

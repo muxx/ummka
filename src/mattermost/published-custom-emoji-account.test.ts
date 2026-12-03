@@ -78,6 +78,10 @@ beforeEach(() => {
       command === "cancel_channel_history_load"
     )
       return undefined;
+    if (command === "grant_image_source") return "registered";
+    if (command === "revoke_image_source") return undefined;
+    if (command === "image_source_result")
+      return { status: 404, picture: null };
     if (command === "finish_cached_post_observation")
       return { kind: "uncached" };
     if (command === "store_channel_history_page") {
@@ -315,8 +319,17 @@ test("an older page cannot revive an earlier ID after the latest incarnation was
     await vi.waitFor(() => expect(reads).toHaveBeenCalledOnce());
     await account.refreshChannelHistory(latest());
     expect(await account.readPublishedCustomEmojiId(name)).toBe(nextId);
+    const reader = new AbortController();
+    const emoji = { kind: "emoji", id: nextId } as const;
+    await account.imageSources.acquire(emoji, reader.signal);
+    reader.abort();
+    expect(account.imageSources.peek(emoji)).toBeDefined();
     await expect(account.readCustomEmojiImage(nextId)).resolves.toEqual({
       kind: "missing",
+    });
+    expect(account.imageSources.peek(emoji)).toBeUndefined();
+    expect(ipc).toHaveBeenCalledWith("revoke_image_source", {
+      path: "registered",
     });
 
     release();
@@ -353,6 +366,46 @@ test("a new emoji in a fresh signed response can replace its ID without a post e
       nextId,
     );
     expect(byName).not.toHaveBeenCalled();
+  } finally {
+    await account.close();
+  }
+});
+
+test("an emoji URL miss clears a cached blob and cancels an older signed image read", async () => {
+  let deliver!: (image: ReturnType<typeof imageResponse>) => void;
+  const held = new Promise<ReturnType<typeof imageResponse>>((resolve) => {
+    deliver = resolve;
+  });
+  const imageReads = vi
+    .spyOn(EmojiApi.prototype, "getEmojiImageRaw")
+    .mockResolvedValueOnce(imageResponse("first"))
+    .mockReturnValueOnce(held)
+    .mockImplementation(async () => imageResponse("new"));
+  const account = await openAccountRestConnection(origin, userId);
+  try {
+    expect((await account.readCustomEmojiImage(firstId)).kind).toBe("found");
+    const pending = account.readCustomEmojiImage(secondId);
+    await vi.waitFor(() => expect(imageReads).toHaveBeenCalledTimes(2));
+    for (const id of [firstId, secondId]) {
+      const address = await account.imageSources.acquire(
+        { kind: "emoji", id },
+        account.lifetime,
+      );
+      expect(await address.result(account.lifetime)).toMatchObject({
+        status: 404,
+      });
+    }
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    deliver(imageResponse("stale"));
+    expect(account.borrowCustomEmojiImage(firstId)).toBeUndefined();
+    await account.readCustomEmojiImage(firstId);
+    await account.readCustomEmojiImage(secondId);
+    expect(imageReads.mock.calls.map(([request]) => request.emojiId)).toEqual([
+      firstId,
+      secondId,
+      firstId,
+      secondId,
+    ]);
   } finally {
     await account.close();
   }
