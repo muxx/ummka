@@ -339,6 +339,77 @@ test("the signed thread stores complete and unknown reactions through the histor
   expect(write.page.changes[1]).not.toHaveProperty("reactions");
 });
 
+test("a delayed thread page keeps its cursor and uses only visible committed versions", async () => {
+  const author = "u".repeat(26);
+  const fields = {
+    userId: author,
+    updateAt: 1100,
+    editAt: 0,
+    type: "",
+    hashtags: "",
+    isPinned: false,
+  };
+  let release!: (response: PostList) => void;
+  vi.spyOn(PostsApi.prototype, "getPostThread").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const current = (row: typeof root, message: string) => ({
+    ...row,
+    ...fields,
+    rootId: row.rootId || null,
+    updateAt: 2100,
+    message,
+    messageSource: null,
+  });
+  vi.mocked(invoke)
+    .mockResolvedValueOnce(21)
+    .mockResolvedValueOnce(22)
+    .mockResolvedValueOnce({
+      kind: "thread",
+      confirmed: [],
+      newerBodies: {
+        [rootId]: current(root, "Edited root"),
+        [idA]: current(first, "Edited reply"),
+      },
+      cards: [null, null, null],
+      reactions: [null, null, null],
+      acknowledgements: [null, null, null],
+    });
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    author,
+  );
+  const notify = vi.fn();
+  account.subscribeToChannelHistory(channelId, notify);
+  const loading = account.readThreadPage(request);
+  await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+  release({
+    order: [rootId, idA, idB],
+    hasNext: true,
+    posts: {
+      [rootId]: { ...root, ...fields, isFollowing: true },
+      [idA]: { ...first, ...fields },
+      [idB]: { ...last, ...fields },
+    },
+  });
+  expect(await loading).toMatchObject({
+    kind: "page",
+    root: {
+      id: rootId,
+      message: "Edited root",
+      updateAt: 2100,
+      isFollowing: true,
+    },
+    replies: [{ id: idA, message: "Edited reply", updateAt: 2100 }],
+    next: { id: idB, createAt: 1000 },
+  });
+  // Rendering a newer cached body never confirms an older server revision.
+  expect(notify.mock.calls.flatMap((call) => call[1] ?? [])).toEqual([]);
+});
+
 test.each(["abort", "close"] as const)(
   "discards an in-flight page on %s",
   async (action) => {

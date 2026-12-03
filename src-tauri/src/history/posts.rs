@@ -231,6 +231,8 @@ pub enum PageWrite {
     Applied,
     Thread {
         #[serde(skip_serializing_if = "HashMap::is_empty")]
+        newer_bodies: HashMap<String, StoredPost>,
+        #[serde(skip_serializing_if = "HashMap::is_empty")]
         pending_post_ids: HashMap<String, String>,
         cards: Vec<Option<CardSnapshot>>,
         reactions: Vec<Option<ReactionSnapshot>>,
@@ -1075,6 +1077,9 @@ fn write_page(
             });
         }
         if matches!(page.source, WindowSource::Thread { .. }) {
+            let accepted: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+            let mut newer_bodies = HashMap::new();
+            let mut body = tx.prepare_cached(READ)?;
             let projection = reactions::projection(tx)?;
             let mut read = tx.prepare_cached(
                             "SELECT cards,card_update_at,card_observation,reactions,
@@ -1090,6 +1095,19 @@ fn write_page(
             let mut reminders = Vec::with_capacity(changes.len());
             for change in changes {
                 let (id, channel) = change.identity()?;
+                // A page can still own its cursor after losing a body edit to a newer read.
+                if let PostChange::Save(received) = change
+                    && !accepted.contains(id)
+                    && super::read_access::visible(tx, id)?
+                {
+                    let stored = body.query_row([id], StoredPost::from_row)?;
+                    if stored.update_at > received.update_at
+                        && stored.channel_id == received.channel_id
+                        && stored.root_id == received.root_id
+                    {
+                        newer_bodies.insert(id.to_owned(), stored);
+                    }
+                }
                 let (card_snapshot, reaction_rows, acknowledgement_state, reminder, pending_id) =
                     read.query_row(params![id, channel], |row| {
                         Ok((
@@ -1111,6 +1129,7 @@ fn write_page(
             }
             let reminders = reminders.iter().any(Option::is_some).then_some(reminders);
             return Ok(PageWrite::Thread {
+                newer_bodies,
                 pending_post_ids,
                 cards,
                 reactions,

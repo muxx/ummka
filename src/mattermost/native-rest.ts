@@ -1415,6 +1415,7 @@ export async function openAccountRestConnection(
         const stored = await historyWriter.store<
           | {
               kind: "thread";
+              newerBodies?: Record<string, LocalPost>;
               pendingPostIds?: Record<string, string>;
               cards: (CardSnapshot | null)[];
               reactions: (ReactionSnapshot | null)[];
@@ -1431,7 +1432,10 @@ export async function openAccountRestConnection(
         });
         const accepted = new Set(stored.confirmed);
         const confirmed = changes.filter((post) => accepted.has(post.id));
-        if (stored.kind === "superseded" || !accepted.has(rootId)) {
+        if (
+          stored.kind === "superseded" ||
+          (!accepted.has(rootId) && !stored.newerBodies?.[rootId])
+        ) {
           if (confirmed.length)
             historyChanges.notify(
               channelId,
@@ -1459,6 +1463,7 @@ export async function openAccountRestConnection(
           post: typeof page.root,
           index: number,
         ): typeof post & {
+          storedBody?: LocalPost;
           cards?: readonly IntegrationCard[];
           cardRevision?: CardRevision;
           reactionObservation?: string;
@@ -1466,13 +1471,24 @@ export async function openAccountRestConnection(
         } & Partial<StoredPostReminder> => {
           const snapshot = stored.cards[index];
           const reactions = stored.reactions[index];
+          const winner = stored.newerBodies?.[post.id];
+          const current = winner
+            ? {
+                ...winner,
+                storedBody: winner,
+                rootId: winner.rootId ?? "",
+                messageSource: winner.messageSource ?? undefined,
+                deleteAt: 0,
+                isFollowing: post.isFollowing,
+              }
+            : post;
           return {
-            ...post,
+            ...current,
             pendingPostId: stored.pendingPostIds?.[post.id],
             reactions: reactions?.reactions,
             reactionObservation: reactions?.observation,
             acknowledgements: stored.acknowledgements[index] ?? undefined,
-            ...(post.type === "reminder" && stored.reminders?.[index]),
+            ...(current.type === "reminder" && stored.reminders?.[index]),
             cards: snapshot?.cards,
             cardRevision: snapshot
               ? {
@@ -1493,7 +1509,9 @@ export async function openAccountRestConnection(
           ...page,
           root: attachObservations(page.root, 0),
           replies: page.replies.flatMap((post, index) =>
-            accepted.has(post.id) ? [attachObservations(post, index + 1)] : [],
+            accepted.has(post.id) || stored.newerBodies?.[post.id]
+              ? [attachObservations(post, index + 1)]
+              : [],
           ),
         };
       }, signal);

@@ -99,6 +99,7 @@ const cursorFor = ({ id, createAt }: LocalPost): Cursor => ({ id, createAt });
 
 type ThreadPost = Post & {
   id: string;
+  storedBody?: LocalPost;
   reactions?: readonly Reaction[];
   reactionObservation?: string;
   cards?: readonly IntegrationCard[];
@@ -114,6 +115,12 @@ function visibleRow(
   post: ThreadPost,
   collapsedThreads = false,
 ) {
+  if (post.storedBody)
+    return {
+      ...post.storedBody,
+      cardRevision: post.cardRevision,
+      reactionObservation: post.reactionObservation,
+    };
   const change = channelPostChange(channelId, post.id, post, {
     cardObservation: post,
     collapsedThreads,

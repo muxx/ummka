@@ -1448,3 +1448,48 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
 fn retains_only_observed_channel_connections_across_restarts() {
     round_trip(tempfile::tempdir().unwrap().path()).unwrap();
 }
+
+#[test]
+fn held_thread_page_returns_newer_visible_rows_without_confirming_the_old_bodies()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut reader = AccountHistory::open(dir.path(), &owner)?;
+    let mut editor = AccountHistory::open(dir.path(), &owner)?;
+    let thread_page = |version: i64, text: &str| {
+        let mut batch = page(
+            WindowSource::Thread { root_id: A.into() },
+            &[(A, 100), (B, 101), (C, 102)],
+        );
+        batch.order.clear();
+        for change in &mut batch.changes {
+            let PostChange::Save(post) = change else {
+                unreachable!()
+            };
+            post.root_id = (post.id != A).then(|| A.into());
+            post.message = text.into();
+            post.update_at = version;
+        }
+        batch
+    };
+    apply(&mut editor, &thread_page(190, "previous revision"))?;
+    let deny = editor.begin_cached_post_observation(C.into())?;
+    editor.archive_cached_post(deny)?;
+    let held = reader.begin_channel_load(CHANNEL)?;
+    let edit = editor.begin_channel_load(CHANNEL)?;
+    let mut changes = thread_page(210, "current edit").changes;
+    changes.truncate(2);
+    editor.apply_channel_events(edit, changes, vec![])?;
+    let result = reader.commit_channel_window(held, &thread_page(110, "stale body"))?;
+    let PageWrite::Thread { newer_bodies, .. } = result.window else {
+        panic!("expected the original page cursor to remain usable")
+    };
+    assert!(result.confirmed.is_empty());
+    assert_eq!(newer_bodies.len(), 2);
+    for id in [A, B] {
+        assert_eq!(newer_bodies[id].message, "current edit");
+        assert_eq!(newer_bodies[id].update_at, 210);
+    }
+    assert!(reader.read_post(C)?.is_none());
+    Ok(())
+}
