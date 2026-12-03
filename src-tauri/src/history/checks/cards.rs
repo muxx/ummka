@@ -510,6 +510,12 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
         view.read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
             .is_some()
     );
+    view.set_permalink_membership(CHANNEL, false)?;
+    // Reopen the quoting conversation first. A signed membership check can
+    // reserve this source even if the source team's sidebar wasn't loaded.
+    let rejoin = view.begin_permalink_rejoin("source", CHANNEL)?.unwrap();
+    assert!(view.finish_channel_membership_update(&rejoin, true)?);
+    assert!(view.begin_permalink_rejoin("source", CHANNEL)?.is_none());
     let stale = view.begin_team_directory_load()?;
     view.remove_departed_team(TEAM)?;
     assert!(!view.store_team_directory(stale, &teams, None)?);
@@ -519,6 +525,20 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
         reopened
             .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
             .is_none()
+    );
+    let fresh = reopened.begin_team_directory_load()?;
+    assert!(reopened.store_team_directory(fresh, &teams, None)?);
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
+    let page = reopened.begin_channel_load(CHANNEL)?;
+    reopened.apply_channel_events(page, vec![root(12, json!([]))], vec![], &[])?;
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_some()
     );
     Ok(())
 }

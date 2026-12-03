@@ -38,6 +38,30 @@ pub(super) fn is_departed(tx: &Transaction<'_>, channel: &str) -> rusqlite::Resu
 }
 
 impl AccountHistory {
+    pub(crate) fn begin_permalink_rejoin(
+        &mut self,
+        team_name: &str,
+        channel: &str,
+    ) -> Result<Option<ChannelMembershipUpdate>, HistoryError> {
+        let team = self.write(|tx| {
+            let team: Option<String> = tx.query_row(
+                "SELECT team_id FROM joined_team WHERE name=?1 AND (
+                 EXISTS(SELECT 1 FROM channel_membership_change WHERE channel_id=?2 AND departed=1)
+                 OR EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?2 AND post_id=''))",
+                params![team_name,channel], |row| row.get(0),
+            ).optional()?;
+            if let Some(team) = &team {
+                tx.execute("INSERT OR IGNORE INTO channel_membership_change(channel_id,team_id)
+                            VALUES(?1,?2)", params![channel,team])?;
+            }
+            Ok(team)
+        })?;
+        match team {
+            Some(team) => self.begin_channel_membership_update(&team, channel),
+            None => Ok(None),
+        }
+    }
+
     /// Reserve a local update before changing or verifying membership in a known O/P channel.
     pub fn begin_channel_membership_update(
         &mut self,

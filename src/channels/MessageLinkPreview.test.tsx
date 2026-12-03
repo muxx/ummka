@@ -170,7 +170,7 @@ test("a denial from the initiating signed read supersedes a concurrent cached pr
   };
   renderQuote(connection);
   await act(async () => publish(undefined));
-  expect(await screen.findByText("Private release")).toBeTruthy();
+  expect(screen.queryByText("Private release")).toBeNull();
   await act(async () => {
     publish(signal, [], undefined, undefined, undefined, [
       { kind: "body", postId: reference.postId },

@@ -61,9 +61,12 @@ function Permalink({
     const { connection, online, nameFormat } = account;
     const owner = new AbortController();
     let revision = 0;
+    let signedRead: number | undefined;
     let sourceRoot: string | null | undefined;
     async function read(remote: boolean) {
+      if (!remote && signedRead === revision) return;
       const version = ++revision;
+      if (remote) signedRead = version;
       setQuoted(undefined);
       try {
         const post = await connection.readPermalinkPost(
@@ -75,6 +78,7 @@ function Permalink({
             ? reference.team
             : undefined,
         );
+        if (signedRead === version) signedRead = undefined;
         if (!post || version !== revision || owner.signal.aborted) return;
         sourceRoot = post.rootId;
         const query = { ids: [post.userId], usernames: [] };
@@ -101,6 +105,8 @@ function Permalink({
         }
       } catch {
         /* An unreadable source has no quote. */
+      } finally {
+        if (signedRead === version) signedRead = undefined;
       }
     }
     const unsubscribe = connection.subscribeToChannelHistory(

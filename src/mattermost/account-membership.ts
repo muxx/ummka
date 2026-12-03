@@ -120,6 +120,34 @@ export async function observeChannelMembership(
   }
 }
 
+// A prior leave can outlive a closed client. Verify the exact membership under
+// the same ordered receipt used by local joins before reopening source history.
+export async function checkPermalinkRejoin(
+  rid: number,
+  permalinkTeam: string,
+  channelId: string,
+  signal: AbortSignal,
+  confirm: () => Promise<boolean>,
+) {
+  const receipt = await invoke<number | null>(
+    "begin_channel_membership_change",
+    {
+      rid,
+      channelId,
+      permalinkTeam,
+      change: "join",
+    },
+  );
+  if (receipt === null) return true;
+  const local = membershipReceipt(rid, receipt, signal);
+  try {
+    if (!(await confirm())) return false;
+    return (await local.retryLocal()).kind === "applied";
+  } finally {
+    await local.release();
+  }
+}
+
 export async function reconcileChannelMembership(
   config: Configuration,
   rid: number,

@@ -54,6 +54,7 @@ import {
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import {
   accountMembership,
+  checkPermalinkRejoin,
   observeChannelMembership,
   reconcileChannelMembership,
 } from "./account-membership.ts";
@@ -2883,6 +2884,23 @@ export async function openAccountRestConnection(
             sourceTeam,
           });
         if (!online) return cached();
+        if (
+          sourceTeam &&
+          !(await checkPermalinkRejoin(
+            rid,
+            sourceTeam,
+            channelId,
+            active,
+            async () => {
+              const member = await channels.getChannelMember(
+                { channelId, userId },
+                { signal: active },
+              );
+              return member.channelId === channelId && member.userId === userId;
+            },
+          ))
+        )
+          return null;
         const load = await historyWriter.begin(channelId);
         const changes: ReturnType<typeof channelPostChange>[] = [];
         let denied = false;

@@ -1025,7 +1025,11 @@ impl AccountHistory {
         }
         self.read(|tx| {
             if let Some(team) = source_team
-                && !tx.prepare_cached("SELECT 1 FROM joined_team WHERE name=?1")?.exists([team])?
+                && !tx.prepare_cached(
+                    "SELECT 1 FROM joined_team t LEFT JOIN permalink_team_departure d USING(team_id)
+                     WHERE t.name=?1 AND (d.observation IS NULL OR d.observation <
+                         (SELECT confirmed_at FROM history_body_access WHERE post_id=?2))"
+                )?.exists(params![team,id])?
             {
                 return Ok(None);
             }

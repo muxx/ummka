@@ -46,6 +46,12 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 impl AccountHistory {
     pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<(), HistoryError> {
         self.write(|tx| {
+            let order = super::posts::reserve_observation(tx)?;
+            tx.execute(
+                "INSERT INTO permalink_team_departure(team_id,observation) VALUES(?1,?2)
+                 ON CONFLICT(team_id) DO UPDATE SET observation=excluded.observation",
+                params![team, order],
+            )?;
             // A roster requested before the departure cannot reauthorize cached quotes.
             tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
             tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;

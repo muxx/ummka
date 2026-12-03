@@ -3,7 +3,7 @@ use crate::{history::ChannelMembershipUpdate, sessions::AccountSessions};
 use serde::Deserialize;
 use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MembershipChange {
     Join,
@@ -21,14 +21,23 @@ impl Resource for PendingMembership {}
 pub(crate) async fn begin_channel_membership_change<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
-    team_id: String,
+    team_id: Option<String>,
+    permalink_team: Option<String>,
     channel_id: String,
     change: MembershipChange,
 ) -> Result<Option<ResourceId>, ExchangeError> {
     let account = session(&webview, rid)?;
     let update = account
         .with_history(&webview.state::<AccountSessions>(), move |history| {
-            history.begin_channel_membership_update(&team_id, &channel_id)
+            match (team_id, permalink_team, &change) {
+                (Some(team), None, _) => {
+                    history.begin_channel_membership_update(&team, &channel_id)
+                }
+                (None, Some(team), MembershipChange::Join) => {
+                    history.begin_permalink_rejoin(&team, &channel_id)
+                }
+                _ => Err(crate::history::HistoryError::InvalidDirectory),
+            }
         })
         .await?;
     let mut resources = account.open_resources()?;
