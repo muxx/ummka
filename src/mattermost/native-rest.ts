@@ -698,7 +698,10 @@ export async function openAccountRestConnection(
       const publishMembership = membershipChanges.beginCatalog(teamId, signal);
       return refreshNavigation(
         active,
-        () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+        () =>
+          sidebarReadsFor(accountLifetime.signal, teamId).reserve(active, () =>
+            invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+          ),
         async () => {
           const data = projectTeamSidebar(
             await loadTeamDirectory(config, userId, teamId, active, expected),

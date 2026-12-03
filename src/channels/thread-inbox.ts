@@ -64,6 +64,7 @@ type Page = {
   rows: Row[] | null;
   nextBefore: string | null;
   refreshing?: boolean;
+  earlierIds?: ReadonlySet<string>;
 };
 type Counts = { status: Status; value: Totals | null; serverError?: boolean };
 
@@ -141,6 +142,7 @@ export function openThreadInbox(
     Record<ThreadInboxTab, ThreadInboxPlace["position"]>
   > = {};
   const refreshNeeded = new Set<ThreadInboxTab>();
+  const requestedEarlier = new Set<ThreadInboxTab>();
   const cursors = { followed: new Set<string>(), unread: new Set<string>() };
   let pageReadOrder = 0;
   const deniedRoots = new Set<string>();
@@ -195,6 +197,7 @@ export function openThreadInbox(
     }
     counts = { status, value: null };
     refreshNeeded.clear();
+    requestedEarlier.clear();
     retainedReadId = null;
     roots.clear();
     deniedRoots.clear();
@@ -665,20 +668,23 @@ export function openThreadInbox(
       noUnreads()
     )
       return Promise.resolve();
+    if (before) requestedEarlier.add(filter);
     return run(
       filter,
       async (signal) => {
         // Revalidate the entire loaded portion before replacing the visible list.
+        const extend = refreshing && requestedEarlier.has(filter);
         const depth = refreshing
           ? Math.max(
               1,
               cursors[filter].size + Number(!pages[filter].nextBefore),
-            )
+            ) + Number(extend)
           : 1;
         const nextCursors = before
           ? new Set(cursors[filter])
           : new Set<string>();
         const observed = new Map<string, Row>();
+        const earlierIds = extend ? new Set<string>() : undefined;
         let nextBefore = before;
         for (let index = 0; index < depth; index++) {
           const order = ++pageReadOrder;
@@ -689,6 +695,7 @@ export function openThreadInbox(
               if (signal.aborted) return;
               // Subscribe before the account FIFO releases the checked preview page.
               for (const row of rows) {
+                if (index === depth - 1) earlierIds?.add(row.id);
                 observed.set(row.id, row);
                 acceptPreview(row, order, refreshing);
               }
@@ -720,11 +727,13 @@ export function openThreadInbox(
               retainedReadId = null;
             else rows = [retained, ...rows];
           }
+          requestedEarlier.delete(filter);
           cursors[filter] = nextCursors;
           pages[filter] = {
             status: "ready",
             rows,
             nextBefore: nextBefore ?? null,
+            ...(earlierIds && { earlierIds }),
           };
           updatePageRoots();
         };
@@ -928,6 +937,7 @@ export function openThreadInbox(
     hide(reopenId: string | null = null) {
       if (closed || !showing) return;
       showing = false;
+      requestedEarlier.clear();
       for (const filter of tabs) {
         pending.get(filter)?.cancel();
         pending.delete(filter);

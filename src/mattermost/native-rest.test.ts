@@ -2727,6 +2727,80 @@ test("a remote read requests its one known membership without viewing the channe
   }
 });
 
+test("a late passive SQLite reservation cannot displace navigation", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const open = "t".repeat(26),
+    origin = "o".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let passiveStart!: () => void;
+  const passiveStartDone = new Promise<void>((resolve) => {
+    passiveStart = resolve;
+  });
+  let resumePassive!: () => void;
+  const resumePassiveDone = new Promise<void>((resolve) => {
+    resumePassive = resolve;
+  });
+  let releaseHttp!: () => void;
+  const releaseHttpDone = new Promise<void>((resolve) => {
+    releaseHttp = resolve;
+  });
+  let next = 0,
+    current = 0;
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_state_teams") return { [origin]: [] };
+    if (op === "begin_sidebar_load") {
+      const id = ++next;
+      if (id === 1) {
+        passiveStart();
+        await resumePassiveDone;
+      }
+      current = id;
+      return id;
+    }
+    if (op === "store_team_sidebar")
+      return (args as { load: number }).load === current;
+    if (op === "read_team_sidebar") return null;
+  });
+  const list = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async () => {
+      await releaseHttpDone;
+      return { teamId: origin, channels: [], categories: [] };
+    });
+  const delivery = new AbortController();
+  const recovery = account.refreshReadSidebars(
+    open,
+    null,
+    delivery.signal,
+    vi.fn(),
+    checkScope,
+  );
+  try {
+    await passiveStartDone;
+    const navigation = refreshNavigationSidebar(
+      account,
+      origin,
+      new AbortController().signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resumePassive();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    releaseHttp();
+    expect(await navigation).toBe(true);
+    await recovery;
+  } finally {
+    delivery.abort();
+    resumePassive();
+    releaseHttp();
+    await recovery.catch(() => {});
+    list.mockRestore();
+    await account.close();
+  }
+});
+
 test("reconnect waits for navigation in the origin team without delaying other teams", async () => {
   ipc.mockResolvedValueOnce(7);
   const open = "t".repeat(26),

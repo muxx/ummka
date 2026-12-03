@@ -6,6 +6,7 @@ import { waitForActiveRead } from "./read-reconciliation.ts";
 // for existing actions and yields its SQLite reservation when a new one starts.
 function createSidebarReadQueue() {
   let actions = Promise.resolve();
+  let reservations = Promise.resolve();
   let checks = Promise.resolve();
   let idle = new AbortController();
   function release<T>(result: Promise<T>) {
@@ -52,7 +53,17 @@ function createSidebarReadQueue() {
     checks = release(current);
     return current;
   }
-  return { action, passive };
+  function reserve<T>(signal: AbortSignal, begin: () => Promise<T>) {
+    // IPC dispatch order does not determine SQLite lock order. Wait only for
+    // the preceding reservation, never for the signed HTTP read it started.
+    const result = reservations.then(() => {
+      signal.throwIfAborted();
+      return begin();
+    });
+    reservations = release(result);
+    return result;
+  }
+  return { action, passive, reserve };
 }
 
 const accounts = new WeakMap<

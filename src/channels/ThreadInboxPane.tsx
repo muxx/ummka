@@ -454,7 +454,11 @@ export function ThreadInboxPane({
       panel.focus({ preventScroll: true });
       return;
     }
-    const next = rows.find((row) => !saved.existing.has(row.id));
+    const next = rows.find(
+      (row) =>
+        (!page.earlierIds || page.earlierIds.has(row.id)) &&
+        !saved.existing.has(row.id),
+    );
     const target = next
       ? panel.querySelector<HTMLButtonElement>(`[data-inbox-id="${next.id}"]`)
       : null;
@@ -464,7 +468,16 @@ export function ThreadInboxPane({
         panel.querySelector<HTMLButtonElement>("li:last-child button") ?? panel
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
-  }, [page.status, page.nextBefore, rows, tab, error, text.end, visible]);
+  }, [
+    page.status,
+    page.nextBefore,
+    page.earlierIds,
+    rows,
+    tab,
+    error,
+    text.end,
+    visible,
+  ]);
   const reason =
     page.status === "forbidden" ||
     page.status === "unauthorized" ||
