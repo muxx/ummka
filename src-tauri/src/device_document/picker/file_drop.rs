@@ -75,7 +75,7 @@ impl FileDrop {
                 }
                 Update::Leave
             }
-            DragDropEvent::Enter { .. } => {
+            DragDropEvent::Enter { .. } | DragDropEvent::Drop { .. } => {
                 *gesture = Gesture::Idle;
                 Update::Leave
             }
@@ -118,6 +118,23 @@ pub(crate) fn handle<R: Runtime>(window: &Window<R>, event: &DragDropEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_drop_ends_hover() {
+        let state = FileDrop::default();
+        let position = tauri::PhysicalPosition::new(1.0, 2.0);
+        state.update(&DragDropEvent::Enter {
+            paths: vec![PathBuf::from("file")],
+            position,
+        });
+        assert!(matches!(
+            state.update(&DragDropEvent::Drop {
+                paths: vec![],
+                position
+            }),
+            Some(Update::Leave)
+        ));
+        assert!(state.update(&DragDropEvent::Over { position }).is_none());
+    }
     #[test]
     fn only_latest_system_drop_can_be_consumed_once() {
         let state = FileDrop::default();

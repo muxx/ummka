@@ -35,26 +35,21 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
     match choice {
         #[cfg(target_os = "macos")]
         Choice::ComposerReplyDrop { x, y } => {
-            let path = document("composer-reply")?
-                .0
-                .to_file_path()
-                .ok_or(PresentationError::Unavailable)?;
-            let position = tauri::PhysicalPosition::new(x, y);
-            let host = window.as_ref().window();
-            file_drop::handle(
-                &host,
-                &tauri::DragDropEvent::Enter {
-                    paths: vec![path.clone()],
-                    position,
-                },
-            );
-            file_drop::handle(
-                &host,
-                &tauri::DragDropEvent::Drop {
-                    paths: vec![path],
-                    position,
-                },
-            );
+            unsafe extern "C" {
+                fn ummka_fixture_drop(
+                    view: *mut std::ffi::c_void,
+                    url: *const objc2_foundation::NSURL,
+                    x: f64,
+                    y: f64,
+                );
+            }
+            let url = document("composer-reply")?.0;
+            window
+                .with_webview(move |webview| {
+                    // with_webview supplies the live WKWebView on the main thread.
+                    unsafe { ummka_fixture_drop(webview.inner().cast(), &*url, x, y) };
+                })
+                .map_err(|_| PresentationError::Unavailable)?;
             return Ok(());
         }
         Choice::ObserveLatePicker => {
