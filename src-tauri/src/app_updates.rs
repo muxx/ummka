@@ -1,4 +1,10 @@
-use std::time::Duration;
+use std::{
+    io::Write,
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
 use tauri::{
     AppHandle, Emitter, Manager, Runtime, State,
     menu::{MenuEvent, MenuItem},
@@ -134,23 +140,55 @@ pub async fn install_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    let slot = pending.0.lock().await;
+    let mut slot = pending.0.lock().await;
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let in_bundle = executable.ancestors().nth(3).is_some_and(|bundle| {
-        bundle.extension().is_some_and(|ext| ext == "app")
-            && executable.parent() == Some(bundle.join("Contents/MacOS").as_path())
-    });
-    if !in_bundle {
-        return Err("Run Ummka from its application bundle".to_owned());
-    }
+    let bundle = executable
+        .ancestors()
+        .nth(3)
+        .filter(|bundle| {
+            bundle.extension().is_some_and(|ext| ext == "app")
+                && executable.parent() == Some(bundle.join("Contents/MacOS").as_path())
+        })
+        .ok_or("Run Ummka from its application bundle")?;
     let update = slot
         .as_ref()
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
     let archive = update.archive.as_ref().ok_or("download the update first")?;
-    update.update.install(archive).map_err(|e| e.to_string())?;
-    app.request_restart();
+    let mut launcher = prepare_relaunch(std::process::id(), bundle).map_err(|e| e.to_string())?;
+    if let Err(error) = update.update.install(archive) {
+        drop(launcher.stdin.take());
+        let _ = launcher.wait();
+        return Err(error.to_string());
+    }
+    launcher
+        .stdin
+        .take()
+        .expect("piped launcher stdin")
+        .write_all(b"installed\n")
+        .map_err(|e| e.to_string())?;
+    *slot = None;
+    app.exit(0);
     Ok(())
+}
+
+// Tauri's macOS restart uses open -n while the old app still owns its Dock tile.
+// A child survives the orderly exit and asks LaunchServices to open the installed bundle.
+fn prepare_relaunch(pid: u32, bundle: &Path) -> std::io::Result<Child> {
+    Command::new("/bin/sh")
+        .args([
+            "-c",
+            include_str!("app_updates/relaunch.sh"),
+            "ummka-relaunch",
+        ])
+        .arg(pid.to_string())
+        .arg(bundle)
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
 }
 
 #[cfg(test)]
