@@ -102,6 +102,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
+            rest_ipc::image_resource::grant_image_source,
+            rest_ipc::image_resource::revoke_image_source,
             #[cfg(target_os = "android")]
             rest_ipc::original_viewer::prepare_original_viewer,
             #[cfg(target_os = "android")]
@@ -126,6 +128,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::original_acquisition::cancel_original_acquisition,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             rest_ipc::trace_webview_check,
+            #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
+            rest_ipc::activate_image_fixture_account,
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             device_document::picker::bridge_check::prepare_draft_picker_fixture,
             #[cfg(all(feature = "webview-check", target_os = "macos"))]
@@ -284,7 +288,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 .ok_or("missing main WebView")?;
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             app.add_capability(
-                r#"{"identifier":"fixture-progress","local":true,"webviews":["main"],"permissions":["allow-trace-webview-check","allow-prepare-draft-picker-fixture"]}"#,
+                r#"{"identifier":"fixture-progress","local":true,"webviews":["main"],"permissions":["allow-trace-webview-check","allow-prepare-draft-picker-fixture","allow-activate-image-fixture-account"]}"#,
             )?;
             #[cfg(all(target_os = "macos", feature = "webview-check"))]
             {

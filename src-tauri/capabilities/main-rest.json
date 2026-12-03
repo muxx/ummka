@@ -7,6 +7,8 @@
   ],
   "permissions": [
     "allow-open-rest-connection",
+    "allow-grant-image-source",
+    "allow-revoke-image-source",
     "allow-get-current-account-id",
     "allow-list-account-ids",
     "allow-forget-local-account",

@@ -23,6 +23,7 @@ pub(crate) mod history;
 ))]
 mod history_check;
 pub(crate) mod image_pixels;
+pub(crate) mod image_resource;
 pub(crate) mod membership;
 #[cfg(all(feature = "native-http-check", any(test, target_os = "android")))]
 pub(crate) mod mobile_file_policy_check;
@@ -459,6 +460,30 @@ pub(crate) fn seed_check_sessions(
             .await?;
         Ok(())
     })
+}
+
+#[cfg(all(
+    feature = "webview-check",
+    any(target_os = "android", target_os = "macos")
+))]
+#[tauri::command]
+pub(crate) async fn activate_image_fixture_account(
+    sessions: tauri::State<'_, AccountSessions>,
+    port: u16,
+    peer: bool,
+) -> Result<(), TransportError> {
+    let (id, token) = if peer {
+        ("bbbbbbbbbbbbbbbbbbbbbbbbbb", "fixture-team-image-peer")
+    } else {
+        ("Abc01234567890123456789012", "fixture-team-image-owner")
+    };
+    sessions
+        .activate(
+            &format!("https://127.0.0.1:{port}/team/chat/image-lifetime"),
+            id,
+            token,
+        )
+        .await
 }
 
 #[cfg(all(
