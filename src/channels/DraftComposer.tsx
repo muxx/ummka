@@ -631,6 +631,15 @@ function DraftField({
       </div>
     );
   }
+  const typingLine = typing?.incomingTyping && editing.typingAuthor && (
+    <EditorTypingLine
+      read={typing.incomingTyping}
+      channelId={channelId}
+      rootId={editor.location.rootId}
+      author={editing.typingAuthor}
+      language={language}
+    />
+  );
   return (
     <div
       className="draft-wrap"
@@ -638,15 +647,6 @@ function DraftField({
         attachments && editor.location.rootId ? "" : undefined
       }
     >
-      {typing?.incomingTyping && editing.typingAuthor && (
-        <EditorTypingLine
-          read={typing.incomingTyping}
-          channelId={channelId}
-          rootId={editor.location.rootId}
-          author={editing.typingAuthor}
-          language={language}
-        />
-      )}
       {state.conflict && (
         <fieldset className="draft-conflict">
           <legend>{conflictTitle}</legend>
@@ -745,6 +745,7 @@ function DraftField({
           {sendError}
         </p>
       )}
+      {isMobile && typingLine}
       <div
         className="draft-box"
         key="draft-box"
@@ -1004,6 +1005,7 @@ function DraftField({
           />
         )}
       </div>
+      {!isMobile && typingLine}
       {pending && !state.conflict && state.stored.revision && (
         <PendingCommandActions
           key={state.stored.revision}
