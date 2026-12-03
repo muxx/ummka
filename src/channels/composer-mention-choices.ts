@@ -3,11 +3,7 @@ import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { mentionableText } from "../mattermost/post-mentions.ts";
 import type { SuggestedMentionGroup } from "./group-mention-audience.ts";
-import {
-  emailAfterLocalPart,
-  insideQuotedSourceEmail,
-  possibleEmailQuote,
-} from "./mention-email.ts";
+import { insideSourceEmail } from "./mention-email.ts";
 
 // Mattermost usernames and group names are at most 64 characters. A letter,
 // digit or underscore before @ belongs to an address, not a mention.
@@ -31,16 +27,8 @@ export function composerMentionTerm(
   const marked = before + caretMark + message.slice(caret);
   const tokens = lexPostMarkdown(marked);
   if (
-    possibleEmailQuote.test(marked) &&
-    insideQuotedSourceEmail(tokens, match[0], caretMark)
-  )
-    return null;
-  const visible = mentionableText(tokens);
-  const position = visible.indexOf(match[0] + caretMark);
-  if (position === -1) return null;
-  if (
-    message[from] === "@" &&
-    emailAfterLocalPart(visible.slice(0, position), message.slice(from + 1))
+    !mentionableText(tokens).includes(match[0] + caretMark) ||
+    insideSourceEmail(tokens, match[0], caretMark)
   )
     return null;
   return { from, term: match[1].toLowerCase() };
@@ -195,18 +183,25 @@ export function composerMentionChoices({
       name: mentionPersonName(row),
       person: row,
     });
+  const handleRank = (handle: string) => {
+    if (handle === term) return 0;
+    return handle.startsWith(term) ? 1 : 2;
+  };
+  const byPrefix = (left: MentionChoice, right: MentionChoice) =>
+    handleRank(left.handle) - handleRank(right.handle);
   const named = new Set<string>();
   const members = (people?.rows.users ?? [])
     .filter(keep)
-    .map(person("members"));
+    .map(person("members"))
+    .sort(byPrefix);
   for (const row of members) named.add(row.handle);
   const outside = (people?.rows.outOfChannel ?? [])
     .filter((row) => keep(row) && !named.has(row.username))
-    .map(person("outside"));
+    .map(person("outside"))
+    .sort(byPrefix);
   const groupChoices = (groups?.rows ?? [])
     .filter((group) => groupMatches(group, term))
     .sort((a, b) => a.name.localeCompare(b.name, "en"))
-    .slice(0, 25)
     .map(
       (group): MentionChoice => ({
         kind: "group",
@@ -215,7 +210,9 @@ export function composerMentionChoices({
         name: group.displayName,
         id: group.id,
       }),
-    );
+    )
+    .sort(byPrefix)
+    .slice(0, 25);
   const copy = mentionChoiceCopy[language];
   const purpose = edited ? copy.editedSpecial : copy.special;
   const special = channelMentions

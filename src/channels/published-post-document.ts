@@ -8,8 +8,8 @@ import {
 
 import {
   followsEmailLocalPart,
+  inlineEmailSource,
   possibleEmailQuote,
-  quotedEmailSource,
   quotedEmailSpans,
 } from "./mention-email.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
@@ -144,7 +144,7 @@ function appendAuthoredText(
 function quotedEmailAt(inlines: readonly Token[]) {
   if (!inlines.some(({ raw }) => possibleEmailQuote.test(raw))) return;
   const offsets = new Map<MarkedToken, number>();
-  const addresses = quotedEmailSpans(quotedEmailSource(inlines, offsets));
+  const addresses = quotedEmailSpans(inlineEmailSource(inlines, offsets));
   let address = addresses.next().value;
   return (token: MarkedToken, index: number) => {
     const offset = offsets.get(token);

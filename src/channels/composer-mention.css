@@ -35,6 +35,18 @@
   text-overflow: ellipsis;
   overflow-wrap: normal;
 }
+.composer-mention__option .draft-command-title {
+  font-weight: 500;
+}
+.composer-mention__option[aria-selected="true"] .draft-command-title {
+  font-weight: 700;
+}
+@media (forced-colors: active) {
+  .composer-mention__option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 .composer-mention__option .draft-command-description {
   font-size: inherit;
 }

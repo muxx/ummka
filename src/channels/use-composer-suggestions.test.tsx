@@ -207,6 +207,7 @@ test("Enter preserves an edited address with an encoded or internationalized dom
     '"two words"@he&#46;re',
     String.raw`first!@he\.re`,
     "first!@he.рф",
+    "**First!**@he.рф",
   ]) {
     typeAt(field, address, address.indexOf("@he") + 3);
     await settle();
@@ -342,6 +343,24 @@ test("groups follow the permission and a refused read leaves no people", async (
   fireEvent.keyDown(field, { key: "Escape" });
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(field.value).toBe("@");
+});
+
+test("Enter prefers the typed handle to an earlier segment match in the server response", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople.mockResolvedValue({
+    users: [person(11, "aa-alex"), person(12, "alex")],
+    outOfChannel: [],
+  });
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@alex");
+  await screen.findByRole("option", { name: "@aa-alex" });
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@alex",
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alex ");
 });
 
 test("a refined search keeps an accented name selected when groups settle first", async () => {

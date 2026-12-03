@@ -66,7 +66,7 @@ const hostAtStart = new RegExp(
 );
 
 /** Inline formatting belongs to the address. Code, links and line breaks separate it. */
-export function quotedEmailSource(
+export function inlineEmailSource(
   inlines: readonly Token[],
   offsets?: Map<MarkedToken, number>,
 ) {
@@ -104,17 +104,25 @@ export function quotedEmailSource(
 }
 
 /** Find the marked @ in the same inline context used for a published post. */
-export function insideQuotedSourceEmail(
+export function insideSourceEmail(
   tokens: Token[],
   term: string,
   marker: string,
 ) {
   let found = false;
   function inspect(inlines: Token[]) {
-    const source = quotedEmailSource(inlines);
+    const source = inlineEmailSource(inlines);
     const at = source.indexOf(term + marker);
     if (at < 0) return;
     const unmarked = source.replace(marker, "");
+    if (
+      unmarked[at] === "@" &&
+      emailAfterLocalPart(unmarked.slice(0, at), unmarked.slice(at + 1))
+    ) {
+      found = true;
+      return;
+    }
+    if (!possibleEmailQuote.test(unmarked)) return;
     for (const span of quotedEmailSpans(unmarked)) {
       if (span.start <= at && at < span.end) {
         found = true;
@@ -123,12 +131,7 @@ export function insideQuotedSourceEmail(
     }
   }
   marked.walkTokens(tokens, (token) => {
-    if (
-      found ||
-      !token.raw.includes(marker) ||
-      !possibleEmailQuote.test(token.raw)
-    )
-      return;
+    if (found || !token.raw.includes(marker)) return;
     if (token.type === "table") {
       for (const row of [token.header, ...token.rows]) {
         for (const cell of row)
@@ -140,13 +143,13 @@ export function insideQuotedSourceEmail(
 }
 
 /** The plain local part excludes Markdown delimiters around a mention. */
-export function emailAfterLocalPart(prefix: string, sourceAfterAt: string) {
+function emailAfterLocalPart(prefix: string, sourceAfterAt: string) {
   const word = /^\S*/u.exec(sourceAfterAt)?.[0] ?? "";
   const host = hostAtStart.exec(
     word.replace(encodedPunctuation, decodeEmailPart),
   )?.[0];
   if (!host) return false;
-  const decoded = decodeHTMLStrict(prefix);
+  const decoded = prefix.replace(encodedPunctuation, decodeEmailPart);
   return host.startsWith("[")
     ? emailLocalPart.test(decoded.slice(-64))
     : followsEmailLocalPart(decoded, host);

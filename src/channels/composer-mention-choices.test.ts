@@ -45,6 +45,7 @@ test.each([
   ["first+@he.re", 9],
   ["first!@he.re", 9],
   ["first!@he.рф", 9],
+  ["**First!**@he.рф", 13],
   ["почта+@私。例え", 8],
   ['"inside @he.re"@пример.рф', 11],
   ["first!@he&#46;re", 9],
@@ -159,6 +160,34 @@ test("rows read for an earlier term stay only while they still match", () => {
       language: "ru",
     }).map(({ handle }) => handle),
   ).toEqual(["alice"]);
+});
+
+test("orders full and prefix matches before segment matches inside each section", () => {
+  const handles = ["aa-alex", "alexander", "alex"];
+  const choices = composerMentionChoices({
+    term: "alex",
+    people: {
+      term: "alex",
+      rows: {
+        users: [],
+        outOfChannel: handles.map((name) => person(name, name)),
+      },
+    },
+    groups: {
+      term: "alex",
+      rows: handles.map((name) => ({ ...design, name })),
+    },
+    channelMentions: true,
+    edited: false,
+    language: "en",
+  });
+  const expected = ["alex", "alexander", "aa-alex"];
+  expect(
+    choices.filter((row) => row.section === "groups").map((row) => row.handle),
+  ).toEqual(expected);
+  expect(
+    choices.filter((row) => row.section === "outside").map((row) => row.handle),
+  ).toEqual(expected);
 });
 
 test("a person is named by full name and nickname", () => {
