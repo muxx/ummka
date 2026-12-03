@@ -55,6 +55,112 @@ function setup(fetchApi: typeof fetch) {
   };
   return { api, writer };
 }
+test("flat permalinks load the full thread and counted channel neighbors", async () => {
+  const parent = "r".repeat(26);
+  const { api, writer } = setup(async (url) => {
+    const target = new URL(String(url));
+    const thread = target.pathname.endsWith("/thread");
+    expect(target.searchParams.get("skipFetchThreads")).toBe("false");
+    return Response.json({
+      order: thread ? [id, parent] : [],
+      posts: thread
+        ? {
+            [parent]: {
+              ...wire(parent),
+              type: "system_displayname_change",
+              reply_count: 1,
+            },
+            [id]: { ...wire(id), root_id: parent },
+          }
+        : {},
+    });
+  });
+  await refreshChannelHistory(api, writer, {
+    kind: "focused",
+    postId: id,
+    channelId,
+    collapsedThreads: false,
+  });
+  expect(writer.store.mock.calls[0]?.[1].changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id, rootId: parent }),
+      expect.objectContaining({
+        id: parent,
+        threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+      }),
+    ]),
+  );
+});
+
+test("flat unread keeps its distant parent and counts for adjacent events", async () => {
+  const parent = "r".repeat(26);
+  const event = "e".repeat(26);
+  const { api, writer } = setup(async (url) => {
+    expect(new URL(String(url)).searchParams.get("skipFetchThreads")).toBe(
+      "false",
+    );
+    return Response.json({
+      order: [id, event],
+      posts: {
+        [id]: { ...wire(id), root_id: parent },
+        [parent]: wire(parent),
+        [event]: {
+          ...wire(event),
+          type: "system_displayname_change",
+          reply_count: 2,
+        },
+      },
+    });
+  });
+  await refreshChannelHistory(api, writer, {
+    kind: "unread",
+    older: 1,
+    newer: 0,
+    channelId,
+    collapsedThreads: false,
+  });
+  expect(writer.store.mock.calls[0]?.[1]).toMatchObject({
+    order: [id, event],
+    changes: expect.arrayContaining([
+      expect.objectContaining({ id: parent }),
+      expect.objectContaining({
+        id: event,
+        threadSummary: { replyCount: 2, lastReplyAt: 0, participantIds: null },
+      }),
+    ]),
+  });
+});
+
+test("retains the discussion count on a flat event loaded only by direct link", async () => {
+  const { api, writer } = setup(async (url) => {
+    const thread = String(url).includes("/thread");
+    return Response.json({
+      order: thread ? [id] : [],
+      posts: thread
+        ? {
+            [id]: {
+              ...wire(id),
+              type: "system_displayname_change",
+              reply_count: 1,
+            },
+          }
+        : {},
+    });
+  });
+  await refreshChannelHistory(
+    api,
+    writer,
+    { kind: "focused", postId: id, channelId, collapsedThreads: false },
+    new AbortController().signal,
+  );
+  expect(writer.store.mock.calls[0]?.[1].changes).toContainEqual(
+    expect.objectContaining({
+      id,
+      threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+    }),
+  );
+});
+
 function gate<T>() {
   let resolve!: (value: T) => void;
   const pending = new Promise<T>((finish) => {

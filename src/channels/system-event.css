@@ -1,0 +1,61 @@
+:is(.channel-timeline, .thread-feed) .timeline-post[data-system-event] {
+  --published-body-size: 0.9rem;
+  padding-block: 4px;
+  color: var(--muted);
+}
+.system-event__icon {
+  grid-area: 1 / 1;
+  justify-self: center;
+  margin-block-start: 2px;
+}
+.timeline-post[data-system-event] > .timeline-post-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.timeline-post[data-system-event] > .timeline-post-body > header {
+  order: 1;
+  padding: 0;
+  min-block-size: 0;
+}
+.timeline-post[data-system-event]
+  > .timeline-post-body
+  > :not(header, .system-event__text, .post-body-disclosure) {
+  order: 2;
+  flex-basis: 100%;
+}
+.system-event__text {
+  min-width: 0;
+  font-size: 0.9rem;
+  line-height: 1.48;
+  user-select: text;
+}
+.system-event__link {
+  display: inline;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.13em;
+}
+@media (pointer: coarse) {
+  .system-event__link {
+    display: inline-block;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+  }
+}
+
+/* Every represented post stays measurable for viewport restoration and reading receipts. */
+.system-event__anchor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

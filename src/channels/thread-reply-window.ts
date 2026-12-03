@@ -4,6 +4,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
+import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
   channelPostChange,
   type ChannelPostChange as HistoryChange,
@@ -279,12 +280,17 @@ export function openThreadReplyWindow(
       account,
       () => {
         if (!canShow(root)) return [];
-        const authors = new Set([root.userId]);
-        if (!state.savedAuthorsPrepared)
-          for (const row of state.replies)
-            if (canShow(row)) authors.add(row.userId);
-        for (const row of rows) if (canShow(row)) authors.add(row.userId);
-        return [...authors];
+        const page = state.savedAuthorsPrepared
+          ? rows
+          : [...state.replies, ...rows];
+        return [
+          ...new Set(
+            [
+              mergePostObservation<LocalPost>(state.root, root, "refresh"),
+              ...page.filter(canShow),
+            ].flatMap(eventProfileIds),
+          ),
+        ];
       },
       signal,
     );

@@ -157,6 +157,26 @@ test.each([
   },
 );
 
+test("paging a warm event permalink keeps the discussion confirmed by its point GET", async () => {
+  const native = account();
+  const event = {
+    ...root,
+    type: "system_displayname_change",
+    threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+  };
+  const saved = page(event);
+  const expanded = page(event, old);
+  native.readChannelWindow
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(expanded);
+  const view = open(native, { request: focus(event), collapsed: false });
+  await waitFor(() => expect(view.result.current.page).toBe(saved));
+  await act(async () => view.result.current.loadEdge("older", old.id));
+  expect(view.result.current.page).toBe(expanded);
+  expect(view.result.current.page?.posts[0].threadSummary?.replyCount).toBe(1);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
 test("checks the account, team and channel before touching any storage", async () => {
   const native = account(),
     stored = page(root);

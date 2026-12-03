@@ -38,12 +38,28 @@ export async function checkFocusedConversation(
   assert.equal(first.order?.length, 61);
   assert.ok(first.posts?.[rootId]);
   assert.ok(!Object.hasOwn(first.posts, last.id));
+  // The flat unread endpoint embeds the anchor thread. Its parent is outside this one-post slice.
+  await reader.setPostUnread({
+    userId: "me",
+    postId: last.id,
+    setPostUnreadRequest: { collapsedThreadsSupported: false },
+  });
+  const unread = await reader.getPostsAroundLastUnread({
+    userId: "me",
+    channelId,
+    limitBefore: 0,
+    limitAfter: 1,
+    collapsedThreads: false,
+    skipFetchThreads: false,
+  });
+  assert.ok(unread.order);
+  assert.ok(unread.order.includes(last.id));
+  assert.ok(!unread.order.includes(rootId));
+  assert.equal(unread.posts?.[rootId]?.replyCount, 61);
   async function resolved(id: string) {
-    const record = channelPostChange(
-      channelId,
-      id,
-      await reader.getPost({ postId: id }),
-    );
+    const point = await reader.getPost({ postId: id });
+    if (id === rootId) assert.equal(point.replyCount, 61);
+    const record = channelPostChange(channelId, id, point);
     assert.ok(record.kind === "save");
     return record;
   }

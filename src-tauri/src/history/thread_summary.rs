@@ -1,4 +1,4 @@
-use super::{HistoryError, StoredPost};
+use super::HistoryError;
 use crate::rest::is_mattermost_id;
 use rusqlite::{Row, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
@@ -48,12 +48,29 @@ impl ThreadSummary {
         }))
     }
 
+    pub(super) fn invalidate_event(
+        tx: &Transaction<'_>,
+        channel: &str,
+        root: &str,
+    ) -> rusqlite::Result<bool> {
+        let affected = tx
+            .prepare_cached(
+                "DELETE FROM history_thread_summary WHERE post_id=?1 AND EXISTS (
+               SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2
+               AND type GLOB 'system_*' AND type<>'system_auto_responder')",
+            )?
+            .execute(params![root, channel])?;
+        Ok(affected != 0)
+    }
+
     pub(super) fn store(
         &self,
         tx: &Transaction<'_>,
-        post: &StoredPost,
+        post_id: &str,
+        root_version: i64,
         observed: i64,
-    ) -> Result<(), HistoryError> {
+        count_only: bool,
+    ) -> Result<bool, HistoryError> {
         let participants = self
             .participant_ids
             .as_ref()
@@ -61,23 +78,28 @@ impl ThreadSummary {
             .transpose()
             .map_err(|_| HistoryError::InvalidPost)?;
         // At equal server milliseconds only a request started after the stored change can replace it.
-        tx.prepare_cached(
-            "INSERT OR REPLACE INTO history_thread_summary
+        let written = tx
+            .prepare_cached(
+                "INSERT OR REPLACE INTO history_thread_summary
                 (post_id, root_version, reply_count, last_reply_at, participant_ids)
-             SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+             SELECT ?1, ?2, ?3, ?4, ?5 FROM history_post
+             WHERE id=?1 AND root_id IS NULL AND update_at<=?2
+               AND (NOT ?7 OR (type GLOB 'system_*' AND type<>'system_auto_responder'))
+               AND NOT EXISTS (
                 SELECT 1 FROM history_thread_summary WHERE post_id=?1 AND
                 (root_version>?2 OR (root_version=?2 AND (observation>?6 OR
-                 (reply_count=?3 AND last_reply_at=?4 AND participant_ids IS ?5))))
+                 (reply_count=?3 AND (?7 OR (last_reply_at=?4 AND participant_ids IS ?5))))))
              )",
-        )?
-        .execute(params![
-            post.id,
-            post.update_at,
-            self.reply_count,
-            self.last_reply_at,
-            participants,
-            observed
-        ])?;
-        Ok(())
+            )?
+            .execute(params![
+                post_id,
+                root_version,
+                self.reply_count,
+                self.last_reply_at,
+                participants,
+                observed,
+                count_only
+            ])?;
+        Ok(written != 0)
     }
 }

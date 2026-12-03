@@ -13,6 +13,7 @@ interface FocusedRead {
   channelId: string;
   collapsedThreads: boolean;
   focusedPostId: string;
+  skipFetchThreads?: boolean;
   threadCutoff?: number;
   threadRootId?: string;
 }
@@ -73,10 +74,23 @@ export function channelHistoryPage(
   request: ChannelPageRequest,
   page: PostList,
 ) {
+  const source = channelReadSource(request);
+  const counted =
+    request.skipFetchThreads ||
+    source.kind === "unread" ||
+    source.kind === "before" ||
+    source.kind === "after" ||
+    source.kind === "focused";
   return describeChannelHistoryPage(
     request,
     page,
-    channelPostChanges(request.channelId, page, request.collapsedThreads),
+    channelPostChanges(
+      request.channelId,
+      page,
+      request.collapsedThreads,
+      counted,
+    ),
+    source,
   );
 }
 
@@ -84,8 +98,8 @@ export function describeChannelHistoryPage(
   request: ChannelPageRequest,
   page: Omit<PostList, "posts">,
   changes: ChannelPostChange[],
+  source = channelReadSource(request),
 ) {
-  const source = channelReadSource(request);
   const collapsedThreads = request.collapsedThreads ?? false;
   const { order, prevPostId, nextPostId, firstInaccessiblePostTime } = page;
   const ids = new Set(changes.map((change) => change.id));

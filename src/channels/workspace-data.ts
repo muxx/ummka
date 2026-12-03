@@ -1,4 +1,5 @@
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
@@ -141,7 +142,7 @@ export function workspaceProfileQuery(
   const ids = new Set<string>([userId]),
     usernames = new Set<string>();
   for (const post of page?.posts ?? []) {
-    ids.add(post.userId);
+    for (const id of eventProfileIds(post)) ids.add(id);
     if (policy?.collapsedThreads && post.threadSummary?.replyCount)
       for (const id of post.threadSummary.participantIds?.slice(0, 3) ?? [])
         ids.add(id);

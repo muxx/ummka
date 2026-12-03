@@ -35,6 +35,124 @@ fn root_page(version: i64, reply_count: i64) -> crate::history::ChannelHistoryPa
     result
 }
 
+#[test]
+fn signed_event_counts_survive_paging_and_do_not_replace_a_newer_observation()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let mut initial = page(WindowSource::Latest, &[(ROOT, 1)]);
+    let PostChange::Save(post) = &mut initial.changes[0] else {
+        unreachable!()
+    };
+    post.post_type = "system_displayname_change".into();
+    apply(&mut store, &initial)?;
+    let point = |reply_count| {
+        serde_json::from_value(serde_json::json!({
+            "channelId": CHANNEL, "createAt": 1, "updateAt": 3, "eventReplyCount": reply_count,
+        }))
+        .unwrap()
+    };
+    let late_page = store.begin_channel_load(CHANNEL)?;
+    let late_point = store.begin_cached_post_observation(ROOT.into())?;
+    let current = store.begin_cached_post_observation(ROOT.into())?;
+    assert!(matches!(
+        store.observe_cached_post(current, point(1))?,
+        crate::history::CachedPostRead::Cached { changed: true, .. }
+    ));
+    store.observe_cached_post(late_point, point(0))?;
+    store.apply_channel_window(late_page, &initial)?;
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let read = |s: &mut AccountHistory| -> Result<i64, HistoryError> {
+        Ok(s.read_latest_window(CHANNEL, false, 10)?.unwrap().posts[0]
+            .thread_summary
+            .as_ref()
+            .unwrap()
+            .reply_count)
+    };
+    assert_eq!(read(&mut store)?, 1);
+    let deletion = store.begin_cached_post_observation(ROOT.into())?;
+    store.observe_cached_post(deletion, point(0))?;
+    assert_eq!(read(&mut store)?, 0);
+    Ok(())
+}
+
+#[test]
+fn signed_reply_removal_invalidates_an_event_count_until_a_fresh_read() -> Result<(), HistoryError>
+{
+    check_removed_event_reply(false)
+}
+
+#[test]
+fn own_reply_removal_invalidates_an_event_count_without_a_socket_notice() -> Result<(), HistoryError>
+{
+    check_removed_event_reply(true)
+}
+
+fn check_removed_event_reply(own_delete: bool) -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = account(URL, ALICE);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    let mut initial = root_page(3, 1);
+    let PostChange::Save(root) = &mut initial.changes[0] else {
+        unreachable!()
+    };
+    root.post_type = "system_displayname_change".into();
+    apply(&mut store, &initial)?;
+    let reply = page(WindowSource::Latest, &[(OTHER, 2)]);
+    let mut reply = reply.changes;
+    let PostChange::Save(post) = &mut reply[0] else {
+        unreachable!()
+    };
+    post.root_id = Some(ROOT.into());
+    let load = store.begin_channel_load(CHANNEL)?;
+    store.apply_channel_page(load, &reply)?;
+    let stale = store.begin_channel_load(CHANNEL)?;
+    let removal = PostChange::Remove {
+        id: OTHER.into(),
+        channel_id: CHANNEL.into(),
+    };
+    if own_delete {
+        let ticket = store.begin_own_post_change(crate::history::OwnPostTarget {
+            id: OTHER.into(),
+            channel_id: CHANNEL.into(),
+            root_id: Some(ROOT.into()),
+            user_id: ALICE.into(),
+        })?;
+        assert_eq!(
+            store.store_own_post_change(&ticket, &removal)?,
+            crate::history::OwnPostWrite::Removed
+        );
+    } else {
+        let ticket = store.begin_channel_load(CHANNEL)?;
+        let result = store.apply_channel_events(ticket, vec![removal], vec![], &[ROOT.into()])?;
+        assert!(
+            matches!(result, crate::history::PostEventWrite::Applied { changes, .. }
+            if matches!(changes.as_slice(), [PostChange::Remove{..}, PostChange::Save(root)] if root.id == ROOT && root.thread_summary.is_none()))
+        );
+    }
+    assert!(matches!(
+        store.apply_channel_window(stale, &initial)?,
+        PageWrite::Superseded
+    ));
+    drop(store);
+    let mut store = AccountHistory::open(dir.path(), &owner)?;
+    assert!(store.read_post(OTHER)?.is_none());
+    assert!(store.read_post(ROOT)?.unwrap().thread_summary.is_none());
+    apply(&mut store, &initial)?;
+    assert_eq!(
+        store
+            .read_post(ROOT)?
+            .unwrap()
+            .thread_summary
+            .unwrap()
+            .reply_count,
+        1
+    );
+    Ok(())
+}
+
 fn interrupted_upgrade(root: &Path) -> Result<(), HistoryError> {
     use crate::history::schema::Migration;
     let mut broken: Vec<_> = MIGRATIONS[..23]

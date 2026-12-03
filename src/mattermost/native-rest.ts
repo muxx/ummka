@@ -1729,6 +1729,10 @@ export async function openAccountRestConnection(
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,
               aiAttribution: post.aiAttribution,
+              ...(post.channelEvent && { channelEvent: post.channelEvent }),
+              ...(post.threadSummary && {
+                eventReplyCount: post.threadSummary.replyCount,
+              }),
               cards: post.cards,
               acknowledgements: post.acknowledgements,
               ...(post.reminderTarget !== undefined && {
@@ -2599,6 +2603,13 @@ export async function openAccountRestConnection(
       addresses: readonly ChannelPostChange[],
       signal: AbortSignal,
     ) {
+      const deletedReplyRoots = [
+        ...new Set(
+          addresses.flatMap((row) =>
+            row.kind === "deleted" && row.rootId ? [row.rootId] : [],
+          ),
+        ),
+      ];
       return withAccountLifetime(
         (active) =>
           applyPostEventHistory(
@@ -2618,6 +2629,7 @@ export async function openAccountRestConnection(
                       rid,
                       load,
                       changes,
+                      ...(deletedReplyRoots.length && { deletedReplyRoots }),
                       ...(archived.length && { archived }),
                     },
                   );

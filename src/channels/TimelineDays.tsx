@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useMemo } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import type { GroupedMember } from "./SystemEvent.tsx";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 
 import {
@@ -9,6 +10,25 @@ import {
   type PostSurface,
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
+
+function eligibleAddition(post: TimelineMessage) {
+  return !post.outgoing &&
+    (post.type === "system_add_to_channel" ||
+      post.type === "system_add_guest_to_chan") &&
+    post.channelEvent?.kind === "member" &&
+    !post.rootId &&
+    !post.isPinned &&
+    post.threadSummary?.replyCount === 0 &&
+    !post.reactions?.length &&
+    !post.cards?.length &&
+    !post.attachments?.fileIds?.length &&
+    !post.attachments?.files?.length &&
+    !post.attachments?.redactedFileCount &&
+    !post.editAt &&
+    (!post.displayPriority || post.displayPriority === "standard")
+    ? post
+    : undefined;
+}
 
 type Props = {
   surface?: PostSurface;
@@ -18,7 +38,12 @@ type Props = {
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
   unknownDate: string;
-  children: (post: TimelineMessage, continuation: boolean) => ReactNode;
+  separateEvents?: ReadonlySet<string | undefined>;
+  children: (
+    post: TimelineMessage,
+    continuation: boolean,
+    members?: readonly GroupedMember[],
+  ) => ReactNode;
 };
 
 function separatesGroup(post: Pick<LocalPost, "fromWebhook" | "type">) {
@@ -93,6 +118,7 @@ export function TimelineDays({
   timeZone,
   author,
   boundary,
+  separateEvents,
   unknownDate,
   children,
 }: Props) {
@@ -127,7 +153,8 @@ export function TimelineDays({
   const occurrences = new Map<string, number>();
   let day: Day | undefined;
   let previous: ReturnType<typeof groupMember>;
-  for (const [index, post] of messages.entries()) {
+  for (let index = 0; index < messages.length; index++) {
+    const post = messages[index];
     if (index === boundary?.index) {
       day?.rows.push(boundary.node);
       previous = undefined;
@@ -153,6 +180,40 @@ export function TimelineDays({
     const member = groupMember(
       own ? timelinePostPresentation(post, own, surface).post : post,
     );
+    const first =
+      separateEvents && !separateEvents.has(post.id) && valid
+        ? eligibleAddition(post)
+        : undefined;
+    if (first && separateEvents) {
+      const members = new Map<string, GroupedMember>();
+      for (let nextIndex = index; nextIndex < messages.length; nextIndex++) {
+        const next = eligibleAddition(messages[nextIndex]);
+        if (
+          next?.channelEvent?.kind !== "member" ||
+          next.type !== first.type ||
+          next.userId !== first.userId ||
+          next.channelId !== first.channelId ||
+          (nextIndex > index && nextIndex === boundary?.index) ||
+          separateEvents.has(next.id) ||
+          !Number.isFinite(next.createAt) ||
+          next.createAt < first.createAt ||
+          next.createAt - first.createAt >= 300_000 ||
+          formats.key.format(next.createAt) !== calendar ||
+          members.has(next.channelEvent.memberId)
+        )
+          break;
+        members.set(next.channelEvent.memberId, {
+          ...next.channelEvent,
+          postId: next.id,
+        });
+      }
+      if (members.size >= 3) {
+        day.rows.push(children(post, false, [...members.values()]));
+        index += members.size - 1;
+        previous = undefined;
+        continue;
+      }
+    }
     day.rows.push(children(post, continues(previous, member, author)));
     previous = valid ? member : undefined;
   }

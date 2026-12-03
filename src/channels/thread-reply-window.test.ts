@@ -14,6 +14,7 @@ import {
   readThreadPage,
   type ThreadPageRequest,
 } from "../mattermost/thread-page.ts";
+import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { openThreadReplyWindow as openWithProfiles } from "./thread-reply-window.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 
@@ -80,6 +81,102 @@ function page(
     next: next ?? null,
   };
 }
+test("removes a committed reply from an open event discussion before the count refresh", async () => {
+  const known = {
+    ...local("r", 120),
+    rootId: null,
+    type: "system_displayname_change",
+  };
+  const lastReply = local("p", 130);
+  const loaded = page([lastReply]);
+  const readThreadPage = vi.fn(async () => ({
+    ...loaded,
+    root: { ...loaded.root, type: known.type },
+  }));
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    known,
+  );
+  await reader.open();
+  expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+    lastReply.id,
+  ]);
+  const failure = new Error("offline");
+  const refreshChannelHistory = vi.fn(async () => {
+    expect(reader.getSnapshot().replies).toEqual([]);
+    throw failure;
+  });
+  await expect(
+    applyOpenChannelEvents(
+      {
+        refreshChannelHistory,
+        readSavedPost: async () => known,
+        readThreadPage,
+        applyChannelPostEvents: async () => ({
+          result: { kind: "applied" },
+          changes: [{ kind: "remove", id: lastReply.id, channelId }],
+        }),
+      },
+      {
+        channelId,
+        collapsedThreads: false,
+        page: null,
+        visibleIds: [],
+        thread: reader,
+      },
+      {
+        kind: "posts",
+        changes: [{ kind: "deleted", channelId, rootId, postId: lastReply.id }],
+      },
+      new AbortController().signal,
+    ),
+  ).rejects.toBe(failure);
+  expect(reader.getSnapshot().replies).toEqual([]);
+  expect(refreshChannelHistory).toHaveBeenCalledOnce();
+  reader.close();
+});
+
+test("retains a known event and prepares the subject's saved profile on the first thread read", async () => {
+  const data = {
+    kind: "member" as const,
+    memberId: "b".repeat(26),
+    memberName: "bob",
+    actorName: "actor",
+  };
+  const known = {
+    ...local("r", 120),
+    rootId: null,
+    type: "system_add_to_channel",
+    channelEvent: data,
+  };
+  const result = page([]);
+  const readSavedProfiles = vi.fn(async () => ({
+    profiles: {},
+    usernames: {},
+  }));
+  const reader = openThreadReplyWindow(
+    {
+      readThreadPage: async () => ({
+        ...result,
+        root: { ...result.root, type: known.type, props: {} },
+      }),
+      readSavedProfiles,
+    },
+    scope,
+    undefined,
+    known,
+  );
+  await reader.open();
+  expect(reader.getSnapshot().root?.channelEvent).toEqual(data);
+  expect(readSavedProfiles).toHaveBeenCalledWith({
+    ids: [known.userId, data.memberId],
+    usernames: [],
+  });
+  reader.close();
+});
+
 function pendingPage<T = ReturnType<typeof page>>() {
   let resolve!: (result: T) => void;
   let reject!: (reason: unknown) => void;

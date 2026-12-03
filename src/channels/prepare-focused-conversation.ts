@@ -76,7 +76,12 @@ export async function prepareFocusedConversation(
           ...page,
           posts: page.posts.map((row) =>
             row.id === anchorId
-              ? mergePostObservation(row, { ...row, ...anchor }, "refresh")
+              ? // SQLite already ordered the point observation against overlapping history reads.
+                mergePostObservation(
+                  row,
+                  { ...row, ...anchor, threadSummary: row.threadSummary },
+                  "refresh",
+                )
               : row,
           ),
         }

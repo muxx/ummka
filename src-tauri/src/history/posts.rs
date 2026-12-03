@@ -45,6 +45,8 @@ pub struct StoredPost {
     pub is_pinned: bool,
     /// None is a legacy row or a read that did not confirm either origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_event: Option<Box<ChannelEventDetails>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_webhook: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_priority: Option<DisplayPriority>,
@@ -68,6 +70,26 @@ pub struct StoredPost {
     pub(super) reminder_update_at: Option<i64>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) reaction_observation: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ChannelEventDetails {
+    Member {
+        member_id: String,
+        member_name: String,
+        actor_name: String,
+    },
+    Rename {
+        before: String,
+        after: String,
+        actor_name: String,
+    },
 }
 
 /// Only invalidation markers are read by the native card source selector.
@@ -195,12 +217,15 @@ pub(crate) struct CachedPostObservation {
     owner: HistoryOwner,
     post_id: String,
     channel_revision: Option<(KnownPostChannel, i64)>,
+    observed_summary: i64,
     observation_order: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostObservation {
+    pub event_reply_count: Option<i64>,
+    pub channel_event: Option<Box<ChannelEventDetails>>,
     pub create_at: i64,
     pub root_id: Option<String>,
     pub channel_id: String,
@@ -303,7 +328,7 @@ pub(super) const READ: &str =
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
               CAST((SELECT priority FROM history_post_observation WHERE owner=1) AS TEXT),
               p.acknowledgement_observation, p.acknowledgements,
-              p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id
+              p.reminder_observation, p.reminder_target, p.reminder_update_at, c.pending_id, p.channel_event
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -312,12 +337,13 @@ pub(super) const REMOVE: &str =
     "DELETE FROM history_post WHERE channel_id = ?1 AND (id = ?2 OR root_id = ?2)";
 const SAVE: &str = "INSERT INTO history_post
     (id, channel_id, user_id, root_id, create_at, update_at, edit_at, type, message, message_source, hashtags, is_pinned,
-     from_webhook, display_priority, priority_observation, ai_source, ai_has_username)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+     from_webhook, display_priority, priority_observation, ai_source, ai_has_username, channel_event)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
     ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, root_id=excluded.root_id,
     create_at=excluded.create_at, update_at=excluded.update_at, edit_at=excluded.edit_at,
     type=excluded.type, message=excluded.message, message_source=excluded.message_source,
     hashtags=excluded.hashtags, is_pinned=excluded.is_pinned,
+    channel_event=CASE WHEN history_post.type=excluded.type THEN COALESCE(excluded.channel_event,history_post.channel_event) ELSE excluded.channel_event END,
     from_webhook=COALESCE(excluded.from_webhook,history_post.from_webhook),
     display_priority=COALESCE(excluded.display_priority,history_post.display_priority),
     priority_observation=COALESCE(excluded.priority_observation,history_post.priority_observation),
@@ -327,6 +353,7 @@ const SAVE: &str = "INSERT INTO history_post
     reminder_observation=CASE WHEN excluded.type='reminder' THEN history_post.reminder_observation END,
     reminder_update_at=CASE WHEN excluded.type='reminder' THEN history_post.reminder_update_at END";
 const CONFIRM_OBSERVATIONS: &str = "UPDATE history_post SET
+    channel_event=COALESCE(channel_event,?9),
     from_webhook=COALESCE(from_webhook,?2),
     display_priority=CASE WHEN COALESCE(priority_observation,0) < ?4
                               THEN ?3 ELSE display_priority END,
@@ -337,7 +364,7 @@ const CONFIRM_OBSERVATIONS: &str = "UPDATE history_post SET
     WHERE id=?1 AND channel_id=?7 AND update_at=?8 AND
       (COALESCE(priority_observation,0) < ?4 OR
        (from_webhook IS NULL AND ?2 IS NOT NULL) OR
-       (ai_source IS NULL AND ?5 IS NOT NULL))";
+       (ai_source IS NULL AND ?5 IS NOT NULL) OR (channel_event IS NULL AND ?9 IS NOT NULL))";
 const ADVANCE_POST_OBSERVATION: &str =
     "INSERT INTO history_post_observation(owner,priority) VALUES(1,1)
      ON CONFLICT(owner) DO UPDATE SET priority=history_post_observation.priority+1
@@ -383,6 +410,18 @@ impl StoredPost {
         };
         Ok(Self {
             pending_post_id: row.get(28)?,
+            channel_event: row
+                .get::<_, Option<String>>(29)?
+                .map(|raw| {
+                    serde_json::from_str(&raw).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            29,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })
+                })
+                .transpose()?,
             id,
             channel_id,
             user_id: row.get(2)?,
@@ -663,7 +702,9 @@ impl AccountHistory {
                         })
                     }
                     PostChange::Remove { .. } => {
-                        if target.root_id.is_none() {
+                        if let Some(root) = &target.root_id {
+                            ThreadSummary::invalidate_event(tx, channel, root)?;
+                        } else {
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
                                 tx,
@@ -710,6 +751,7 @@ impl AccountHistory {
                 owner,
                 post_id,
                 channel_revision,
+                observed_summary: tx.query_row(LAST_OBSERVATION, [], |row| row.get(0))?,
                 observation_order: reserve_observation(tx)?,
             })
         })
@@ -770,6 +812,9 @@ impl AccountHistory {
                 .channel_revision
                 .as_ref()
                 .is_some_and(|(channel, _)| channel.id != channel_id)
+            || observation
+                .event_reply_count
+                .is_some_and(|count| count < 0 || observation.root_id.is_some())
             || observation.create_at <= 0
             || observation
                 .root_id
@@ -830,7 +875,29 @@ impl AccountHistory {
                     ai_has_username,
                     channel_id,
                     observation.update_at,
+                    observation
+                        .channel_event
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|_| HistoryError::InvalidPost)?,
                 ])?;
+                let counted = if let Some(reply_count) = observation.event_reply_count {
+                    ThreadSummary {
+                        reply_count,
+                        last_reply_at: 0,
+                        participant_ids: None,
+                    }
+                    .store(
+                        tx,
+                        &ticket.post_id,
+                        observation.update_at,
+                        ticket.observed_summary,
+                        true,
+                    )?
+                } else {
+                    false
+                };
                 let accepted_cards = if let Some(payload) = cards {
                     cards::store(
                         tx,
@@ -885,7 +952,8 @@ impl AccountHistory {
                     .optional()?;
                 Ok(match snapshot {
                     Some((cards, acknowledgements, reminder)) => CachedPostRead::Cached {
-                        changed: accepted_cards
+                        changed: counted
+                            || accepted_cards
                             || accepted_acknowledgements
                             || accepted_reminder
                             || count != 0,
@@ -968,6 +1036,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: Vec<PostChange>,
         archived: Vec<String>,
+        deleted_reply_roots: &[String],
     ) -> Result<PostEventWrite, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -1033,6 +1102,19 @@ impl AccountHistory {
                             }
                         }
                         change @ PostChange::Remove { .. } => committed.push(change),
+                    }
+                }
+                // The signed removal advances the channel deletion revision, so an
+                // older in-flight page cannot restore this event's previous count.
+                for root in deleted_reply_roots {
+                    if !is_mattermost_id(root) {
+                        return Err(HistoryError::InvalidPost);
+                    }
+                    if ThreadSummary::invalidate_event(tx, &load.channel_id, root)?
+                        && super::read_access::visible(tx, root)?
+                    {
+                        let current = read.query_row([root], StoredPost::from_row)?;
+                        committed.push(PostChange::Save(Box::new(current)));
                     }
                 }
                 Ok(PostEventWrite::Applied {
@@ -1366,7 +1448,13 @@ fn write_changes<'a>(
                     )?;
                 }
                 if let Some(summary) = &p.thread_summary {
-                    if !collapsed || p.root_id.is_some() {
+                    if p.root_id.is_some()
+                        || (!collapsed
+                            && (!p.post_type.starts_with("system_")
+                                || p.post_type == "system_auto_responder"
+                                || summary.last_reply_at != 0
+                                || summary.participant_ids.is_some()))
+                    {
                         return Err(HistoryError::InvalidPost);
                     }
                     summary.validate()?;
@@ -1398,6 +1486,12 @@ fn write_changes<'a>(
                     store_reminder()?;
                     continue;
                 }
+                let event = p
+                    .channel_event
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(|_| HistoryError::InvalidPost)?;
                 let newer = old_version != Some(p.update_at);
                 let priority = p.display_priority;
                 let stamp = priority.map(|_| load.observation_order);
@@ -1431,8 +1525,13 @@ fn write_changes<'a>(
                         stamp,
                         ai_source,
                         ai_has_username,
+                        event,
                     ])?;
-                } else if priority.is_some() || p.from_webhook.is_some() || ai_source.is_some() {
+                } else if event.is_some()
+                    || priority.is_some()
+                    || p.from_webhook.is_some()
+                    || ai_source.is_some()
+                {
                     tx.prepare_cached(CONFIRM_OBSERVATIONS)?.execute(params![
                         id,
                         p.from_webhook,
@@ -1442,6 +1541,7 @@ fn write_changes<'a>(
                         ai_has_username,
                         channel,
                         p.update_at,
+                        event,
                     ])?;
                 }
                 if let Some(payload) = cards {
@@ -1477,7 +1577,7 @@ fn write_changes<'a>(
                 store_reminder()?;
                 attachments::store(tx, p, load.observed_attachments)?;
                 if let Some(summary) = &p.thread_summary {
-                    summary.store(tx, p, load.observed_summary)?;
+                    summary.store(tx, &p.id, p.update_at, load.observed_summary, !collapsed)?;
                 }
             }
             PostChange::Remove { .. } => removals.push(id),

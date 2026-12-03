@@ -240,6 +240,23 @@ test.each(["edited", "deleted"] as const)(
   },
 );
 
+test("sends a signed reply's parent with its deletion to the same history transaction", async () => {
+  const { account } = await fixture();
+  const rootId = "r".repeat(26);
+  await account.applyChannelPostEvents(
+    channelId,
+    [{ kind: "deleted", channelId, postId: target.id, rootId }],
+    new AbortController().signal,
+  );
+  expect(ipc).toHaveBeenCalledWith(
+    "store_channel_history_changes",
+    expect.objectContaining({
+      changes: [{ kind: "remove", id: target.id, channelId }],
+      deletedReplyRoots: [rootId],
+    }),
+  );
+});
+
 test("an edit and a deletion are stored before observers reread without any WebSocket event", async () => {
   const { account, updates } = await fixture();
   const put = vi

@@ -24,6 +24,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "build:preview:macos": "sh scripts/build-macos-preview.sh",
     "build": "tsc --noEmit && vite build",
     "lint": "biome ci --error-on-warnings .",
     "unused": "knip",

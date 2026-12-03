@@ -1,5 +1,6 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelHistoryNotice } from "../mattermost/account-channel-events.ts";
+import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type {
   LiveHistoryAccess,
   LocalChannelWindow,
@@ -89,19 +90,6 @@ export async function applyOpenChannelEvents(
     scope.onThreadDeleted?.(thread.rootId);
   const visible = new Set(scope.visibleIds);
   const roots = new Set<string>();
-  for (const row of changes.values()) {
-    if (
-      !scope.threadOnly &&
-      collapsedThreads &&
-      row.rootId &&
-      row.kind !== "edited" &&
-      (visible.has(row.rootId) ||
-        scope.thread?.rootId === row.rootId ||
-        page?.posts.some((post) => post.id === row.rootId)) &&
-      changes.get(row.rootId)?.kind !== "deleted"
-    )
-      roots.add(row.rootId);
-  }
   async function refresh(
     query: Parameters<Account["refreshChannelHistory"]>[0],
   ) {
@@ -135,6 +123,55 @@ export async function applyOpenChannelEvents(
   }
   function hide(postId: string, kind: "body" | "unavailable") {
     scope.onHistoryAccess?.({ kind, postId });
+  }
+  function commit(rows: typeof addresses) {
+    return retryPostObservation(async () => {
+      const result = await account.applyChannelPostEvents(
+        channelId,
+        rows,
+        signal,
+      );
+      signal.throwIfAborted();
+      if (result.result.kind === "superseded")
+        throw new PostObservationSuperseded();
+      return result;
+    }, signal);
+  }
+  // These signed removals are final even when a later network read fails.
+  const deletions = [...changes.values()].filter(
+    (row) => row.kind === "deleted",
+  );
+  if (deletions.length) {
+    const removed = await commit(deletions);
+    if (thread && deletions.some((row) => row.rootId === thread.rootId))
+      await thread.refreshEvents(false, deletions, removed.changes, signal);
+  }
+  const remaining = addresses.filter(
+    (row) => changes.get(row.postId)?.kind !== "deleted",
+  );
+  const changedRoots = new Set<string>();
+  for (const row of changes.values()) {
+    if (
+      !scope.threadOnly &&
+      row.rootId &&
+      row.kind !== "edited" &&
+      changes.get(row.rootId)?.kind !== "deleted"
+    )
+      changedRoots.add(row.rootId);
+  }
+  for (const id of changedRoots) {
+    const mounted = page?.posts.find((post) => post.id === id);
+    if (
+      collapsedThreads &&
+      (mounted || visible.has(id) || thread?.rootId === id)
+    ) {
+      roots.add(id);
+      continue;
+    }
+    // A cached event still gates its discussion when the reader pages back to it.
+    const root = mounted ?? (await account.readSavedPost(channelId, id));
+    signal.throwIfAborted();
+    if (root && isChannelSystemEvent(root.type)) roots.add(id);
   }
   signal.throwIfAborted();
   // A deleted root can no longer prove access to its channel on an inbox
@@ -211,7 +248,6 @@ export async function applyOpenChannelEvents(
   const kept: typeof addresses = [];
   const inThread = thread?.getSnapshot();
   for (const row of changes.values()) {
-    if (row.kind === "deleted") kept.push(row);
     if (row.kind !== "edited") continue;
     if (
       visible.has(row.postId) ||
@@ -222,20 +258,8 @@ export async function applyOpenChannelEvents(
       kept.push(row);
     signal.throwIfAborted();
   }
-  let applied: Awaited<ReturnType<Account["applyChannelPostEvents"]>> | null =
-    null;
-  if (kept.length) {
-    applied = await retryPostObservation(async () => {
-      const result = await account.applyChannelPostEvents(
-        channelId,
-        kept,
-        signal,
-      );
-      signal.throwIfAborted();
-      if (result.result.kind === "superseded")
-        throw new PostObservationSuperseded();
-      return result;
-    }, signal);
+  const applied = kept.length ? await commit(kept) : null;
+  if (applied) {
     for (const id of applied.refused ?? []) hide(id, "unavailable");
     if (applied.refused?.length && !(await confirmChannelRead()))
       return "forbidden";
@@ -244,13 +268,13 @@ export async function applyOpenChannelEvents(
   if (
     thread &&
     (notice.kind === "reconcile" ||
-      addresses.some(
+      remaining.some(
         (row) => row.postId === thread.rootId || row.rootId === thread.rootId,
       ))
   )
     await thread.refreshEvents(
       notice.kind === "reconcile",
-      addresses,
+      remaining,
       applied?.changes ?? [],
       signal,
       scope.firstVisibleReply,
