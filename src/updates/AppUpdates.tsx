@@ -159,7 +159,17 @@ export function UpdateNotice({
 }) {
   const update = useContext(Updates);
   const surface = useRef<HTMLElement>(null);
-  const showing = Boolean(update?.notice);
+  // Expose an empty live region for a paint before publishing a retained offer.
+  const [regionReady, setRegionReady] = useState(!update?.notice);
+  useEffect(() => {
+    if (regionReady) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setRegionReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [regionReady]);
+  const notice = regionReady ? update?.notice : null;
+  const showing = Boolean(notice);
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
@@ -305,7 +315,6 @@ export function UpdateNotice({
       };
   }, []);
   if (!update) return null;
-  const { notice } = update;
   const w = words[update.language];
   return (
     <section
@@ -330,7 +339,7 @@ export function UpdateNotice({
           <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
         </svg>
         <p role="status">
-          {update.offeredVersion ? (
+          {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
                 <span className="update-visually-hidden">Доступна </span>

@@ -84,6 +84,12 @@ test("the background offer is retained through sign-in without putting updater c
         <UpdateNotice />
       </AppUpdates>,
     );
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");
+    await waitFor(() =>
+      expect(status.textContent).toBe("Ummka 0.1.8 is available"),
+    );
+    expect(screen.getByRole("status")).toBe(status);
     fireEvent.click(await screen.findByRole("button", { name: "Download" }));
     expect(check).toHaveBeenCalledOnce();
     rerender(
