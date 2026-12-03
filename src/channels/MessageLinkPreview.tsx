@@ -101,6 +101,15 @@ function Permalink({
     const unsubscribe = connection.subscribeToChannelHistory(
       reference.channelId,
       (source, changes, _order, _started, _reaction, access) => {
+        if (
+          access?.some(
+            (item) => "postId" in item && item.postId === reference.postId,
+          )
+        ) {
+          revision++;
+          setQuoted(undefined);
+          return;
+        }
         if (source === owner.signal) return;
         if (
           !changes ||

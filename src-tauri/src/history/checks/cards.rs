@@ -478,3 +478,31 @@ fn permalink_source_requires_its_own_channel_and_is_hidden_after_departure()
     );
     Ok(())
 }
+
+#[test]
+fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reopen()
+-> Result<(), HistoryError> {
+    for membership_loss in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let identity = account(BASE, ALICE);
+        let mut view = AccountHistory::open(temp.path(), &identity)?;
+        let load = view.begin_channel_load(CHANNEL)?;
+        view.apply_channel_page(load, &[root(11, json!([]))])?;
+        let in_flight = view.begin_channel_load(CHANNEL)?;
+        if membership_loss {
+            view.revoke_channel_bodies(CHANNEL)?;
+        } else {
+            view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])?;
+        }
+        view.apply_channel_events(in_flight, vec![root(11, json!([]))], vec![], &[])?;
+        assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_none());
+        drop(view);
+        let mut offline = AccountHistory::open(temp.path(), &identity)?;
+        assert!(
+            offline
+                .read_post_for_channel(ROOT, Some(CHANNEL))?
+                .is_none()
+        );
+    }
+    Ok(())
+}

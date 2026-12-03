@@ -478,14 +478,6 @@ export async function openAccountRestConnection(
     );
   }
 
-  function afterImageCommand(text: string) {
-    const command = text.trim().toLowerCase();
-    if (command === "/collapse" || command === "/expand")
-      clearImageDisclosure(
-        disclosureScope(canonicalServerUrl(serverUrl), userId),
-        command === "/collapse",
-      );
-  }
   async function readComposerPreferences(active: AbortSignal) {
     return projectComposerPreferences(
       await readOwnPreferences(config, userId, { signal: active }),
@@ -1424,6 +1416,25 @@ export async function openAccountRestConnection(
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
+            if (notice.kind === "collapsePreference") {
+              clearImageDisclosure(
+                disclosureScope(canonicalServerUrl(serverUrl), userId),
+                notice.collapsed,
+              );
+            } else if (
+              notice.kind === "ownChannelMembership" &&
+              notice.change === "left"
+            ) {
+              historyChanges.notify(notice.channelId);
+            } else if (notice.kind === "posts") {
+              for (const change of notice.changes) {
+                if (change.kind === "deleted")
+                  historyChanges.notifyAccess(change.channelId, undefined, {
+                    kind: "unavailable",
+                    postId: change.postId,
+                  });
+              }
+            }
             // The native reader drains old receipts before opening the next socket.
             if (
               notice.kind !== "typing" ||
@@ -2453,7 +2464,6 @@ export async function openAccountRestConnection(
           location,
           revision,
           intent,
-          (text) => afterImageCommand(text),
         ),
       );
     },
@@ -2461,11 +2471,9 @@ export async function openAccountRestConnection(
       location: DraftLocation & { teamId: string },
       text: string,
     ) {
-      return readWhileOpen(async () => {
-        const result = await executeAccountCommand(commands, location, text);
-        if (result.kind === "executed") afterImageCommand(text);
-        return result;
-      });
+      return readWhileOpen(() =>
+        executeAccountCommand(commands, location, text),
+      );
     },
     readWorkspaceSettings() {
       return readWhileOpen(async (): Promise<SavedWorkspaceSettings> => {

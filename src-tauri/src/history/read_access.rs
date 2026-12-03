@@ -19,6 +19,34 @@ impl Evidence {
     }
 }
 
+impl super::AccountHistory {
+    pub(crate) fn revoke_deleted_bodies(
+        &mut self,
+        deleted: &[(String, String)],
+    ) -> Result<(), super::HistoryError> {
+        self.write(|tx| {
+            let at = super::posts::reserve_observation(tx)?;
+            for (channel, post) in deleted {
+                archive_body(tx, Some(channel), post, at)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn revoke_channel_bodies(
+        &mut self,
+        channel: &str,
+    ) -> Result<(), super::HistoryError> {
+        self.write(|tx| {
+            // Invalidate reads started before this membership receipt, including uncached posts.
+            super::posts::advance_deletion_revision(tx, channel)?;
+            let at = super::posts::reserve_observation(tx)?;
+            hide_bodies(tx, channel, "", i64::MAX, at)?;
+            Ok(())
+        })
+    }
+}
+
 fn hide_bodies(
     tx: &Transaction<'_>,
     channel: &str,

@@ -52,53 +52,33 @@ test("the Open Graph heading and its illustration open the same page", async () 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("a confirmed source denial removes the quote, including when a previous profile read finishes later", async () => {
-  const reference = {
-    kind: "permalink" as const,
-    postId: "s".repeat(26),
-    channelId: "c".repeat(26),
-    team: "sever",
-    channelType: "P",
-    channelName: "releases",
-  };
-  const source: LocalPost = {
-    ...post,
-    id: reference.postId,
-    userId: "u".repeat(26),
-    rootId: null,
-    createAt: 1,
-    editAt: 0,
-    type: "",
-    message: "**Private release**",
-    messageSource: null,
-    hashtags: "",
-    isPinned: false,
-  };
-  const read = vi.fn().mockResolvedValueOnce(source).mockResolvedValue(null);
-  let onHistory: (() => void) | undefined;
-  const connection = {
-    readPermalinkPost: read,
-    readSavedProfiles: vi
-      .fn()
-      .mockResolvedValue({ profiles: {}, unavailable: [] }),
-    readVisibleProfiles: vi.fn(),
-    subscribeToChannelHistory: (
-      _channel: string,
-      listener: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1],
-    ) => {
-      onHistory = () => listener(undefined);
-      return () => {
-        onHistory = undefined;
-      };
-    },
-  };
-  let resolve!: (p: unknown) => void;
-  connection.readVisibleProfiles.mockImplementation(
-    () =>
-      new Promise((r) => {
-        resolve = r;
-      }),
-  );
+const reference = {
+  kind: "permalink" as const,
+  postId: "s".repeat(26),
+  channelId: "c".repeat(26),
+  team: "sever",
+  channelType: "P",
+  channelName: "releases",
+};
+const source: LocalPost = {
+  ...post,
+  id: reference.postId,
+  userId: "u".repeat(26),
+  rootId: null,
+  createAt: 1,
+  editAt: 0,
+  type: "",
+  message: "**Private release**",
+  messageSource: null,
+  hashtags: "",
+  isPinned: false,
+};
+
+function renderQuote(
+  connection: NonNullable<
+    React.ContextType<typeof PermalinkAccount>
+  >["connection"],
+) {
   render(
     <PublishedLinkNavigation
       value={{ serverUrl: "https://chat.test", open: vi.fn() }}
@@ -120,6 +100,35 @@ test("a confirmed source denial removes the quote, including when a previous pro
       </PermalinkAccount>
     </PublishedLinkNavigation>,
   );
+}
+
+test("a confirmed source denial removes the quote, including when a previous profile read finishes later", async () => {
+  const read = vi.fn().mockResolvedValueOnce(source).mockResolvedValue(null);
+  let onHistory: (() => void) | undefined;
+  const connection = {
+    readPermalinkPost: read,
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {}, unavailable: [] }),
+    readVisibleProfiles: vi.fn(),
+    subscribeToChannelHistory: (
+      _channel: string,
+      listener: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1],
+    ) => {
+      onHistory = () => listener(undefined);
+      return () => {
+        onHistory = undefined;
+      };
+    },
+  };
+  let resolve!: (p: unknown) => void;
+  connection.readVisibleProfiles.mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  renderQuote(connection);
   expect(await screen.findByText("Private release")).toBeTruthy();
   await act(async () => onHistory?.());
   await waitFor(() => expect(screen.queryByText("Private release")).toBeNull());
@@ -127,4 +136,46 @@ test("a confirmed source denial removes the quote, including when a previous pro
     resolve([channelProfile({ id: source.userId, username: "bear" })]),
   );
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("a denial from the initiating signed read supersedes a concurrent cached projection", async () => {
+  let finish!: (post: null) => void;
+  let signal!: AbortSignal;
+  let publish!: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1];
+  const connection = {
+    readPermalinkPost: vi.fn(
+      async (
+        _channel: string,
+        _post: string,
+        online: boolean,
+        owner: AbortSignal,
+      ) => {
+        if (!online) return source;
+        signal = owner;
+        return new Promise<null>((r) => {
+          finish = r;
+        });
+      },
+    ),
+    readSavedProfiles: async () => ({
+      profiles: {},
+      usernames: {},
+      unavailable: [],
+    }),
+    readVisibleProfiles: async () => [],
+    subscribeToChannelHistory: (_channel: string, listener: typeof publish) => {
+      publish = listener;
+      return () => {};
+    },
+  };
+  renderQuote(connection);
+  await act(async () => publish(undefined));
+  expect(await screen.findByText("Private release")).toBeTruthy();
+  await act(async () => {
+    publish(signal, [], undefined, undefined, undefined, [
+      { kind: "body", postId: reference.postId },
+    ]);
+    finish(null);
+  });
+  expect(screen.queryByText("Private release")).toBeNull();
 });

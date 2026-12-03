@@ -16,11 +16,13 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
+import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
 import { accountProfilesFor } from "./account-profile-observations.ts";
 import * as roles from "./channel-permissions.ts";
 import { channelProfile } from "./channel-profiles.ts";
+import { disclosureScope, imageDisclosure } from "./image-disclosure.ts";
 import {
   forgetLocalAccount,
   getCurrentAccountId,
@@ -103,6 +105,67 @@ test("a replaced account discards a managed category map returned by its old con
   } finally {
     config.mockRestore();
     read.mockRestore();
+  }
+});
+
+test("the signed account observer publishes closed-channel revocations and confirmed display preferences", async () => {
+  const receive = vi
+    .fn<
+      ReturnType<
+        typeof eventBridge.accountChannelEvents
+      >["observeChannelEvents"]
+    >()
+    .mockResolvedValue();
+  const bridge = vi
+    .spyOn(eventBridge, "accountChannelEvents")
+    .mockReturnValue({ observeChannelEvents: receive, sendTyping: vi.fn() });
+  ipc.mockResolvedValueOnce(27);
+  const base = "https://chat.example.test";
+  const user = "u".repeat(26);
+  const source = "c".repeat(26),
+    destination = "d".repeat(26),
+    postId = "p".repeat(26);
+  const account = await openAccountRestConnection(base, user);
+  const sourceChanged = vi.fn(),
+    otherChanged = vi.fn();
+  const setting = imageDisclosure(
+    disclosureScope(base, user),
+    postId,
+    "image",
+    true,
+  );
+  try {
+    account.subscribeToChannelHistory(source, sourceChanged);
+    account.subscribeToChannelHistory(destination, otherChanged);
+    const viewed = vi.fn().mockResolvedValue(undefined);
+    await account.observeChannelEvents(viewed, account.lifetime);
+    const listener = receive.mock.calls[0][0];
+    await listener(
+      {
+        kind: "posts",
+        changes: [{ kind: "deleted", postId, channelId: source, rootId: null }],
+      },
+      account.lifetime,
+    );
+    expect(sourceChanged.mock.calls[0][5]).toEqual([
+      { kind: "unavailable", postId },
+    ]);
+    await listener(
+      { kind: "ownChannelMembership", change: "left", channelId: source },
+      account.lifetime,
+    );
+    expect(sourceChanged).toHaveBeenCalledTimes(2);
+    expect(otherChanged).not.toHaveBeenCalled();
+    setting.toggle(true);
+    await listener(
+      { kind: "collapsePreference", collapsed: true },
+      account.lifetime,
+    );
+    expect(setting.read()).toBe(false);
+  } finally {
+    await account.close();
+    bridge.mockRestore();
+    localStorage.clear();
   }
 });
 

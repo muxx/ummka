@@ -16,7 +16,6 @@ export async function executeSavedCommand(
   location: CommandLocation,
   revision: string,
   intent: CommandIntent = "firstAttempt",
-  afterExecuted?: (text: string) => void,
 ) {
   if (!isMattermostId(location.teamId))
     throw new TypeError("Invalid Mattermost team.");
@@ -35,7 +34,6 @@ export async function executeSavedCommand(
     location,
     claim.draft.message,
   );
-  if (result.kind === "executed") afterExecuted?.(claim.draft.message);
   if (result.kind === "unconfirmed") return { ...result, attemptRevision };
   try {
     const finished = await transition(
