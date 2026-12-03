@@ -438,7 +438,8 @@ export function openThreadInbox(
         if (
           post?.channelId !== channelId ||
           (rule.kind === "cutoff"
-            ? post.createAt > rule.time
+            ? (rule.rootId !== undefined && rule.rootId !== id) ||
+              post.createAt > rule.time
             : post.id !== rule.postId)
         )
           continue;
