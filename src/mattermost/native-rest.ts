@@ -1421,16 +1421,15 @@ export async function openAccountRestConnection(
                 disclosureScope(canonicalServerUrl(serverUrl), userId),
                 notice.collapsed,
               );
-            } else if (
-              notice.kind === "ownChannelMembership" &&
-              notice.change === "left"
-            ) {
-              historyChanges.notify(notice.channelId);
+            } else if (notice.kind === "ownChannelMembership") {
+              historyChanges.sourceChanged(notice.channelId, {
+                kind: notice.change,
+              });
             } else if (notice.kind === "posts") {
               for (const change of notice.changes) {
-                if (change.kind === "deleted")
-                  historyChanges.notifyAccess(change.channelId, undefined, {
-                    kind: "unavailable",
+                if (change.kind === "deleted" || change.kind === "edited")
+                  historyChanges.sourceChanged(change.channelId, {
+                    kind: change.kind,
                     postId: change.postId,
                   });
               }

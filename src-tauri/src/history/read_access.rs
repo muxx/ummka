@@ -25,23 +25,33 @@ impl super::AccountHistory {
         deleted: &[(String, String)],
     ) -> Result<(), super::HistoryError> {
         self.write(|tx| {
-            let at = super::posts::reserve_observation(tx)?;
+            let mut deny = tx.prepare_cached(
+                "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,?2)",
+            )?;
             for (channel, post) in deleted {
-                archive_body(tx, Some(channel), post, at)?;
+                deny.execute(params![channel, post])?;
             }
             Ok(())
         })
     }
 
-    pub(crate) fn revoke_channel_bodies(
+    pub(crate) fn set_permalink_membership(
         &mut self,
         channel: &str,
+        member: bool,
     ) -> Result<(), super::HistoryError> {
         self.write(|tx| {
-            // Invalidate reads started before this membership receipt, including uncached posts.
-            super::posts::advance_deletion_revision(tx, channel)?;
-            let at = super::posts::reserve_observation(tx)?;
-            hide_bodies(tx, channel, "", i64::MAX, at)?;
+            if member {
+                tx.execute(
+                    "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
+                    [channel],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT OR IGNORE INTO permalink_restriction(channel_id,post_id) VALUES(?1,'')",
+                    [channel],
+                )?;
+            }
             Ok(())
         })
     }

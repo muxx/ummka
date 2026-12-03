@@ -1016,7 +1016,9 @@ impl AccountHistory {
         }
         self.read(|tx| {
             if let Some(channel) = member_channel
-                && super::departure::is_departed(tx, channel)?
+                && (super::departure::is_departed(tx, channel)? || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2)))",
+                    params![channel,id], |row| row.get::<_, bool>(0))?)
             {
                 return Ok(None);
             }

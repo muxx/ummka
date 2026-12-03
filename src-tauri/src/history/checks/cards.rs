@@ -487,15 +487,21 @@ fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reo
         let identity = account(BASE, ALICE);
         let mut view = AccountHistory::open(temp.path(), &identity)?;
         let load = view.begin_channel_load(CHANNEL)?;
-        view.apply_channel_page(load, &[root(11, json!([]))])?;
+        let reply: PostChange =
+            serde_json::from_value(post(REPLY, Some(ROOT), 12, json!([]))).unwrap();
+        view.apply_channel_page(load, &[root(11, json!([])), reply])?;
+        assert!(view.read_post_for_channel(REPLY, Some(CHANNEL))?.is_some());
         let in_flight = view.begin_channel_load(CHANNEL)?;
         if membership_loss {
-            view.revoke_channel_bodies(CHANNEL)?;
+            view.set_permalink_membership(CHANNEL, false)?;
         } else {
             view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])?;
         }
         view.apply_channel_events(in_flight, vec![root(11, json!([]))], vec![], &[])?;
         assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_none());
+        assert!(view.read_post_for_channel(REPLY, Some(CHANNEL))?.is_none());
+        let newer = view.begin_channel_load(CHANNEL)?;
+        view.apply_channel_page(newer, &[root(14, json!([]))])?;
         drop(view);
         let mut offline = AccountHistory::open(temp.path(), &identity)?;
         assert!(
@@ -503,6 +509,19 @@ fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reo
                 .read_post_for_channel(ROOT, Some(CHANNEL))?
                 .is_none()
         );
+        assert!(
+            offline
+                .read_post_for_channel(REPLY, Some(CHANNEL))?
+                .is_none()
+        );
+        if membership_loss {
+            offline.set_permalink_membership(CHANNEL, true)?;
+            assert!(
+                offline
+                    .read_post_for_channel(ROOT, Some(CHANNEL))?
+                    .is_some()
+            );
+        }
     }
     Ok(())
 }

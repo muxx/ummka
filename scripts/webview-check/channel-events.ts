@@ -291,6 +291,15 @@ export async function checkWindowEvents(
       if (error !== "invalid_history_request") throw error;
       if (!(await account.readSavedPost(channelId, firstPost)))
         throw Error("The failed apply removed the stored post");
+      if (
+        await account.readPermalinkPost(
+          channelId,
+          firstPost,
+          false,
+          owner.signal,
+        )
+      )
+        throw Error("A failed consumer exposed a deleted source quote");
       phase = "repeat the unconfirmed deletion";
       const replayed = deferred();
       const retry = account.observeChannelEvents(async (notice) => {

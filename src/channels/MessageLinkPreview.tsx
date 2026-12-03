@@ -61,6 +61,7 @@ function Permalink({
     const { connection, online, nameFormat } = account;
     const owner = new AbortController();
     let revision = 0;
+    let sourceRoot: string | null | undefined;
     async function read(remote: boolean) {
       const version = ++revision;
       setQuoted(undefined);
@@ -72,6 +73,7 @@ function Permalink({
           owner.signal,
         );
         if (!post || version !== revision || owner.signal.aborted) return;
+        sourceRoot = post.rootId;
         const query = { ids: [post.userId], usernames: [] };
         const saved = await connection.readSavedProfiles(query);
         const author = saved.profiles[post.userId];
@@ -119,6 +121,25 @@ function Permalink({
           )
         )
           void read(false);
+      },
+      undefined,
+      (change) => {
+        if (
+          change.kind === "left" ||
+          (change.kind === "deleted" &&
+            (change.postId === reference.postId ||
+              change.postId === sourceRoot))
+        ) {
+          revision++;
+          setQuoted(undefined);
+        } else if (
+          change.kind === "joined" ||
+          (change.kind === "edited" && change.postId === reference.postId)
+        ) {
+          void read(online);
+        } else if (change.kind === "deleted" && sourceRoot === undefined) {
+          void read(false);
+        }
       },
     );
     void read(online);

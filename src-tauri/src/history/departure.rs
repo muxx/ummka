@@ -79,6 +79,12 @@ impl AccountHistory {
             let Some(was_departed) = prior else {
                 return Ok(false);
             };
+            if member {
+                tx.execute(
+                    "DELETE FROM permalink_restriction WHERE channel_id=?1 AND post_id=''",
+                    [channel],
+                )?;
+            }
             let departed = !member;
             if was_departed == departed {
                 return Ok(true);

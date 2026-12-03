@@ -135,8 +135,18 @@ test("the signed account observer publishes closed-channel revocations and confi
     true,
   );
   try {
-    account.subscribeToChannelHistory(source, sourceChanged);
-    account.subscribeToChannelHistory(destination, otherChanged);
+    account.subscribeToChannelHistory(
+      source,
+      vi.fn(),
+      undefined,
+      sourceChanged,
+    );
+    account.subscribeToChannelHistory(
+      destination,
+      vi.fn(),
+      undefined,
+      otherChanged,
+    );
     const viewed = vi.fn().mockResolvedValue(undefined);
     await account.observeChannelEvents(viewed, account.lifetime);
     const listener = receive.mock.calls[0][0];
@@ -147,9 +157,7 @@ test("the signed account observer publishes closed-channel revocations and confi
       },
       account.lifetime,
     );
-    expect(sourceChanged.mock.calls[0][5]).toEqual([
-      { kind: "unavailable", postId },
-    ]);
+    expect(sourceChanged).toHaveBeenCalledWith({ kind: "deleted", postId });
     await listener(
       { kind: "ownChannelMembership", change: "left", channelId: source },
       account.lifetime,

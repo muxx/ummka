@@ -691,15 +691,18 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::Reactions { addresses }
                 }
                 Address::Membership(change) => {
-                    if let OwnChannelMembership::Left { channel_id } = &change {
-                        let channel = channel_id.clone();
-                        self.owner
-                            .with_history(&self.sessions, move |view| {
-                                view.revoke_channel_bodies(&channel)
-                            })
-                            .await
-                            .map_err(history_event_error)?;
-                    }
+                    let (channel, member) = match &change {
+                        OwnChannelMembership::Left { channel_id } => (channel_id.clone(), false),
+                        OwnChannelMembership::Joined { channel_id, .. } => {
+                            (channel_id.clone(), true)
+                        }
+                    };
+                    self.owner
+                        .with_history(&self.sessions, move |view| {
+                            view.set_permalink_membership(&channel, member)
+                        })
+                        .await
+                        .map_err(history_event_error)?;
                     Notice::OwnChannelMembership(change)
                 }
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
