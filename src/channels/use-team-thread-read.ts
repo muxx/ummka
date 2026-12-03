@@ -2,11 +2,9 @@ import { useLayoutEffect, useMemo, useReducer } from "react";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-type Receipt = { confirmed: number; requested: number };
 type Phase = "writing" | "checking" | "unknown" | "forbidden" | "complete";
-type Attempt = { phase: Phase; receipt?: Receipt };
 
-export function useBulkRead(
+export function useTeamThreadRead(
   connection: WorkspaceConnection,
   teamId: string,
   sessionIssue: (issue: "session" | "unauthorized") => void,
@@ -16,7 +14,7 @@ export function useBulkRead(
       connection,
       teamId,
       signal: null as AbortSignal | null,
-      attempts: new Map<string, Attempt>(),
+      phase: undefined as Phase | undefined,
     }),
     [connection, teamId],
   );
@@ -27,33 +25,31 @@ export function useBulkRead(
     return () => {
       owner.abort();
       scope.signal = null;
-      scope.attempts.clear();
+      scope.phase = undefined;
     };
   }, [scope]);
   async function run(
-    key: string,
-    write: (signal: AbortSignal) => Promise<Receipt | undefined>,
+    write: (signal: AbortSignal) => Promise<void>,
     check: (signal: AbortSignal) => Promise<boolean>,
   ) {
     const signal = scope.signal;
-    const prior = scope.attempts.get(key);
+    const prior = scope.phase;
     if (
       !signal ||
       signal.aborted ||
-      prior?.phase === "writing" ||
-      prior?.phase === "checking"
+      prior === "writing" ||
+      prior === "checking"
     )
       return;
-    let receipt = prior?.phase === "unknown" ? prior.receipt : undefined;
     function set(phase: Phase) {
       if (signal?.aborted) return;
-      scope.attempts.set(key, { phase, receipt });
+      scope.phase = phase;
       changed();
     }
     try {
-      if (prior?.phase !== "unknown") {
+      if (prior !== "unknown") {
         set("writing");
-        receipt = await write(signal);
+        await write(signal);
         signal.throwIfAborted();
       }
       set("checking");
@@ -66,5 +62,5 @@ export function useBulkRead(
       else set(issue === "forbidden" ? "forbidden" : "unknown");
     }
   }
-  return { attempts: scope.attempts, run };
+  return { scope, phase: scope.phase, run };
 }

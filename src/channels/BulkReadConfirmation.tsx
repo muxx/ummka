@@ -9,8 +9,6 @@ export const bulkReadCopy = {
     teamQuestion: "Mark all discussions as read?",
     teamScope: (team: string) =>
       `This will mark discussions in “${team}” and discussions in direct and group messages across all teams as read.`,
-    category: "Mark all as read",
-    categoryQuestion: "Mark this category as read?",
     confirm: "Mark as read",
     cancel: "Cancel",
     writing: "Marking as read…",
@@ -26,8 +24,6 @@ export const bulkReadCopy = {
     teamQuestion: "Отметить все обсуждения прочитанными?",
     teamScope: (team: string) =>
       `Прочитанными станут обсуждения команды «${team}» и обсуждения в личных и групповых беседах во всех командах.`,
-    category: "Отметить все прочитанными",
-    categoryQuestion: "Отметить категорию прочитанной?",
     confirm: "Отметить",
     cancel: "Отмена",
     writing: "Отмечаем прочитанными…",
@@ -41,13 +37,11 @@ export const bulkReadCopy = {
 };
 
 export function bulkReadStatus(
-  attempt:
-    | { phase: string; receipt?: { confirmed: number; requested: number } }
-    | undefined,
+  phase: string | undefined,
   language: EntryLanguage,
 ) {
   const text = bulkReadCopy[language];
-  switch (attempt?.phase) {
+  switch (phase) {
     case "writing":
       return text.writing;
     case "checking":
@@ -56,11 +50,6 @@ export function bulkReadStatus(
       return text.unknown;
     case "forbidden":
       return text.forbidden;
-    case "complete":
-      return attempt.receipt &&
-        attempt.receipt.confirmed !== attempt.receipt.requested
-        ? text.partial(attempt.receipt.confirmed, attempt.receipt.requested)
-        : "";
     default:
       return "";
   }

@@ -215,7 +215,7 @@ import {
   ChannelEventTargetContext,
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
-import { useBulkRead } from "./use-bulk-read.ts";
+import { useTeamThreadRead } from "./use-team-thread-read.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
@@ -1227,21 +1227,21 @@ export function ChannelsWorkspace({
     )
       inbox.close();
   });
-  const bulk = useBulkRead(connection, team.id, sessionIssue);
+  const bulk = useTeamThreadRead(connection, team.id, sessionIssue);
   const bulkText = bulkReadCopy[language];
   const [bulkPrompt, setBulkPrompt] = useState<{
-    scope: typeof bulk.attempts;
+    scope: typeof bulk.scope;
     opener: HTMLButtonElement;
     title: string;
     description: string;
     send: () => void;
   } | null>(null);
-  if (bulkPrompt && (!online || bulkPrompt.scope !== bulk.attempts))
+  if (bulkPrompt && (!online || bulkPrompt.scope !== bulk.scope))
     setBulkPrompt(null);
-  const threadsAttempt = bulk.attempts.get("threads");
-  const checkThreads = threadsAttempt?.phase === "unknown";
+  const threadsAttempt = bulk.phase;
+  const checkThreads = threadsAttempt === "unknown";
   const busyThreads =
-    threadsAttempt?.phase === "writing" || threadsAttempt?.phase === "checking";
+    threadsAttempt === "writing" || threadsAttempt === "checking";
   function markAllThreads(opener: HTMLButtonElement) {
     const model = inbox.model;
     if (
@@ -1253,11 +1253,7 @@ export function ChannelsWorkspace({
       return;
     const run = () => {
       void bulk.run(
-        "threads",
-        async (signal) => {
-          await connection.markTeamThreadsRead(team.id, signal);
-          return undefined;
-        },
+        (signal) => connection.markTeamThreadsRead(team.id, signal),
         async (signal) => {
           await model.refreshReadState();
           signal.throwIfAborted();
@@ -1273,7 +1269,7 @@ export function ChannelsWorkspace({
     if (checkThreads) run();
     else
       setBulkPrompt({
-        scope: bulk.attempts,
+        scope: bulk.scope,
         opener,
         title: bulkText.teamQuestion,
         description: bulkText.teamScope(teamName),
@@ -6274,7 +6270,7 @@ export function ChannelsWorkspace({
           )}
         </ConversationRoute>
       </ChannelsFrame>
-      {online && bulkPrompt?.scope === bulk.attempts && (
+      {online && bulkPrompt?.scope === bulk.scope && (
         <BulkReadConfirmation
           language={language}
           opener={bulkPrompt.opener}
