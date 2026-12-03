@@ -50,6 +50,12 @@ fn active(owner: &CancellationToken, cancel: &CancellationToken) -> Result<(), O
     }
 }
 
+#[derive(Clone, Copy)]
+enum TransferQueue {
+    Wait,
+    ReportBusy,
+}
+
 /// Bound to the generation captured when the native consumer opened its signed cache.
 pub struct OriginalCache<'a> {
     connection: &'a RestConnection,
@@ -135,8 +141,15 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
-        self.obtain_with_progress(file_id, representation, cancel, None, |_, _| {})
-            .await
+        self.obtain_with_progress(
+            file_id,
+            representation,
+            cancel,
+            None,
+            TransferQueue::Wait,
+            |_, _| {},
+        )
+        .await
     }
 
     pub(crate) async fn obtain_observed(
@@ -150,6 +163,7 @@ impl OriginalCache<'_> {
             FileRepresentation::Original,
             cancel,
             None,
+            TransferQueue::ReportBusy,
             progress,
         )
         .await
@@ -166,6 +180,7 @@ impl OriginalCache<'_> {
             FileRepresentation::Original,
             cancel,
             Some(max_bytes),
+            TransferQueue::Wait,
             |_, _| {},
         )
         .await
@@ -177,6 +192,7 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
         max_bytes: Option<u64>,
+        queue: TransferQueue,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
         let key = cache_key(file_id, representation)?;
@@ -187,11 +203,16 @@ impl OriginalCache<'_> {
             .as_ref()
             .ok_or(OriginalError::Cancelled)?;
         let lock = session.representation_transfer(key.clone());
-        let turn = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
-            _ = owner.cancelled() => return Err(OriginalError::Cancelled),
-            turn = lock.lock_owned() => turn,
+        active(&owner, cancel)?;
+        let turn = match queue {
+            // Explicit acquisition exposes a Busy state to other observers.
+            TransferQueue::ReportBusy => lock.try_lock_owned().map_err(|_| OriginalError::Busy)?,
+            TransferQueue::Wait => tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
+                _ = owner.cancelled() => return Err(OriginalError::Cancelled),
+                turn = lock.lock_owned() => turn,
+            },
         };
         active(&owner, cancel)?;
         let start = self
