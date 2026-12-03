@@ -42,7 +42,11 @@ function TypingGroup({
         : "Typing";
     return (
       <>
-        <span className="typing-name-list" title={label}>
+        <span
+          className="typing-name-list"
+          data-tooltip={label}
+          data-tooltip-overflow=""
+        >
           {label}
         </span>
         <span>: {people.length}</span>
@@ -64,6 +68,8 @@ function TypingGroup({
             <span>{listSeparator(language, index, names.length)}</span>
           )}
           <span
+            data-tooltip={index < visible.length ? name : undefined}
+            data-tooltip-overflow={index < visible.length ? "" : undefined}
             className={
               index === visible.length ? "typing-count" : "typing-name-list"
             }
