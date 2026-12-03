@@ -221,6 +221,34 @@ export async function checkThreadInboxWindow(url: string) {
       (!compact && document.activeElement !== opener)
     )
       throw Error("Thread list focus or compact layout changed during opening");
+    const actions = await thread.findByRole("button", {
+      name: "Discussion actions",
+    });
+    click(actions);
+    const menu = await ui.findByRole("dialog", { name: "Discussion actions" });
+    const command = within(menu).getByRole("button", {
+      name: android || present ? "Mark as unread" : "Mark as read",
+    });
+    if (
+      android &&
+      (command.getBoundingClientRect().height < 44 ||
+        Math.abs(
+          menu.getBoundingClientRect().bottom -
+            document.documentElement.clientHeight,
+        ) > 2)
+    )
+      throw Error(
+        "The phone must show a bottom action menu with a full-height touch target",
+      );
+    click(within(menu).getByRole("button", { name: "Close" }));
+    if (
+      document.activeElement !== actions ||
+      field.value !== "Design thread draft" ||
+      !marker.isConnected
+    )
+      throw Error(
+        "Closing the discussion menu lost its opener, draft or reading position",
+      );
     const toggle = await thread.findByRole("button", {
       name: "Follow thread",
       pressed: true,

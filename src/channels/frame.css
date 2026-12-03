@@ -371,7 +371,7 @@
   color: var(--accent);
   background: var(--accent-tint);
 }
-.channels-pane-head :where(.pane-header-action, .thread-follow-slot) {
+.channels-pane-head :where(.pane-header-action) {
   width: var(--pane-action-size);
   height: var(--pane-action-size);
 }

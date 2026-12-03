@@ -110,7 +110,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
       }
       const binding = {
         close,
-        visit(target: Target) {
+        visit(
+          target: Target,
+          onManual?: (mark: ReadState, postId?: string) => void,
+        ) {
           checkTarget(target);
           const { teamId, channelId, rootId } = target;
           const key = JSON.stringify([account, rootId]);
@@ -195,6 +198,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             });
             const onAbort = () => rejectAbort(signal.reason);
             signal.addEventListener("abort", onAbort, { once: true });
+            let markedPostId: string | undefined;
             async function request() {
               if (command.kind === "unread") {
                 const post = await command.lastPost(signal);
@@ -204,6 +208,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   throw new TypeError(
                     "Expected a post from the requested thread.",
                   );
+                markedPostId = post.id;
                 return connection.markThreadUnreadFromPost(
                   teamId,
                   post,
@@ -225,7 +230,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") autoConfirmed = true;
-              if (mark && command.kind !== "auto") setUncertainty();
+              if (mark && command.kind !== "auto") {
+                setUncertainty();
+                if (available()) onManual?.(mark, markedPostId);
+              }
             } catch (error) {
               const status =
                 error instanceof ResponseError

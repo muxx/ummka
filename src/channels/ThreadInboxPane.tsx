@@ -22,9 +22,9 @@ import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import {
-  type ThreadListCommands,
-  ThreadListReadAction,
-} from "./ThreadListReadAction.tsx";
+  ThreadReadAction,
+  type ThreadReadCommands,
+} from "./ThreadReadAction.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
@@ -227,7 +227,7 @@ export function ThreadInboxPane({
   selectionOffset?: number;
   threadOpen?: boolean;
   restoring?: boolean;
-  readCommands?: ThreadListCommands;
+  readCommands?: ThreadReadCommands;
   compact?: boolean;
   choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
   place?: ThreadInboxPlace;
@@ -250,31 +250,13 @@ export function ThreadInboxPane({
   } | null>(null);
   const [notice, setNotice] = useState("");
   const [markStatus, setMarkStatus] = useState<Record<string, string>>({});
-  const expiry = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  useEffect(() => {
-    const timers = expiry.current;
-    return () => {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    };
-  }, []);
-  function rowStatus(id: string, value: string, transient?: boolean) {
-    clearTimeout(expiry.current.get(id));
-    expiry.current.delete(id);
-    setMarkStatus((old) => ({ ...old, [id]: value }));
-    if (transient) {
-      expiry.current.set(
-        id,
-        setTimeout(() => {
-          expiry.current.delete(id);
-          setMarkStatus((old) => {
-            const next = { ...old };
-            delete next[id];
-            return next;
-          });
-        }, 2600),
-      );
-    }
+  function rowStatus(id: string, value: string) {
+    setMarkStatus((old) => {
+      const next = { ...old };
+      if (value) next[id] = value;
+      else delete next[id];
+      return next;
+    });
   }
   const hourCycle = useAccountHourCycle();
   const dates = useMemo(
@@ -738,7 +720,9 @@ export function ThreadInboxPane({
                     )}
                   </button>
                   {post && readCommands && (
-                    <ThreadListReadAction
+                    <ThreadReadAction
+                      placement="list"
+                      action={row.unreadReplies > 0 ? "read" : "unread"}
                       commands={readCommands}
                       compact={compact}
                       model={model}
@@ -746,9 +730,7 @@ export function ThreadInboxPane({
                       channelId={post.channelId}
                       online={online}
                       locale={locale}
-                      status={(value, transient) =>
-                        rowStatus(row.id, value, transient)
-                      }
+                      status={(value) => rowStatus(row.id, value)}
                     />
                   )}
                 </li>

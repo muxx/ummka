@@ -39,7 +39,7 @@ export function useThreadPaneRead(
           (row) => row.id === rootId && row.post?.channelId === channelId,
         ),
   );
-  const [observation, setObservation] = useState<Mark | null>();
+  const [observation, setObservation] = useState<Mark | "missing" | null>();
   const [manual, setManual] = useState<{
     status:
       | "writing"
@@ -51,11 +51,18 @@ export function useThreadPaneRead(
     postId?: string;
     mark?: Mark;
   }>();
+  const [commandMark, setCommandMark] = useState<Mark>();
   const manualPending = useRef(false);
   const [denied, setDenied] = useState(false);
   useLayoutEffect(() => {
     if (!inbox || !reads) return;
-    const active = reads.visit({ teamId, channelId, rootId });
+    const active = reads.visit(
+      { teamId, channelId, rootId },
+      (mark, postId) => {
+        setCommandMark(mark);
+        setManual({ status: "confirmed", mark, postId });
+      },
+    );
     setVisit(active);
     return () => {
       if (inbox.isRootUnavailable(rootId)) active.revoke();
@@ -98,7 +105,13 @@ export function useThreadPaneRead(
       (error: unknown) => {
         if (request.signal.aborted) return;
         handleError(error, visit);
-        setObservation(null);
+        // A missing membership does not establish a read boundary. The
+        // user can still explicitly mark the last accessible reply unread.
+        setObservation(
+          error instanceof ResponseError && error.response.status === 404
+            ? "missing"
+            : null,
+        );
       },
     );
     return () => request.abort();
@@ -108,8 +121,10 @@ export function useThreadPaneRead(
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     try {
       const outcome = await visit.auto(signal);
-      if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId))
+      if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
+        setCommandMark(outcome.mark);
         await inbox.confirmRead(outcome.mark);
+      }
       if (outcome.kind === "unknown") {
         if (!signal.aborted) handleError(outcome.error, visit);
       } else if ("error" in outcome && outcome.error !== undefined)
@@ -150,9 +165,8 @@ export function useThreadPaneRead(
       );
       if (inbox.isRootUnavailable(rootId)) return;
       if (result.kind === "confirmed") {
-        setManual({ status: "confirmed", mark: result.mark, postId: post.id });
         await inbox.confirmRead(result.mark);
-        return true;
+        return;
       }
       if (
         result.kind === "unknown" ||
@@ -188,15 +202,28 @@ export function useThreadPaneRead(
           visit.getUncertainty()?.action !== "auto"
         )
           setManual({ status: "checked", mark });
+        setCommandMark(mark);
         inbox.observeRead(mark);
       }
     } catch (error) {
       if (!signal.aborted) handleError(error, visit, onRevoked);
     }
   }
-  const mark = manual?.mark ?? listed ?? observation;
+  const mark =
+    manual?.mark ??
+    listed ??
+    (typeof observation === "object" ? observation : undefined);
+  const known = commandMark ?? mark;
+  const action = known
+    ? known.unreadReplies > 0
+      ? ("read" as const)
+      : ("unread" as const)
+    : observation === "missing"
+      ? ("unread" as const)
+      : undefined;
   return {
     visit,
+    action,
     denied,
     manual,
     markFromPost,

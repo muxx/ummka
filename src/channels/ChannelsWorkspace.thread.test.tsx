@@ -14258,3 +14258,73 @@ test("marking B in the thread list leaves A open at its reading position with it
   expect(feed.scrollTop).toBe(73);
   expect(document.activeElement).toBe(trigger);
 });
+
+test.each([false, true])(
+  "the header marks the last reply and clears the divider, including archived discussions (archived: %s)",
+  async (archived) => {
+    const account = mount(true, true, { archived });
+    account.markThreadUnreadFromPost.mockResolvedValue({
+      id: root.id,
+      unreadReplies: 1,
+      unreadMentions: 0,
+      lastViewedAt: reply.createAt - 1,
+    });
+    account.markFollowedThreadRead.mockResolvedValue({
+      id: root.id,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      lastViewedAt: reply.createAt,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText(reply.message);
+    const editor = archived
+      ? null
+      : await pane.findByRole<HTMLTextAreaElement>("textbox", {
+          name: "Reply in thread…",
+        });
+    if (editor)
+      fireEvent.change(editor, { target: { value: "A draft in the thread" } });
+    const header = await pane.findByRole("button", {
+      name: "Discussion actions",
+    });
+    const pages = account.readThreadPage.mock.calls.length;
+    for (const name of ["Mark as unread", "Mark as read"]) {
+      fireEvent.click(header);
+      const menu = within(
+        await screen.findByRole("dialog", { name: "Discussion actions" }),
+      );
+      fireEvent.click(menu.getByRole("button", { name }));
+      if (name === "Mark as unread") {
+        const divider = await pane.findByRole("separator", {
+          name: "Unread replies",
+        });
+        expect(
+          divider
+            .closest(".thread-reply")
+            ?.querySelector("[data-post-id]")
+            ?.getAttribute("data-post-id"),
+        ).toBe(reply.id);
+        expect(
+          account.markThreadUnreadFromPost.mock.lastCall?.[1],
+        ).toMatchObject({ id: reply.id, rootId: root.id });
+      } else {
+        await waitFor(() =>
+          expect(
+            pane.queryByRole("separator", { name: "Unread replies" }),
+          ).toBeNull(),
+        );
+        expect(
+          account.markFollowedThreadRead.mock.lastCall?.slice(0, 2),
+        ).toEqual([team.id, root.id]);
+      }
+      expect(account.readThreadPage.mock.calls.length).toBe(pages);
+      expect(document.activeElement).toBe(header);
+      if (editor) expect(editor.value).toBe("A draft in the thread");
+    }
+  },
+);

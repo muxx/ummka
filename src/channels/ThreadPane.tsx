@@ -14,6 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
@@ -39,6 +40,7 @@ import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
+import { ThreadReadAction } from "./ThreadReadAction.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   formatReplyCount,
@@ -182,6 +184,8 @@ type Props = {
     typingAuthor?: TimelineAuthor,
   ) => ReactNode;
   reading?: {
+    compact: boolean;
+    status: (text: string) => void;
     account: AccountThreadReads;
     inbox: ThreadInboxModel | null;
     initial?: ThreadInboxRow;
@@ -375,6 +379,10 @@ export function ThreadPane(props: Props) {
     for (const [postId, kind] of historyAccess.unavailablePosts ?? [])
       reader.restrictHistory({ kind, postId });
   }, [session, historyAccess, post, read.denied]);
+  useEffect(() => {
+    if (read.manual?.status === "confirmed" && read.manual.postId)
+      eventReader.current?.rememberFollowing(true);
+  }, [eventReader, read.manual]);
   if (!session) return <div role="status">{copy[props.locale].loading}</div>;
   const personalUnread = collapsedThreads
     ? read.visit &&
@@ -388,9 +396,7 @@ export function ThreadPane(props: Props) {
             read.manual?.status === "writing" ||
             read.manual?.status === "unknown",
           mark(target: LocalPost) {
-            void read.markFromPost(target).then((confirmed) => {
-              if (confirmed) session.reader.rememberFollowing(true);
-            });
+            void read.markFromPost(target);
           },
         }
       : undefined
@@ -412,6 +418,7 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
+        commandAction={read.action}
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
         confirmView={
@@ -435,6 +442,9 @@ function ThreadContent({
   reader,
   following,
   controlsHost,
+  reading,
+  teamId,
+  commandAction,
   collapsedThreads,
   connection,
   userId,
@@ -464,6 +474,7 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  commandAction?: "read" | "unread";
   lastViewedAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: (signal: AbortSignal) => Promise<void>;
@@ -751,7 +762,7 @@ function ThreadContent({
   const observed = review?.mark;
   const boundary = observed?.lastViewedAt ?? lastViewedAt;
   const position =
-    observed?.unreadReplies === 0
+    (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition(
           boundary !== undefined
@@ -762,7 +773,9 @@ function ThreadContent({
     manual?.postId ??
     (position?.kind === "found"
       ? position.postId
-      : !observed && unseenReply?.reader === reader
+      : !observed &&
+          manual?.mark?.unreadReplies !== 0 &&
+          unseenReply?.reader === reader
         ? unseenReply.id
         : undefined);
   function acceptedReply(postId: string, pendingId?: string) {
@@ -1061,7 +1074,7 @@ function ThreadContent({
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />
         )}
-        {!deletedRoot && manual?.status === "confirmed" && (
+        {!deletedRoot && manual?.status === "confirmed" && manual.postId && (
           <span className="post-action-announcement" role="status">
             {text.personalConfirmed}
           </span>
@@ -1091,6 +1104,42 @@ function ThreadContent({
             )}
           </div>
         )}
+        {canReply &&
+          mayOpen &&
+          controlsHost &&
+          reading?.inbox &&
+          commandAction &&
+          createPortal(
+            <ThreadReadAction
+              placement="header"
+              action={commandAction}
+              commands={{
+                account: connection,
+                reads: reading.account,
+                teamId,
+                sessionIssue,
+              }}
+              row={{
+                id: reader.rootId,
+
+                replyCount,
+                lastReplyAt: root?.threadSummary?.lastReplyAt,
+              }}
+              model={reading.inbox}
+              channelId={post.channelId}
+              online={online}
+              compact={reading.compact}
+              locale={locale}
+              currentLastReply={() => {
+                const snapshot = reader.getSnapshot();
+                return snapshot.down.status === "end"
+                  ? snapshot.replies.at(-1)
+                  : undefined;
+              }}
+              status={reading.status}
+            />,
+            controlsHost,
+          )}
         {canReply && mayOpen && following && controlsHost && (
           <ThreadFollowButton
             control={following}

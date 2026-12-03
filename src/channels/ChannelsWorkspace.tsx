@@ -485,6 +485,7 @@ export function ChannelsWorkspace({
   const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
     null,
   );
+  const [threadActionStatus, setThreadActionStatus] = useState("");
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
   );
@@ -5647,13 +5648,15 @@ export function ChannelsWorkspace({
             ? {
                 id: paneId,
                 title: text.thread,
-                subtitle: inbox.slow
-                  ? inboxText.refreshingWindow
-                  : selection && panePost
-                    ? inboxRoomName(panePost.channelId)
-                    : channel?.id === panePost?.channelId
-                      ? roomTitle
-                      : undefined,
+                subtitle:
+                  threadActionStatus ||
+                  (inbox.slow
+                    ? inboxText.refreshingWindow
+                    : selection && panePost
+                      ? inboxRoomName(panePost.channelId)
+                      : channel?.id === panePost?.channelId
+                        ? roomTitle
+                        : undefined),
                 unavailable:
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",
@@ -5726,6 +5729,8 @@ export function ChannelsWorkspace({
                         : undefined
                     }
                     reading={{
+                      compact,
+                      status: setThreadActionStatus,
                       account: workspace.threadReads,
                       inbox: inbox.model,
                       initial: selectionRow,

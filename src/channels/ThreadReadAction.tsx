@@ -1,6 +1,7 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import type { ThreadPost } from "../mattermost/thread-following.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
 import type {
   AccountThreadReads,
@@ -14,7 +15,9 @@ import type {
 } from "./use-workspace-thread-inbox.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
-export type ThreadListCommands = {
+const inaccessiblePage = Symbol("Inaccessible thread page");
+
+export type ThreadReadCommands = {
   account: Pick<
     Awaited<ReturnType<typeof openAccountRestConnection>>,
     "lifetime" | "readThreadPage"
@@ -24,24 +27,33 @@ export type ThreadListCommands = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
-export function ThreadListReadAction({
+export function ThreadReadAction({
   commands,
   row,
+  action,
   channelId,
   model,
   online,
   compact,
   locale,
+  currentLastReply,
+  placement,
   status,
 }: {
-  commands: ThreadListCommands;
-  row: ThreadInboxRow;
+  commands: ThreadReadCommands;
+  row: Pick<ThreadInboxRow, "id"> & {
+    replyCount?: number;
+    lastReplyAt?: number;
+  };
+  placement: "header" | "list";
+  action: "read" | "unread";
+  currentLastReply?: () => ThreadPost | undefined;
   channelId: string;
   model: ThreadInboxModel;
   online: boolean;
   compact: boolean;
   locale: EntryLanguage;
-  status: (text: string, transient?: boolean) => void;
+  status: (text: string) => void;
 }) {
   const { account, reads, teamId, sessionIssue } = commands;
   const target = { teamId, channelId, rootId: row.id };
@@ -53,14 +65,37 @@ export function ThreadListReadAction({
   const [needsCheck, setNeedsCheck] = useState(false);
   const checked =
     useRef<ReturnType<ThreadReadVisit["getUncertainty"]>>(undefined);
-  const unread = row.unreadReplies > 0;
+  const [feedback, setFeedback] = useState<{
+    value: string;
+    transient?: boolean;
+  }>();
+  const showStatus = useEffectEvent(status);
+  useEffect(() => {
+    if (!feedback) return;
+    showStatus(feedback.value);
+    const timer = feedback.transient
+      ? setTimeout(() => setFeedback(undefined), 2600)
+      : undefined;
+    return () => {
+      clearTimeout(timer);
+      showStatus("");
+    };
+  }, [feedback]);
+  function report(value: string, transient?: boolean) {
+    setFeedback({ value, transient });
+  }
+  const unread = action === "read";
   const empty = !unread && row.replyCount === 0;
   const available = () =>
     !account.lifetime.aborted && !model.isRootUnavailable(row.id);
   async function lastReply(signal: AbortSignal) {
-    const saved = model.knownLastReply(channelId, row.id, row.lastReplyAt);
+    const saved =
+      currentLastReply?.() ??
+      (row.lastReplyAt === undefined
+        ? undefined
+        : model.knownLastReply(channelId, row.id, row.lastReplyAt));
     if (saved) return saved;
-    status(text.findingLastReply);
+    report(text.findingLastReply);
     let cursor: ThreadPageRequest["cursor"];
     do {
       const page = await account.readThreadPage(
@@ -74,10 +109,11 @@ export function ThreadListReadAction({
         signal,
       );
       signal.throwIfAborted();
-      if (!available() || page.kind === "inaccessible") return null;
+      if (!available()) return null;
+      if (page.kind === "inaccessible") throw inaccessiblePage;
       const reply = page.replies[0];
       if (reply) {
-        status(text.marking);
+        report(text.marking);
         return { id: reply.id, rootId: row.id };
       }
       cursor = page.next ?? undefined;
@@ -90,7 +126,7 @@ export function ThreadListReadAction({
     setMenu(false);
     anchor.current?.focus({ preventScroll: true });
     if (!online) {
-      status(text.markOffline);
+      report(text.markOffline);
       return;
     }
     if (!available()) return;
@@ -99,48 +135,52 @@ export function ThreadListReadAction({
       await reads.withManualTarget(target, async (command) => {
         const unknown = command.getUncertainty();
         if (unknown && needsCheck) {
-          status(text.checkingMark);
+          report(text.checkingMark);
           const mark = await command.observe(account.lifetime);
           if (!available()) return;
           checked.current = unknown;
           setNeedsCheck(false);
           model.observeRead(mark);
-          status(text.markChecked, true);
+          report(text.markChecked, true);
           return;
         }
         if (unknown && checked.current !== unknown) {
           setNeedsCheck(true);
-          status(text.markUnknown);
+          report(text.markUnknown);
           return;
         }
         checked.current = undefined;
-        status(text.marking);
+        report(text.marking);
         const result = await command.manual(
           unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
           unknown,
         );
         if (!available()) return;
         if (result.kind === "confirmed") {
-          status(unread ? text.markedRead : text.markedUnread, true);
+          report(unread ? text.markedRead : text.markedUnread, true);
           await model.confirmRead(result.mark);
         } else if (
           result.kind === "unknown" ||
           (result.kind === "not-sent" && result.reason === "previous-unknown")
         ) {
           setNeedsCheck(true);
-          status(text.markUnknown);
+          report(text.markUnknown);
         } else if (result.kind === "not-sent" && result.reason === "empty") {
-          status(text.noReplies);
+          report(text.noReplies);
         } else if ("error" in result && result.error) {
           throw result.error;
-        } else status(text.markFailed);
+        } else report(text.markFailed);
       });
     } catch (error) {
       if (!available()) return;
+      if (error === inaccessiblePage) {
+        report(text.limited);
+        return;
+      }
       const failure = workspaceFailure(error, "network");
       if (failure === "unauthorized" || failure === "session")
         sessionIssue(failure);
-      status(text.markFailed);
+      report(text.markFailed);
     } finally {
       setBusy(false);
     }
@@ -148,7 +188,11 @@ export function ThreadListReadAction({
   return (
     <>
       <button
-        className="inbox-actions-trigger channels-icon-action"
+        className={
+          placement === "list"
+            ? "inbox-actions-trigger channels-icon-action"
+            : "channels-icon-action pane-header-action"
+        }
         type="button"
         ref={anchor}
         aria-label={text.actions}
