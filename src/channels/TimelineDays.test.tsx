@@ -36,7 +36,10 @@ function post(id: string, createAt: number, changes?: Partial<LocalPost>) {
 function timeline(
   messages: TimelineMessage[],
   options?: Partial<
-    Pick<Parameters<typeof TimelineDays>[0], "timeZone" | "author" | "boundary">
+    Pick<
+      Parameters<typeof TimelineDays>[0],
+      "timeZone" | "author" | "boundary" | "unreadId"
+    >
   >,
 ) {
   return (
@@ -48,8 +51,12 @@ function timeline(
       unknownDate="Unknown date"
       {...options}
     >
-      {(row, continuation) => (
-        <article key={row.id} data-continuation={continuation || undefined}>
+      {(row, continuation, hasContinuation) => (
+        <article
+          key={row.id}
+          data-continuation={continuation || undefined}
+          data-has-continuation={hasContinuation || undefined}
+        >
           {row.id}
         </article>
       )}
@@ -60,6 +67,10 @@ const continued = () =>
   screen
     .getAllByRole("article")
     .map((row) => row.hasAttribute("data-continuation"));
+const followed = () =>
+  screen
+    .getAllByRole("article")
+    .map((row) => row.hasAttribute("data-has-continuation"));
 
 test("starts after the exact threshold, local day, and a supplied separator", () => {
   const rows = [
@@ -76,12 +87,17 @@ test("starts after the exact threshold, local day, and a supplied separator", ()
   };
   const { rerender } = render(timeline(rows, { boundary }));
   expect(continued()).toEqual([false, false, true, false, false, true]);
+  expect(followed()).toEqual([false, true, false, false, true, false]);
   expect(
     screen.getByRole("separator", { name: "Unread replies" }).nextElementSibling
       ?.textContent,
   ).toBe("across divider");
   rerender(timeline(rows, { boundary, timeZone: "America/Los_Angeles" }));
   expect(continued()).toEqual([false, true, true, false, false, true]);
+  expect(followed()).toEqual([true, true, false, false, true, false]);
+  rerender(timeline(rows, { boundary, unreadId: "below threshold" }));
+  expect(continued()).toEqual([false, false, false, false, false, true]);
+  expect(followed()).toEqual([false, false, false, false, true, false]);
 });
 
 test.each([

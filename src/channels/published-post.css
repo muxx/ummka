@@ -105,7 +105,6 @@
 }
 .published-post pre {
   box-sizing: border-box;
-  margin-block: 4px;
   max-inline-size: 100%;
   overflow-x: auto;
   tab-size: 4;

@@ -738,7 +738,11 @@ function ThreadContent({
           resolve,
         )
       : null;
-  function renderReply(row: TimelineMessage, continuation: boolean) {
+  function renderReply(
+    row: TimelineMessage,
+    continuation: boolean,
+    hasContinuation: boolean,
+  ) {
     return (
       <div key={row.localId ?? row.id} className="thread-reply">
         {row.id === firstUnread && (
@@ -755,7 +759,8 @@ function ThreadContent({
         )}
         <TimelinePost
           post={row}
-          continuation={continuation && row.id !== (firstUnread ?? live.marker)}
+          continuation={continuation}
+          hasContinuation={hasContinuation}
           addressed={row.id === post.id}
           focusable
           inThread
@@ -885,6 +890,7 @@ function ThreadContent({
             messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
             locale={locale}
             author={resolve}
+            unreadId={firstUnread ?? live.marker}
             unknownDate={text.unknownDate}
             boundary={
               !waitingForReplies && !deletedRoot
