@@ -106,6 +106,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
                 3 => ("gif", "image/gif"),
                 4 => ("webp", "image/webp"),
                 5 => ("avif", "image/avif"),
+                6 => ("heif", "image/heif"),
                 _ => return Err(Error::Unavailable),
             };
             (
