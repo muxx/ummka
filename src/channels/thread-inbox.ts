@@ -16,10 +16,15 @@ import type {
 import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Account = ReturnType<typeof accountFollowedThreads>;
-type Reader = Pick<Account, "readFollowedThreads" | "readFollowedThreadTotals">;
-type Row = Awaited<
-  ReturnType<Reader["readFollowedThreads"]>
->["items"][number] & {
+type PageRead = Account["readFollowedThreads"];
+type Reader = Pick<Account, "readFollowedThreadTotals"> & {
+  publishFollowedThreads(
+    query: Parameters<PageRead>[0],
+    signal: AbortSignal,
+    publish: (rows: Awaited<ReturnType<PageRead>>["items"]) => void,
+  ): ReturnType<PageRead>;
+};
+type Row = Awaited<ReturnType<PageRead>>["items"][number] & {
   removedRoot?: RemovedThreadRoot;
   limitedChannel?: string;
 };
@@ -356,6 +361,38 @@ export function openThreadInbox(
                 access,
               );
           },
+          {
+            *current() {
+              for (const { post } of roots.values())
+                if (post?.channelId === channelId) yield post;
+            },
+            apply({ bodies, threadId }) {
+              let changed = false;
+              for (const [id, post] of Object.entries(bodies)) {
+                if (threadId && threadId !== id) continue;
+                const current = roots.get(id);
+                if (current?.post?.channelId !== channelId) continue;
+                if (post) {
+                  roots.set(id, {
+                    order: ++pageReadOrder,
+                    post: withKnownFileNames(post, current.post),
+                  });
+                } else {
+                  roots.set(id, {
+                    order: ++pageReadOrder,
+                    post: null,
+                    limitedChannel: channelId,
+                  });
+                  discardRootWindow(id);
+                }
+                changed = true;
+              }
+              if (changed) {
+                updatePageRoots();
+                publish();
+              }
+            },
+          },
         ),
       );
     }
@@ -519,7 +556,7 @@ export function openThreadInbox(
   }
   function run(
     key: Key,
-    read: (signal: AbortSignal) => Promise<void>,
+    read: (signal: AbortSignal) => Promise<(() => void) | undefined>,
     refreshing = false,
   ) {
     if (closed) return Promise.resolve();
@@ -530,7 +567,8 @@ export function openThreadInbox(
     const request = Promise.resolve().then(async () => {
       if (signal.aborted) return;
       try {
-        await read(signal);
+        const commit = await read(signal);
+        if (!signal.aborted) commit?.();
       } catch (error) {
         if (signal.aborted) return;
         const status = workspaceFailure(error, "network");
@@ -591,19 +629,22 @@ export function openThreadInbox(
     return run("totals", async (signal) => {
       const value = await account.readFollowedThreadTotals(teamId, signal);
       if (signal.aborted) return;
-      const gainedUnread =
-        counts.value?.totalUnreadThreads === 0 && value.totalUnreadThreads > 0;
-      counts = { status: "ready", value };
-      const unread = pages.unread;
-      if (
-        gainedUnread &&
-        unread.status === "ready" &&
-        unread.rows?.every((row) => row.id === retainedReadId) &&
-        unread.nextBefore === null
-      ) {
-        pages.unread = { ...unread, status: "idle" };
-        cursors.unread.clear();
-      }
+      return () => {
+        const gainedUnread =
+          counts.value?.totalUnreadThreads === 0 &&
+          value.totalUnreadThreads > 0;
+        counts = { status: "ready", value };
+        const unread = pages.unread;
+        if (
+          gainedUnread &&
+          unread.status === "ready" &&
+          unread.rows?.every((row) => row.id === retainedReadId) &&
+          unread.nextBefore === null
+        ) {
+          pages.unread = { ...unread, status: "idle" };
+          cursors.unread.clear();
+        }
+      };
     });
   }
   function fetchPage(
@@ -636,46 +677,52 @@ export function openThreadInbox(
         let nextBefore = before;
         for (let index = 0; index < depth; index++) {
           const order = ++pageReadOrder;
-          const page = await account.readFollowedThreads(
+          const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
             signal,
+            (rows) => {
+              if (signal.aborted) return;
+              // Subscribe before the account FIFO releases the checked preview page.
+              for (const row of rows) {
+                observed.set(row.id, row);
+                acceptPreview(row, order, refreshing);
+              }
+              syncHistorySubscriptions();
+            },
           );
           if (signal.aborted) return;
-          // A later SQLite receipt must also reach a newly listed root while
-          // the remaining pages are in flight. List membership changes only
-          // after the full refresh succeeds.
-          for (const row of page.items) {
-            observed.set(row.id, row);
-            acceptPreview(row, order, refreshing);
-          }
-          syncHistorySubscriptions();
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))
             throw Error("Repeated Mattermost thread list cursor.");
           nextCursors.add(nextBefore);
         }
-        const previous = pages[filter].rows ?? [];
-        const ids = new Set(previous.map((row) => row.id));
-        const items = [...observed.values()];
-        let rows = before
-          ? previous.concat(items.filter((row) => !ids.has(row.id)))
-          : items;
-        const retained =
-          !before && filter === "unread"
-            ? previous.find((row) => row.id === retainedReadId)
-            : undefined;
-        if (retained) {
-          if (rows.some((row) => row.id === retained.id)) retainedReadId = null;
-          else rows = [retained, ...rows];
-        }
-        cursors[filter] = nextCursors;
-        pages[filter] = {
-          status: "ready",
-          rows,
-          nextBefore: nextBefore ?? null,
+        // A ready page must be able to start its next read immediately, even
+        // when totals publish while this request is settling.
+        return () => {
+          const previous = pages[filter].rows ?? [];
+          const ids = new Set(previous.map((row) => row.id));
+          const items = [...observed.values()];
+          let rows = before
+            ? previous.concat(items.filter((row) => !ids.has(row.id)))
+            : items;
+          const retained =
+            !before && filter === "unread"
+              ? previous.find((row) => row.id === retainedReadId)
+              : undefined;
+          if (retained) {
+            if (rows.some((row) => row.id === retained.id))
+              retainedReadId = null;
+            else rows = [retained, ...rows];
+          }
+          cursors[filter] = nextCursors;
+          pages[filter] = {
+            status: "ready",
+            rows,
+            nextBefore: nextBefore ?? null,
+          };
+          updatePageRoots();
         };
-        updatePageRoots();
       },
       refreshing,
     );

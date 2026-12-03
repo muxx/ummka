@@ -1344,6 +1344,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect("markThreadUnreadFromPost" in connection).toBe(false);
   expect("readFollowedThreadState" in connection).toBe(false);
   expect("readFollowedThreads" in connection).toBe(false);
+  expect("publishFollowedThreads" in connection).toBe(false);
   expect("readFollowedThreadTotals" in connection).toBe(false);
   expect("changeOwnMembership" in connection).toBe(false);
   expect("readManagedChannelCategories" in connection).toBe(false);
@@ -1445,6 +1446,7 @@ test("opens a native account by installation and user ID", async () => {
     "patchOwnProfileFields",
     "patchTeamChannel",
     "presence",
+    "publishFollowedThreads",
     "readAccountDirectory",
     "readAssociatedMentionGroups",
     "readAttachmentImage",

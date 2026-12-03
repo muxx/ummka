@@ -209,9 +209,17 @@ impl Session {
         let ticket = self.take_history_load(load)?;
         self.with_history(sessions, move |view| {
             // Consume the ticket even when the renderer submits an invalid page.
-            let page: ChannelHistoryPage =
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct PageInput {
+                #[serde(flatten)]
+                page: ChannelHistoryPage,
+                #[serde(default)]
+                mounted_previews: Vec<crate::history::ThreadPreview>,
+            }
+            let input: PageInput =
                 serde_json::from_value(page).map_err(|_| HistoryError::InvalidPost)?;
-            view.commit_channel_window(ticket, &page)
+            view.commit_with_previews(ticket, &input.page, &input.mounted_previews)
         })
         .await
     }

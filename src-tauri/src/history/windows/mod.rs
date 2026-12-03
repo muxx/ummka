@@ -53,6 +53,27 @@ pub struct ChannelHistoryPage {
 }
 
 impl ChannelHistoryPage {
+    /// The channel limit includes every thread, including a focused response with both limits.
+    pub(super) fn restricted_scope(&self) -> Option<(&str, Option<&str>)> {
+        if self.first_inaccessible_post_time.unwrap_or(0) > 0 {
+            return Some((
+                &self.channel_id,
+                match &self.source {
+                    WindowSource::Thread { root_id } => Some(root_id),
+                    _ => None,
+                },
+            ));
+        }
+        match &self.source {
+            WindowSource::Focused {
+                thread_root_id: Some(id),
+                thread_cutoff,
+                ..
+            } if *thread_cutoff > 0 => Some((&self.channel_id, Some(id))),
+            _ => None,
+        }
+    }
+
     pub(super) fn validate(&self, channel: &str) -> Result<(), HistoryError> {
         if self.channel_id != channel
             || self

@@ -93,7 +93,10 @@ import {
   readChannelDirectoryPage,
   searchChannelDirectory,
 } from "./channel-directory-page.ts";
-import { createChannelHistoryChanges } from "./channel-history-changes.ts";
+import {
+  type CheckedThreadPreviews,
+  createChannelHistoryChanges,
+} from "./channel-history-changes.ts";
 import {
   type ChannelRefreshRequest,
   type ChannelRefreshResult,
@@ -674,6 +677,56 @@ export async function openAccountRestConnection(
   );
   const commands = new CommandsApi(config);
   const followedThreads = accountFollowedThreads(config, readWhileOpen);
+  async function readCheckedThreadPage(
+    query: Parameters<typeof followedThreads.readFollowedThreads>[0],
+    signal?: AbortSignal,
+    publish?: (
+      rows: Awaited<
+        ReturnType<typeof followedThreads.readFollowedThreads>
+      >["items"],
+    ) => void,
+  ) {
+    const page = await followedThreads.readFollowedThreads(query, signal);
+    const previews = page.items.flatMap(({ post }) =>
+      post
+        ? [
+            {
+              id: post.id,
+              channelId: post.channelId,
+              createAt: post.createAt,
+              updateAt: post.updateAt,
+            },
+          ]
+        : [],
+    );
+
+    return readWhileOpen(
+      () =>
+        historyChanges.publishAfterCommit(async () => {
+          signal?.throwIfAborted();
+          const checked = previews.length
+            ? await invoke<Record<string, (typeof page.items)[number]["post"]>>(
+                "check_thread_previews",
+                { rid, previews },
+              )
+            : {};
+          signal?.throwIfAborted();
+          const checkedPage = {
+            ...page,
+            items: page.items.map((row) => {
+              if (!row.post || !Object.hasOwn(checked, row.id)) return row;
+              const post = checked[row.id];
+              return post
+                ? { ...row, post }
+                : { ...row, post: null, limitedChannel: row.post.channelId };
+            }),
+          };
+          publish?.(checkedPage.items);
+          return checkedPage;
+        }),
+      signal,
+    );
+  }
   const search = accountSearch(config, readWhileOpen);
   const publishedEmoji = publishedCustomEmojiIds(
     (name, signal) => readCustomEmoji(config, name, signal),
@@ -689,15 +742,35 @@ export async function openAccountRestConnection(
     publishAfterCommit: historyChanges.publishAfterCommit,
     begin: (channelId: string) =>
       invoke<number>("begin_channel_history_load", { rid, channelId }),
-    store: <Result = ChannelRefreshResult>(load: number, page: object) =>
-      invoke<Result & { confirmed: string[]; withheld?: string[] }>(
-        "store_channel_history_page",
+    async store<Result = ChannelRefreshResult>(
+      load: number,
+      page: {
+        channelId: string;
+        firstInaccessiblePostTime?: number;
+        source: {
+          kind: string;
+          threadCutoff?: number;
+          [field: string]: unknown;
+        };
+        [field: string]: unknown;
+      },
+    ) {
+      const previews =
+        page.firstInaccessiblePostTime || page.source.threadCutoff
+          ? historyChanges.mountedPreviews(page.channelId)
+          : [];
+      const { previewAccess, ...result } = await invoke<
         {
-          rid,
-          load,
-          page,
-        },
-      ),
+          previewAccess?: CheckedThreadPreviews;
+        } & Result & { confirmed: string[]; withheld?: string[] }
+      >("store_channel_history_page", {
+        rid,
+        load,
+        page: previews.length ? { ...page, mountedPreviews: previews } : page,
+      });
+      if (previewAccess) historyChanges.publishPreviews(previewAccess);
+      return result as Result & { confirmed: string[]; withheld?: string[] };
+    },
     cancel: async (load: number) => {
       try {
         await invoke<void>("cancel_channel_history_load", { rid, load });
@@ -1259,46 +1332,8 @@ export async function openAccountRestConnection(
       },
     }),
     ...followedThreads,
-    async readFollowedThreads(
-      ...args: Parameters<typeof followedThreads.readFollowedThreads>
-    ) {
-      const [query, signal] = args;
-      const page = await followedThreads.readFollowedThreads(query, signal);
-      const previews = page.items.flatMap(({ post }) =>
-        post
-          ? [
-              {
-                id: post.id,
-                channelId: post.channelId,
-                createAt: post.createAt,
-                updateAt: post.updateAt,
-              },
-            ]
-          : [],
-      );
-      if (!previews.length) return page;
-      return readWhileOpen(
-        () =>
-          historyChanges.publishAfterCommit(async () => {
-            signal?.throwIfAborted();
-            const checked = await invoke<
-              Record<string, (typeof page.items)[number]["post"]>
-            >("check_thread_previews", { rid, previews });
-            signal?.throwIfAborted();
-            return {
-              ...page,
-              items: page.items.map((row) => {
-                if (!row.post || !Object.hasOwn(checked, row.id)) return row;
-                const post = checked[row.id];
-                return post
-                  ? { ...row, post }
-                  : { ...row, post: null, limitedChannel: row.post.channelId };
-              }),
-            };
-          }),
-        signal,
-      );
-    },
+    readFollowedThreads: readCheckedThreadPage,
+    publishFollowedThreads: readCheckedThreadPage,
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
     ...accountCollectionActions(config, userId, readWhileOpen, savedPosts),
     getSavedPostPresentation: savedPosts.getPresentation,

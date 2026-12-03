@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "../App.tsx";
+import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
@@ -296,6 +297,7 @@ export function fixture({
         totalUnreadMentions: 0,
         totalUnreadUrgentMentions: 0,
       }),
+    publishFollowedThreads,
     readFollowedThreads: vi
       .fn<Account["readFollowedThreads"]>()
       .mockResolvedValue({ items: [], nextBefore: null }),

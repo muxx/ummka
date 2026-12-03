@@ -2,11 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   Configuration,
+  PostsApi,
   ResponseError,
   ThreadsApi,
   type UserThreads,
   UserThreadsFromJSON,
 } from "../../vendor/mattermost/index.js";
+import { openThreadInbox } from "../channels/thread-inbox.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
@@ -334,3 +336,89 @@ test("an account reopens thread previews through a single local history check", 
   expect(page.nextBefore).toBe(second);
   await account.close();
 });
+
+test.each([false, true])(
+  "a cutoff checks a mounted or just checked list root without another list read (held: %s)",
+  async (held) => {
+    const raw = UserThreadsFromJSON({ ...zero, threads: [thread(first)] });
+    const read = vi
+      .spyOn(ThreadsApi.prototype, "getUserThreads")
+      .mockResolvedValue(raw);
+    const recent = vi
+      .spyOn(PostsApi.prototype, "getPostsForChannel")
+      .mockResolvedValue({
+        order: [],
+        posts: {},
+        firstInaccessiblePostTime: 80,
+      });
+    let finish!: () => void;
+    const checked = new Promise<Record<string, null>>((resolve) => {
+      finish = () => resolve({});
+    });
+    const store = vi
+      .mocked(invoke)
+      .mockImplementation(async (command, args) => {
+        if (
+          command === "open_rest_connection" ||
+          command === "begin_channel_history_load"
+        )
+          return 470;
+        if (command === "check_thread_previews") return held ? checked : {};
+        if (command === "store_channel_history_page") {
+          const expected = {
+            id: first,
+            channelId: channel,
+            createAt: 70,
+            updateAt: 70,
+          };
+          expect(args).toMatchObject({ page: { mountedPreviews: [expected] } });
+          return {
+            kind: "applied",
+            confirmed: [],
+            previewAccess: {
+              channelId: channel,
+              threadId: null,
+              bodies: { [first]: null },
+            },
+          };
+        }
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/sub",
+      user,
+    );
+    const inbox = openThreadInbox(
+      account,
+      team,
+      account.subscribeToChannelHistory,
+    );
+    try {
+      const opening = inbox.show("followed");
+      await vi.waitFor(() =>
+        expect(store).toHaveBeenCalledWith(
+          "check_thread_previews",
+          expect.anything(),
+        ),
+      );
+      if (!held) {
+        await opening;
+        expect(inbox.getSnapshot().page.rows?.[0].post?.id).toBe(first);
+      }
+      const limit = account.refreshChannelHistory({
+        kind: "latest",
+        channelId: channel,
+        collapsedThreads: false,
+      });
+      await vi.waitFor(() => expect(recent).toHaveBeenCalledTimes(1));
+      finish();
+      await Promise.all([opening, limit]);
+      expect(inbox.getSnapshot().page.rows?.[0].post).toBeNull();
+      expect(inbox.isRootLimited(first)).toBe(true);
+      expect(read.mock.calls.filter(([q]) => !q.totalsOnly)).toHaveLength(1);
+    } finally {
+      finish();
+      inbox.close();
+      await account.close();
+    }
+  },
+);

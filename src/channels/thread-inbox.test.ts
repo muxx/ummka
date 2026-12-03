@@ -1,11 +1,15 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import {
+  type FollowedPageRead,
+  publishFollowedThreads,
+} from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelPostChanges } from "../mattermost/channel-post-records.ts";
 import { openThreadInbox, type ParkedThreadWindow } from "./thread-inbox.ts";
 
 type Reader = Parameters<typeof openThreadInbox>[0];
-type Page = Awaited<ReturnType<Reader["readFollowedThreads"]>>;
+type Page = Awaited<ReturnType<FollowedPageRead>>;
 const teamId = "t".repeat(26);
 const row = (id: string, time = 50): Page["items"][number] => ({
   id: id.repeat(26),
@@ -31,7 +35,8 @@ const page = (items: Page["items"], more = false): Page => ({
 });
 function setup() {
   const account = {
-    readFollowedThreads: vi.fn<Reader["readFollowedThreads"]>(),
+    publishFollowedThreads,
+    readFollowedThreads: vi.fn<FollowedPageRead>(),
     readFollowedThreadTotals: vi
       .fn<Reader["readFollowedThreadTotals"]>()
       .mockResolvedValue(totals),

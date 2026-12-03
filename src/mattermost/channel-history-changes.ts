@@ -1,6 +1,6 @@
 import type { ChannelPostChange } from "./channel-post-records.ts";
 import type { ReactionPublication } from "./live-post-reactions.ts";
-import type { LiveHistoryAccess } from "./local-history.ts";
+import type { LiveHistoryAccess, LocalPost } from "./local-history.ts";
 
 type Listener = (
   source?: AbortSignal,
@@ -10,8 +10,21 @@ type Listener = (
   reaction?: ReactionPublication,
   access?: readonly LiveHistoryAccess[],
 ) => void;
+type Preview = Pick<LocalPost, "id" | "channelId" | "createAt" | "updateAt">;
+export type CheckedThreadPreviews = {
+  channelId: string;
+  threadId: string | null;
+  bodies: Record<string, LocalPost | null>;
+};
+type PreviewObserver = {
+  current(): Iterable<Preview>;
+  apply(result: CheckedThreadPreviews): void;
+};
 type AccountKey = string | symbol;
-type Audience = { channels: Map<string, Set<Listener>>; handles: number };
+type Audience = {
+  channels: Map<string, Map<Listener, PreviewObserver | undefined>>;
+  handles: number;
+};
 const audiences = new Map<string, Audience>();
 const publications = new Map<AccountKey, Promise<void>>();
 
@@ -19,7 +32,7 @@ const publications = new Map<AccountKey, Promise<void>>();
 export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
   const audience = (account && audiences.get(account)) || {
-    channels: new Map<string, Set<Listener>>(),
+    channels: new Map<string, Map<Listener, PreviewObserver | undefined>>(),
     handles: 0,
   };
   audience.handles++;
@@ -28,7 +41,8 @@ export function createChannelHistoryChanges(account?: string) {
   const subscriptions = new Set<() => void>();
   let closed = false;
   function emit(channelId: string, args: Parameters<Listener>) {
-    for (const listener of channels.get(channelId) ?? []) listener(...args);
+    for (const listener of channels.get(channelId)?.keys() ?? [])
+      listener(...args);
   }
   return {
     async publishAfterCommit<T>(operation: () => Promise<T>) {
@@ -46,12 +60,18 @@ export function createChannelHistoryChanges(account?: string) {
         if (publications.get(key) === finished) publications.delete(key);
       }
     },
-    subscribe(channelId: string, listener: Listener) {
+    subscribe(
+      channelId: string,
+      listener: Listener,
+      previews?: PreviewObserver,
+    ) {
       if (closed) return () => {};
-      const listeners = channels.get(channelId) ?? new Set<Listener>();
+      const listeners =
+        channels.get(channelId) ??
+        new Map<Listener, PreviewObserver | undefined>();
       channels.set(channelId, listeners);
       const receive: Listener = (...args) => listener(...args);
-      listeners.add(receive);
+      listeners.set(receive, previews);
       function unsubscribe() {
         listeners.delete(receive);
         if (!listeners.size && channels.get(channelId) === listeners)
@@ -60,6 +80,27 @@ export function createChannelHistoryChanges(account?: string) {
       }
       subscriptions.add(unsubscribe);
       return unsubscribe;
+    },
+    mountedPreviews(channelId: string) {
+      const byId = new Map<string, Preview>();
+      for (const observer of channels.get(channelId)?.values() ?? []) {
+        if (!observer) continue;
+        for (const {
+          id,
+          channelId,
+          createAt,
+          updateAt,
+        } of observer.current()) {
+          const prior = byId.get(id);
+          if (!prior || prior.updateAt < updateAt)
+            byId.set(id, { id, channelId, createAt, updateAt });
+        }
+      }
+      return [...byId.values()];
+    },
+    publishPreviews(result: CheckedThreadPreviews) {
+      for (const observer of channels.get(result.channelId)?.values() ?? [])
+        observer?.apply(result);
     },
     notify(
       channelId: string,

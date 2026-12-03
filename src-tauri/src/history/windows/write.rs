@@ -345,36 +345,73 @@ pub(in crate::history) fn record(
     page: &ChannelHistoryPage,
     removed: &HashSet<String>,
     observation: i64,
+    cursors_current: bool,
+    retained_order: &mut Vec<String>,
 ) -> Result<PageWrite, HistoryError> {
-    if matches!(page.source, WindowSource::Since { .. }) {
-        return Ok(PageWrite::Applied);
+    let status = if cursors_current {
+        PageWrite::Applied
+    } else {
+        PageWrite::Superseded
+    };
+    if matches!(
+        page.source,
+        WindowSource::Since { .. } | WindowSource::Thread { .. }
+    ) {
+        return Ok(status);
     }
-    let mut stamp = tx.prepare_cached("SELECT create_at FROM history_post WHERE id=?1")?;
+    // A superseded page still proves continuity between its readable members.
+    // The visibility query runs after the accepted bodies have been committed.
+    let sql = if cursors_current {
+        "SELECT create_at FROM history_post WHERE id=?1"
+    } else {
+        "SELECT create_at FROM history_visible_post WHERE id=?1"
+    };
+    let mut stamp = tx.prepare_cached(sql)?;
     let mut visible = Vec::with_capacity(page.order.len());
     for id in &page.order {
-        if !removed.contains(id) {
-            let created: i64 = stamp.query_row([id], |r| r.get(0))?;
+        if removed.contains(id) {
+            continue;
+        }
+        if let Some(created) = stamp.query_row([id], |r| r.get::<_, i64>(0)).optional()? {
             visible.push((id.as_str(), created));
+            if !cursors_current {
+                retained_order.push(id.clone());
+            }
+        } else if cursors_current {
+            return Err(HistoryError::InvalidPost);
         }
     }
     if visible.is_empty() {
-        return if page.order.is_empty() {
+        return if page.order.is_empty() && cursors_current {
             empty_page(tx, page, observation)
         } else {
-            Ok(PageWrite::Applied)
+            Ok(status)
         };
     }
     if visible.windows(2).any(|pair| pair[0].1 < pair[1].1) {
         return Err(HistoryError::InvalidPost);
     }
-    let newer = match &page.source {
-        WindowSource::Before { post_id } => Some(post_id.as_str()),
-        _ => page.next_post_id.as_deref(),
+    let tail = matches!(page.source, WindowSource::Latest)
+        || (matches!(
+            page.source,
+            WindowSource::After { .. } | WindowSource::Focused { .. } | WindowSource::Unread
+        ) && page.next_post_id.as_deref() == Some(""));
+    let newer = if !cursors_current {
+        tail.then_some("")
+    } else {
+        match &page.source {
+            WindowSource::Before { post_id } => Some(post_id.as_str()),
+            _ => page.next_post_id.as_deref(),
+        }
     }
     .filter(|id| !removed.contains(*id));
-    let older = match &page.source {
-        WindowSource::After { post_id } => Some(post_id.as_str()),
-        _ => page.prev_post_id.as_deref(),
+    let older = if !cursors_current {
+        None
+    } else {
+        match &page.source {
+            WindowSource::After { post_id } => Some(post_id.as_str()),
+            _ => page.prev_post_id.as_deref(),
+        }
     }
     .filter(|id| !removed.contains(*id));
     let adjacent: Vec<_> = [newer, older]
@@ -390,11 +427,6 @@ pub(in crate::history) fn record(
         return Err(HistoryError::InvalidPost);
     }
     let mut overlaps = candidates(tx, page, &visible, newer, older)?;
-    let tail = matches!(page.source, WindowSource::Latest)
-        || (matches!(
-            page.source,
-            WindowSource::After { .. } | WindowSource::Focused { .. } | WindowSource::Unread
-        ) && page.next_post_id.as_deref() == Some(""));
     let latest = tail && accept_recent(tx, page, observation)?;
     if latest
         && let Some(id) = recent_id(tx, page)?
@@ -434,7 +466,7 @@ pub(in crate::history) fn record(
     let prev = if at_bottom { older } else { None }
         .map(str::to_owned)
         .or_else(|| old_bottom.and_then(|b| b.older.clone()));
-    let cutoff = if at_bottom {
+    let cutoff = if at_bottom && cursors_current {
         page.first_inaccessible_post_time
     } else {
         None
@@ -454,7 +486,7 @@ pub(in crate::history) fn record(
         outside(tx, window, page.collapsed_threads, prev)?,
         cutoff
     ])?;
-    Ok(PageWrite::Applied)
+    Ok(status)
 }
 
 pub(in crate::history) fn forget_posts(

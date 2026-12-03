@@ -259,12 +259,27 @@ pub enum PageWrite {
 
 /// The cursor and individual body confirmations are independent outcomes of one transaction.
 #[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PageCommit {
     #[serde(flatten)]
     pub window: PageWrite,
     pub confirmed: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_access: Option<PreviewAccess>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retained_order: Vec<String>,
+}
+
+/// Checked against the final visibility of the same transaction as the cutoff.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewAccess {
+    pub channel_id: String,
+    /// None covers the channel. A root restricts the check to that thread.
+    pub thread_id: Option<String>,
+    pub bodies: HashMap<String, Option<StoredPost>>,
 }
 
 pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cached
@@ -889,46 +904,18 @@ impl AccountHistory {
         &mut self,
         previews: &[ThreadPreview],
     ) -> Result<HashMap<String, Option<StoredPost>>, HistoryError> {
-        if previews.iter().any(|p| {
-            !is_mattermost_id(&p.id)
-                || !is_mattermost_id(&p.channel_id)
-                || p.create_at <= 0
-                || p.update_at <= 0
-        }) {
-            return Err(HistoryError::InvalidPost);
-        }
-        self.write(|tx| {
-            // The index identifies the channel for future exact archive receipts.
-            // It supplies neither a body version nor proof of access.
-            let mut associate = tx.prepare_cached("INSERT INTO history_body_access(post_id,channel_id) VALUES(?1,?2)
+        self.database
+            .access(&self.owner, TransactionBehavior::Immediate, |tx| {
+                let checked = checked_previews(tx, previews.iter())?;
+    // The index identifies the channel for future exact archive receipts.
+    // It supplies neither a body version nor proof of access.
+    let mut associate = tx.prepare_cached("INSERT INTO history_body_access(post_id,channel_id) VALUES(?1,?2)
                 ON CONFLICT(post_id) DO UPDATE SET channel_id=excluded.channel_id WHERE channel_id IS NULL")?;
-            let mut query = tx.prepare_cached(THREAD_PREVIEW_LIMIT)?;
-            let mut checked = HashMap::new();
-            for preview in previews {
-                associate.execute(params![preview.id, preview.channel_id])?;
-                if !query.query_row(
-                    params![preview.id, preview.channel_id, preview.create_at],
-                    |row| row.get::<_, bool>(0),
-                )? {
-                    continue;
+                for preview in previews {
+                    associate.execute(params![preview.id, preview.channel_id])?;
                 }
-                let post = if super::read_access::visible(tx, &preview.id)? {
-                    tx.prepare_cached(READ)?
-                        .query_row([&preview.id], StoredPost::from_row)
-                        .optional()?
-                        .filter(|post| {
-                            post.channel_id == preview.channel_id
-                                && post.root_id.is_none()
-                                && post.create_at == preview.create_at
-                                && post.update_at >= preview.update_at
-                        })
-                } else {
-                    None
-                };
-                checked.insert(preview.id.clone(), post);
-            }
-            Ok(checked)
-        })
+                Ok(checked)
+            })
     }
 
     pub fn read_post(&mut self, id: &str) -> Result<Option<StoredPost>, HistoryError> {
@@ -972,7 +959,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
     ) -> Result<PageWrite, HistoryError> {
-        Ok(self.store_page(load, changes, None)?.window)
+        Ok(self.store_page(load, changes, None, &[])?.window)
     }
 
     /// Return the rows that survived the transaction, including a newer saved version.
@@ -1069,7 +1056,16 @@ impl AccountHistory {
         load: ChannelPostLoad,
         page: &ChannelHistoryPage,
     ) -> Result<PageCommit, HistoryError> {
-        self.store_page(load, &page.changes, Some(page))
+        self.commit_with_previews(load, page, &[])
+    }
+
+    pub(crate) fn commit_with_previews(
+        &mut self,
+        load: ChannelPostLoad,
+        page: &ChannelHistoryPage,
+        previews: &[ThreadPreview],
+    ) -> Result<PageCommit, HistoryError> {
+        self.store_page(load, &page.changes, Some(page), previews)
     }
 
     fn store_page(
@@ -1077,6 +1073,7 @@ impl AccountHistory {
         load: ChannelPostLoad,
         changes: &[PostChange],
         page: Option<&ChannelHistoryPage>,
+        previews: &[ThreadPreview],
     ) -> Result<PageCommit, HistoryError> {
         if load.owner != self.owner {
             return Err(HistoryError::StaleOwner);
@@ -1087,21 +1084,35 @@ impl AccountHistory {
                     window: PageWrite::Superseded,
                     confirmed: vec![],
                     withheld: vec![],
+                    preview_access: None,
+                    retained_order: vec![],
                 };
                 if !load.is_current(tx)? {
                     return Ok(receipt);
                 }
 
-                receipt.window = write_page(tx, &load, changes, page, &mut receipt.confirmed)?;
-                if page.is_some_and(|p| {
-                    p.first_inaccessible_post_time.unwrap_or(0) > 0
-                        || matches!(p.source, WindowSource::Focused { thread_cutoff, .. } if thread_cutoff > 0)
-                }) {
+                receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
+                if let Some((channel_id, thread_id)) =
+                    page.and_then(ChannelHistoryPage::restricted_scope)
+                {
+                    let bodies = checked_previews(
+                        tx,
+                        previews.iter().filter(|p| {
+                            p.channel_id == channel_id && thread_id.is_none_or(|id| id == p.id)
+                        }),
+                    )?;
+                    receipt.preview_access = Some(PreviewAccess {
+                        channel_id: channel_id.to_owned(),
+                        thread_id: thread_id.map(str::to_owned),
+                        bodies,
+                    });
                     // A cutoff may survive even when its cursor does not. Publish the exact
                     // bodies it still hides after all confirmations in this transaction.
                     let mut hidden = tx.prepare_cached(WITHHELD_BODIES)?;
                     receipt.withheld = hidden
-                        .query_map(params![load.channel_id, load.observation_order], |r| r.get(0))?
+                        .query_map(params![load.channel_id, load.observation_order], |r| {
+                            r.get(0)
+                        })?
                         .collect::<Result<_, _>>()?;
                 }
                 Ok(receipt)
@@ -1109,12 +1120,50 @@ impl AccountHistory {
     }
 }
 
+fn checked_previews<'a>(
+    tx: &Transaction<'_>,
+    previews: impl Iterator<Item = &'a ThreadPreview>,
+) -> Result<HashMap<String, Option<StoredPost>>, HistoryError> {
+    let mut query = tx.prepare_cached(THREAD_PREVIEW_LIMIT)?;
+    let mut checked = HashMap::new();
+    for preview in previews {
+        if !is_mattermost_id(&preview.id)
+            || !is_mattermost_id(&preview.channel_id)
+            || preview.create_at <= 0
+            || preview.update_at <= 0
+        {
+            return Err(HistoryError::InvalidPost);
+        }
+        if !query.query_row(
+            params![preview.id, preview.channel_id, preview.create_at],
+            |row| row.get::<_, bool>(0),
+        )? {
+            continue;
+        }
+        let post = if super::read_access::visible(tx, &preview.id)? {
+            tx.prepare_cached(READ)?
+                .query_row([&preview.id], StoredPost::from_row)
+                .optional()?
+                .filter(|post| {
+                    post.channel_id == preview.channel_id
+                        && post.root_id.is_none()
+                        && post.create_at == preview.create_at
+                        && post.update_at >= preview.update_at
+                })
+        } else {
+            None
+        };
+        checked.insert(preview.id.clone(), post);
+    }
+    Ok(checked)
+}
+
 fn write_page(
     tx: &Transaction<'_>,
     load: &ChannelPostLoad,
     changes: &[PostChange],
     page: Option<&ChannelHistoryPage>,
-    confirmed: &mut Vec<String>,
+    receipt: &mut PageCommit,
 ) -> Result<PageWrite, HistoryError> {
     let mut current = true;
     if let Some(page) = page {
@@ -1152,9 +1201,16 @@ fn write_page(
     )?;
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
-        confirm_visible_changes(tx, accepted, confirmed)?;
+        confirm_visible_changes(tx, accepted, &mut receipt.confirmed)?;
         if !current {
-            return Ok(PageWrite::Superseded);
+            return windows::record(
+                tx,
+                page,
+                &removed,
+                load.observation_order,
+                current,
+                &mut receipt.retained_order,
+            );
         }
         if page.order.is_empty()
             && let WindowSource::Focused { thread_cutoff, .. } = page.source
@@ -1165,7 +1221,7 @@ fn write_page(
             });
         }
         if matches!(page.source, WindowSource::Thread { .. }) {
-            let accepted: HashSet<_> = confirmed.iter().map(String::as_str).collect();
+            let accepted: HashSet<_> = receipt.confirmed.iter().map(String::as_str).collect();
             let mut newer_bodies = HashMap::new();
             let mut body = tx.prepare_cached(READ)?;
             let projection = reactions::projection(tx)?;
@@ -1232,7 +1288,14 @@ fn write_page(
                 reminders,
             });
         }
-        return windows::record(tx, page, &removed, load.observation_order);
+        return windows::record(
+            tx,
+            page,
+            &removed,
+            load.observation_order,
+            current,
+            &mut receipt.retained_order,
+        );
     }
     Ok(PageWrite::Applied)
 }

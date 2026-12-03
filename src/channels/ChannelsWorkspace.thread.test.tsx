@@ -28,6 +28,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
@@ -386,6 +387,7 @@ function mount(
         totalUnreadMentions: 0,
         totalUnreadUrgentMentions: 0,
       }),
+    publishFollowedThreads,
     readFollowedThreads: vi
       .fn<Connection["readFollowedThreads"]>()
       .mockResolvedValue({ items: [], nextBefore: null }),

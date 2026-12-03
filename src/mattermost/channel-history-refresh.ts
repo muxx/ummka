@@ -28,7 +28,7 @@ export type ChannelRefreshRequest = {
 
 export type ChannelRefreshResult =
   | { kind: "applied"; firstInaccessiblePostTime?: number }
-  | { kind: "superseded" }
+  | { kind: "superseded"; retainedOrder?: string[] }
   | {
       kind: "inaccessible";
       firstInaccessiblePostTime: number;
@@ -203,6 +203,7 @@ export async function refreshChannelHistory(
     } else if (result.kind !== "superseded" || changes.length) {
       committed?.(changes, order);
     } else if (
+      result.retainedOrder?.length ||
       page.firstInaccessiblePostTime ||
       (page.source.kind === "focused" && page.source.threadCutoff)
     ) {

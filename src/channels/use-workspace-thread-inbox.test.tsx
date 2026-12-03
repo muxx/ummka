@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { AccountThreadReads } from "../mattermost/thread-read-coordination.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
@@ -50,6 +51,7 @@ test.each(["account", "team"])(
       totalUnreadUrgentMentions: 0,
     });
     const account = {
+      publishFollowedThreads,
       readFollowedThreads: read,
       readFollowedThreadTotals: totals,
       subscribeToChannelHistory: () => () => {},
@@ -103,6 +105,7 @@ test.each(["request", "list"])(
     const visit = { revoke: vi.fn(), detach: vi.fn() };
     const reads = { visit: () => visit } as unknown as AccountThreadReads;
     const account = {
+      publishFollowedThreads,
       readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
       readFollowedThreadTotals: async () => ({
         total: 1,
@@ -195,6 +198,7 @@ test("returning to the section reopens the selected reading and retires it on re
   const visit = { revoke: vi.fn(), detach: vi.fn() };
   const reads = { visit: () => visit } as unknown as AccountThreadReads;
   const account = {
+    publishFollowedThreads,
     readFollowedThreads: async () => ({ items: [row], nextBefore: null }),
     readFollowedThreadTotals: async () => ({
       total: 1,
