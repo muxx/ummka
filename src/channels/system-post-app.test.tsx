@@ -2904,40 +2904,55 @@ test("another server link can be declined while reading the current installation
   expect(selected).toBe(base);
 });
 
-test("retrying a same-account link leaves decline available during a held installation read", async () => {
-  const { account } = boot();
-  await screen.findByRole("textbox", { name: "Message #Home…" });
-  account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
-  act(() => enqueue("first", href(reply.id)));
-  await screen.findByText(/Couldn’t open the linked message/);
-  const held = deferred();
-  const started = deferred();
-  const native = vi.mocked(invoke);
-  const original = native.getMockImplementation();
-  if (!original) throw Error("Missing installation fixture");
-  let reads = 0;
-  native.mockImplementation(async (command, args, options) => {
-    if (command === "read_installation_selection" && ++reads === 1) {
-      started.resolve();
-      await held.promise;
+test.each(["installation read", "destination lookup"] as const)(
+  "retrying a same-account link leaves decline available during the $0",
+  async (stage) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    account.readPostDestination.mockRejectedValueOnce(new TypeError("offline"));
+    act(() => enqueue("first", href(reply.id)));
+    await screen.findByText(/Couldn’t open the linked message/);
+    const held = deferred();
+    let started = false;
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    if (stage === "installation read") {
+      let reads = 0;
+      native.mockImplementation(async (command, args, options) => {
+        if (command === "read_installation_selection" && ++reads === 1) {
+          started = true;
+          await held.promise;
+        }
+        return original(command, args, options);
+      });
+    } else {
+      const readDestination =
+        account.readPostDestination.getMockImplementation();
+      if (!readDestination) throw Error("Missing destination fixture");
+      account.readPostDestination.mockImplementationOnce(async (id) => {
+        started = true;
+        await held.promise;
+        return readDestination(id);
+      });
     }
-    return original(command, args, options);
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await act(async () => started.promise);
-  act(() => enqueue("next", href(root.id)));
-  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-  ]);
-  expect(acks).toEqual([]);
-  closeLink();
-  await waitFor(() =>
-    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
-  );
-  expect(acks[1]?.row).toBe(root.id);
-  await act(async () => held.resolve());
-  expect(selected).toBe(base);
-});
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(started).toBe(true));
+    act(() => enqueue("next", href(root.id)));
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      ...(stage === "destination lookup" ? [reply.id] : []),
+    ]);
+    expect(acks).toEqual([]);
+    closeLink();
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(selected).toBe(base);
+  },
+);
 
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
   const manual = "https://neighbor.example.test";

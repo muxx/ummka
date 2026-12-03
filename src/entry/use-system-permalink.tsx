@@ -108,6 +108,7 @@ type State =
       kind: "target";
       request: SystemPostRequest;
       installations: string[];
+      pendingDecline?: true;
       showActions?: true;
     }
   | { kind: "inbox"; id?: string };
@@ -636,7 +637,14 @@ export function useSystemPermalink(
               });
           },
         };
-        setState({ kind: "target", request, installations });
+        setState({
+          kind: "target",
+          request,
+          installations,
+          ...((!first || selected !== target.serverUrl) && {
+            pendingDecline: true,
+          }),
+        });
       } catch {
         if (!signal.aborted) {
           if (
@@ -814,6 +822,7 @@ export function useSystemPermalink(
     if (
       (state.kind === "target" &&
         !state.showActions &&
+        !state.pendingDecline &&
         !needsSignIn &&
         !otherServer) ||
       (state.kind === "switching" &&
@@ -845,7 +854,7 @@ export function useSystemPermalink(
     const source = state.kind === "inbox" ? undefined : current.current?.source;
     const message =
       state.kind === "target"
-        ? needsSignIn
+        ? needsSignIn || (state.pendingDecline && !state.showActions)
           ? text.wait
           : text.paused
         : state.kind === "unsupported" && source
