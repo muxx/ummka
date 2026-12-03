@@ -1997,8 +1997,29 @@ export function webviewServers(
           .end(JSON.stringify({ status_code: 403 }));
         return;
       }
-      if (version === "23") {
-        visits.push("signed-team-image");
+      if (version === "28" || version === "29") {
+        visits.push("invalid-team-image-" + version);
+        res
+          .writeHead(200, {
+            "Content-Type": "image/png",
+            ETag: version === "28" ? ["28", "0"] : "29",
+          })
+          .end(
+            version === "29"
+              ? "broken"
+              : readFileSync(
+                  new URL(
+                    "../../src-tauri/icons/linux/hicolor/48x48/apps/ummka.png",
+                    import.meta.url,
+                  ),
+                ),
+          );
+        return;
+      }
+      if (version === "23" || version === "27") {
+        visits.push(
+          version === "27" ? "team-image-resource" : "signed-team-image",
+        );
         res
           .writeHead(200, { "Content-Type": "image/png", ETag: version })
           .end(
@@ -4535,6 +4556,9 @@ export function webviewServers(
         "profile-image-retire",
         "profile-image-network",
         "signed-team-image",
+        "team-image-resource",
+        "invalid-team-image-28",
+        "invalid-team-image-29",
         "denied-team-image",
         "stale-team-image",
         "removed-team-image",

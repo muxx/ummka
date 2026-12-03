@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { waitFor } from "@testing-library/dom";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
@@ -16,6 +17,48 @@ export async function checkTeamImage(
 ) {
   const id = "Team0123456789012345678901";
   const current = { id, lastTeamIconUpdate: 23 };
+  const grant = (version = 27) =>
+    invoke<string>("grant_image_source", {
+      rid: account.rid,
+      source: { kind: "team", id, version },
+    });
+  const imageFrom = (path: string) => {
+    const image = new Image();
+    const origin =
+      import.meta.env.UMMKA_PLATFORM === "android"
+        ? "http://ummka-image.localhost"
+        : "ummka-image://localhost";
+    image.src = origin + "/" + path;
+    return image;
+  };
+  const path = await grant();
+  try {
+    const image = imageFrom(path);
+    await image.decode();
+    if (image.naturalWidth !== 48)
+      throw Error("Internal URL did not load the signed team picture");
+  } finally {
+    await invoke("revoke_image_source", { path });
+  }
+  for (const version of [28, 29]) {
+    const invalid = await grant(version);
+    try {
+      await failed(imageFrom(invalid).decode());
+    } finally {
+      await invoke("revoke_image_source", { path: invalid });
+    }
+  }
+  const unseen = await grant();
+  await invoke("revoke_image_source", { path: unseen });
+  if (
+    await imageFrom(unseen)
+      .decode()
+      .then(
+        () => true,
+        () => false,
+      )
+  )
+    throw Error("WebView loaded a revoked cold team URL");
   if ((await account.readTeamImage({ id })) !== null)
     throw Error("Missing version generated an image");
   await withVisibleTestWindow(async () => {

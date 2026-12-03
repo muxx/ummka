@@ -80,6 +80,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     let builder = builder.manage(window_chrome::WindowChrome::default());
     let sessions = sessions::AccountSessions::for_application(context.config().identifier.clone());
     builder
+        .register_asynchronous_uri_scheme_protocol("ummka-image", rest_ipc::image_resource::serve)
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
