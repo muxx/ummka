@@ -8,11 +8,9 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { TeamCategoryReadDenied } from "../mattermost/account-category-edits.ts";
-import {
-  directoryProblem,
-  releaseErrorBody,
-} from "../mattermost/account-directory-error.ts";
+import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { ExpectedChannelMembership } from "../mattermost/own-channel-membership.ts";
+import type { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -30,58 +28,6 @@ type Owner = {
   reading: boolean;
   issue: Cause | null;
 };
-
-// A signed action owns its readback through publication. A passive check waits
-// for existing actions and yields its SQLite reservation when a new one starts.
-export function createSidebarReadQueue() {
-  let actions = Promise.resolve();
-  let checks = Promise.resolve();
-  let idle = new AbortController();
-  function release<T>(result: Promise<T>) {
-    return result.then(
-      () => {},
-      () => {},
-    );
-  }
-  function action<T>(
-    signal: AbortSignal,
-    read: (active: AbortSignal) => Promise<T>,
-  ) {
-    const result = actions.then(() => {
-      signal.throwIfAborted();
-      return read(signal);
-    });
-    actions = release(result);
-    idle.abort();
-    idle = new AbortController();
-    return result;
-  }
-  function passive<T>(
-    signal: AbortSignal,
-    read: (active: AbortSignal) => Promise<T>,
-  ) {
-    const result = checks.then(async () => {
-      for (;;) {
-        signal.throwIfAborted();
-        const turn = idle.signal;
-        await actions;
-        if (turn.aborted) continue;
-        const active = AbortSignal.any([signal, turn]);
-        try {
-          active.throwIfAborted();
-          const value = await read(active);
-          if (!turn.aborted) return value;
-        } catch (error) {
-          if (!turn.aborted) throw error;
-          if (error instanceof ResponseError) releaseErrorBody(error);
-        }
-      }
-    });
-    checks = release(result);
-    return result;
-  }
-  return { action, passive };
-}
 
 export function useSidebarCategoryCatalog({
   connection,
@@ -101,7 +47,7 @@ export function useSidebarCategoryCatalog({
   online: boolean;
   snapshot: TeamSidebar | null;
   beginRead: () => number;
-  orderRead: ReturnType<typeof createSidebarReadQueue>;
+  orderRead: ReturnType<typeof sidebarReadsFor>;
   unavailable: boolean;
   access: { readonly revision: number };
   publish: (sidebar: TeamSidebar, confirmation: number) => void;

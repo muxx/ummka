@@ -30,6 +30,7 @@ import { workspaceFailure } from "../channels/workspace-data.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
+import { refreshNavigationSidebar } from "../mattermost/sidebar-read-queue.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import {
   type DestinationChoice,
@@ -688,7 +689,11 @@ export function useMessageNavigation(
         : await connection.readTeamSidebar(team.id);
       signal.throwIfAborted();
       if (!sidebar?.data.channels.some((row) => row.id === target.channelId)) {
-        const refreshed = await connection.refreshTeamSidebar(team.id, signal);
+        const refreshed = await refreshNavigationSidebar(
+          connection,
+          team.id,
+          signal,
+        );
         signal.throwIfAborted();
         sidebar =
           !joinedRoom || refreshed
@@ -828,7 +833,11 @@ export function useMessageNavigation(
       let sidebar = await connection.readTeamSidebar(team.id);
       signal.throwIfAborted();
       if (!sidebar?.data.channels.some(({ id }) => id === origin.channelId)) {
-        const refreshed = await connection.refreshTeamSidebar(team.id, signal);
+        const refreshed = await refreshNavigationSidebar(
+          connection,
+          team.id,
+          signal,
+        );
         signal.throwIfAborted();
         if (!refreshed) {
           setReadingNotice("failed");
@@ -1014,7 +1023,8 @@ export function useMessageNavigation(
       let channelId = saved.channelId;
       if (channelId) {
         try {
-          const refreshedSidebar = await connection.refreshTeamSidebar(
+          const refreshedSidebar = await refreshNavigationSidebar(
+            connection,
             team.id,
             signal,
           );

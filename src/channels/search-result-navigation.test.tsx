@@ -27,6 +27,7 @@ import {
 import { readPostAnchor } from "../mattermost/message-anchors.ts";
 import { getCurrentAccountId } from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
 import { ForbiddenProfileBatch } from "../mattermost/visible-profiles.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
@@ -778,7 +779,31 @@ test("a result in another team keeps the all-team search and restores its exact 
   expect(
     screen.getByRole("button", { name: /Team menu, Summer/i }),
   ).toBeTruthy();
+  const entered = pendingResult<void>();
+  const verified = pendingResult<void>();
+  const background = vi.fn(async () => {});
+  account.refreshTeamSidebar.mockImplementationOnce(async (team) => {
+    expect(team).toBe(winter);
+    entered.resolve();
+    await verified.promise;
+    return true;
+  });
   fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  await entered.promise;
+  const passive = sidebarReadsFor(account.lifetime, winter).passive(
+    account.lifetime,
+    background,
+  );
+  try {
+    await act(async () => {});
+    expect(background).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => {
+      verified.resolve();
+      await passive;
+    });
+  }
+  expect(background).toHaveBeenCalledOnce();
   await screen.findByRole("button", { name: /Team menu, Winter/i });
   const restored = await screen.findByRole("button", {
     name: "Search root snippet",

@@ -1312,6 +1312,63 @@ test("a partial list read never replaces a later server edit, even when it arriv
   expect(view.getSnapshot().page.rows?.[0].post).toBe(edited);
 });
 
+test("retiring an old delivery leaves the local inbox read that replaced it running", async () => {
+  const { account, view } = setup();
+  const stale = deferred<Page>(),
+    local = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(local.promise);
+  await view.show("followed");
+  const delivery = new AbortController();
+  const retired = view.refreshReadState(delivery.signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const pending = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3),
+  );
+  delivery.abort();
+  await retired;
+  expect(account.readFollowedThreads.mock.calls.at(-1)?.[1]?.aborted).toBe(
+    false,
+  );
+  local.resolve(page([b]));
+  await pending;
+  stale.resolve(page([a]));
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});
+
+test("retiring a thread delivery releases its reads before the transport settles", async () => {
+  const { account, view } = setup();
+  const held = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce(page([b]));
+  await view.show("followed");
+  const delivery = new AbortController();
+  const finished = vi.fn();
+  const retired = view.refreshReadState(delivery.signal).then(finished);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const signal = account.readFollowedThreads.mock.calls.at(-1)?.[1];
+  try {
+    delivery.abort();
+    await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce());
+    expect(signal?.aborted).toBe(true);
+    await view.refreshReadState();
+    expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+  } finally {
+    held.resolve(page([a]));
+    await retired;
+  }
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});
+
 test("remote read changes replace stale reads and refresh the loaded depth in place", async () => {
   const { account, view } = setup();
   const stale = deferred<Page>();

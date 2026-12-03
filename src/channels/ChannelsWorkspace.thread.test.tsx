@@ -14848,6 +14848,56 @@ test("personal channel events refresh the signed sidebar even while only the Thr
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
+test.each(["thread notice", "reconnect"])(
+  "retiring a %s releases the mounted Threads inbox",
+  async (kind) => {
+    const { account, target } = liveWorkspace();
+    const post = unreadInbox(account);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Review this build/ });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+    const started = deferred<AbortSignal | undefined>();
+    account.readFollowedThreads.mockImplementationOnce(
+      async (_query, signal) => {
+        started.resolve(signal);
+        return held.promise;
+      },
+    );
+    const delivery = new AbortController();
+    const done = vi.fn();
+    const notice =
+      kind === "reconnect"
+        ? { kind: "reconcile" as const }
+        : {
+            kind: "ownReadChange" as const,
+            scope: "teamThreads" as const,
+            teamId: team.id,
+            timestamp: null,
+          };
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = target().apply(notice, delivery.signal).then(done);
+    });
+    const active = await started.promise;
+    try {
+      await act(async () => delivery.abort());
+      expect(active?.aborted).toBe(true);
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      await act(async () => target().apply(notice, target().signal));
+      expect(
+        screen.getByRole("button", { name: /Review this build/ }),
+      ).toBeTruthy();
+    } finally {
+      await act(async () => {
+        held.resolve({ items: [inboxItem(post)], nextBefore: null });
+        await pending;
+      });
+    }
+  },
+);
+
 test("a held background catalog allows a manual unread write in the open channel", async () => {
   const { account, target } = liveWorkspace();
   const button = await rowActions(root.message);

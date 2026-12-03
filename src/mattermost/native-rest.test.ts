@@ -36,6 +36,7 @@ import * as membership from "./own-membership.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
+import { refreshNavigationSidebar } from "./sidebar-read-queue.ts";
 import { projectTeamSidebar } from "./team-sidebar.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as workspace from "./workspace-server.ts";
@@ -2682,6 +2683,68 @@ test("a remote read requests its one known membership without viewing the channe
     read.mockRestore();
     list.mockRestore();
     view.mockRestore();
+    await account.close();
+  }
+});
+
+test("reconnect waits for navigation in the origin team without delaying other teams", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const open = "t".repeat(26),
+    origin = "o".repeat(26),
+    another = "a".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  const directoryRead = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async (_config, _user, teamId) => {
+      if (teamId === origin && first) {
+        first = false;
+        await held;
+      }
+      return { teamId, channels: [], categories: [] };
+    });
+  ipc.mockImplementation(async (op) => {
+    if (op === "read_state_teams")
+      return { [open]: [], [origin]: [], [another]: [] };
+    if (op === "begin_sidebar_load") return 23;
+    if (op === "store_team_sidebar") return true;
+    if (op === "read_team_sidebar") return null;
+  });
+  const signal = new AbortController().signal;
+  try {
+    const navigation = refreshNavigationSidebar(account, origin, signal);
+    await vi.waitFor(() => expect(directoryRead).toHaveBeenCalledOnce());
+    const recovery = account.refreshReadSidebars(
+      open,
+      null,
+      signal,
+      vi.fn(),
+      checkScope,
+    );
+    await vi.waitFor(() =>
+      expect(directoryRead.mock.calls.map((call) => call[2])).toContain(
+        another,
+      ),
+    );
+    expect(
+      directoryRead.mock.calls.filter((call) => call[2] === origin),
+    ).toHaveLength(1);
+    release();
+    expect(await navigation).toBe(true);
+    await recovery;
+    expect(
+      directoryRead.mock.calls.filter((call) => call[2] === origin),
+    ).toHaveLength(2);
+  } finally {
+    release();
+    directoryRead.mockRestore();
     await account.close();
   }
 });

@@ -800,14 +800,38 @@ export function openThreadInbox(
       return { ...row, ...mark };
     });
   }
-  function refreshReadState() {
-    if (closed) return Promise.resolve();
+  function refreshReadState(delivery?: AbortSignal) {
+    if (closed || delivery?.aborted) return Promise.resolve();
     cancelReads();
     for (const filter of tabs)
       if (pages[filter].rows || (showing && tab === filter))
         refreshNeeded.add(filter);
     counts = { ...counts, status: "idle" };
-    return showing ? show(tab) : refreshTotals();
+    const request = showing ? show(tab) : refreshTotals();
+    if (!delivery) return request;
+    // A replacement delivery must not wait for an abandoned transport. Only
+    // retire requests started here: a local read may already have replaced them.
+    const owned = new Map(pending);
+    let release!: () => void;
+    const retired = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const abort = () => {
+      let changed = false;
+      for (const [key, task] of owned) {
+        if (pending.get(key) !== task) continue;
+        pending.delete(key);
+        task.cancel();
+        changed = true;
+      }
+      if (changed) publish();
+      release();
+    };
+    delivery.addEventListener("abort", abort, { once: true });
+    if (delivery.aborted) abort();
+    return Promise.race([request, retired]).finally(() =>
+      delivery.removeEventListener("abort", abort),
+    );
   }
   return {
     getSnapshot: () => current,

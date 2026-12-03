@@ -42,6 +42,7 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
   conversationRow,
@@ -226,10 +227,7 @@ import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
-import {
-  createSidebarReadQueue,
-  useSidebarCategoryCatalog,
-} from "./use-sidebar-category-catalog.ts";
+import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import {
   useObserveWorkingDrafts,
   useWorkingDraftList,
@@ -817,11 +815,7 @@ export function ChannelsWorkspace({
     (): Promise<TeamSidebar | null> => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Each mounted account and team owns its sidebar checks.
-  const orderSidebarRead = useMemo(createSidebarReadQueue, [
-    connection,
-    team.id,
-  ]);
+  const orderSidebarRead = sidebarReadsFor(connection.lifetime, team.id);
   const sidebarReadAttempt = useRef(0);
   const beginSidebarRead = useCallback(() => {
     const attempt =
@@ -3621,14 +3615,17 @@ export function ChannelsWorkspace({
         } else {
           // A shared D/G thread can be marked from any team. Read this team's
           // signed list and totals even when the event names another team.
-          await inbox.model?.refreshReadState();
+          await inbox.model?.refreshReadState(signal);
         }
         return;
       }
       await Promise.all([
         receiveHistory(notice, signal),
         ...(notice.kind === "reconcile"
-          ? [refreshReadSidebars(null, signal), inbox.model?.refreshReadState()]
+          ? [
+              refreshReadSidebars(null, signal),
+              inbox.model?.refreshReadState(signal),
+            ]
           : []),
       ]);
     },

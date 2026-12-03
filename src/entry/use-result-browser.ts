@@ -17,6 +17,7 @@ import type { TimelinePlace } from "../channels/timeline-viewport.ts";
 import type { WorkspaceConnection } from "../channels/use-workspace-read.ts";
 import { workspaceFailure } from "../channels/workspace-data.ts";
 import type { JoinedTeam, JoinedTeams } from "../mattermost/joined-teams.ts";
+import { refreshNavigationSidebar } from "../mattermost/sidebar-read-queue.ts";
 
 type Search = ReturnType<typeof openSearchResults>;
 type Collection = ReturnType<typeof openPostCollection>;
@@ -279,7 +280,7 @@ export function useResultBrowser(
           if (originChannel) {
             if (
               crossTeam &&
-              !(await connection.refreshTeamSidebar(teamId, signal))
+              !(await refreshNavigationSidebar(connection, teamId, signal))
             )
               throw Error("Channel refresh superseded");
             const sidebar = await connection.readTeamSidebar(teamId);

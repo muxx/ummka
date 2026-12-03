@@ -248,6 +248,7 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import { sidebarReadsFor } from "./sidebar-read-queue.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
@@ -2656,12 +2657,16 @@ export async function openAccountRestConnection(
                 .map((id) =>
                   check(
                     "team/" + id,
-                    async (signal) => {
-                      if (!(await refreshTeamSidebar(id, signal))) return;
-                      const stored = await readTeamSidebar(id);
-                      signal.throwIfAborted();
-                      publish(personalReadReceipts(stored));
-                    },
+                    (signal) =>
+                      sidebarReadsFor(accountLifetime.signal, id).passive(
+                        signal,
+                        async (active) => {
+                          if (!(await refreshTeamSidebar(id, active))) return;
+                          const stored = await readTeamSidebar(id);
+                          active.throwIfAborted();
+                          publish(personalReadReceipts(stored));
+                        },
+                      ),
                     active,
                   ),
                 )

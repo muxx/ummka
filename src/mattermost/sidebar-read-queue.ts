@@ -1,0 +1,86 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
+
+// A signed action owns its readback through publication. A passive check waits
+// for existing actions and yields its SQLite reservation when a new one starts.
+function createSidebarReadQueue() {
+  let actions = Promise.resolve();
+  let checks = Promise.resolve();
+  let idle = new AbortController();
+  function release<T>(result: Promise<T>) {
+    return result.then(
+      () => {},
+      () => {},
+    );
+  }
+  function action<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const result = actions.then(() => {
+      signal.throwIfAborted();
+      return read(signal);
+    });
+    actions = release(result);
+    idle.abort();
+    idle = new AbortController();
+    return result;
+  }
+  function passive<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const result = checks.then(async () => {
+      for (;;) {
+        signal.throwIfAborted();
+        const turn = idle.signal;
+        await actions;
+        if (turn.aborted) continue;
+        const active = AbortSignal.any([signal, turn]);
+        try {
+          active.throwIfAborted();
+          const value = await read(active);
+          if (!turn.aborted) return value;
+        } catch (error) {
+          if (!turn.aborted) throw error;
+          if (error instanceof ResponseError) releaseErrorBody(error);
+        }
+      }
+    });
+    checks = release(result);
+    return result;
+  }
+  return { action, passive };
+}
+
+const accounts = new WeakMap<
+  AbortSignal,
+  Map<string, ReturnType<typeof createSidebarReadQueue>>
+>();
+
+export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
+  let teams = accounts.get(lifetime);
+  if (!teams) {
+    teams = new Map();
+    accounts.set(lifetime, teams);
+  }
+  let reads = teams.get(team);
+  if (!reads) {
+    reads = createSidebarReadQueue();
+    teams.set(team, reads);
+  }
+  return reads;
+}
+
+export function refreshNavigationSidebar<T>(
+  account: {
+    lifetime: AbortSignal;
+    refreshTeamSidebar(team: string, signal: AbortSignal): Promise<T>;
+  },
+  team: string,
+  signal: AbortSignal,
+) {
+  return sidebarReadsFor(account.lifetime, team).action(signal, (active) =>
+    account.refreshTeamSidebar(team, active),
+  );
+}
