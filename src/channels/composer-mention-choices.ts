@@ -1,3 +1,4 @@
+import { marked as markdown, type Token } from "marked";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { MentionPerson } from "../mattermost/mention-people.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
@@ -10,7 +11,22 @@ import { insideSourceEmail } from "./mention-email.ts";
 const termPattern =
   /(?<![\p{L}\p{N}\p{M}])[@＠]([\p{L}\p{M}\p{N}._ -]{0,64})$/u;
 
-type MentionTerm = { from: number; term: string };
+type MentionTerm = { from: number; term: string; closesMarkup?: true };
+
+function endsFormattedText(tokens: Token[], marker: string) {
+  let found = false;
+  markdown.walkTokens(tokens, (token) => {
+    if (
+      (token.type === "strong" ||
+        token.type === "em" ||
+        token.type === "del" ||
+        (token.type === "link" && !token.autolink)) &&
+      token.text.endsWith(marker)
+    )
+      found = true;
+  });
+  return found;
+}
 
 /** Finds the @ term that ends at the caret in text that Mattermost reads for mentions. */
 export function composerMentionTerm(
@@ -19,7 +35,8 @@ export function composerMentionTerm(
 ): MentionTerm | null {
   const before = message.slice(0, caret);
   const match = termPattern.exec(before);
-  if (!match || match[1] !== match[1].trim()) return null;
+  if (!match || match[1].startsWith(" ") || match[1].includes("  "))
+    return null;
   const from = caret - match[0].length;
   // ASCII letters preserve Markdown email and URL autolinks when the caret
   // is inside their domain. The marker must be absent from the source.
@@ -35,7 +52,11 @@ export function composerMentionTerm(
     insideSourceEmail(tokens, match[0], caretMark)
   )
     return null;
-  return { from, term: match[1].toLowerCase() };
+  const result = { from, term: match[1].trimEnd().toLowerCase() };
+  return /^[*_~\]]/u.test(message.slice(caret)) &&
+    endsFormattedText(tokens, caretMark)
+    ? { ...result, closesMarkup: true }
+    : result;
 }
 
 const specialMentions = ["here", "channel", "all"] as const;

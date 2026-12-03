@@ -497,8 +497,7 @@ export function useComposerSuggestions({
       node.selectionEnd !== eligible.end
     )
       return;
-    const beforeClosingMarkup =
-      option.mention && /^[*_~\]]/u.test(node.value.slice(eligible.start));
+    const beforeClosingMarkup = option.mention && mentionTerm?.closesMarkup;
     const completion =
       beforeClosingMarkup || option.completion.endsWith(" ")
         ? option.completion

@@ -467,6 +467,43 @@ test.each([
   },
 );
 
+test("Enter keeps a literal underscore suffix separate from the selected handle", async () => {
+  render(<Editor mentions={source()} edited />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Hello @al_notes", "Hello @al".length);
+  await screen.findByRole("option", { name: "@alice. Алиса" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("Hello @alice _notes");
+});
+
+test("a space between names retains the matching person throughout refinement", async () => {
+  const mentions = source();
+  mentions.account.readMentionPeople
+    .mockResolvedValueOnce({
+      users: [{ ...alice, firstName: "Alice", lastName: "Liddell" }],
+      outOfChannel: [],
+    })
+    .mockReturnValueOnce(new Promise(() => {}));
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@Alice");
+  await screen.findByRole("option", { name: "@alice. Alice Liddell" });
+  typeAt(field, "@Alice ");
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "@alice",
+  );
+  typeAt(field, "@Alice L");
+  await waitFor(() =>
+    expect(mentions.account.readMentionPeople.mock.lastCall?.[2]).toBe(
+      "alice l",
+    ),
+  );
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("@alice ");
+});
+
 test("a refined search keeps an accented name selected when groups settle first", async () => {
   const alvaro = person(13, "releaselead", "Álvaro");
   const mentions = source([alvaro, mallory]);
