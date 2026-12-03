@@ -458,7 +458,11 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
             json!({"channel_id":"bad channel"}),
         ),
     ] {
-        assert!(sink.project(malformed, Continuity::Continuing).unwrap().is_none());
+        assert!(
+            sink.project(malformed, Continuity::Continuing)
+                .unwrap()
+                .is_none()
+        );
     }
     assert_eq!(packets.lock().unwrap().len(), 5);
 }
