@@ -12,6 +12,7 @@ export function composerMentionSource(
   }: Pick<TeamWorkspace, "connection" | "team" | "policy">,
   channel: TeamSidebar["data"]["channels"][number],
   permission: ReturnType<typeof savedChannelPermissions>,
+  joined: TeamSidebar["data"]["channels"],
 ): ComposerMentionSource {
   const settings = policy.server.value?.mentions;
   const personal = channel.kind === "D" || channel.kind === "G";
@@ -29,5 +30,12 @@ export function composerMentionSource(
     channelPermission: permission(channel, "use_channel_mentions"),
     groupPermission: permission(channel, "use_group_mentions"),
     presence: connection.presence,
+    channels: {
+      joined,
+      search: connection.searchChannelDirectory,
+      canSearch: permission("team", "list_team_channels") === "allowed",
+      delayed: policy.server.value?.delayChannelAutocomplete === true,
+      archives: policy.server.value?.search?.archivedChannels === true,
+    },
   };
 }

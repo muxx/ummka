@@ -3,6 +3,17 @@
   min-width: 0;
   padding: 5px clamp(12px, 2.1vw, 32px) 12px;
 }
+.draft-wrap:has(
+  > .composer-typing:first-child,
+  > .draft-box:first-child + .composer-typing
+) {
+  padding-block-start: 0;
+}
+.draft-wrap:has(> .composer-typing:not(.composer-typing--above)):not(
+  :has(> .draft-pending)
+) {
+  padding-block-end: 4px;
+}
 .draft-box,
 .draft-conflict {
   border: 1px solid var(--field-border);
@@ -308,13 +319,27 @@
 .composer-typing {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  block-size: 1.666667em;
-  padding-inline: 2px;
+  block-size: 1.333333em;
+  margin-block-start: 2px;
+  padding-inline: 13px;
   overflow: hidden;
   white-space: pre;
   font-size: 0.75rem;
-  line-height: 1.666667em;
+  line-height: 1.333333em;
   color: var(--muted);
+}
+.composer-typing--above {
+  align-content: start;
+  block-size: 0;
+  margin-block-start: 0;
+}
+.composer-typing--above[data-active] {
+  block-size: calc(1.333333em + 2px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-typing--above {
+    transition: block-size 300ms ease-in-out;
+  }
 }
 .typing-line {
   grid-area: 1 / 1;

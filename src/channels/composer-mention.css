@@ -38,6 +38,11 @@
 .composer-mention__option .draft-command-title {
   font-weight: 500;
 }
+.composer-channel__option .draft-command-title,
+.composer-channel__option .draft-command-description {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
 .composer-mention__option[aria-selected="true"] .draft-command-title {
   font-weight: 700;
 }
@@ -99,4 +104,28 @@
   margin: 0;
   padding: 6px 10px;
   min-block-size: 0;
+}
+
+.composer-mention .composer-channel__option {
+  grid-template-columns: 24px fit-content(55%) minmax(0, 1fr);
+}
+.composer-channel__option .directory-kind {
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+}
+@media (max-width: 740px) {
+  .composer-mention .composer-channel__option {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 0 8px;
+    align-content: center;
+    min-height: 48px;
+  }
+  .composer-channel__option .directory-kind {
+    grid-row: span 2;
+  }
+  .composer-channel__option .draft-command-description {
+    grid-column: 2;
+  }
 }

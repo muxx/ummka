@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { isMobile } from "../build-platform.ts";
 import { type EntryLanguage, listSeparator } from "../entry/language.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -143,7 +144,15 @@ export function EditorTypingLine({
     return () => observer.disconnect();
   }, [ids, author, language]);
   return (
-    <div ref={row} role="status" aria-atomic="true" className="composer-typing">
+    <div
+      ref={row}
+      role="status"
+      aria-atomic="true"
+      className={
+        isMobile ? "composer-typing composer-typing--above" : "composer-typing"
+      }
+      data-active={ids.length > 0 || undefined}
+    >
       {(multiple ? [3, 1] : [1]).map((count) => (
         <div
           key={count}

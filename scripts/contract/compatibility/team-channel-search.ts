@@ -94,6 +94,10 @@ export async function checkTeamChannelSearch(
     }),
     [],
   );
+  const bare = await searchChannelDirectory(api, home, "");
+  assert(bare.some((c) => c.id === open));
+  assert(bare.some((c) => c.id === own));
+  assert(!bare.some((c) => c.id === other));
   const projected = await searchChannelDirectory(api, home, "  findable  ");
   const publicPage = await readChannelDirectoryPage(api, {
     teamId: home,

@@ -1,3 +1,8 @@
+.draft-box[data-file-hover] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  background: var(--accent-tint);
+}
 .draft-attach {
   position: relative;
   display: grid;

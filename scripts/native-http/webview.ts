@@ -4943,6 +4943,7 @@ export function webviewServers(
         );
       expected.push(
         "live-composer-mention-people",
+        "live-composer-channel-search",
         "directory-page",
         "directory-query",
         "directory-join",

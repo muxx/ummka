@@ -30,11 +30,13 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
     />,
   );
   try {
+    expect(screen.getByRole("status").hasAttribute("data-active")).toBe(false);
     act(() => {
       entry("bot");
       entry("human");
       entry("bot");
     });
+    expect(screen.getByRole("status").hasAttribute("data-active")).toBe(true);
     expect(screen.getAllByText("работает…")).toHaveLength(1);
     expect(screen.getAllByText("печатает…")).toHaveLength(1);
     act(() =>
@@ -97,7 +99,7 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
                   kind: "created",
                   channelId,
                   rootId: null,
-                  postId: "reply",
+                  postId: `reply-${authorId}`,
                   authorId,
                   audience: { mentioned: false, following: false },
                   notification: {},
@@ -111,6 +113,31 @@ test("renewing a bot signal keeps a single activity beside human typing", () => 
       expect(screen.getByRole("status").lastElementChild?.textContent).toBe(
         "Работают: 2…",
       );
+      act(() => {
+        for (const authorId of ["bot", "bot2"]) {
+          state.apply(
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "created",
+                  channelId,
+                  rootId: null,
+                  postId: `reply-${authorId}`,
+                  authorId,
+                  audience: { mentioned: false, following: false },
+                  notification: {},
+                },
+              ],
+            },
+            "5000",
+          );
+        }
+      });
+      expect(screen.getByRole("status").hasAttribute("data-active")).toBe(
+        false,
+      );
+      expect(screen.getByRole("status").textContent).toBe("");
       narrow.unmount();
     } finally {
       intrinsic.mockRestore();

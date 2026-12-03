@@ -4051,7 +4051,15 @@ export function ChannelsWorkspace({
     },
     mentions(id) {
       const room = ownPostRoom(id);
-      return room && composerMentionSource(workspace, room, permission);
+      return (
+        room &&
+        composerMentionSource(
+          workspace,
+          room,
+          permission,
+          snapshot?.data.channels ?? [],
+        )
+      );
     },
     sessionIssue,
     composerField: (surface) =>
@@ -4677,7 +4685,12 @@ export function ChannelsWorkspace({
           catalog: workspace.commandCatalog,
           read: connection.readCommandSuggestions,
         }}
-        mentions={composerMentionSource(workspace, target, permission)}
+        mentions={composerMentionSource(
+          workspace,
+          target,
+          permission,
+          snapshot?.data.channels ?? [],
+        )}
         attachments={composerFiles?.draft({ channelId: target.id, rootId })}
         upload={channelUploadCapability(
           policy.server.value,

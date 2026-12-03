@@ -188,6 +188,27 @@ export async function checkComposerMentionPicker(
 ) {
   field.focus();
   flushSync(() =>
+    fireEvent.input(field, { target: { value: "See ~fixture-room" } }),
+  );
+  const others = await within(host).findByRole(
+    "group",
+    { name: "Other channels" },
+    { timeout: 8000 },
+  );
+  flushSync(() =>
+    fireEvent.click(
+      within(others).getByRole("option", { name: /~fixture-room/ }),
+    ),
+  );
+  await waitFor(() => {
+    if (
+      field.value !== "See ~fixture-room " ||
+      document.activeElement !== field
+    )
+      throw Error("Channel completion lost its slug or the editor focus");
+  });
+  field.focus();
+  flushSync(() =>
     fireEvent.input(field, { target: { value: "Hello @fixture" } }),
   );
   const outside = await within(host).findByRole(
