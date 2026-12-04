@@ -8,6 +8,9 @@ int main(void) {
         NSDictionary *newCard = @{@"server":@"south", @"user":@"new", @"channel":@"c", @"at":@90, @"thread":@""};
         assert(ummka_matches_card(oldCard, oldRead));
         assert(!ummka_matches_card(newCard, oldRead));
+        NSMutableDictionary *joined = oldCard.mutableCopy;
+        joined[@"channel"] = @"joined-after-snapshot";
+        assert(!ummka_matches_card(joined, oldRead));
 
         NSDictionary *deleted = @{@"server":@"south", @"user":@"old", @"channel":@"c", @"root":@"r"};
         NSMutableDictionary *reply = oldCard.mutableCopy;

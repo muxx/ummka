@@ -114,7 +114,10 @@ function observeAccount(
     for (const post of evaluating) post.bulkReads++;
     pending.reconcileCards = true;
   }
-  async function reconcileCards(checkPosts: boolean) {
+  async function reconcileCards(
+    checkPosts: boolean,
+    views: ClearFilter["views"],
+  ) {
     const delivered = await invoke<(Thread & { postId: string })[]>(
       "delivered_mac_posts",
       {
@@ -122,12 +125,36 @@ function observeAccount(
       },
     );
     const checkedThreads = new Set<string>();
+    const accessible = new Map<string, boolean>();
     let problem: { error: unknown } | undefined;
     for (const address of delivered) {
       signal.throwIfAborted();
       let scope: ClearFilter = { post: address.postId };
       try {
         if (checkPosts) {
+          if (views && views[address.channelId] === undefined) {
+            let joined = accessible.get(address.channelId);
+            if (joined === undefined) {
+              const [identity, destination] = await Promise.all([
+                account.connection.readChannelIdentity(
+                  address.channelId,
+                  signal,
+                ),
+                account.connection.readPostDestination(address.postId, signal),
+              ]);
+              signal.throwIfAborted();
+              if (destination.channel.id !== address.channelId) {
+                dismiss(scope);
+                continue;
+              }
+              joined = identity.deleteAt === 0 && destination.channel.joined;
+              accessible.set(address.channelId, joined);
+            }
+            if (!joined) {
+              dismiss(scope);
+              continue;
+            }
+          }
           const anchor = await account.connection.readPostAnchor(
             address.postId,
             signal,
@@ -246,7 +273,7 @@ function observeAccount(
           if (value.views) dismiss({ views: value.views });
           if (batch.full || batch.reconcileCards) {
             try {
-              await reconcileCards(batch.full);
+              await reconcileCards(batch.full, value.views);
               if (batch.full) {
                 clearTimeout(retry);
                 retry = undefined;

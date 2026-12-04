@@ -5,7 +5,7 @@ static inline BOOL ummka_matches_card(NSDictionary *owner, NSDictionary *filter)
     NSDictionary *views = filter[@"views"];
     if (views) {
         NSNumber *through = views[owner[@"channel"]];
-        return !through || (![owner[@"thread"] length] && [owner[@"at"] compare:through] != NSOrderedDescending);
+        return through && ![owner[@"thread"] length] && [owner[@"at"] compare:through] != NSOrderedDescending;
     }
     for (NSString *key in filter) {
         if ([key isEqualToString:@"through"]) {

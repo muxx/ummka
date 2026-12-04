@@ -526,14 +526,19 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
 });
 
 test("reopening removes deleted cards and preserves unread replies without a thread membership", async () => {
-  const posts = ["gone-root", "unread", "gone-reply", "unfollowed"].map(
-    (postId, i) => ({
-      postId,
-      teamId: "t",
-      channelId: "c",
-      rootId: i < 2 ? "" : "root",
-    }),
-  );
+  const posts = [
+    "gone-root",
+    "unread",
+    "gone-reply",
+    "unfollowed",
+    "freshly-joined",
+    "lost-access",
+  ].map((postId, i) => ({
+    postId,
+    teamId: "t",
+    channelId: i < 4 ? "c" : postId,
+    rootId: i === 2 || i === 3 ? "root" : "",
+  }));
   const clear = vi.fn();
   vi.mocked(getCurrentWindow).mockReturnValue({
     setBadgeLabel: vi.fn(),
@@ -547,11 +552,19 @@ test("reopening removes deleted cards and preserves unread replies without a thr
     rid: 2,
     lifetime: new AbortController().signal,
     subscribeDesktopReads: () => () => {},
-    readDesktopUnread: vi.fn(async () => ({ mentions: 1, unread: true })),
+    readDesktopUnread: vi.fn(async () => ({
+      mentions: 1,
+      unread: true,
+      views: { c: 0 },
+    })),
+    readChannelIdentity: vi.fn(async () => ({ deleteAt: 0 })),
+    readPostDestination: vi.fn(async (id: string) => ({
+      channel: { id, joined: id === "freshly-joined" },
+    })),
     readPostAnchor: vi.fn(async (id: string) => {
       if (id.startsWith("gone"))
         throw new ResponseError(new Response(null, { status: 404 }));
-      return { post: {}, channelId: "c" };
+      return { post: {}, channelId: id === "freshly-joined" ? id : "c" };
     }),
     readFollowedThreadState: vi.fn(async () => {
       throw new ResponseError(
@@ -585,9 +598,11 @@ test("reopening removes deleted cards and preserves unread replies without a thr
   await vi.waitFor(() =>
     expect(connection.readFollowedThreadState).toHaveBeenCalledTimes(2),
   );
-  expect(connection.readPostAnchor).toHaveBeenCalledTimes(4);
-  expect(clear.mock.calls.map(([args]) => args.filter)).toEqual(
-    ["gone-root", "gone-reply"].map((post) => ({
+  expect(connection.readPostAnchor).toHaveBeenCalledTimes(5);
+  expect(
+    clear.mock.calls.map(([args]) => args.filter).filter((f) => f.post),
+  ).toEqual(
+    ["gone-root", "gone-reply", "lost-access"].map((post) => ({
       server: login.serverUrl,
       user: login.userId,
       post,
