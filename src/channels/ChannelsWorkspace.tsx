@@ -6566,7 +6566,7 @@ export function ChannelsWorkspace({
         />
       )}
       <span
-        className="workspace-presence-announcement"
+        className="workspace-announcement"
         aria-live="polite"
         aria-atomic="true"
       >

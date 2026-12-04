@@ -693,7 +693,7 @@ export function WorkspaceSidebar({
           </div>,
           document.body,
         )}
-      <span className="workspace-presence-announcement" role="status">
+      <span className="workspace-announcement" role="status">
         {announcement}
       </span>
       {categories.editor ? (

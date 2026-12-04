@@ -88,7 +88,7 @@ export function FavoriteMenuStatus({
     wasWaiting.current = open && waiting;
   }, [open, waiting, label]);
   return (
-    <span className="workspace-presence-announcement" role="status">
+    <span className="workspace-announcement" role="status">
       {announcement}
     </span>
   );
