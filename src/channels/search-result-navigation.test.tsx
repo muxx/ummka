@@ -819,6 +819,39 @@ test("a result in another team keeps the all-team search and restores its exact 
   ).toBe(false);
 });
 
+test("finishing an all-team search in another team preserves that team's draft", async () => {
+  fixture({ cross: true });
+  async function switchTeam(from: string, to: string) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: `Team menu, ${from}` }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Teams and servers" }));
+    fireEvent.click(await screen.findByRole("button", { name: to }));
+    await screen.findByRole("button", { name: `Team menu, ${to}` });
+  }
+  await switchTeam("Winter", "Summer");
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const draft = within(await screen.findByRole("dialog")).getByRole(
+    "searchbox",
+  );
+  fireEvent.change(draft, { target: { value: "summer draft" } });
+  fireEvent.keyDown(draft, { key: "Escape" });
+  await switchTeam("Summer", "Winter");
+  const results = await search(true);
+  fireEvent.click(
+    await results.findByRole("button", { name: "Search root snippet" }),
+  );
+  await screen.findByText(root.message);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Finish browsing results" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const restored = within(
+    await screen.findByRole("dialog"),
+  ).getByRole<HTMLInputElement>("searchbox");
+  expect(restored.value).toBe("summer draft");
+});
+
 test("the active account still owns a search page refused after crossing teams", async () => {
   const { account } = fixture({ cross: true });
   const initial = account.readPostSearchPage.getMockImplementation();

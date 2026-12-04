@@ -252,6 +252,49 @@ test("resumes the same page and row without running the search again", async () 
   expect((await open()).input.value).toBe("");
 });
 
+test("editing a result filter preserves the unsubmitted team draft", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  await submitSearch("from:anya выпуск");
+  const editor = await open();
+  await changeScope(within(editor.form), other.displayName);
+  fireEvent.click(within(editor.form).getByRole("button", { name: "Файлы" }));
+  fireEvent.change(editor.input, { target: { value: "отдельный черновик" } });
+  fireEvent.keyDown(editor.input, { key: "Escape" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Убрать фильтр от Анна" }),
+  );
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2),
+  );
+  const restored = await open();
+  expect(restored.input.value).toBe("отдельный черновик");
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
+});
+
+test("a successful slash search opens subsequent edits on the selected result tab", async () => {
+  const account = fixture();
+  const zone = deferred<string>();
+  account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+  render(<Window account={account} command />);
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const form = await screen.findByRole("dialog");
+  expect(within(form).getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "выпуск",
+  );
+  await act(async () => zone.resolve("UTC"));
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+  await screen.findByText(tooltipText("release.pdf"));
+  const restored = await open();
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+});
+
 test("a pending page can revoke rows while the results are collapsed", async () => {
   const account = fixture();
   render(<Window account={account} drawerControls />);

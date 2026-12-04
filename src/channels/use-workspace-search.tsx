@@ -79,6 +79,7 @@ type RestoredSearchRow = {
 type SearchRun =
   | {
       owner: "dialog";
+      draft?: SearchDraft;
       origin?: AbortSignal;
       onOpened?: () => void;
       removed?: readonly string[];
@@ -303,7 +304,6 @@ export function useWorkspaceSearch(
     clearPosition();
   }
   function leaveResults() {
-    retainedDraft.current = null;
     setCollapsed(false);
     navigation.cancelOpening();
     setRestore(null);
@@ -340,7 +340,6 @@ export function useWorkspaceSearch(
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
     const panel = owner === "results";
-    const submittedDraft = retainedDraft.current;
     const origin = options.owner === "dialog" ? options.origin : undefined;
     if (
       (!panel && request.current?.owner === "dialog") ||
@@ -411,14 +410,14 @@ export function useWorkspaceSearch(
       result.current = session;
       setRestore(null);
       if (options.owner === "dialog") {
+        if (options.draft && retainedDraft.current === options.draft)
+          retainedDraft.current = null;
         setCollapsed(false);
         navigation.showResults?.();
         options.onOpened?.();
         setIssues({});
         setForm(null);
       }
-      if (retainedDraft.current === submittedDraft)
-        retainedDraft.current = null;
       setEntry({ query, result: session, policyKey, removed, focus });
       void session.select(query.kind);
       return true;
@@ -549,8 +548,8 @@ export function useWorkspaceSearch(
           close={closeDialog}
           retainedDraft={retainedDraft}
           pending={pending === "dialog"}
-          submit={(query, removed) =>
-            void run(query, { owner: "dialog", removed })
+          submit={(query, draft) =>
+            void run(query, { owner: "dialog", draft, removed: draft.removed })
           }
         />
       </Suspense>
@@ -629,7 +628,10 @@ export function useWorkspaceSearch(
           authorName={names.author}
           authorProfile={names.authorProfile}
           edit={edit}
-          dismiss={dismiss}
+          dismiss={() => {
+            retainedDraft.current = null;
+            dismiss();
+          }}
         />
       </Suspense>
     ),
