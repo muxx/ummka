@@ -91,6 +91,9 @@ export function originalCacheFixture() {
     if (id === "h" && ++holdRequests === 1) {
       gates.emit("held");
       response.write("partial");
+    } else if (id === "m" || id === "n") {
+      response.write("# ");
+      setImmediate(() => response.end("Title"));
     } else if (id === "b") {
       response.end();
     } else if (id === "d") {
@@ -120,6 +123,8 @@ export function originalCacheFixture() {
       "Cache/e",
       "Cache/h",
       "Cache/h",
+      "Cache/m",
+      "Cache/n",
       "Cache/v",
       "PeerCache/a",
     ]);
@@ -145,6 +150,8 @@ export function originalCacheFixture() {
       policies.sort(),
       android
         ? [
+            "Cache",
+            "Cache",
             "Cache",
             "Cache",
             "Cache",

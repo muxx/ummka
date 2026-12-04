@@ -110,7 +110,9 @@ impl RasterSource {
 pub(super) struct PictureInfo {
     source_width: u32,
     source_height: u32,
-    format: u32,
+    pub(super) format: u32,
+    #[serde(skip)]
+    pub(super) original_digest: [u8; 32],
 }
 
 fn attachment_status(error: image_pixels::ImageError) -> StatusCode {
@@ -192,6 +194,7 @@ impl Raster {
                     source_width: frame.source_width,
                     source_height: frame.source_height,
                     format: frame.format as u32,
+                    original_digest: frame.original_digest,
                 };
                 (frame.width, frame.height, frame.rgba, Some(info))
             }

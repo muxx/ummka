@@ -50,6 +50,12 @@ fn active(owner: &CancellationToken, cancel: &CancellationToken) -> Result<(), O
     }
 }
 
+#[derive(Clone, Copy)]
+enum TransferQueue {
+    Wait,
+    ReportBusy,
+}
+
 /// Bound to the generation captured when the native consumer opened its signed cache.
 pub struct OriginalCache<'a> {
     connection: &'a RestConnection,
@@ -135,8 +141,15 @@ impl OriginalCache<'_> {
         representation: FileRepresentation,
         cancel: &CancellationToken,
     ) -> Result<File, OriginalError> {
-        self.obtain_with_progress(file_id, representation, cancel, |_, _| {})
-            .await
+        self.obtain_with_progress(
+            file_id,
+            representation,
+            cancel,
+            None,
+            TransferQueue::Wait,
+            |_, _| {},
+        )
+        .await
     }
 
     pub(crate) async fn obtain_observed(
@@ -145,8 +158,32 @@ impl OriginalCache<'_> {
         cancel: &CancellationToken,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
-        self.obtain_with_progress(file_id, FileRepresentation::Original, cancel, progress)
-            .await
+        self.obtain_with_progress(
+            file_id,
+            FileRepresentation::Original,
+            cancel,
+            None,
+            TransferQueue::ReportBusy,
+            progress,
+        )
+        .await
+    }
+
+    pub(crate) async fn obtain_text_preview(
+        &self,
+        file_id: &str,
+        cancel: &CancellationToken,
+        max_bytes: u64,
+    ) -> Result<File, OriginalError> {
+        self.obtain_with_progress(
+            file_id,
+            FileRepresentation::Original,
+            cancel,
+            Some(max_bytes),
+            TransferQueue::Wait,
+            |_, _| {},
+        )
+        .await
     }
 
     async fn obtain_with_progress(
@@ -154,32 +191,35 @@ impl OriginalCache<'_> {
         file_id: &str,
         representation: FileRepresentation,
         cancel: &CancellationToken,
+        max_bytes: Option<u64>,
+        queue: TransferQueue,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<File, OriginalError> {
         let key = cache_key(file_id, representation)?;
         let owner = self.connection.lifetime();
-        let turn = if representation == FileRepresentation::Original {
-            None
-        } else {
-            let session = self
-                .connection
-                .account
-                .as_ref()
-                .ok_or(OriginalError::Cancelled)?;
-            let lock = session.image_transfer(key.clone());
-            Some(tokio::select! {
+        let session = self
+            .connection
+            .account
+            .as_ref()
+            .ok_or(OriginalError::Cancelled)?;
+        let lock = session.representation_transfer(key.clone());
+        active(&owner, cancel)?;
+        let turn = match queue {
+            // Explicit acquisition exposes a Busy state to other observers.
+            TransferQueue::ReportBusy => lock.try_lock_owned().map_err(|_| OriginalError::Busy)?,
+            TransferQueue::Wait => tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(OriginalError::Cancelled),
                 _ = owner.cancelled() => return Err(OriginalError::Cancelled),
                 turn = lock.lock_owned() => turn,
-            })
+            },
         };
         active(&owner, cancel)?;
         let start = self
             .local(move |history| {
                 let mut start = history.start_original(&key)?;
                 if let OriginalStart::Write(attempt, _) = &mut start {
-                    attempt.image_turn = turn;
+                    attempt.transfer_turn = Some(turn);
                 }
                 Ok(start)
             })
@@ -207,6 +247,7 @@ impl OriginalCache<'_> {
                 representation,
                 tokio::fs::File::from_std(file),
                 cancel,
+                max_bytes,
                 progress,
             )
             .await

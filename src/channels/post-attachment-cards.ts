@@ -90,6 +90,39 @@ export const attachmentCopy = {
   },
 } as const;
 
+function fileExtension(file: PublishedFile) {
+  return (
+    file.extension?.trim() || /\.([^./]+)$/.exec(file.name ?? "")?.[1]
+  )?.toLowerCase();
+}
+
+export function isReadablePdf(file: PublishedFile) {
+  return (
+    !file.archived &&
+    (file.mimeType === "application/pdf" || fileExtension(file) === "pdf")
+  );
+}
+
+export function isPicture(file: PublishedFile) {
+  if (file.archived) return false;
+  const type = file.mimeType?.toLowerCase();
+  const ext = fileExtension(file);
+  if (type === "image/gif" || ext === "gif") return true;
+  return (
+    file.hasPreviewImage !== false &&
+    (/^(png|jpe?g|webp|avif|bmp|tiff?)$/.test(ext ?? "") ||
+      /^image\/(png|jpeg|webp|avif|bmp|tiff)$/.test(type ?? ""))
+  );
+}
+
+export function textFormat(file: PublishedFile) {
+  if (file.archived) return;
+  const ext = fileExtension(file);
+  if (ext === "md" || ext === "csv") return ext;
+  if (file.mimeType === "text/markdown") return "md";
+  if (file.mimeType === "text/csv") return "csv";
+}
+
 export function attachmentName(
   file: PublishedFile,
   position: number,

@@ -112,26 +112,6 @@
     min-block-size: 44px;
   }
 }
-.attachment-details.published-card-viewer:not([data-presentation="screen"]) {
-  inline-size: min(900px, calc(100vw - 24px));
-}
-.published-card-viewer-picture {
-  display: grid;
-  place-items: center;
-  padding-block-end: 12px;
-}
-.published-card-viewer-picture img {
-  max-inline-size: 100%;
-  max-block-size: 65vh;
-  object-fit: contain;
-}
-.published-card-viewer-summary {
-  padding: 8px 16px;
-  border-block-start: 1px solid var(--divider);
-  font-size: 0.69rem;
-  color: var(--muted);
-}
-
 .published-card-image:not([data-state="ready"]) img,
 .published-card-image[data-state="loading"] button:not(:focus) {
   display: none;

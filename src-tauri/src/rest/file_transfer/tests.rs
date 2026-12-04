@@ -45,6 +45,7 @@ async fn write_and_flush_errors_return_no_destination() {
             Response::from(response),
             &token,
             RejectDestination { at_flush },
+            None,
             |written, _| observed.push(written),
         )
         .await;
@@ -75,7 +76,14 @@ async fn using_only_the_exact_file_retention_marker_and_public_error_fields() {
         let Err(FileTransferError::Server {
             error,
             history_limited,
-        }) = write_response(Response::from(response), &token, Vec::new(), |_, _| {}).await
+        }) = write_response(
+            Response::from(response),
+            &token,
+            Vec::new(),
+            None,
+            |_, _| {},
+        )
+        .await
         else {
             panic!("expected a projected public HTTP error");
         };
@@ -84,4 +92,25 @@ async fn using_only_the_exact_file_retention_marker_and_public_error_fields() {
         assert_eq!(error.id.as_deref(), Some("file.denied"));
         assert_eq!(error.message, None);
     }
+}
+
+#[tokio::test]
+async fn limited_reader_rejects_an_oversize_stream_before_writing_it() {
+    use futures_util::stream;
+    let token = SessionToken::new("file-fixture").unwrap();
+    let chunks = stream::iter([Ok::<_, io::Error>(b"abc".as_slice()), Ok(b"def".as_slice())]);
+    let response = tauri::http::Response::new(reqwest::Body::wrap_stream(chunks));
+    let mut output = Vec::new();
+    let result = write_response(
+        Response::from(response),
+        &token,
+        &mut output,
+        Some(4),
+        |_, _| {},
+    )
+    .await;
+    assert!(
+        matches!(result, Err(FileTransferError::Destination(error)) if error.kind() == io::ErrorKind::FileTooLarge)
+    );
+    assert_eq!(output, b"abc");
 }

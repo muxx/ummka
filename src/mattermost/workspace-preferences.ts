@@ -23,6 +23,7 @@ type Settings = {
   EnableFileAttachments?: string;
   EnableFileSearch?: string;
   EnableMobileFileUpload?: unknown;
+  EnableMobileFileDownload?: unknown;
   MaxFileSize?: string;
   ExperimentalViewArchivedChannels?: string;
   DelayChannelAutocomplete?: string;
@@ -299,6 +300,7 @@ export type ServerPolicy = {
   delayChannelAutocomplete?: true;
   search?: { allTeams: boolean; files: boolean; archivedChannels: boolean };
   fileUpload?: FileUploadSettings;
+  mobileFileDownload?: boolean;
 };
 export function workspaceServerPolicy(
   config: Settings,
@@ -345,6 +347,10 @@ export function workspaceServerPolicy(
     }),
     ...(mentions && { mentions }),
     ...(fileUpload && { fileUpload }),
+    ...(platform === "android" &&
+      config.EnableMobileFileDownload === "true" && {
+        mobileFileDownload: true,
+      }),
     ...(postEditLimitSeconds !== undefined && { postEditLimitSeconds }),
     ...(uniqueReactionLimit !== undefined && { uniqueReactionLimit }),
     collapsedThreads: mode,

@@ -144,6 +144,12 @@ export function cardImageFrames(back: () => Promise<void>) {
       json({ status: "OK" });
       return true;
     }
+    if (collection === "config" && id === "client") {
+      assert.equal(req.method, "GET");
+      assert.equal(url.search, "?format=old");
+      json({ EnableMobileFileDownload: "true" });
+      return true;
+    }
     assert.equal(req.method, "GET");
     assert.equal(url.search, "");
     if (collection === "posts") {

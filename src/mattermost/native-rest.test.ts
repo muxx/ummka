@@ -1515,6 +1515,7 @@ test("opens a native account by installation and user ID", async () => {
     "readManagedChannelCategories",
     "readMentionGroupCounts",
     "readMentionPeople",
+    "readMessageDocument",
     "readNamedChannelDestination",
     "readOwnChannelJoinRequest",
     "readOwnChannelMembership",
@@ -1590,6 +1591,7 @@ test("opens a native account by installation and user ID", async () => {
       ? ["saveAttachment", "saveCachedAttachment"]
       : []),
     "saveDraft",
+    "saveMessageFile",
     "searchChannelDirectory",
     "searchCustomEmoji",
     "searchMentionGroups",

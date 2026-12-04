@@ -13,6 +13,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import { accountBookmarkChanges } from "./account-bookmark-changes.ts";
 import {
   accountChannelEvents,
@@ -192,6 +193,7 @@ import {
   readPostAnchor,
   retryPostObservation,
 } from "./message-anchors.ts";
+import { messageMediaOperation } from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import {
   readGroupLinkDestination,
@@ -1010,6 +1012,7 @@ export async function openAccountRestConnection(
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
   let liveLastActiveTime: boolean | undefined;
+  let liveMobileFileDownload = false;
   let liveFileUpload: ServerPolicy["fileUpload"];
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -1519,6 +1522,45 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    readMessageDocument(
+      postId: string,
+      fileId: string,
+      online: boolean,
+      signal: AbortSignal,
+    ) {
+      accountLifetime.signal.throwIfAborted();
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        messageMediaOperation<string>(
+          rid,
+          "read_message_document",
+          { postId, fileId, online },
+          active,
+        ),
+      );
+    },
+    saveMessageFile(
+      postId: string,
+      fileId: string,
+      name: string,
+      online: boolean,
+      signal?: AbortSignal,
+    ) {
+      const owners = signal
+        ? [signal, accountLifetime.signal]
+        : [accountLifetime.signal];
+      return withAbortSignals(owners, async (active) => {
+        if (isAndroid)
+          return messageMediaOperation<void>(
+            rid,
+            "save_message_media",
+            { source: { kind: "attachment", postId, fileId } },
+            active,
+          );
+        return online
+          ? saveDesktopAttachment("server", rid, fileId, name, active)
+          : saveDesktopAttachment("cache", rid, fileId, name, active);
+      });
+    },
     ...(import.meta.env.UMMKA_PLATFORM === "darwin" && {
       saveAttachment(
         fileId: string,
@@ -2519,9 +2561,12 @@ export async function openAccountRestConnection(
         return {
           ...saved,
           ...(saved.server &&
-            (liveFileUpload || liveLastActiveTime) && {
+            (liveFileUpload ||
+              liveMobileFileDownload ||
+              liveLastActiveTime) && {
               server: {
                 ...saved.server,
+                ...(liveMobileFileDownload && { mobileFileDownload: true }),
                 ...(liveFileUpload && { fileUpload: liveFileUpload }),
                 ...(liveLastActiveTime && { lastActiveTimeEnabled: true }),
               },
@@ -2651,7 +2696,12 @@ export async function openAccountRestConnection(
             async (
               load,
               {
-                server: { fileUpload, lastActiveTimeEnabled, ...server },
+                server: {
+                  fileUpload,
+                  mobileFileDownload,
+                  lastActiveTimeEnabled,
+                  ...server
+                },
                 syncedDraftsAllowed,
                 eventAddress,
                 typing,
@@ -2671,6 +2721,7 @@ export async function openAccountRestConnection(
               return (
                 route && {
                   route,
+                  mobileFileDownload,
                   fileUpload,
                   lastActiveTimeEnabled,
                   syncedDraftsAllowed,
@@ -2687,6 +2738,7 @@ export async function openAccountRestConnection(
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
         liveFileUpload = published.fileUpload;
+        liveMobileFileDownload = published.mobileFileDownload === true;
         liveLastActiveTime = published.lastActiveTimeEnabled;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;

@@ -41,6 +41,46 @@ struct ReceivedFile {
     archived: Option<bool>,
 }
 
+pub(crate) fn text_document(
+    mime: Option<&str>,
+    extension: Option<&str>,
+    name: Option<&str>,
+) -> bool {
+    matches!(mime, Some("text/markdown" | "text/csv"))
+        || extension
+            .map(str::trim)
+            .filter(|ext| !ext.is_empty())
+            .or_else(|| name?.rsplit_once('.').map(|(_, ext)| ext))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("csv"))
+}
+
+impl StoredPost {
+    /// None means the post grants this file ID but carries no format metadata.
+    pub(crate) fn text_attachment(&self, id: &str) -> Option<bool> {
+        let Some(attachments) = self.attachments.as_ref().filter(|a| !a.hidden()) else {
+            return Some(false);
+        };
+        if let Some(file) = attachments.files.iter().flatten().find(|f| f.id == id) {
+            if file.archived == Some(true) {
+                return Some(false);
+            }
+            if file.name.is_some() || file.extension.is_some() || file.mime_type.is_some() {
+                return Some(text_document(
+                    file.mime_type.as_deref(),
+                    file.extension.as_deref(),
+                    file.name.as_deref(),
+                ));
+            }
+            return None;
+        }
+        if attachments.file_ids.iter().flatten().any(|file| file == id) {
+            None
+        } else {
+            Some(false)
+        }
+    }
+}
+
 fn unique_ids<'a>(mut ids: impl Iterator<Item = &'a str>) -> bool {
     let mut seen = HashSet::new();
     ids.all(|id| is_mattermost_id(id) && seen.insert(id))

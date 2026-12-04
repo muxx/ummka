@@ -109,6 +109,23 @@ pub(super) async fn check(client: &NativeAuthentication, base: &str, root: &Path
     eviction(&own_scope)?;
     assert!(current_cache.open(&file).await?.is_none());
     assert_digest(&mut current_cache.obtain(&file, &cancel).await?)?;
+    // Each consumer keeps its own limit and cancellation. The current account
+    // issues one signed original GET, regardless of which action started first.
+    for (id, preview_first) in [("m".repeat(26), true), ("n".repeat(26), false)] {
+        let preview = current_cache.obtain_text_preview(&id, &cancel, 512 * 1024);
+        let download = current_cache.obtain(&id, &cancel);
+        let (preview, download) = if preview_first {
+            tokio::join!(biased; preview, download)
+        } else {
+            let (download, preview) = tokio::join!(biased; download, preview);
+            (preview, download)
+        };
+        for mut file in [preview?, download?] {
+            let mut text = String::new();
+            io::Read::read_to_string(&mut file, &mut text)?;
+            assert_eq!(text, "# Title");
+        }
+    }
     let denied_read = "d".repeat(26);
     assert!(matches!(
         current_cache.obtain(&denied_read, &cancel).await,

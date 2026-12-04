@@ -182,7 +182,9 @@
   }
 }
 
-.post-file[data-navigation-file] {
+.post-file[data-navigation-file],
+.media-photo[data-navigation-file],
+.post-image-toggle[data-navigation-file] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

@@ -121,6 +121,7 @@ import {
   createLiveUnread,
   unreadViewportPosition,
 } from "./live-unread.ts";
+import { MediaDownloads } from "./MediaViewer.tsx";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
@@ -6341,22 +6342,31 @@ export function ChannelsWorkspace({
                       <DisplayPreferences value={policy.user?.display}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
-                            <MediaPreferences value={mediaPreferences}>
-                              <PermalinkAccount value={permalinkAccount}>
-                                <CardImageConnection value={cardImages}>
-                                  <PostActionScope value={actions}>
-                                    <HideGuestTags
-                                      value={
-                                        policy.server.value?.hideGuestTags ===
-                                        true
-                                      }
-                                    >
-                                      {content}
-                                    </HideGuestTags>
-                                  </PostActionScope>
-                                </CardImageConnection>
-                              </PermalinkAccount>
-                            </MediaPreferences>
+                            <MediaDownloads
+                              value={
+                                !isAndroid ||
+                                (online &&
+                                  policy.server.value?.mobileFileDownload ===
+                                    true)
+                              }
+                            >
+                              <MediaPreferences value={mediaPreferences}>
+                                <PermalinkAccount value={permalinkAccount}>
+                                  <CardImageConnection value={cardImages}>
+                                    <PostActionScope value={actions}>
+                                      <HideGuestTags
+                                        value={
+                                          policy.server.value?.hideGuestTags ===
+                                          true
+                                        }
+                                      >
+                                        {content}
+                                      </HideGuestTags>
+                                    </PostActionScope>
+                                  </CardImageConnection>
+                                </PermalinkAccount>
+                              </MediaPreferences>
+                            </MediaDownloads>
                             <div role="status">
                               {publishedReactions.notice && (
                                 <FeedbackNotice>
