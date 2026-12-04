@@ -280,6 +280,7 @@ function DraftField({
       if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
       else setSendError(copy.sendFailed);
     },
+    setAnnouncement,
   );
   const feedback = feedbackForDraft(
     sending.feedback,

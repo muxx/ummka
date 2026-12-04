@@ -156,15 +156,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
       }}
     />,
   );
-  await vi.waitFor(() =>
-    expect(readMessageDocument).toHaveBeenLastCalledWith(
-      null,
-      remote,
-      true,
-      expect.any(AbortSignal),
-      undefined,
-    ),
-  );
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
   expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
   view.unmount();
 });

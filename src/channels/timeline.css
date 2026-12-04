@@ -588,5 +588,5 @@
   white-space: nowrap;
 }
 .private-system-message .published-post {
-  color: var(--muted);
+  color: var(--text);
 }

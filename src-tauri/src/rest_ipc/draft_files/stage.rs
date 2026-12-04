@@ -65,7 +65,7 @@ pub(super) async fn stage_in_workspace(
                 }
                 let mut files = Vec::with_capacity(entries.len());
                 for entry in entries {
-                    let EntryState::Ready(file) = &entry.state else {
+                    let EntryState::Ready(file, _) = &entry.state else {
                         return Ok(Err(DraftFilesError::FilesNotReady));
                     };
                     files.push(file.clone());

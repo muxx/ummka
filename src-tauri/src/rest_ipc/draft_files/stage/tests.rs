@@ -32,6 +32,7 @@ struct Fixture {
     rid: ResourceId,
     workspace: ResourceId,
     draft: DraftAddress,
+    source: Arc<crate::device_document::SelectedDocument>,
     _directory: tempfile::TempDir,
 }
 
@@ -74,6 +75,11 @@ impl Fixture {
             rid,
             workspace,
             draft: DraftAddress::new(CHANNEL.into(), None).unwrap(),
+            source: super::super::tests::document(
+                &directory.path().join("selected.txt"),
+                b"accepted",
+            )
+            .await,
             _directory: directory,
         }
     }
@@ -113,11 +119,14 @@ impl Fixture {
     }
 
     fn append_ready(&self, letter: &str) -> Uuid {
-        self.append(EntryState::Ready(UploadedFile {
-            id: letter.repeat(26),
-            name: "accepted.txt".into(),
-            size: 9,
-        }))
+        self.append(EntryState::Ready(
+            UploadedFile {
+                id: letter.repeat(26),
+                name: "accepted.txt".into(),
+                size: 9,
+            },
+            self.source.clone(),
+        ))
     }
 
     fn file_ids(&self) -> Vec<Uuid> {
@@ -186,6 +195,28 @@ fn seed_collection(history: &mut AccountHistory) {
         }
         Ok(())
     }).unwrap();
+}
+
+#[tokio::test]
+async fn closing_a_ready_draft_preview_preserves_the_selection_until_removal() {
+    let fixture = Fixture::new().await;
+    let file = fixture.append_ready("f");
+    let selection = || super::super::image_selection(&fixture.owner(), fixture.workspace, file);
+    let (document, viewer) = selection().unwrap();
+    assert!(Arc::ptr_eq(&fixture.source, &document));
+    viewer.cancel();
+    let (_, reopened) = selection().unwrap();
+    assert!(!reopened.is_cancelled());
+    remove(
+        fixture.view(),
+        fixture.rid,
+        fixture.workspace,
+        &fixture.draft,
+        file,
+    )
+    .unwrap();
+    assert!(reopened.is_cancelled());
+    assert!(selection().is_err());
 }
 
 #[tokio::test]

@@ -98,7 +98,7 @@ pub(super) enum EntryState {
     Selected(Arc<SelectedDocument>),
     Transferring(Arc<SelectedDocument>, Arc<Attempt>),
     Failed(Option<Arc<SelectedDocument>>, UploadFailure),
-    Ready(UploadedFile),
+    Ready(UploadedFile, Arc<SelectedDocument>),
 }
 
 impl EntryState {
@@ -110,7 +110,7 @@ impl EntryState {
         match self {
             Self::Selected(source) | Self::Transferring(source, _) => Some(source),
             Self::Failed(source, _) => source.as_ref(),
-            Self::Ready(_) => None,
+            Self::Ready(..) => None,
         }
     }
 
@@ -125,7 +125,7 @@ impl EntryState {
                 UploadProgress::Processing(bytes_read) => UploadState::Processing { bytes_read },
             },
             Self::Failed(_, failure) => UploadState::Failed(failure.clone()),
-            Self::Ready(file) => UploadState::Ready(file.clone()),
+            Self::Ready(file, _) => UploadState::Ready(file.clone()),
         }
     }
 
@@ -266,7 +266,7 @@ fn start_file(
         .ok_or(DraftFilesError::UnknownFile)?;
     let source = match &entry.state {
         EntryState::Selected(source) | EntryState::Failed(Some(source), _) => source,
-        EntryState::Failed(None, _) | EntryState::Transferring(..) | EntryState::Ready(_) => {
+        EntryState::Failed(None, _) | EntryState::Transferring(..) | EntryState::Ready(..) => {
             return Ok(entry.info());
         }
     }
@@ -386,7 +386,7 @@ fn complete(
         _ => None,
     };
     entry.state = match result {
-        Ok(receipt) => EntryState::Ready(receipt),
+        Ok(receipt) => EntryState::Ready(receipt, source.clone()),
         Err(failure) => EntryState::failed(source, failure),
     };
     if let Some(response) = denied {

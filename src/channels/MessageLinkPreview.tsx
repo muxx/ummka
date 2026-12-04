@@ -43,6 +43,7 @@ export const PermalinkAccount = createContext<{
   online: boolean;
   nameFormat: NameFormat;
   team: string;
+  timeZone?: string;
 } | null>(null);
 type Reference = Extract<LinkPreview, { kind: "permalink" }>;
 function Permalink({
@@ -237,6 +238,7 @@ function Permalink({
               month: "short",
               hour: "numeric",
               hourCycle,
+              timeZone: account?.timeZone,
               minute: "2-digit",
             })}
           </time>

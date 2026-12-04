@@ -184,7 +184,7 @@ function FileImage({
   language,
   authorized = true,
   compact = false,
-  inlinePhoto = false,
+  inlinePhoto,
   workspace,
 }: {
   file: PublishedFile;
@@ -192,7 +192,7 @@ function FileImage({
   language: EntryLanguage;
   authorized?: boolean;
   compact?: boolean;
-  inlinePhoto?: boolean;
+  inlinePhoto?: "single" | "grid";
   workspace?: number;
 }) {
   const window = useContext(AttachmentWindow);
@@ -200,15 +200,23 @@ function FileImage({
   const [retry, setRetry] = useState(0);
   const [cachedPreview, setCachedPreview] = useState<string>();
   const obtain = online && cachedPreview !== file.id;
+  const maxEdge =
+    inlinePhoto === "grid"
+      ? 768
+      : inlinePhoto || variant === "preview"
+        ? 1536
+        : compact
+          ? 128
+          : 620;
   const request = useMemo(
     () => ({
       fileId: file.id,
       variant: inlinePhoto ? ("preview" as const) : variant,
       access: obtain ? ("obtain" as const) : ("cache" as const),
-      maxWidth: variant === "thumbnail" && !inlinePhoto ? 128 : 1536,
-      maxHeight: variant === "thumbnail" && !inlinePhoto ? 128 : 1536,
+      maxWidth: maxEdge,
+      maxHeight: maxEdge,
     }),
-    [file.id, variant, obtain, inlinePhoto],
+    [file.id, variant, obtain, inlinePhoto, maxEdge],
   );
   const source = useMemo(
     () =>
@@ -461,7 +469,7 @@ export function AttachmentPreview({
   const [downloadAttempt, retryDownload] = useState(0);
   const autoSave = useEffectEvent(async (signal: AbortSignal) => {
     try {
-      if (!save || (await save(signal)) === "missing")
+      if (!canSave || !save || (await save(signal)) === "missing")
         throw new Error("Missing file");
       if (!signal.aborted) window.close(selection.row);
     } catch (error) {
@@ -472,7 +480,7 @@ export function AttachmentPreview({
     }
   });
   const downloadOnly = Boolean(
-    !preview && displayed && !displayed.archived && save && canSave,
+    !preview && displayed && !displayed.archived && save,
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Changing the retry counter starts a new native save.
   useEffect(() => {
@@ -505,18 +513,22 @@ export function AttachmentPreview({
           ? text[status === "loading" ? "pending" : status]
           : displayed.archived
             ? text.archived
-            : downloadError
-              ? language === "ru"
-                ? "Не удалось скачать файл"
-                : "Couldn’t download the file"
-              : downloadOnly
+            : !canSave
+              ? !online
                 ? language === "ru"
-                  ? "Сохраняем файл…"
-                  : "Saving file…"
-                : !canSave
+                  ? "Чтобы скачать файл, подключитесь к сети"
+                  : "Connect to download the file"
+                : language === "ru"
+                  ? "Скачивание запрещено сервером"
+                  : "Downloads are disabled by the server"
+              : downloadError
+                ? language === "ru"
+                  ? "Не удалось скачать файл"
+                  : "Couldn’t download the file"
+                : downloadOnly
                   ? language === "ru"
-                    ? "Скачивание запрещено сервером"
-                    : "Downloads are disabled by the server"
+                    ? "Сохраняем файл…"
+                    : "Saving file…"
                   : text.previewFailure}
         {!displayed &&
           ["ready", "offline", "failure", "idle"].includes(status) && (
@@ -539,7 +551,7 @@ export function AttachmentPreview({
             {text.cancel}
           </button>
         )}
-        {downloadError && (
+        {downloadError && canSave && (
           <button
             type="button"
             onClick={() => {
@@ -794,7 +806,7 @@ export function PublishedAttachments({
                     file={item}
                     language={language}
                     compact
-                    inlinePhoto
+                    inlinePhoto={gallery ? "grid" : "single"}
                     variant="thumbnail"
                   />
                   {gallery && i === 3 && files.length > 4 && (

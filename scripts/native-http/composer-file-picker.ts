@@ -38,7 +38,9 @@ export function composerFilePickerFixture(
     }
     if (
       url.pathname ===
-      `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/thumbnail`
+        `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/thumbnail` ||
+      url.pathname ===
+        `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/preview`
     ) {
       assert.equal(req.method, "GET");
       assert.equal(req.headers.authorization, "Bearer fixture-browser-action");

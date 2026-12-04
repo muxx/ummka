@@ -57,6 +57,7 @@ export function useDraftSend(
   field: RefObject<HTMLTextAreaElement | null>,
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
+  announce?: (message: string) => void,
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
@@ -135,6 +136,7 @@ export function useDraftSend(
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
     setFeedback(null);
+    announce?.("");
     const controller = new AbortController();
     const signal = ownedSignal(controller);
     const action: ActiveSend = { controller };
@@ -199,6 +201,7 @@ export function useDraftSend(
       const response = feedback.answer.result.response;
       if (response.responseType === "ephemeral" && response.text) {
         personal.add(editor.location, response.text);
+        announce?.(response.text);
         if (feedback.answer.settlement === "storageUnavailable")
           setFeedback({ ...feedback, delivered: true });
         return;
@@ -231,6 +234,7 @@ export function useDraftSend(
     setBusy(true);
     setRunningCommand(action === "repeat");
     setFeedback(null);
+    announce?.("");
     try {
       const result = await context.resolveAttempt(
         editor.location,

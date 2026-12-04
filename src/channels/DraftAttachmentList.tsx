@@ -348,10 +348,10 @@ export function DraftAttachmentList<File extends DraftAttachment>({
       ? selected.upload
       : undefined;
   const workspace =
-    selected && "upload" in selected && !ready ? selected.workspace : undefined;
+    selected && "upload" in selected ? selected.workspace : undefined;
   const preview: PublishedFile | undefined = selected
     ? {
-        id: ready?.id ?? selected.id,
+        id: workspace !== undefined ? selected.id : (ready?.id ?? selected.id),
         name:
           ("upload" in selected ? draftFileName(selected) : selected.name) ??
           undefined,

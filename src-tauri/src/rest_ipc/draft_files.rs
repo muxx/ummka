@@ -649,10 +649,10 @@ pub(super) fn image_selection(
             .flat_map(|draft| &draft.entries)
             .find(|entry| entry.id == file)
             .ok_or(DraftFilesError::UnknownFile)?;
-        let source = entry
-            .state
-            .source()
-            .ok_or(DraftFilesError::SourceUnavailable)?;
+        let source = match &entry.state {
+            EntryState::Ready(_, source) => source,
+            state => state.source().ok_or(DraftFilesError::SourceUnavailable)?,
+        };
         Ok((source.clone(), entry.lifetime.child_token()))
     })?
 }
