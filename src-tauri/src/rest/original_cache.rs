@@ -107,6 +107,20 @@ impl OriginalCache<'_> {
             .await
     }
 
+    pub(crate) async fn open_display_representation(
+        &self,
+        file_id: &str,
+        representation: FileRepresentation,
+    ) -> Result<Option<File>, OriginalError> {
+        let file = self.open_representation(file_id, representation).await?;
+        if file.is_none() && representation == FileRepresentation::Preview {
+            return self
+                .open_representation(file_id, FileRepresentation::Thumbnail)
+                .await;
+        }
+        Ok(file)
+    }
+
     /// Open the ready bytes for this exact representation without contacting the server.
     pub async fn open_representation(
         &self,

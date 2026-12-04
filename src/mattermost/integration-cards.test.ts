@@ -140,7 +140,7 @@ test("uses the first server embed and its chosen site image", () => {
     linkPreview: { kind: "opengraph", href: "https://site.test/a" },
     title: "Title",
     authorName: "Site",
-    image: { url: "https://site.test/icon" },
+    image: { url: "https://site.test/far" },
   });
   expect(
     receivedIntegrationCards(

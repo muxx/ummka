@@ -27,6 +27,10 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
+import {
+  HistoricalPrivateMessage,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
@@ -198,6 +202,9 @@ function chainsToChannel(
 
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
+  getScrollPane() {
+    return this.pane.current;
+  }
   private lastScrollEdge?: { direction: TimelineDirection; postId: string };
   private touchPoint?: { x: number; y: number; scrolling: boolean };
 
@@ -915,6 +922,9 @@ export function ChannelTimeline({
   unread,
   onOpenUnread,
 }: TimelineProps) {
+  const notices = usePrivateMessages(
+    page?.newer.kind === "end" ? { channelId } : undefined,
+  );
   const scroller = useRef<TimelineScroller>(null);
   const positioned = useRef<number | null>(null);
   const [unreadLanding, setUnreadLanding] = useState<{
@@ -1117,6 +1127,7 @@ export function ChannelTimeline({
         {boundary("older")}
         {localNotice}
         <TimelineDays
+          notices={notices}
           messages={ordered}
           separateEvents={new Set([address?.anchorId, openThreadPostId])}
           groupStarts={new Set([marker, ...(page?.gapsBefore ?? [])])}
@@ -1166,6 +1177,13 @@ export function ChannelTimeline({
         )}
         {boundary("newer")}
       </TimelineScroller>
+      <HistoricalPrivateMessage
+        liveFeed={page?.newer.kind === "end" ? scroller : undefined}
+        key={channelId}
+        place={{ channelId }}
+        locale={locale}
+        timeZone={timeZone}
+      />
     </div>
   );
 }

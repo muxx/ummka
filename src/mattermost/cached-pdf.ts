@@ -59,12 +59,15 @@ export async function openCachedPdf(
   rid: number,
   fileId: string,
   whileOpen: <T>(operation: () => Promise<T>) => Promise<T>,
+  workspace?: number,
 ) {
-  if (!isMattermostId(fileId)) throw new CachedPdfError("invalid");
+  if (workspace === undefined && !isMattermostId(fileId))
+    throw new CachedPdfError("invalid");
   const { document, pages } = await whileOpen(() =>
     pdfCommand<{ document: number; pages: number }>("open_cached_pdf", {
       rid,
       fileId,
+      workspace,
     }),
   );
   let closing: Promise<void> | undefined;

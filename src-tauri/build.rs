@@ -75,6 +75,7 @@ fn main() {
         "prepare_original_viewer",
         "show_original_viewer",
         "cancel_original_viewer",
+        "open_draft_preview",
         "prepare_message_media",
         "close_message_media",
         "save_message_media",

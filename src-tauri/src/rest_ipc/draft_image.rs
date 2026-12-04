@@ -8,12 +8,12 @@ use tokio_util::sync::CancellationToken;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const THUMBNAIL: i32 = 128;
 
-pub(super) async fn thumbnail(
+pub(super) async fn seekable(
     source: &Arc<SelectedDocument>,
     cache_dir: &Path,
-    cancel: &CancellationToken,
-) -> Result<(u32, u32, Vec<u8>), S> {
-    if source.info().size.is_some_and(|size| size > MAX_BYTES) {
+    limit: u64,
+) -> Result<File, S> {
+    if source.info().size.is_some_and(|size| size > limit) {
         return Err(S::PAYLOAD_TOO_LARGE);
     }
     let input = source.open().await.map_err(|_| S::GONE)?;
@@ -32,18 +32,29 @@ pub(super) async fn thumbnail(
     .map_err(|_| S::INTERNAL_SERVER_ERROR)?
     .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
     let mut writer = tokio::fs::File::from_std(writer);
-    let len = tokio::io::copy(&mut input.take(MAX_BYTES + 1), &mut writer)
+    let len = tokio::io::copy(&mut input.take(limit + 1), &mut writer)
         .await
         .map_err(|_| S::GONE)?;
-    if len > MAX_BYTES {
+    if len > limit {
         return Err(S::PAYLOAD_TOO_LARGE);
     }
     tokio::io::AsyncWriteExt::flush(&mut writer)
         .await
         .map_err(|_| S::INTERNAL_SERVER_ERROR)?;
     drop(writer);
+    Ok(reader)
+}
+
+pub(super) async fn raster(
+    source: &Arc<SelectedDocument>,
+    cache_dir: &Path,
+    cancel: &CancellationToken,
+    preview: bool,
+) -> Result<(u32, u32, Vec<u8>), S> {
+    let reader = seekable(source, cache_dir, MAX_BYTES).await?;
+    let limit = if preview { 1536 } else { THUMBNAIL };
     let frame = pdf::decode_image(cancel.clone(), move || {
-        pdf::card_image_pixels(reader, THUMBNAIL, THUMBNAIL)
+        pdf::card_image_pixels(reader, limit, limit)
     })
     .await
     .map_err(|_| S::UNPROCESSABLE_ENTITY)?;
@@ -63,7 +74,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            thumbnail(&doc, dir.path(), &CancellationToken::new()).await,
+            raster(&doc, dir.path(), &CancellationToken::new(), false).await,
             Err(S::PAYLOAD_TOO_LARGE)
         );
         assert_eq!(doc.open().await.unwrap().length, Some(MAX_BYTES + 1));

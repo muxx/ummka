@@ -16,8 +16,7 @@
   font-size: 0.8em;
   color: var(--muted);
 }
-.message-link-card p,
-.quote-text {
+.message-link-card > p {
   margin: 0;
   display: -webkit-box;
   -webkit-line-clamp: 4;
@@ -30,14 +29,8 @@
   text-decoration: none;
   color: inherit;
 }
-.message-quote .quote-text {
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-.message-quote > a:hover .quote-text,
-.message-quote > a:focus-visible .quote-text {
-  text-decoration-thickness: 2px;
+.message-link-card.message-quote {
+  width: min(100%, 700px);
 }
 .quote-avatar {
   display: grid;
@@ -99,5 +92,10 @@
 }
 
 .message-link-card > a > strong {
+  text-decoration: underline;
+}
+
+.message-quote > a:hover time,
+.message-quote > a:focus-visible time {
   text-decoration: underline;
 }

@@ -111,17 +111,17 @@ pub(crate) enum ViewerResult {
 pub(crate) fn prepare_original_viewer<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
-    post_id: String,
+    post_id: Option<String>,
     file_id: String,
 ) -> Result<ResourceId, ViewerError> {
-    if !is_mattermost_id(&post_id) || !is_mattermost_id(&file_id) {
+    if post_id.as_ref().is_some_and(|id| !is_mattermost_id(id)) || !is_mattermost_id(&file_id) {
         return Err(TransportError::OperationDenied.into());
     }
     let owner = session(&webview, rid)?;
     let cancel = owner.http.signed_lifetime()?;
     Ok(owner.open_resources()?.add(Request {
         file: file_id,
-        post: post_id,
+        post: post_id.unwrap_or_default(),
         cancel,
         started: AtomicBool::new(false),
     }))

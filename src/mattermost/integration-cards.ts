@@ -171,7 +171,7 @@ function linkCard(post: Post): IntegrationCard | undefined {
     };
   if (embed.type === "opengraph" && data && embed.url) {
     const href = sourceText(data.url) ?? embed.url;
-    // Mattermost Web picks the image whose size is closest to 80 × 80, keeping the first tie.
+    // The expanded site card draws up to 450 × 320 CSS pixels. Match the native grant selection at 2× density.
     let bestDistance = Infinity,
       image: IntegrationCardImage | undefined;
     for (const entry of records(data.images) ?? []) {
@@ -183,8 +183,8 @@ function linkCard(post: Post): IntegrationCard | undefined {
       const dimension = (n: unknown, known: number | undefined) =>
         Number(n) || known || -1;
       const distance = Math.hypot(
-        dimension(entry.width, candidate.metadata?.width) - 80,
-        dimension(entry.height, candidate.metadata?.height) - 80,
+        dimension(entry.width, candidate.metadata?.width) - 900,
+        dimension(entry.height, candidate.metadata?.height) - 640,
       );
       if (distance < bestDistance) {
         const width = dimension(entry.width, candidate.metadata?.width);

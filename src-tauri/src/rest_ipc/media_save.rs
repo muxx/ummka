@@ -17,13 +17,17 @@ mod android;
     deny_unknown_fields
 )]
 pub(crate) enum Source {
+    Selected {
+        workspace: ResourceId,
+        file: uuid::Uuid,
+    },
     Image {
         path: String,
     },
     #[cfg(target_os = "android")]
     Attachment {
         file_id: String,
-        post_id: String,
+        post_id: Option<String>,
     },
 }
 
@@ -38,7 +42,66 @@ pub(crate) enum Error {
 
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 
-struct MediaAction(CancellationToken);
+type Document = std::sync::Arc<crate::device_document::SelectedDocument>;
+struct MediaAction {
+    cancel: CancellationToken,
+    selection: Option<(uuid::Uuid, Document)>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct DraftPreview {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<ResourceId>,
+}
+
+#[tauri::command]
+pub(crate) fn open_draft_preview<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    file: uuid::Uuid,
+) -> Result<DraftPreview, Error> {
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    match super::draft_files::preview_selection(&owner, workspace, file)
+        .map_err(|_| Error::Unavailable)?
+    {
+        super::draft_files::PreviewSelection::Uploaded(id) => Ok(DraftPreview {
+            id,
+            workspace: None,
+        }),
+        super::draft_files::PreviewSelection::Local(doc, cancel) => {
+            let resource = owner
+                .open_resources()
+                .map_err(|_| Error::Cancelled)?
+                .add(MediaAction {
+                    cancel,
+                    selection: Some((file, doc)),
+                });
+            Ok(DraftPreview {
+                id: file.to_string(),
+                workspace: Some(resource),
+            })
+        }
+    }
+}
+
+pub(super) fn selected_source(
+    owner: &super::Session,
+    handle: ResourceId,
+    file: uuid::Uuid,
+) -> Result<(Document, CancellationToken), Error> {
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(handle)
+        .map_err(|_| Error::Unavailable)?;
+    let (id, source) = action.selection.as_ref().ok_or(Error::Unavailable)?;
+    if *id != file || action.cancel.is_cancelled() {
+        return Err(Error::Unavailable);
+    }
+    Ok((source.clone(), action.cancel.child_token()))
+}
 impl Resource for MediaAction {}
 
 #[tauri::command]
@@ -51,7 +114,10 @@ pub(crate) fn prepare_message_media<R: Runtime>(
     Ok(owner
         .open_resources()
         .map_err(|_| Error::Cancelled)?
-        .add(MediaAction(cancel)))
+        .add(MediaAction {
+            cancel,
+            selection: None,
+        }))
 }
 
 #[tauri::command]
@@ -66,7 +132,7 @@ pub(crate) fn close_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .take::<MediaAction>(operation)
     {
-        action.0.cancel();
+        action.cancel.cancel();
     }
     Ok(())
 }
@@ -87,7 +153,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.0;
+    let cancel = &action.cancel;
     #[cfg(target_os = "android")]
     if !owner
         .http
@@ -98,6 +164,20 @@ pub(crate) async fn save_message_media<R: Runtime>(
         return Err(Error::Disabled);
     }
     let (reader, name, mime, lifetime): (Reader, String, String, CancellationToken) = match source {
+        Source::Selected { workspace, file } => {
+            let (doc, grant) =
+                selected_source(&owner, workspace, file).map_err(|_| Error::Unavailable)?;
+            let info = doc.info();
+            let input = doc.open().await.map_err(|_| Error::Unavailable)?;
+            (
+                Box::new(input),
+                info.name.clone(),
+                info.mime_type
+                    .clone()
+                    .unwrap_or_else(|| "application/octet-stream".into()),
+                grant,
+            )
+        }
         Source::Image { path } => {
             let (bytes, format, lifetime) = tokio::select! { biased; _ = cancel.cancelled() => return Err(Error::Cancelled), result = image_resource::original_for_save(&webview, &owner, &path) => result.ok_or(Error::Unavailable)? };
             let (extension, mime) = match format {
@@ -119,7 +199,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         Source::Attachment { file_id, post_id } => {
             let info = owner
                 .http
-                .viewer_file(&post_id, &file_id, cancel)
+                .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
                 .await
                 .map_err(|_| Error::Unavailable)?;
             let cache = owner
@@ -160,9 +240,10 @@ pub(crate) async fn read_message_document<R: Runtime>(
     webview: Webview<R>,
     rid: u32,
     operation: ResourceId,
-    post_id: String,
+    post_id: Option<String>,
     file_id: String,
     online: bool,
+    workspace: Option<ResourceId>,
 ) -> Result<String, Error> {
     use crate::sessions::AccountSessions;
     use tokio::io::AsyncReadExt;
@@ -176,14 +257,42 @@ pub(crate) async fn read_message_document<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.0;
+    let cancel = &action.cancel;
+    if let Some(workspace) = workspace {
+        let id = uuid::Uuid::parse_str(&file_id).map_err(|_| Error::Unavailable)?;
+        let (source, grant) =
+            selected_source(&owner, workspace, id).map_err(|_| Error::Unavailable)?;
+        let info = source.info();
+        if !crate::history::text_document(info.mime_type.as_deref(), None, Some(&info.name)) {
+            return Err(Error::Unavailable);
+        }
+        let read = async {
+            let mut text = String::new();
+            source
+                .open()
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .take(MAX_TEXT + 1)
+                .read_to_string(&mut text)
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            if text.len() as u64 > MAX_TEXT || text.contains('\0') {
+                return Err(Error::Unavailable);
+            }
+            Ok(text)
+        };
+        return tokio::select! { biased; _ = cancel.cancelled() => Err(Error::Cancelled), _ = grant.cancelled() => Err(Error::Cancelled), result = read => result };
+    }
     let accounts = webview.state::<AccountSessions>();
     let authorize = || {
         let post = post_id.clone();
         let file = file_id.clone();
         owner.with_history(&accounts, move |history| {
+            let Some(post) = post else {
+                return Ok(None);
+            };
             let Some(visible) = history.read_post(&post)? else {
-                return Ok(Some(false));
+                return Ok(None);
             };
             if history
                 .card_image_visibility(&visible.channel_id, &post)?
@@ -194,13 +303,22 @@ pub(crate) async fn read_message_document<R: Runtime>(
             Ok(visible.text_attachment(&file))
         })
     };
+    // A file opened from a panel or draft may have no local post. Its signed
+    // descriptor authorizes this read while the channel visibility stays current.
+    let channel_access = |channel: String| {
+        let post = post_id.clone().unwrap_or_default();
+        owner.with_history(&accounts, move |history| {
+            let state = history.card_image_visibility(&channel, &post)?;
+            Ok((!state.departed).then_some((state.membership_revision, state.deletion_revision)))
+        })
+    };
     let confirmed = match authorize().await.map_err(|_| Error::Unavailable)? {
-        Some(true) => false,
+        Some(true) => None,
         Some(false) => return Err(Error::Unavailable),
         None if online => {
             let info = owner
                 .http
-                .viewer_file(&post_id, &file_id, cancel)
+                .viewer_file(post_id.as_deref().unwrap_or_default(), &file_id, cancel)
                 .await
                 .map_err(|e| match e {
                     crate::rest::viewer_file::ViewerFileError::Cancelled => Error::Cancelled,
@@ -213,7 +331,11 @@ pub(crate) async fn read_message_document<R: Runtime>(
             ) {
                 return Err(Error::Unavailable);
             }
-            true
+            let proof = channel_access(info.channel.clone())
+                .await
+                .map_err(|_| Error::Unavailable)?
+                .ok_or(Error::Unavailable)?;
+            Some((info.channel, proof))
         }
         None => return Err(Error::Unavailable),
     };
@@ -243,13 +365,22 @@ pub(crate) async fn read_message_document<R: Runtime>(
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
-    if content.len() as u64 > MAX_TEXT
-        || content.contains('\0')
-        || !authorize()
-            .await
-            .map_err(|_| Error::Unavailable)?
-            .unwrap_or(confirmed)
-    {
+    if content.len() as u64 > MAX_TEXT || content.contains('\0') {
+        return Err(Error::Unavailable);
+    }
+    let still_visible = match authorize().await.map_err(|_| Error::Unavailable)? {
+        Some(allowed) => allowed,
+        None => match confirmed {
+            Some((channel, proof)) => {
+                channel_access(channel)
+                    .await
+                    .map_err(|_| Error::Unavailable)?
+                    == Some(proof)
+            }
+            None => false,
+        },
+    };
+    if !still_visible {
         return Err(Error::Unavailable);
     }
     Ok(content)

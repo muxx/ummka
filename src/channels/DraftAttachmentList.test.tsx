@@ -1,11 +1,24 @@
-import { act, render } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
+import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
+import "./workspace-dom.test-utils.ts";
 import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
+import {
+  AttachmentWindow,
+  useAttachmentWindow,
+} from "./PublishedAttachments.tsx";
 
 test("taking a selected image out of a composer retires the native reader before its thumbnail resolves", async () => {
   let see: (() => void) | undefined;
@@ -40,6 +53,7 @@ test("taking a selected image out of a composer retires the native reader before
     };
     const props = {
       imageAccount,
+      channelId: "c".repeat(26),
       online: true,
       files: [file],
       language: "en" as const,
@@ -78,4 +92,310 @@ test("taking a selected image out of a composer retires the native reader before
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+function DraftPreviewFixture({
+  online = true,
+  file,
+  connection,
+}: {
+  file: DraftAttachment;
+  online?: boolean;
+  connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
+}) {
+  const owner = useAttachmentWindow(
+    { connection, online, sessionIssue: vi.fn() },
+    "c".repeat(26),
+    "General",
+  );
+  return (
+    <AttachmentWindow value={owner}>
+      <output aria-label="Back owner">
+        {owner.backOwner ? "preview" : "composer"}
+      </output>
+      <DraftAttachmentList
+        channelId={"c".repeat(26)}
+        online={online}
+        files={[file]}
+        language="en"
+        thread={false}
+        disabled={false}
+        notice={null}
+        field={{ current: null }}
+        remove={async () => true}
+        retry={async () => true}
+      />
+    </AttachmentWindow>
+  );
+}
+
+test("a draft photo keeps its selected-file image grant when connectivity changes", async () => {
+  const file: DraftFile = {
+    id: "local",
+    workspace: 9,
+    document: { name: "photo.heic", mimeType: "image/heic", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const address = {
+    url: "ummka-image://localhost/local",
+    result: async () => null,
+  };
+  const acquire = vi.fn(
+    async (_source: unknown, _signal: AbortSignal) => address,
+  );
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+    imageSources: { peek: () => address, acquire },
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "photo.heic" }),
+  );
+  const modal = await within(document.body).findByRole("dialog", {
+    name: "photo.heic",
+  });
+  const frame = within(modal).getByAltText("");
+  fireEvent.load(frame);
+  const grant = acquire.mock.calls.find(
+    ([target]) => (target as { preview?: boolean }).preview,
+  )?.[1];
+  expect(grant?.aborted).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture connection={connection} file={file} online={false} />,
+  );
+  view.rerender(<DraftPreviewFixture connection={connection} file={file} />);
+  expect(within(modal).getByAltText("")).toBe(frame);
+  expect(grant?.aborted).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture connection={connection} file={file} online={false} />,
+  );
+  fireEvent.error(frame);
+  fireEvent.click(within(modal).getByRole("button", { name: "Try again" }));
+  expect(within(modal).getByAltText("")).toBeTruthy();
+  expect(acquire).toHaveBeenLastCalledWith(
+    { kind: "draft", workspace: 99, file: "local", preview: true, retry: 1 },
+    expect.any(AbortSignal),
+  );
+  view.unmount();
+  expect(grant?.aborted).toBe(true);
+});
+
+test("removing the pending draft preview returns Back to the composer", async () => {
+  const file: DraftAttachment = {
+    id: "f".repeat(26),
+    name: "pending.md",
+    size: 20,
+  };
+  const sibling = { ...file, id: "d".repeat(26), name: "sibling.md" };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi.fn().mockImplementation(() => new Promise(() => {})),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  const page = within(view.container);
+  fireEvent.click(page.getByRole("button", { name: "pending.md" }));
+  expect(page.getByLabelText("Back owner").textContent).toBe("preview");
+  view.rerender(<DraftPreviewFixture connection={connection} file={sibling} />);
+  expect(page.getByLabelText("Back owner").textContent).toBe("composer");
+  expect(connection.readChannelFile.mock.calls[0][2].aborted).toBe(true);
+});
+
+test("a missing selected PDF asks for a new selection without fetching a server file", async () => {
+  const file: DraftFile = {
+    id: "local",
+    workspace: 9,
+    document: { name: "sample.pdf", mimeType: "application/pdf", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
+    observeOriginal: vi.fn(),
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "sample.pdf" }),
+  );
+  const modal = within(
+    await within(document.body).findByRole("dialog", { name: "sample.pdf" }),
+  );
+  await modal.findByText("Select the PDF again to open it.");
+  expect(modal.queryByRole("button", { name: "Get file" })).toBeNull();
+  expect(connection.observeOriginal).not.toHaveBeenCalled();
+  fireEvent.click(modal.getByRole("button", { name: "Close" }));
+  expect(within(document.body).queryByRole("dialog")).toBeNull();
+});
+
+test("a draft Markdown attachment opens the same reader before and after upload", async () => {
+  const local: DraftFile = {
+    id: "local-key",
+    workspace: 9,
+    document: { name: "notes.md", mimeType: "text/markdown", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const remote = "f".repeat(26);
+  const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readMessageDocument,
+    openDraftPreview: vi
+      .fn()
+      .mockResolvedValue({ id: local.id, workspace: 99 }),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { id: remote, name: "notes.md", mimeType: "text/markdown" },
+    }),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={local} />,
+  );
+  const page = within(document.body);
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "notes.md" }),
+  );
+  const dialog = await page.findByRole("dialog", { name: "notes.md" });
+  await within(dialog).findByRole("heading", { name: "Draft contents" });
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    null,
+    local.id,
+    false,
+    expect.any(AbortSignal),
+    99,
+  );
+  view.rerender(
+    <DraftPreviewFixture
+      connection={connection}
+      file={{
+        ...local,
+        upload: { kind: "ready", id: remote, name: "notes.md", size: "20" },
+      }}
+    />,
+  );
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(connection.openDraftPreview.mock.calls[0][2].aborted).toBe(true);
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "notes.md" }),
+  );
+  await within(
+    await page.findByRole("dialog", { name: "notes.md" }),
+  ).findByRole("heading", { name: "Draft contents" });
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    null,
+    remote,
+    true,
+    expect.any(AbortSignal),
+    undefined,
+  );
+  view.unmount();
+});
+
+test("a restored draft resolves the signed type of an extensionless document", async () => {
+  const file = { id: "f".repeat(26), name: "runbook", size: 25 };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { ...file, mimeType: "text/markdown" },
+    }),
+    readMessageDocument: vi.fn().mockResolvedValue("# Recovery"),
+    saveMessageFile: vi.fn(),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "runbook" }),
+  );
+  await within(document.body).findByRole("heading", { name: "Recovery" });
+  expect(connection.readChannelFile).toHaveBeenCalledWith(
+    "c".repeat(26),
+    file.id,
+    expect.any(AbortSignal),
+  );
+  expect(connection.saveMessageFile).not.toHaveBeenCalled();
+});
+
+test("an open restored draft keeps its confirmed document offline and withdraws it after a denied recheck", async () => {
+  const file = { id: "f".repeat(26), name: "manual.md", size: 25 };
+  let withdraw!: () => void;
+  const readMessageDocument = vi
+    .fn()
+    .mockResolvedValue("# Private instructions");
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi
+      .fn()
+      .mockResolvedValueOnce({
+        postId: null,
+        file: { ...file, mimeType: "text/markdown" },
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            withdraw = () => resolve(null);
+          }),
+      ),
+    readMessageDocument,
+  };
+  const fixture = (online: boolean) => (
+    <DraftPreviewFixture connection={connection} file={file} online={online} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: file.name }),
+  );
+  const modal = within(
+    await within(document.body).findByRole("dialog", { name: file.name }),
+  );
+  const heading = await modal.findByRole("heading", {
+    name: "Private instructions",
+  });
+  const reader = modal.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 137;
+  view.rerender(fixture(false));
+  expect(modal.queryByRole("heading", { name: "Private instructions" })).toBe(
+    heading,
+  );
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  view.rerender(fixture(true));
+  await waitFor(() =>
+    expect(connection.readChannelFile).toHaveBeenCalledTimes(2),
+  );
+  expect(modal.queryByRole("heading", { name: "Private instructions" })).toBe(
+    heading,
+  );
+  expect(reader.scrollTop).toBe(137);
+  await act(async () => withdraw());
+  expect(
+    within(document.body).queryByRole("dialog", { name: file.name }),
+  ).toBeNull();
+  view.rerender(fixture(false));
+  expect(
+    within(document.body).queryByRole("heading", {
+      name: "Private instructions",
+    }),
+  ).toBeNull();
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  view.unmount();
 });

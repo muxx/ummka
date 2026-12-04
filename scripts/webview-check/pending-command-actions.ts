@@ -44,7 +44,7 @@ export async function checkPendingCommandActions(
   );
   await ui.findByText(
     "The fixture received the confirmed repeat.",
-    {},
+    { selector: ".private-system-message p" },
     { timeout: 10000 },
   );
   await waitFor(async () => {

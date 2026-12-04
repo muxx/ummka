@@ -1,0 +1,143 @@
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { useTimelinePostFormat } from "./TimelinePost.tsx";
+
+import { isTimelineAtEnd } from "./timeline-viewport.ts";
+
+export type PrivateNotice = { id: number; at: number; text: string };
+const empty: readonly PrivateNotice[] = [];
+const key = (place: DraftLocation) =>
+  JSON.stringify([place.channelId, place.rootId ?? null]);
+
+export function privateMessages() {
+  const conversations = new Map<string, PrivateNotice[]>();
+  const listeners = new Set<() => void>();
+  let id = 0;
+  return {
+    add(place: DraftLocation, text: string) {
+      const room = key(place);
+      conversations.set(room, [
+        ...(conversations.get(room) ?? []),
+        { id: ++id, at: Date.now(), text },
+      ]);
+      for (const notify of listeners) notify();
+    },
+    read(place: DraftLocation) {
+      return conversations.get(key(place)) ?? empty;
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+  };
+}
+
+export const PrivateMessages = createContext<ReturnType<
+  typeof privateMessages
+> | null>(null);
+const noop = () => () => {};
+export function usePrivateMessages(place?: DraftLocation) {
+  const store = useContext(PrivateMessages);
+  return useSyncExternalStore(store?.subscribe ?? noop, () =>
+    store && place ? store.read(place) : empty,
+  );
+}
+export function HistoricalPrivateMessage({
+  place,
+  locale,
+  timeZone,
+  liveFeed,
+}: {
+  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>;
+  place: DraftLocation;
+  locale: EntryLanguage;
+  timeZone?: string;
+}) {
+  const messages = usePrivateMessages(place);
+  const latest = messages.at(-1);
+  const seen = useRef(latest?.id ?? 0);
+  const [shown, setShown] = useState<number>();
+  useLayoutEffect(() => {
+    if (!latest || latest.id <= seen.current) return;
+    const pane = liveFeed?.current?.getScrollPane();
+    const update = () => {
+      if (pane && isTimelineAtEnd(pane)) {
+        seen.current = latest.id;
+        setShown(undefined);
+        pane.removeEventListener("scroll", update);
+      } else {
+        setShown(latest.id);
+      }
+    };
+    pane?.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => pane?.removeEventListener("scroll", update);
+  }, [latest, liveFeed]);
+  return latest && latest.id === shown ? (
+    <div className="historical-private-message">
+      <PrivateSystemMessage
+        notice={latest}
+        locale={locale}
+        timeZone={timeZone}
+      />
+    </div>
+  ) : null;
+}
+
+export function PrivateSystemMessage({
+  notice,
+  locale,
+  timeZone,
+}: {
+  notice: PrivateNotice;
+  locale: EntryLanguage;
+  timeZone?: string;
+}) {
+  const system = locale === "ru" ? "Система" : "System";
+  const visibility =
+    locale === "ru" ? "Видно только вам" : "Only visible to you";
+  const time = useTimelinePostFormat(locale, timeZone).clock.format(notice.at);
+  return (
+    <article
+      className="timeline-post private-system-message"
+      aria-label={`${system}, ${time}, ${visibility}`}
+    >
+      <svg
+        aria-hidden="true"
+        width="30"
+        height="30"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      >
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 11v6m0-10v1" />
+      </svg>
+      <div className="timeline-post-body">
+        <header>
+          <strong>{system}</strong>
+          <time dateTime={new Date(notice.at).toISOString()}>{time}</time>
+          <small>{visibility}</small>
+        </header>
+        <PublishedPostBody
+          message={notice.text}
+          locale={locale}
+          authorName={system}
+        />
+      </div>
+    </article>
+  );
+}

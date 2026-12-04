@@ -540,8 +540,8 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
         name: "checklist.md",
       }),
     );
-    await bookmarkFile.findByText("MD");
-    if (bookmarkFile.queryByRole("button", { name: "Show message" }))
+    await bookmarkFile.findByRole("heading", { name: "Check list" });
+    if (bookmarkFile.queryByRole("button", { name: "Go to message" }))
       throw Error("Bookmark-only file offered a parent message");
     await back("bookmark-file");
     await waitFor(() => {
@@ -657,27 +657,12 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const file = await files.findByRole("button", {
       name: "Open attachment thread-note.txt, 0 B",
     });
-    click(file);
-    const fileDialog = within(document.body);
-    const fileDetails = within(
-      await fileDialog.findByRole("dialog", { name: "thread-note.txt" }),
-    );
-    fileDetails.getByText("0 B, empty file");
-    await back("file-details");
-    await waitFor(
-      () => {
-        if (fileDialog.queryByRole("dialog") || document.activeElement !== file)
-          throw Error(
-            `Closing file details: open=${Boolean(fileDialog.queryByRole("dialog"))} focus=${document.activeElement?.tagName}/${document.activeElement?.className} visible=${Boolean(file.getClientRects().length)}`,
-          );
-      },
-      { timeout: 10000 },
-    );
-    click(file);
-    const openedFile = within(
-      await fileDialog.findByRole("dialog", { name: "thread-note.txt" }),
-    );
-    click(openedFile.getByRole("button", { name: "Go to message" }));
+    const fileRow = file.closest("li");
+    if (!fileRow) throw Error("Missing file row");
+    const origin = within(fileRow).getByRole("button", {
+      name: "Go to message",
+    });
+    click(origin);
     const fileThread = await findPane("Thread");
     await fileThread.findByText(isTownThreadReply);
     await ui.findByRole("button", { name: "Back to channel files" });
@@ -686,7 +671,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       () => {
         if (
           !file.getClientRects().length ||
-          document.activeElement !== file ||
+          document.activeElement !== origin ||
           draft.value !== originalText
         )
           throw Error("Message return lost the channel file or draft");

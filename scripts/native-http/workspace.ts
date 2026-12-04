@@ -1234,6 +1234,7 @@ export async function respondToWorkspace(
             LockProfileFieldsForEmailUsers: "none",
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
+            EnableMobileFileDownload: "true",
             MaxFileSize: "104857600",
             EnableFileSearch: "true",
             ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
