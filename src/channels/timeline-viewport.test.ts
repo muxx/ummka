@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { unreadViewportPosition } from "./live-unread.ts";
 import {
-  followsAppendedMessage,
+  appendedMessagePosition,
   isWithinFollowDistance,
   measureTimeline,
 } from "./timeline-viewport.ts";
@@ -70,7 +70,10 @@ test("only an appended tail can use the visual tolerance", () => {
   const a = { id: "a" },
     b = { id: "b" },
     c = { id: "c" };
-  expect(followsAppendedMessage(pane, [a], [a, b], undefined)).toBe(true);
+  expect(appendedMessagePosition(pane, [a], [a, b], undefined)).toBe("end");
+  expect(appendedMessagePosition(viewport(80), [a], [a, b], undefined)).toBe(
+    "anchor",
+  );
   for (const [before, after] of [
     [[a], [a]],
     [[a, b], [a]],
@@ -78,5 +81,7 @@ test("only an appended tail can use the visual tolerance", () => {
     [[a], [c]],
     [[a], [{ id: "b", localId: "a" }]],
   ])
-    expect(followsAppendedMessage(pane, before, after, undefined)).toBe(false);
+    expect(
+      appendedMessagePosition(pane, before, after, undefined),
+    ).toBeUndefined();
 });

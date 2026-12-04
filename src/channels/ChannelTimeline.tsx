@@ -51,7 +51,7 @@ import type {
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
 import {
-  followsAppendedMessage,
+  appendedMessagePosition,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -458,7 +458,10 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection.top === pane.scrollTop &&
       this.readingPlace?.place
     ) {
-      Object.assign(this.readingPlace, timelineScrollSample(pane));
+      Object.assign(
+        this.readingPlace,
+        timelineScrollSample(pane, this.readingPlace.withinFollowDistance),
+      );
       return;
     }
     this.readingPlace = this.measureReading(pane);
@@ -536,18 +539,28 @@ class TimelineScroller extends Component<ScrollProps> {
       this.props.historical ||
       edgeLoading(previous.edgeReads) ||
       edgeLoading(this.props.edgeReads);
-    const followAppend =
+    const append =
       !historical &&
       previous.page?.newer.kind === "end" &&
-      this.props.page?.newer.kind === "end" &&
-      followsAppendedMessage(
-        pane,
-        previous.messages,
-        this.props.messages,
-        this.readingPlace,
-      );
+      this.props.page?.newer.kind === "end"
+        ? appendedMessagePosition(
+            pane,
+            previous.messages,
+            this.props.messages,
+            this.readingPlace,
+          )
+        : undefined;
+    let reading: ReadingSnapshot;
+    if (append === "end") reading = { place: null };
+    else if (append === "anchor") {
+      const saved = this.readingPlace;
+      reading =
+        saved?.place && isTimelineScrollPosition(pane, saved)
+          ? saved
+          : this.measureReading(pane, true);
+    } else reading = this.beforeLayout(pane, historical);
     return {
-      ...(followAppend ? { place: null } : this.beforeLayout(pane, historical)),
+      ...reading,
       // Post actions manage their own focus during local edits and reactions.
       focused:
         previous.page !== this.props.page ||
@@ -848,7 +861,13 @@ class TimelineScroller extends Component<ScrollProps> {
               this.readingPlace &&
               isTimelineRangeClamp(pane, this.readingPlace)
             ) {
-              Object.assign(this.readingPlace, timelineScrollSample(pane));
+              Object.assign(
+                this.readingPlace,
+                timelineScrollSample(
+                  pane,
+                  this.readingPlace.withinFollowDistance,
+                ),
+              );
               return;
             }
             if (movement && this.focusFrame === undefined)

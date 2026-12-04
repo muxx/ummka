@@ -26,13 +26,16 @@ function scrollRangeRounding(pane: HTMLElement) {
   return 1 + 1 / scale;
 }
 
-export function timelineScrollSample(pane: HTMLElement) {
+export function timelineScrollSample(
+  pane: HTMLElement,
+  withinFollowDistance = isWithinFollowDistance(pane),
+) {
   const top = pane.scrollTop;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
   return {
     top,
     maxTop,
-    withinFollowDistance: isWithinFollowDistance(pane),
+    withinFollowDistance,
     extent:
       top >= maxTop - scrollRangeRounding(pane)
         ? timelineExtent(pane)
@@ -113,10 +116,9 @@ export function isTimelineAtEnd(pane: HTMLElement) {
 // The native inverted list compares its offset in Android pixels or iOS points.
 export function isWithinFollowDistance(pane: HTMLElement) {
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-  if (!isMobile) return distance <= 10;
   const density = isAndroid ? window.devicePixelRatio : 1;
   const scale = density * (pane.currentCSSZoom ?? 1);
-  const limit = 60 / scale;
+  const limit = isMobile ? 60 / scale : 10;
   if (Math.abs(distance - limit) > scrollRangeRounding(pane))
     return distance <= limit;
   // Only the cutoff needs the engine's exact maximum. The real pane stays put.
@@ -136,7 +138,8 @@ function sameRow(a: RowIdentity, b: RowIdentity) {
   );
 }
 
-export function followsAppendedMessage(
+/** An ordinary layout update keeps its existing anchor. Only an append chooses a new position. */
+export function appendedMessagePosition(
   pane: HTMLElement,
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
@@ -145,7 +148,7 @@ export function followsAppendedMessage(
   const prior = previous.at(-1),
     tail = next.at(-1);
   if (!tail || !isReadingVisible(pane) || (prior && sameRow(prior, tail)))
-    return false;
+    return;
   // Replacing a pending ID, deleting the tail, or replacing the whole window
   // is not an append to the currently visible conversation.
   if (
@@ -153,10 +156,12 @@ export function followsAppendedMessage(
     (!next.some((row) => sameRow(row, prior)) ||
       previous.some((row) => sameRow(row, tail)))
   )
-    return false;
-  return saved && isTimelineScrollPosition(pane, saved)
-    ? saved.withinFollowDistance
-    : isWithinFollowDistance(pane);
+    return;
+  const follow =
+    saved && isTimelineScrollPosition(pane, saved)
+      ? saved.withinFollowDistance
+      : isWithinFollowDistance(pane);
+  return follow ? "end" : "anchor";
 }
 
 export function measureTimeline(

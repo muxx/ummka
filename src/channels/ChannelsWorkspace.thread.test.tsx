@@ -7838,6 +7838,76 @@ test.each(["channel", "thread"] as const)(
   },
 );
 
+test.each([
+  { name: "passive clamp", pixels: null },
+  ...(isAndroid
+    ? [
+        { name: "Android at 60 physical pixels", pixels: 60 },
+        { name: "Android at 61 physical pixels", pixels: 61 },
+      ]
+    : []),
+])(
+  "a signed reply preserves the reader's append decision after $name",
+  async ({ pixels }) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const row = (await thread.findByText(reply.message)).closest("article");
+    if (!row) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id: liveReply.postId,
+      userId: foreign,
+      createAt: 300,
+      updateAt: 300,
+      message: "Appended signed reply",
+    };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [reply, peer],
+    });
+    const zoom = pixels === null ? 1 : 4;
+    vi.stubGlobal("devicePixelRatio", 2.625);
+    let extent = 800;
+    const height = () =>
+      extent + (pane.querySelector(`[data-post-id="${peer.id}"]`) ? 240 : 0);
+    const start = pixels === null ? 160 : 600 - pixels / (2.625 * zoom);
+    let offset = start;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 200 * zoom),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, (start + 20 - offset) * zoom, 390, 80 * zoom),
+    );
+    fireEvent.scroll(pane);
+    if (pixels === null) {
+      extent = 320;
+      pane.scrollTop = start;
+      fireEvent.scroll(pane);
+      expect(offset).toBe(120);
+      extent = 800;
+    }
+    await deliver(liveReply);
+    await thread.findByText(peer.message);
+    expect(offset).toBeCloseTo(pixels === 60 ? 840 : start, 4);
+  },
+);
+
 test("a reopened inbox thread follows only its mounted end after resuming", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");

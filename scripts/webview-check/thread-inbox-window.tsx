@@ -51,22 +51,20 @@ function checkTimelineScrollRange() {
         pane.scrollTop = pane.scrollHeight;
         const end = pane.scrollTop;
         if (!end) throw Error("Expected an overflowing test timeline");
-        if (isAndroid) {
-          const scale = window.devicePixelRatio * (pane.currentCSSZoom ?? 1);
-          for (const pixels of [59, 60, 61]) {
-            pane.scrollTop = end - pixels / scale;
-            const before = pane.scrollTop;
-            // Android's scroll offsets are whole physical pixels. Read back the applied position.
-            const gap = Math.round((end - before) * scale);
-            const shouldFollow = gap <= 60;
-            if (
-              isWithinFollowDistance(pane) !== shouldFollow ||
-              pane.scrollTop !== before
-            )
-              throw Error(
-                `Follow distance at zoom ${zoom}, ${gap} physical pixels`,
-              );
-          }
+        const scale = window.devicePixelRatio * (pane.currentCSSZoom ?? 1);
+        for (const distance of isAndroid ? [59, 60, 61] : [9, 10, 11]) {
+          pane.scrollTop = end - distance / (isAndroid ? scale : 1);
+          const before = pane.scrollTop;
+          // Read the position the current engine can actually represent.
+          const gap = end - before;
+          const shouldFollow = isAndroid
+            ? Math.round(gap * scale) <= 60
+            : gap <= 10;
+          if (
+            isWithinFollowDistance(pane) !== shouldFollow ||
+            pane.scrollTop !== before
+          )
+            throw Error(`Follow distance at zoom ${zoom}, ${gap} CSS pixels`);
         }
         for (const target of [end - 1, end + 2]) {
           pane.scrollTop = target;

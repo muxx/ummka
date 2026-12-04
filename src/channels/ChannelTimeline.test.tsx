@@ -16,6 +16,7 @@ import { createLiveUnread } from "./live-unread.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
+import * as scrollRange from "./timeline-scroll-range.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -103,6 +104,9 @@ test.each([
     const row = within(pane).getByRole("article");
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, -top, 500, height),
+    );
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
     );
     const near = scenario === "near append" || scenario === "near reflow";
     if (near) top -= 9;

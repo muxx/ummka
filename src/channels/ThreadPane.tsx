@@ -73,7 +73,7 @@ import {
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
-  followsAppendedMessage,
+  appendedMessagePosition,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -1301,7 +1301,12 @@ class ThreadFeed extends Component<FeedProps> {
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
-    this.lastViewport = timelineScrollSample(pane);
+    this.lastViewport = timelineScrollSample(
+      pane,
+      this.lastCorrection?.clamped && this.lastCorrection.top === pane.scrollTop
+        ? this.lastViewport?.withinFollowDistance
+        : undefined,
+    );
     if (this.lastCorrection?.top === pane.scrollTop) return;
     this.lastCorrection = undefined;
     this.readingPlace = this.capturePlace() ?? undefined;
@@ -1517,17 +1522,18 @@ class ThreadFeed extends Component<FeedProps> {
         previous.state.up.status === "loading",
     );
     if (!place || !pane) return null;
-    const followAppend =
+    const append =
       previous.state.down.status === "end" &&
-      this.props.state.down.status === "end" &&
-      followsAppendedMessage(
-        pane,
-        previous.messages,
-        this.props.messages,
-        this.lastViewport,
-      );
+      this.props.state.down.status === "end"
+        ? appendedMessagePosition(
+            pane,
+            previous.messages,
+            this.props.messages,
+            this.lastViewport,
+          )
+        : undefined;
     return {
-      place: followAppend ? { ...place, atEnd: true } : place,
+      place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
     };
   }
@@ -1649,7 +1655,11 @@ class ThreadFeed extends Component<FeedProps> {
       pane.scrollTop = place.top;
       // The root can occupy the entire viewport. Keep its requested offset
       // while a smaller range prevents the browser from applying it.
-      this.lastCorrection = { top: pane.scrollTop, remainder: 0 };
+      this.lastCorrection = {
+        top: pane.scrollTop,
+        remainder: 0,
+        clamped: pane.scrollTop !== place.top,
+      };
       const visible = pane.scrollTop === place.top ? this.capturePlace() : null;
       this.readingPlace =
         visible && (visible.id || visible.fragment)
@@ -1764,7 +1774,10 @@ class ThreadFeed extends Component<FeedProps> {
             const pane = this.pane.current;
             if (!pane) return;
             if (isTimelineRangeClamp(pane, this.lastViewport)) {
-              this.lastViewport = timelineScrollSample(pane);
+              this.lastViewport = timelineScrollSample(
+                pane,
+                this.lastViewport?.withinFollowDistance,
+              );
               return;
             }
             if (this.lastViewport?.top !== pane.scrollTop) {
