@@ -58,6 +58,7 @@ function Permalink({
     author: string;
     profile?: ProfileAvatarIdentity;
   }>();
+  const { channelId, postId, channelType, team } = reference;
   useEffect(() => {
     setQuoted(undefined);
     if (!account) return;
@@ -69,11 +70,11 @@ function Permalink({
     let sourceRoot: string | null | undefined;
     function getPost(remote: boolean) {
       return connection.readPermalinkPost(
-        reference.channelId,
-        reference.postId,
+        channelId,
+        postId,
         remote,
         owner.signal,
-        ["O", "P"].includes(reference.channelType) ? reference.team : undefined,
+        ["O", "P"].includes(channelType) ? team : undefined,
       );
     }
     async function project(
@@ -139,10 +140,7 @@ function Permalink({
       setQuoted(undefined);
     }
     function removed(ids: string[]) {
-      if (
-        ids.includes(reference.postId) ||
-        (sourceRoot && ids.includes(sourceRoot))
-      ) {
+      if (ids.includes(postId) || (sourceRoot && ids.includes(sourceRoot))) {
         invalidate();
         return true;
       }
@@ -154,7 +152,7 @@ function Permalink({
       return false;
     }
     const unsubscribe = connection.subscribeToChannelHistory(
-      reference.channelId,
+      channelId,
       (source, changes, _order, _started, reaction, access) => {
         if (reaction && !changes?.length && !access?.length) return;
         if (
@@ -166,9 +164,7 @@ function Permalink({
         )
           return;
         if (
-          access?.some(
-            (item) => "postId" in item && item.postId === reference.postId,
-          )
+          access?.some((item) => "postId" in item && item.postId === postId)
         ) {
           revision++;
           setQuoted(undefined);
@@ -177,20 +173,17 @@ function Permalink({
         if (source === owner.signal) return;
         if (
           !changes ||
-          changes.some((row) => row.id === reference.postId) ||
-          access?.some(
-            (item) => !("postId" in item) || item.postId === reference.postId,
-          )
+          changes.some((row) => row.id === postId) ||
+          access?.some((item) => !("postId" in item) || item.postId === postId)
         )
           void read(false);
       },
       undefined,
       (change) => {
         if (change.kind === "roster") {
-          if (reference.channelType !== "O" && reference.channelType !== "P")
-            return;
+          if (channelType !== "O" && channelType !== "P") return;
           const previous = teamVisible;
-          teamVisible = change.teams.has(reference.team);
+          teamVisible = change.teams.has(team);
           if (!teamVisible) invalidate();
           else if (!previous) void read(online);
         } else if (change.kind === "deleted") {
@@ -200,7 +193,7 @@ function Permalink({
         } else if (
           change.kind === "joined" ||
           change.kind === "reconcile" ||
-          (change.kind === "edited" && change.postId === reference.postId)
+          (change.kind === "edited" && change.postId === postId)
         ) {
           void read(online);
         }
@@ -211,7 +204,7 @@ function Permalink({
       unsubscribe();
       owner.abort();
     };
-  }, [account, reference]);
+  }, [account, channelId, postId, channelType, team]);
   if (!quoted || !navigation) return null;
   const href =
     navigation.serverUrl.replace(/\/$/, "") +
