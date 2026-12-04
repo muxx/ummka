@@ -20,6 +20,7 @@ import { channelUnreadCounts } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { readVisitedSpan } from "./timeline-window-span.ts";
 
 type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type Failure = "network" | "storage" | "forbidden" | "unauthorized" | "session";
@@ -332,16 +333,30 @@ export async function readTimelineEdge(
   visible: readonly string[] = [],
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
+  const gapIndex =
+    direction === "older" && current.gapsBefore?.includes(edgeId)
+      ? current.posts.findIndex((post) => post.id === edgeId)
+      : -1;
+  const gap = gapIndex >= 0;
   const edge = current[direction];
-  const boundary =
-    direction === "older" ? current.posts.at(-1) : current.posts[0];
-  if (edge.kind !== "more" || edge.postId !== edgeId || !boundary)
+  const boundary = gap
+    ? current.posts[gapIndex]
+    : direction === "older"
+      ? current.posts.at(-1)
+      : current.posts[0];
+  if (!boundary || (!gap && (edge.kind !== "more" || edge.postId !== edgeId)))
     return { status: "unavailable" };
   const scope = { channelId, collapsedThreads };
   // The pane can show more than twenty short messages. Keep the whole
   // visible span on the existing side, leaving room for at least one new post.
   const reading = new Set(visible);
-  let overlap = 20;
+  let overlap = Math.max(
+    20,
+    Math.min(
+      current.posts.length - 1,
+      localHistoryWindowLimit - channelPageSize - 1,
+    ),
+  );
   for (const [index, post] of current.posts.entries()) {
     if (reading.has(post.id))
       overlap = Math.max(
@@ -365,18 +380,27 @@ export async function readTimelineEdge(
     page?.posts.findIndex(
       (p) => p.id === boundary.id && p.channelId === channelId,
     ) ?? -1;
+  const known = gap ? new Set(current.posts.map((post) => post.id)) : undefined;
   const advanced = (page: LocalChannelWindow | null) => {
     const index = anchorIndex(page);
+    if (!page || index < 0) return false;
+    if (known) {
+      const lower = current.posts[gapIndex + 1]?.id;
+      return page.posts
+        .slice(index + 1)
+        .some((post) => post.id === lower || !known.has(post.id));
+    }
     return (
-      page &&
-      index >= 0 &&
-      (page[direction].kind === "end" ||
-        (direction === "older" ? index < page.posts.length - 1 : index > 0))
+      page[direction].kind === "end" ||
+      (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
   const cached = await connection.readChannelWindow(query);
   signal.throwIfAborted();
-  const saved = cached && advanced(cached) ? cached : null;
+  const saved =
+    cached && advanced(cached)
+      ? await readVisitedSpan(connection, scope, cached, current, signal)
+      : null;
   // A socket notice can precede its confirmed count. Recheck the newly
   // entered part of an event window in one ordinary channel page request.
   let events: string[] = [];
@@ -386,7 +410,7 @@ export async function readTimelineEdge(
       direction === "older"
         ? saved.posts.slice(index + 1)
         : saved.posts.slice(0, index);
-    events = eventRootIds(entered);
+    events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
     if (!online || !events.length) return { status: "ready", page: saved };
     observer?.showSaved(saved);
   }
@@ -417,6 +441,15 @@ export async function readTimelineEdge(
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };
   return published && advanced(published)
-    ? { status: "ready", page: published }
+    ? {
+        status: "ready",
+        page: await readVisitedSpan(
+          connection,
+          scope,
+          published,
+          current,
+          signal,
+        ),
+      }
     : { status: "unavailable" };
 }

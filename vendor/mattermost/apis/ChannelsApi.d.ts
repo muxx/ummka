@@ -25,6 +25,10 @@ export interface AutocompleteChannelsForTeamRequest {
     teamId: string;
     name: string;
 }
+export interface AutocompleteChannelsForTeamForSearchRequest {
+    teamId: string;
+    name: string;
+}
 export interface CreateChannelOperationRequest {
     createChannelRequest: CreateChannelRequest;
 }
@@ -166,6 +170,9 @@ export declare class ChannelsApi extends runtime.BaseAPI {
     autocompleteChannelsForTeamRequestOpts(requestParameters: AutocompleteChannelsForTeamRequest): Promise<runtime.RequestOpts>;
     autocompleteChannelsForTeamRaw(requestParameters: AutocompleteChannelsForTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Channel>>>;
     autocompleteChannelsForTeam(requestParameters: AutocompleteChannelsForTeamRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Channel>>;
+    autocompleteChannelsForTeamForSearchRequestOpts(requestParameters: AutocompleteChannelsForTeamForSearchRequest): Promise<runtime.RequestOpts>;
+    autocompleteChannelsForTeamForSearchRaw(requestParameters: AutocompleteChannelsForTeamForSearchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Channel>>>;
+    autocompleteChannelsForTeamForSearch(requestParameters: AutocompleteChannelsForTeamForSearchRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Channel>>;
     createChannelRequestOpts(requestParameters: CreateChannelOperationRequest): Promise<runtime.RequestOpts>;
     createChannelRaw(requestParameters: CreateChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Channel>>;
     createChannel(requestParameters: CreateChannelOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Channel>;

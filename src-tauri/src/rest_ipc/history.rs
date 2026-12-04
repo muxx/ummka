@@ -33,6 +33,8 @@ pub(crate) enum ChannelWindowQuery {
         limit: u16,
     },
     Around {
+        #[serde(default)]
+        visited_posts: Option<Vec<String>>,
         channel_id: String,
         collapsed_threads: bool,
         post_id: String,
@@ -47,6 +49,8 @@ pub(crate) enum ChannelWindowQuery {
         older: u16,
     },
     AroundFirst {
+        #[serde(default)]
+        newest_first: bool,
         channel_id: String,
         collapsed_threads: bool,
         candidates: Vec<String>,
@@ -66,13 +70,31 @@ impl ChannelWindowQuery {
                 history.read_latest_window(&channel_id, collapsed_threads, limit)
             }
             Self::Around {
+                visited_posts,
                 channel_id,
                 collapsed_threads,
                 post_id,
                 newer,
                 older,
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => {
-                history.read_window_around(&channel_id, collapsed_threads, &post_id, newer, older)
+                if let Some(posts) = visited_posts {
+                    history.read_visited_window(
+                        &channel_id,
+                        collapsed_threads,
+                        &post_id,
+                        newer,
+                        older,
+                        &posts,
+                    )
+                } else {
+                    history.read_window_around(
+                        &channel_id,
+                        collapsed_threads,
+                        &post_id,
+                        newer,
+                        older,
+                    )
+                }
             }
             Self::Unread {
                 channel_id,
@@ -83,6 +105,7 @@ impl ChannelWindowQuery {
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => history
                 .read_unread_window(&channel_id, collapsed_threads, last_viewed_at, newer, older),
             Self::AroundFirst {
+                newest_first,
                 channel_id,
                 collapsed_threads,
                 candidates,
@@ -93,6 +116,7 @@ impl ChannelWindowQuery {
                     &channel_id,
                     collapsed_threads,
                     &candidates,
+                    newest_first,
                     newer,
                     older,
                 ),

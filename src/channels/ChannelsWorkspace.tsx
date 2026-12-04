@@ -203,7 +203,6 @@ import {
   confirmHistoryBodies,
   firstChannelUnread,
   type RetainedChannelWindow,
-  restrictedPage,
   type TimelineRequest,
 } from "./timeline-reader.ts";
 import {
@@ -211,6 +210,7 @@ import {
   setTimelineScrollTop,
   type TimelinePlace,
 } from "./timeline-viewport.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,

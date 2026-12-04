@@ -5,9 +5,9 @@ import { type User } from '../models/User.js';
 import { type UserAutocomplete } from '../models/UserAutocomplete.js';
 export interface AutocompleteUsersRequest {
     inTeam: string;
-    inChannel: string;
     name: string;
     limit: number;
+    inChannel?: string;
 }
 export interface GetProfileImageRequest {
     userId: string;

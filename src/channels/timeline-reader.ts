@@ -26,6 +26,7 @@ import {
   type TimelinePlace,
   type TimelineViewport,
 } from "./timeline-viewport.ts";
+import { readVisitedSpan, restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
@@ -112,7 +113,7 @@ type EdgeRead = { postId: string } & (
   | { status: "loading" }
   | { status: "error"; reason: HistoryPageFailure }
 );
-export type TimelineEdgeReads = Partial<Record<TimelineDirection, EdgeRead>>;
+export type TimelineEdgeReads = Partial<Record<string, EdgeRead>>;
 type Status =
   | WorkspaceRead<LocalChannelWindow>["status"]
   | "unavailable"
@@ -152,48 +153,6 @@ function sameReading(before: ReadingPosition, after: ReadingPosition) {
     ? before === after
     : before.length === after.length &&
         before.every((id, index) => after[index] === id);
-}
-
-export function restrictedPage(
-  page: LocalChannelWindow,
-  cutoff: number,
-  excludes?: (post: LocalPost) => boolean,
-): LocalChannelWindow {
-  if (!cutoff && !page.firstInaccessiblePostTime && !excludes) return page;
-  const boundary = Math.max(cutoff, page.firstInaccessiblePostTime);
-  const posts = page.posts.filter(
-    (post) => post.createAt > boundary && !excludes?.(post),
-  );
-  if (
-    posts.length === page.posts.length &&
-    boundary === page.firstInaccessiblePostTime
-  )
-    return page;
-  // Keep the gap between the remaining blocks when its first row loses access.
-  let gapsBefore = page.gapsBefore;
-  if (gapsBefore?.length && posts.length !== page.posts.length) {
-    const gaps = new Set(gapsBefore);
-    gapsBefore = [];
-    let visible = 0;
-    let crossed = false;
-    for (const post of page.posts) {
-      if (post === posts[visible]) {
-        if (crossed && visible > 0) gapsBefore.push(posts[visible - 1].id);
-        visible++;
-        crossed = false;
-      }
-      if (gaps.has(post.id)) crossed = true;
-    }
-  }
-  return {
-    ...page,
-    posts,
-    ...(gapsBefore && { gapsBefore }),
-    firstInaccessiblePostTime: boundary,
-    older: page.posts.some((post) => post.createAt <= boundary)
-      ? { kind: "end" }
-      : page.older,
-  };
 }
 
 // One reader owns one route and one position command. All publications belong to its current operation.
@@ -352,7 +311,10 @@ export function createTimelineReader(
     try {
       let read = before;
       const entry =
-        boundary && !paged && state.page?.gapsBefore?.length
+        read !== "latest" &&
+        boundary &&
+        !paged &&
+        state.page?.gapsBefore?.length
           ? await account.readChannelWindow({
               ...scope,
               kind: "unread",
@@ -363,10 +325,19 @@ export function createTimelineReader(
           : null;
       const keepsPlace =
         entry &&
-        (read === "latest" ||
-          read.some((id) => entry.posts.some((post) => post.id === id)));
+        read !== "latest" &&
+        read.some((id) => entry.posts.some((post) => post.id === id));
       let result = keepsPlace
-        ? { page: entry, positionLost: false }
+        ? {
+            page: await readVisitedSpan(
+              account,
+              scope,
+              entry,
+              state.page ?? undefined,
+              operation.signal,
+            ),
+            positionLost: false,
+          }
         : await readCommittedTimeline(
             account,
             scope,
@@ -393,6 +364,7 @@ export function createTimelineReader(
           scope,
           read,
           operation.signal,
+          state.page ?? undefined,
         );
         if (operation.signal.aborted || changed) return;
       }
@@ -409,7 +381,9 @@ export function createTimelineReader(
         clearPage("positionLost");
       } else {
         const { page } = result;
-        paged = !keepsPlace && read !== "latest";
+        paged ||=
+          !keepsPlace &&
+          (read !== "latest" || Boolean(page?.gapsBefore?.length));
         publish({
           ...state,
           page,
@@ -504,13 +478,12 @@ export function createTimelineReader(
     }
     // A publication can replace a boundary even when this reader did not request it.
     const edges = { ...next.edges };
-    for (const direction of ["older", "newer"] as const) {
-      const boundary = next.page?.[direction];
-      if (
-        boundary?.kind !== "more" ||
-        boundary.postId !== edges[direction]?.postId
-      )
-        delete edges[direction];
+    for (const [key, read] of Object.entries(edges)) {
+      if (key === "older" || key === "newer") {
+        const boundary = next.page?.[key];
+        if (boundary?.kind !== "more" || boundary.postId !== read?.postId)
+          delete edges[key];
+      } else if (!next.page?.gapsBefore?.includes(key)) delete edges[key];
     }
     state = { ...next, edges };
     for (const listener of listeners) listener();
@@ -570,12 +543,15 @@ export function createTimelineReader(
     });
   }
 
-  function failEdge({ direction, postId }: Edge, reason: HistoryPageFailure) {
+  function edgeKey({ direction, postId }: Edge) {
+    return state.page?.gapsBefore?.includes(postId) ? postId : direction;
+  }
+  function failEdge(edge: Edge, reason: HistoryPageFailure) {
     publish({
       ...state,
       edges: {
         ...state.edges,
-        [direction]: { postId, status: "error", reason },
+        [edgeKey(edge)]: { postId: edge.postId, status: "error", reason },
       },
     });
   }
@@ -609,7 +585,7 @@ export function createTimelineReader(
         )
           return;
         const edges = { ...state.edges };
-        if (edge) delete edges[edge.direction];
+        if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
         pending = undefined;
         checkingSavedCounts = operation;
@@ -639,7 +615,10 @@ export function createTimelineReader(
         const { direction, postId } = edge;
         publish({
           ...state,
-          edges: { ...state.edges, [direction]: { postId, status: "loading" } },
+          edges: {
+            ...state.edges,
+            [edgeKey(edge)]: { postId, status: "loading" },
+          },
         });
         const result = await readTimelineEdge(
           account,
@@ -657,7 +636,7 @@ export function createTimelineReader(
         if (result.status === "ready") {
           if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
-          delete edges[direction];
+          delete edges[edgeKey(edge)];
           if (!canShowEdge(result.page, before)) {
             // SQLite already has the requested page. Reproject the current
             // reading position instead of installing a window that evicts it.
@@ -688,7 +667,8 @@ export function createTimelineReader(
         } else if (result.status === "missing") {
           // A background count read may outlive its paging cursor. The
           // displayed window now follows the ordinary live reading position.
-          if (savedWasShown) changed = true;
+          if (savedWasShown || page.gapsBefore?.includes(postId))
+            changed = true;
           else clearPage("unavailable");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
@@ -817,25 +797,30 @@ export function createTimelineReader(
         }
       } else {
         const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
-        const latest = {
-          ...scope,
-          kind: "latest" as const,
-          limit: channelPageSize,
-        };
         await observeWorkspaceRead({
           online,
           signal,
           read: async () => {
-            if (boundary) {
-              const page = await account.readChannelWindow({
+            const unread =
+              boundary &&
+              (await account.readChannelWindow({
                 ...scope,
                 kind: "unread",
                 ...size,
                 lastViewedAt: boundary.lastViewedAt,
-              });
-              if (page || signal.aborted) return page;
-            }
-            return account.readChannelWindow(latest);
+              }));
+            signal.throwIfAborted();
+            const previous = state.page ?? undefined;
+            if (unread)
+              return readVisitedSpan(account, scope, unread, previous, signal);
+            const latest = await readCommittedTimeline(
+              account,
+              scope,
+              "latest",
+              signal,
+              previous,
+            );
+            return latest.page;
           },
           refresh: (signal) =>
             account.refreshChannelHistory(
@@ -1042,7 +1027,7 @@ export function createTimelineReader(
       projection?.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };
-        delete edges[interrupted.direction];
+        delete edges[edgeKey(interrupted)];
         publish({ ...state, edges });
       }
       try {
@@ -1088,8 +1073,12 @@ export function createTimelineReader(
       const boundary = state.page?.[direction];
       if (
         online === undefined ||
-        boundary?.kind !== "more" ||
-        boundary.postId !== postId ||
+        ((boundary?.kind !== "more" || boundary.postId !== postId) &&
+          !(
+            online &&
+            direction === "older" &&
+            state.page?.gapsBefore?.includes(postId)
+          )) ||
         (pending && pending.request !== "channel")
       )
         return;

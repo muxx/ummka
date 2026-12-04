@@ -1011,6 +1011,7 @@ test.each([true, false])(
   async (reversed) => {
     const native = account();
     const initial = page(newer, root);
+    initial.newer = { kind: "end" };
     const previous = page(root, old);
     native.readChannelWindow.mockResolvedValue(initial);
     const view = open(native, { request: focus() });
@@ -1034,20 +1035,13 @@ test.each([true, false])(
       signed.resolve({ kind: "applied" });
       await pending;
     });
-    expect(view.result.current.page).toBe(reversed ? initial : previous);
+    expect(view.result.current.page?.posts).toEqual([newer, root, old]);
     expect(view.result.current.edges).toEqual({});
-    if (reversed) {
-      // The returned page is already in SQLite when the reader moves back.
-      view.result.current.viewport.current = viewport([root.id]);
-      native.readChannelWindow.mockResolvedValueOnce(previous);
-      await act(async () => view.result.current.loadEdge("older", old.id));
-      expect(view.result.current.page).toBe(previous);
-      expect(
-        native.refreshChannelHistory.mock.calls.filter(
-          ([q]) => q.kind === "before",
-        ),
-      ).toHaveLength(1);
-    }
+    expect(
+      native.refreshChannelHistory.mock.calls.filter(
+        ([q]) => q.kind === "before",
+      ),
+    ).toHaveLength(1);
   },
 );
 
@@ -1249,6 +1243,53 @@ test("an outgoing row anchors scrolling without being queried as a published pos
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("a minimized live end keeps the 118 surviving visited posts after both visible anchors disappear", async () => {
+  const native = account();
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...root,
+    id: String(120 - i).padStart(26, "0"),
+    createAt: 200 - i,
+  }));
+  native.readChannelWindow.mockImplementation(async (q) => {
+    let first = 0,
+      last = rows.length;
+    if (q.kind === "latest") last = Math.min(rows.length, q.limit);
+    else if (q.kind === "around") {
+      const index = rows.findIndex((p) => p.id === q.postId);
+      if (index < 0) return null;
+      first = Math.max(0, index - q.newer);
+      last = Math.min(rows.length, index + 1 + q.older);
+    } else throw Error("Unexpected local query");
+    return {
+      ...end(...rows.slice(first, last)),
+      newer: first
+        ? { kind: "more", postId: rows[first - 1].id }
+        : { kind: "end" },
+      older: rows[last]
+        ? { kind: "more", postId: rows[last].id }
+        : { kind: "end" },
+    };
+  });
+  const reader = open(native, { online: false });
+  await waitFor(() =>
+    expect(reader.result.current.page?.posts).toHaveLength(60),
+  );
+  reader.result.current.viewport.current = viewport([rows[59].id]);
+  await act(async () => reader.result.current.loadEdge("older", rows[60].id));
+  expect(reader.result.current.page?.posts).toHaveLength(120);
+  const anchors = rows.splice(0, 2).map((p) => p.id);
+  reader.result.current.viewport.current = viewport(anchors, true);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    await act(async () => native.notify(channelId));
+    expect(reader.result.current.page?.posts).toEqual(rows);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 test("a message link at the latest edge projects the next committed arrival on restore", async () => {
   const native = account();
   const newerPosts = Array.from({ length: 260 }, (_, i) => ({
@@ -1354,9 +1395,7 @@ test("an edge of an older slice retains the next visible surviving post; losing 
   const view = open(native, { online: false });
   await waitFor(() => expect(view.result.current.page).toBe(before));
   view.result.current.viewport.current = viewport([root.id, old.id], true);
-  native.readChannelWindow
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(kept);
+  native.readChannelWindow.mockResolvedValueOnce(null).mockResolvedValue(kept);
   await act(async () => native.notify(channelId));
   expect(view.result.current.page).toBe(kept);
   view.rerender({ online: true });
@@ -1365,6 +1404,7 @@ test("an edge of an older slice retains the next visible surviving post; losing 
   view.rerender({ online: false });
   expect(
     native.readChannelWindow.mock.calls
+      .filter(([q]) => q.kind === "around")
       .slice(-2)
       .map(([q]) => q.kind === "around" && q.postId),
   ).toEqual([root.id, old.id]);
@@ -1397,7 +1437,11 @@ test("a scroll while SQLite is reading picks the new visible anchor and ignores 
   view.result.current.viewport.current = viewport([old.id]);
   await act(async () => slow.resolve(original));
   expect(view.result.current.page).toBe(next);
-  expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+  expect(
+    native.readChannelWindow.mock.calls
+      .filter(([q]) => q.kind === "around")
+      .at(-1)?.[0],
+  ).toMatchObject({
     kind: "around",
     postId: old.id,
   });
@@ -1742,6 +1786,230 @@ test("opens at the first stored foreign post and freezes the old visit across me
     ),
   ).toBe(true);
   expect(view.result.current.initialUnreadId).toBe(root.id);
+});
+
+function visitedWindows(
+  combined: LocalChannelWindow,
+  windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },
+): TimelineAccount["readChannelWindow"] {
+  const { posts, gapsBefore } = combined;
+  return async (query) => {
+    if (query.kind === "latest" && windows.latest) return windows.latest;
+    if (query.kind === "unread" && windows.unread !== undefined)
+      return windows.unread;
+    if (query.kind === "aroundFirst") {
+      const matching = posts.filter((p) => query.candidates.includes(p.id));
+      const match = query.newestFirst ? matching[0] : matching.at(-1);
+      return match ? end(match) : null;
+    }
+    if (query.kind === "around" && query.visitedPosts) {
+      const index = posts.findIndex((p) => p.id === query.postId);
+      if (index < 0) return null;
+      const slice = posts.slice(
+        Math.max(0, index - query.newer),
+        index + query.older + 1,
+      );
+      return {
+        ...end(...slice),
+        gapsBefore: gapsBefore?.filter((id) => slice.some((p) => p.id === id)),
+      };
+    }
+    throw Error("Unexpected channel window query");
+  };
+}
+
+test("the opening refresh retains the cached block shown before the request returns", async () => {
+  const native = account();
+  const cached = end({ ...root, createAt: 20 }, { ...old, createAt: 10 });
+  const recent = end(
+    { ...newer, createAt: 40 },
+    { ...post("x"), createAt: 30 },
+  );
+  const combined = {
+    ...end(...recent.posts, ...cached.posts),
+    gapsBefore: [recent.posts[1].id],
+  };
+  const loading = deferred<{ kind: "applied" }>();
+  native.refreshChannelHistory.mockReturnValue(loading.promise);
+  native.readChannelWindow.mockResolvedValue(cached);
+  const view = open(native);
+  await waitFor(() => expect(view.result.current.status).toBe("refreshing"));
+  expect(view.result.current.page?.posts).toEqual(cached.posts);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(combined, { latest: recent }),
+  );
+  await act(async () => loading.resolve({ kind: "applied" }));
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page).toEqual(combined);
+});
+
+test("deleting the unread anchor during opening keeps the surviving older block", async () => {
+  const native = account();
+  const older = { ...old, createAt: 10 };
+  const unread = { ...root, createAt: 40 };
+  const cached = { ...end(unread, older), gapsBefore: [unread.id] };
+  const loading = deferred<{ kind: "applied" }>();
+  native.refreshChannelHistory.mockReturnValue(loading.promise);
+  native.readChannelWindow.mockResolvedValue(cached);
+  const view = open(native, { visit: { userId: "me", lastViewedAt: 20 } });
+  await waitFor(() => expect(view.result.current.status).toBe("refreshing"));
+  expect(view.result.current.page?.posts).toEqual([unread, older]);
+  expect(view.result.current.initialUnreadId).toBe(unread.id);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(end(older), { unread: null, latest: end() }),
+  );
+  await act(async () => loading.resolve({ kind: "applied" }));
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page?.posts).toEqual([older]);
+  expect(view.result.current.initialUnreadId).toBeNull();
+});
+
+test("an anchored unread notification retains the visited row outside the refreshed quota", async () => {
+  const native = account();
+  const values = (first: number, last: number) =>
+    Array.from({ length: first - last + 1 }, (_, i) => ({
+      ...root,
+      id: (first - i).toString(36).padStart(26, "0"),
+      createAt: first - i,
+    }));
+  const upper = values(110, 101);
+  const old = values(80, 51);
+  const arrived = values(81, 81);
+  const combined = {
+    ...end(...upper, ...arrived, ...old),
+    gapsBefore: [upper[9].id],
+  };
+  const initial = { ...end(...upper, ...old), gapsBefore: combined.gapsBefore };
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  view.result.current.viewport.current = viewport([upper[9].id]);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(combined, {
+      unread: {
+        ...combined,
+        posts: combined.posts.slice(0, -1),
+        older: { kind: "more", postId: old[29].id },
+      },
+    }),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page).toEqual(combined);
+  expect(view.result.current.initialUnreadId).toBe(upper[9].id);
+});
+
+test("the live end keeps a full initial unread window when a newer block arrives", async () => {
+  const native = account();
+  const posts = Array.from({ length: 91 }, (_, i) => ({
+    ...root,
+    id: i.toString(36).padStart(26, "0"),
+    createAt: 200 - i,
+  }));
+  const initial = posts.slice(60);
+  const oldGap = initial[14].id;
+  const newGap = posts[59].id;
+  const entry = { ...end(...initial), gapsBefore: [oldGap] };
+  native.readChannelWindow.mockResolvedValue(entry);
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  expect(view.result.current.initialUnreadId).toBe(initial.at(-1)?.id);
+  view.result.current.viewport.current = viewport([initial[0].id], true);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(
+      { ...end(...posts), gapsBefore: [newGap, oldGap] },
+      {
+        latest: end(...posts.slice(0, 60)),
+        unread: { ...entry, newer: { kind: "more", postId: newGap } },
+      },
+    ),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page?.posts).toHaveLength(91);
+  expect(view.result.current.page?.posts).toEqual(posts);
+  expect(view.result.current.page?.gapsBefore).toEqual([newGap, oldGap]);
+  expect(view.result.current.page?.newer.kind).toBe("end");
+  expect(view.result.current.initialUnreadId).toBe(initial.at(-1)?.id);
+});
+
+test("two live-end updates preserve both blocks after paging away from the unread entry", async () => {
+  const native = account();
+  const gap = {
+    ...page(newer, root),
+    gapsBefore: [newer.id],
+    newer: { kind: "end" as const },
+  };
+  const full = {
+    ...gap,
+    posts: [newer, root, old],
+    older: { kind: "end" as const },
+  };
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "aroundFirst") {
+      const rows = full.posts.filter((p) => q.candidates.includes(p.id));
+      const match = q.newestFirst ? rows[0] : rows.at(-1);
+      return match ? page(match) : null;
+    }
+    if (q.kind === "unread") return gap;
+    if (q.kind === "latest") return { ...full, posts: [newer] };
+    if (q.kind === "around" && q.visitedPosts) {
+      const index = full.posts.findIndex((p) => p.id === q.postId);
+      return {
+        ...full,
+        posts: full.posts.slice(
+          Math.max(0, index - q.newer),
+          index + q.older + 1,
+        ),
+      };
+    }
+    return { ...full, posts: [root, old], newer: { kind: "unknown" } };
+  });
+  const view = open(native, {
+    visit: { userId: "m".repeat(26), lastViewedAt: 50 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  view.result.current.viewport.current = viewport([root.id]);
+  await act(async () => view.result.current.loadEdge("older", old.id));
+  expect(view.result.current.page?.posts).toEqual(full.posts);
+  view.result.current.viewport.current = viewport([newer.id], true);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => native.notify(channelId));
+    expect(view.result.current.page?.posts).toEqual(full.posts);
+    expect(view.result.current.page?.gapsBefore).toEqual([newer.id]);
+  }
+});
+
+test("two live-end updates preserve an unread entry expanded by a disjoint newest page", async () => {
+  const native = account();
+  const prior = { ...page(root, old), newer: { kind: "end" as const } };
+  const current = { ...page(newer), newer: { kind: "end" as const } };
+  const both = {
+    ...page(newer, root, old),
+    newer: { kind: "end" as const },
+    gapsBefore: [newer.id],
+  };
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "unread") return prior;
+    if (q.kind === "latest") return current;
+    return both;
+  });
+  const view = open(native, {
+    visit: { userId: "m".repeat(26), lastViewedAt: 50 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  expect(view.result.current.page?.posts).toEqual(prior.posts);
+  view.result.current.viewport.current = viewport([root.id], true);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => native.notify(channelId));
+    expect(view.result.current.page?.posts).toEqual(both.posts);
+  }
 });
 
 test("an unavailable row moves the visit gap to the next visible row in its block", async () => {

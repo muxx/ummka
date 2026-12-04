@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -195,8 +196,8 @@ export function SearchDialog({
   initial: SearchDraft;
   language: EntryLanguage;
   close: () => void;
-  submit: (query: SearchInput, removed: readonly string[]) => void;
-  retainedDraft?: RefObject<SearchDraft | null>;
+  submit: (query: SearchInput, draft: SearchDraft) => void;
+  retainedDraft: RefObject<SearchDraft | null>;
   pending: boolean;
   issue: string | null;
 }) {
@@ -204,47 +205,44 @@ export function SearchDialog({
   const input = useRef<HTMLInputElement>(null);
   const recents = useRef<HTMLUListElement>(null);
   const title = useId();
-  const [terms, setTerms] = useState(initial.terms);
-  const [chosenScope, setScope] = useState(initial.scope);
+  const [draft, setDraft] = useState(initial);
+  const { terms, scope: chosenScope, removed = [] } = draft;
+  const changeDraft = useCallback(
+    (next: SearchDraft) => {
+      retainedDraft.current = next;
+      setDraft(next);
+    },
+    [retainedDraft],
+  );
   const chooseScope = allTeams && directoryKnown && teams.length > 1;
   const singleScope = !allTeams || (directoryKnown && !chooseScope);
   const scope = singleScope ? team : chosenScope;
-  const [kind, setKind] = useState<SearchKind>(files ? initial.kind : "posts");
+  const kind = files ? draft.kind : "posts";
   const selected = !allTeams
     ? team
     : scope && teams.find((option) => option.id === scope.id);
-  const [removed, setRemoved] = useState(initial.removed ?? []);
   const unavailable = allTeams && directoryKnown && selected === undefined;
   const text = searchCopy[language];
   useLayoutEffect(() => {
     if (!singleScope || chosenScope?.id === team.id) return;
-    const changed = changeSearchScope(terms);
-    setScope(team);
-    setTerms(changed.terms);
-    setRemoved(changed.removed);
-  }, [singleScope, chosenScope, team, terms]);
-  useLayoutEffect(() => {
-    if (!retainedDraft) return;
-    retainedDraft.current = { terms, scope, kind, removed };
-    return () => {
-      retainedDraft.current = null;
-    };
-  }, [retainedDraft, terms, scope, kind, removed]);
+    changeDraft({ ...changeSearchScope(terms), scope: team, kind });
+  }, [singleScope, chosenScope, team, terms, kind, changeDraft]);
   useLayoutEffect(() => {
     const modal = dialog.current;
     modal?.showModal();
     input.current?.focus();
     return () => modal?.close();
   }, []);
-  function run(value: string, note = removed) {
-    if (!value.trim() || pending || selected === undefined) return;
+  function run(submitted: SearchDraft) {
+    const value = submitted.terms.trim();
+    if (!value || pending || selected === undefined) return;
     submit(
       {
-        terms: value.trim(),
+        terms: value,
         scope: selected,
         kind: files ? kind : "posts",
       },
-      note,
+      submitted,
     );
   }
   return (
@@ -274,7 +272,7 @@ export function SearchDialog({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              run(terms);
+              run(draft);
             }}
           >
             {files && (
@@ -283,9 +281,10 @@ export function SearchDialog({
                   <button
                     key={k}
                     type="button"
+                    disabled={pending}
                     aria-pressed={k === kind}
                     onClick={() => {
-                      setKind(k);
+                      changeDraft({ terms, scope, kind: k, removed });
                       input.current?.focus();
                     }}
                   >
@@ -303,10 +302,11 @@ export function SearchDialog({
                 disabled={pending}
                 focusWhenRemoved={input}
                 change={(next) => {
-                  const change = changeSearchScope(terms);
-                  setScope(next);
-                  setTerms(change.terms);
-                  setRemoved(change.removed);
+                  changeDraft({
+                    ...changeSearchScope(terms),
+                    scope: next,
+                    kind,
+                  });
                 }}
               />
             )}
@@ -321,10 +321,20 @@ export function SearchDialog({
                 value={terms}
                 readOnly={pending}
                 onChange={(e) => {
-                  setTerms(e.target.value);
-                  setRemoved([]);
+                  changeDraft({ terms: e.target.value, scope, kind });
                 }}
                 onKeyDown={(e) => {
+                  if (
+                    e.key === "Escape" &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    // A native search input in Chromium clears its value on Escape.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    close();
+                    return;
+                  }
                   if (
                     e.key === "Enter" &&
                     (e.nativeEvent.isComposing || e.keyCode === 229)
@@ -379,10 +389,10 @@ export function SearchDialog({
             visible={!terms.trim()}
             focusInput={() => input.current?.focus()}
             choose={(term) => {
-              setTerms(term);
-              setRemoved([]);
+              const next = { terms: term, scope, kind };
+              changeDraft(next);
               input.current?.focus();
-              run(term, []);
+              run(next);
             }}
           />
         )}

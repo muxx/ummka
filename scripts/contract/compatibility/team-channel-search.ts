@@ -71,6 +71,18 @@ export async function checkTeamChannelSearch(
     userId: "me",
   });
   assert.ok(!memberships.some((c) => c.id === open));
+  // The search modifier lists joined conversations. The directory also offers
+  // public channels the reader could join.
+  const searchChannels = (teamId: string, name: string) =>
+    api.autocompleteChannelsForTeamForSearch({ teamId, name });
+  assert.deepEqual(
+    (await searchChannels(home, "findable")).map((channel) => channel.id),
+    [own],
+  );
+  assert.deepEqual(await searchChannels(neighbor, "findable"), []);
+  assert.ok(
+    (await searchChannels(home, "")).some((channel) => channel.id === own),
+  );
   const rows = await api.autocompleteChannelsForTeam({
     teamId: home,
     name: "findable",

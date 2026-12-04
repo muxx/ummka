@@ -85,6 +85,8 @@ done
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nullable-response.patch
 # Convert the models inside array-valued response dictionaries in both directions.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/model-array-map.patch
+# Enforce the schema's minimum length before sending a required string query.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {
@@ -157,8 +159,7 @@ declare const users: UsersApi;
 const autocomplete = await users.autocompleteUsers({ inTeam: "team", inChannel: "room", name: "", limit: 25 });
 autocomplete.users satisfies User[];
 autocomplete.outOfChannel satisfies User[] | undefined;
-// @ts-expect-error Autocomplete must specify a channel to avoid a global search.
-users.autocompleteUsers({ inTeam: "team", name: "al", limit: 25 });
+(await users.autocompleteUsers({ inTeam: "team", name: "al", limit: 25 })).users satisfies User[];
 // @ts-expect-error Autocomplete must specify a workspace team even for private conversations.
 users.autocompleteUsers({ inChannel: "room", name: "al", limit: 25 });
 // @ts-expect-error Autocomplete passes an explicit per-bucket limit.

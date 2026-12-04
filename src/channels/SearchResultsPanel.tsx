@@ -1,4 +1,5 @@
 import {
+  type MouseEventHandler,
   useEffect,
   useId,
   useLayoutEffect,
@@ -102,7 +103,7 @@ export function SearchResultsPanel({
   filesAllowed: boolean;
   online: boolean;
   language: EntryLanguage;
-  edit: () => void;
+  edit: MouseEventHandler<HTMLButtonElement>;
   dismiss: () => void;
   channelName: (id: string) => string | undefined;
   authorName: (id: string) => string | undefined;

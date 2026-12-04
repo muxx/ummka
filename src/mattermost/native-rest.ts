@@ -34,7 +34,10 @@ import {
   type PublicationFields,
   type StoredPostFile,
 } from "./account-delivery.ts";
-import { atDirectoryStep } from "./account-directory-error.ts";
+import {
+  atDirectoryStep,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
 import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
@@ -110,7 +113,7 @@ import {
   type ChannelRefreshResult,
   refreshChannelHistory,
 } from "./channel-history-refresh.ts";
-import { readChannelIdentity } from "./channel-identity.ts";
+import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
 import {
   type ChannelMemberQuery,
   readChannelMemberDirectory,
@@ -454,6 +457,25 @@ export async function openAccountRestConnection(
   ) {
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
+  }
+  function readSearchSuggestions<T>(
+    teamId: string,
+    signal: AbortSignal | undefined,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    return withAccountLifetime(async (active) => {
+      if (!isMattermostId(teamId))
+        throw new TypeError("Invalid Mattermost search team.");
+      try {
+        return await read(active);
+      } catch (error) {
+        // The caller owns its abort reason, even when it carries a response.
+        if (error instanceof ResponseError && error !== active.reason)
+          await releaseErrorBody(error);
+        active.throwIfAborted();
+        throw error;
+      }
+    }, signal);
   }
   type RecentScheduleLease = {
     reservation: number;
@@ -2352,6 +2374,36 @@ export async function openAccountRestConnection(
         (active) => readOwnMentionGroups(config, userId, active),
         signal,
       );
+    },
+    readSearchAuthors(teamId: string, prefix: string, signal?: AbortSignal) {
+      return readSearchSuggestions(teamId, signal, async (active) => {
+        const result = await readMentionPeople(
+          new UsersApi(config),
+          teamId,
+          undefined,
+          prefix,
+          active,
+        );
+        return result.users;
+      });
+    },
+    readSearchChannels(teamId: string, prefix: string, signal?: AbortSignal) {
+      return readSearchSuggestions(teamId, signal, async (active) => {
+        const response = await channels.autocompleteChannelsForTeamForSearchRaw(
+          { teamId, name: prefix },
+          { signal: active },
+        );
+        if (response.raw.status !== 200) {
+          await response.raw.body?.cancel();
+          throw new TypeError("Incomplete Mattermost channel suggestions.");
+        }
+        const rows = (await response.value()).map(channelIdentity);
+        if (rows.some((room) => room.teamId && room.teamId !== teamId))
+          throw new TypeError(
+            "Unexpected team in Mattermost channel suggestions.",
+          );
+        return rows;
+      });
     },
     readMentionPeople(
       teamId: string,

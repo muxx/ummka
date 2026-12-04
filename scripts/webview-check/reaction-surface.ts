@@ -76,6 +76,13 @@ const vite = await createServer({
   cacheDir: join(profile, "vite"),
   server: { host: "127.0.0.1", port: 0 },
 });
+const androidVite = pen
+  ? null
+  : await createServer({
+      cacheDir: join(profile, "vite-android"),
+      define: { "import.meta.env.UMMKA_PLATFORM": JSON.stringify("android") },
+      server: { host: "127.0.0.1", port: 0 },
+    });
 const chrome = spawn(
   browser,
   [
@@ -167,6 +174,10 @@ try {
       button: "left",
       clickCount: 1,
     });
+  const touch = (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    touchPoints: Point[],
+  ) => cdp("Input.dispatchTouchEvent", { type, touchPoints });
   const key = async (value: "Tab" | "Escape", backwards = false) => {
     const data = {
       key: value,
@@ -498,19 +509,19 @@ try {
       },
       { neutral: neutral(surface), own: badge(surface, "eyes") },
     );
-  const viewport = (width: number) =>
+  const viewport = (width: number, height = 790, mobile = false) =>
     cdp("Emulation.setDeviceMetricsOverride", {
       width,
-      height: 790,
+      height,
       deviceScaleFactor: 1,
-      mobile: false,
+      mobile,
     });
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
-  const load = (theme: string) =>
+  const load = (theme: string, appPort = address.port) =>
     cdp("Page.navigate", {
-      url: `http://127.0.0.1:${address.port}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
     });
   const checkWideMore = async (input: "pen" | "touch", theme: string) => {
     await viewport(900);
@@ -539,14 +550,8 @@ try {
     const idle = await toolStyle(source);
     assert.ok(idle);
     if (input === "touch") {
-      await cdp("Input.dispatchTouchEvent", {
-        type: "touchStart",
-        touchPoints: [at],
-      });
-      await cdp("Input.dispatchTouchEvent", {
-        type: "touchEnd",
-        touchPoints: [],
-      });
+      await touch("touchStart", [at]);
+      await touch("touchEnd", []);
     } else {
       for (const type of ["mousePressed", "mouseReleased"])
         await cdp("Input.dispatchMouseEvent", {
@@ -783,10 +788,75 @@ try {
     await checkSelectedMenu(thread, `${theme} thread root`, own);
     await checkWideMore("touch", theme);
   }
+  if (androidVite) {
+    await androidVite.listen();
+    const androidAddress = androidVite.httpServer?.address();
+    assert.ok(androidAddress && typeof androidAddress !== "string");
+    await viewport(390, 800, true);
+    await load("light", androidAddress.port);
+    const source = tool(channel, ".timeline-post-actions");
+    const opener = await waitFor(() => point(source), "Android More opener");
+    await touch("touchStart", [opener]);
+    await touch("touchEnd", []);
+    await waitFor(() => point(".post-actions-dialog[open]"), "Android More");
+    const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
+    const edge = await evaluate((selector) => {
+      const node = document.querySelector<HTMLDialogElement>(selector);
+      if (!node) throw Error("Missing message actions dialog");
+      const { left, width, top } = node.getBoundingClientRect();
+      const root = document.documentElement.dataset;
+      node.addEventListener(
+        "pointerup",
+        (event) => {
+          root.backdropRelease = String(event.clientY);
+        },
+        { once: true },
+      );
+      node.addEventListener(
+        "click",
+        (event) => {
+          root.backdropClick = String(event.clientY);
+        },
+        { once: true },
+      );
+      return { x: Math.floor(left + width / 2), y: Math.floor(top) - 1 };
+    }, dialog);
+    assert.ok(edge.y > 0, "The dialog must have an exposed top backdrop");
+    await touch("touchStart", [edge]);
+    await touch("touchMove", [{ ...edge, y: edge.y + 6 }]);
+    await touch("touchEnd", []);
+    const release = await waitFor(
+      () =>
+        evaluate(() => {
+          const root = document.documentElement.dataset;
+          return root.backdropClick && root.backdropRelease
+            ? {
+                click: Number(root.backdropClick),
+                release: Number(root.backdropRelease),
+              }
+            : null;
+        }, null),
+      "the touch release and its browser-generated click",
+    );
+    assert.equal(release.release, edge.y + 6);
+    assert.ok(
+      await point(dialog),
+      `Releasing over More keeps it open (release ${release.release}, click ${release.click})`,
+    );
+    await touch("touchStart", [edge]);
+    await touch("touchEnd", []);
+    await waitFor(
+      () => evaluate((selector) => !document.querySelector(selector), dialog),
+      "a complete backdrop tap closes More",
+    );
+    console.log(
+      `Android More: a short drag into the sheet keeps it open (release ${release.release}, click ${release.click}) and a backdrop tap dismisses it`,
+    );
+  }
 } finally {
   socket?.close();
   chrome.kill();
   await closed;
-  await vite.close();
+  await Promise.all([vite.close(), androidVite?.close()]);
   await rm(profile, { recursive: true, force: true });
 }

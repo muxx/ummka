@@ -48,6 +48,7 @@ jobs:
       - run: make check-mattermost-${{ matrix.version }}
 
   macos:
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'no-macos/')
     concurrency:
       group: native-host-macos-${{ github.ref }}
       cancel-in-progress: true

@@ -87,8 +87,8 @@ export async function checkOpenChannelEvents(
         : scenario === "background"
           ? ["background"]
           : ["begin", "unread", "flat", "emoji", "typing"];
-      async function checkMode(mode: string) {
-        await control(mode);
+      async function checkMode(mode: string, server: string) {
+        await control(mode, server === base ? "" : "isolated-unread");
         const host = document.createElement("div");
         host.style.cssText =
           "position:fixed;inset:0;background:white;z-index:10000";
@@ -173,7 +173,7 @@ export async function checkOpenChannelEvents(
             root.render(
               mode === "emoji" || mode === "typing" ? (
                 <AccountTeamWindow
-                  serverUrl={base}
+                  serverUrl={server}
                   userId={"b".repeat(26)}
                   language="en"
                   threadReads={createThreadReadCoordination()}
@@ -485,7 +485,7 @@ export async function checkOpenChannelEvents(
             }, options);
           }
           const channelId = "c".repeat(26);
-          const saved = await openAccountRestConnection(base, "b".repeat(26));
+          const saved = await openAccountRestConnection(server, "b".repeat(26));
           try {
             if (
               mode === "flat" &&
@@ -668,9 +668,20 @@ export async function checkOpenChannelEvents(
         }
       }
       for (const mode of modes) {
-        await androidFixtureStep(`open-channel-events-${mode}`, () =>
-          checkMode(mode),
-        );
+        // The unread fixture and flat fixture independently replace the entire server history.
+        const server =
+          mode === "unread" && !fullscreen ? base + "/unread" : base;
+        if (server !== base) await connectInstallation(server);
+        try {
+          await androidFixtureStep(`open-channel-events-${mode}`, () =>
+            checkMode(mode, server),
+          );
+        } finally {
+          if (server !== base) {
+            await forgetInstallation(server);
+            await selectInstallation(base);
+          }
+        }
       }
     });
   } finally {

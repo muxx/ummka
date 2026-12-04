@@ -26,6 +26,10 @@
   /* Continuations end with 3px of padding. Leave room for an outer focus ring. */
   padding-block-end: 2px;
 }
+.timeline-range-marker {
+  block-size: 0;
+  pointer-events: none;
+}
 .timeline-scroll > * {
   flex: none;
 }

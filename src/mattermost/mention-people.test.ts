@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Configuration,
   FetchError,
@@ -289,47 +289,266 @@ test("preserves non-abort transport and response-body failures", async () => {
   ).rejects.toBe(body);
 });
 
-test.each(["cancel", "close"] as const)(
-  "a late body cannot publish after %s",
-  async (kind) => {
-    fixture(() => ({ body: { users: [{ id: inside, username: "person" }] } }));
+describe.each([
+  "readMentionPeople",
+  "readSearchAuthors",
+  "readSearchChannels",
+] as const)("%s", (method) => {
+  test.each(["cancel", "close"] as const)(
+    "a late body cannot publish after %s",
+    async (kind) => {
+      const body =
+        method === "readSearchChannels"
+          ? []
+          : { users: [{ id: inside, username: "late" }] };
+      fixture(() => ({ body }));
+      const implemented = ipc.getMockImplementation();
+      let reachBody!: (exchange: number) => void;
+      let releaseBody!: (body: ArrayBuffer) => void;
+      const reachedBody = new Promise<number>((resolve) => {
+        reachBody = resolve;
+      });
+      const heldBody = new Promise<ArrayBuffer>((resolve) => {
+        releaseBody = resolve;
+      });
+      const account = await openAccountRestConnection(base, viewer);
+      let hold = true;
+      ipc.mockImplementation(async (command, args) => {
+        if (command === "read_rest_body" && hold) {
+          hold = false;
+          reachBody((args as { exchange: number }).exchange);
+          return heldBody;
+        }
+        return implemented?.(command, args);
+      });
+      const controller = new AbortController();
+      const pending =
+        method === "readMentionPeople"
+          ? account.readMentionPeople(team, channel, "pro", controller.signal)
+          : account[method](team, "pro", controller.signal);
+      const rejected = expect(pending).rejects.toBe(
+        kind === "cancel" ? "new prefix" : "cancelled",
+      );
+      const exchange = await reachedBody;
+      if (kind === "close") await account.close();
+      else controller.abort("new prefix");
+      releaseBody(jsonBytes(body));
+      await rejected;
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange,
+      });
+      if (kind === "cancel") await account.close();
+    },
+  );
+});
+
+test.each(["readSearchAuthors", "readSearchChannels"] as const)(
+  "%s preserves the caller's abort reason while waiting for headers",
+  async (method) => {
+    fixture(() => ({ body: [] }));
     const implemented = ipc.getMockImplementation();
-    let reachBody!: () => void;
-    let releaseBody!: (body: ArrayBuffer) => void;
-    const reachedBody = new Promise<void>((resolve) => {
-      reachBody = resolve;
-    });
-    const heldBody = new Promise<ArrayBuffer>((resolve) => {
-      releaseBody = resolve;
-    });
+    expect.assert(implemented !== undefined);
     const account = await openAccountRestConnection(base, viewer);
-    let hold = true;
-    ipc.mockImplementation(async (command, args) => {
-      if (command === "read_rest_body" && hold) {
-        hold = false;
-        reachBody();
-        return heldBody;
-      }
-      return implemented?.(command, args);
-    });
     const controller = new AbortController();
-    const pending = account.readMentionPeople(
-      team,
-      channel,
-      "pro",
-      controller.signal,
-    );
-    const rejected = expect(pending).rejects.toBe(
-      kind === "cancel" ? "new prefix" : "cancelled",
-    );
-    await reachedBody;
-    if (kind === "close") await account.close();
-    else controller.abort("new prefix");
-    releaseBody(jsonBytes({ users: [{ id: inside, username: "late" }] }));
-    await rejected;
-    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
-      connection: account.rid,
-      exchange: expect.any(Number),
+    let exchange: number | undefined;
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "send_rest_request") {
+        exchange = (args as { exchange: number }).exchange;
+        controller.abort();
+      }
+      return implemented(op, args);
     });
+    try {
+      const pending = account[method](team, "ze", controller.signal);
+      const error = await pending.catch((cause: unknown) => cause);
+      expect(controller.signal.reason).toMatchObject({ name: "AbortError" });
+      expect(error).toBe(controller.signal.reason);
+      expect(exchange).toBeDefined();
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange,
+      });
+    } finally {
+      await account.close();
+    }
   },
 );
+
+test("cancelling search with a mention refusal preserves its caller-owned body", async () => {
+  fixture(() => ({ status: 403, body: { message: "private conversation" } }));
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    const refusal = await account
+      .readMentionPeople(team, channel, "a")
+      .catch((error: unknown) => error);
+    expect.assert(refusal instanceof ResponseError);
+    const implemented = ipc.getMockImplementation();
+    expect.assert(implemented !== undefined);
+    const controller = new AbortController();
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "send_rest_request") controller.abort(refusal);
+      return implemented(op, args);
+    });
+    await expect(
+      account.readSearchAuthors(team, "ze", controller.signal),
+    ).rejects.toBe(refusal);
+    await expect(refusal.response.json()).resolves.toEqual({
+      message: "private conversation",
+    });
+  } finally {
+    await account.close();
+  }
+});
+
+test("searches members of the selected team and its joined conversations through their search routes", async () => {
+  const calls: URL[] = [];
+  const room = {
+    id: channel,
+    name: "releases",
+    display_name: "Релизы",
+    team_id: team,
+    type: "P",
+    delete_at: 0,
+  };
+  const dm = {
+    ...room,
+    id: outside,
+    name: [viewer, inside].sort().join("__"),
+    team_id: "",
+    type: "D",
+    display_name: "zeta",
+  };
+  const group = {
+    ...room,
+    id: inside,
+    name: "group-conversation",
+    team_id: "",
+    type: "G",
+    display_name: "zeta, beta",
+  };
+  fixture((url) => {
+    calls.push(url);
+    return {
+      body: url.pathname.endsWith("/users/autocomplete")
+        ? {
+            users: "zeta".startsWith(url.searchParams.get("name") ?? "")
+              ? [{ id: inside, username: "zeta" }]
+              : [],
+          }
+        : [
+            room,
+            { ...room, id: remote, name: "release-notes", display_name: "" },
+            dm,
+            group,
+          ],
+    };
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    expect(
+      (await account.readSearchAuthors(team, "")).map((p) => p.username),
+    ).toEqual(["zeta"]);
+    expect(
+      (await account.readSearchAuthors(team, "ze")).map((p) => p.username),
+    ).toEqual(["zeta"]);
+    await expect(account.readSearchAuthors(team, "missing")).resolves.toEqual(
+      [],
+    );
+    expect(
+      (await account.readSearchChannels(team, "rel")).map((c) => [
+        c.id,
+        c.teamId,
+        c.name,
+        c.displayName,
+      ]),
+    ).toEqual([
+      [channel, team, room.name, room.display_name],
+      [remote, team, "release-notes", ""],
+      [outside, "", dm.name, dm.display_name],
+      [inside, "", group.name, group.display_name],
+    ]);
+    expect(
+      calls.map((url) => [
+        url.pathname.split("/api/v4/")[1],
+        Object.fromEntries(url.searchParams),
+      ]),
+    ).toEqual([
+      ["users/autocomplete", { in_team: team, name: "", limit: "25" }],
+      ["users/autocomplete", { in_team: team, name: "ze", limit: "25" }],
+      ["users/autocomplete", { in_team: team, name: "missing", limit: "25" }],
+      [`teams/${team}/channels/search_autocomplete`, { name: "rel" }],
+    ]);
+    await expect(account.readSearchChannels(inside, "rel")).rejects.toThrow(
+      "Unexpected team",
+    );
+    await expect(account.readSearchAuthors("", "zeta")).rejects.toThrow(
+      "Invalid Mattermost search team",
+    );
+    await expect(
+      account.readSearchChannels(team, "rel", AbortSignal.abort()),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(5);
+  } finally {
+    await account.close();
+  }
+});
+
+test.each(["readSearchAuthors", "readSearchChannels"] as const)(
+  "%s releases a refused native exchange before returning the status",
+  async (method) => {
+    fixture(() => ({ status: 403, body: { message: "Forbidden" } }));
+    const account = await openAccountRestConnection(base, viewer);
+    try {
+      await expect(account[method](team, "refused")).rejects.toMatchObject({
+        response: { status: 403 },
+      });
+      const sent = ipc.mock.calls.find(
+        ([operation]) => operation === "send_rest_request",
+      );
+      expect.assert(sent !== undefined);
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange: (sent[1] as { exchange: number }).exchange,
+      });
+    } finally {
+      await account.close();
+    }
+  },
+);
+
+test("checks empty, malformed and refused channel search responses through the signed account", async () => {
+  const names: (string | null)[] = [];
+  fixture((url) => {
+    const name = url.searchParams.get("name");
+    names.push(name);
+    if (name === "") return { body: [] };
+    if (name === "invalid")
+      return {
+        body: [
+          {
+            id: "broken",
+            type: "P",
+            team_id: team,
+            name: "invalid",
+            display_name: "Invalid",
+            delete_at: 0,
+          },
+        ],
+      };
+    return { status: 403, body: { message: "Forbidden" } };
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    await expect(account.readSearchChannels(team, "")).resolves.toEqual([]);
+    await expect(account.readSearchChannels(team, "invalid")).rejects.toThrow(
+      "Invalid Mattermost channel identity",
+    );
+    await expect(
+      account.readSearchChannels(team, "refused"),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(names).toEqual(["", "invalid", "refused"]);
+  } finally {
+    await account.close();
+  }
+});
