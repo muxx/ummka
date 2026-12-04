@@ -304,7 +304,13 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     draft: Draft,
     policy: Policy,
     drop_token: Option<Uuid>,
+    media: Option<picker::Media>,
 ) -> Result<Vec<Selection>, SelectionError> {
+    if media.is_some() && drop_token.is_some() {
+        return Err(SelectionError::Picker(
+            picker::PresentationError::Unavailable,
+        ));
+    }
     let dropped = match drop_token {
         None => None,
         #[cfg(target_os = "macos")]
@@ -329,7 +335,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         async |lifetime, max_size, _| {
             let documents = match dropped {
                 Some(documents) => documents,
-                None => picker::pick_for_draft_files(&window, lifetime)
+                None => picker::pick_for_draft_files(&window, lifetime, media)
                     .await
                     .map_err(SelectionError::Picker)?,
             };

@@ -169,3 +169,21 @@
 .composer-length-notice:empty {
   margin: 0;
 }
+
+.composer-tool-buttons[data-mobile-actions] {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.composer-tool-buttons[data-mobile-actions] > button {
+  flex: none;
+  min-inline-size: 48px;
+  block-size: 48px;
+}
+.composer-tool-buttons[data-mobile-actions] svg {
+  inline-size: 21px;
+  block-size: 21px;
+}

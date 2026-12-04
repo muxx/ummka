@@ -1,5 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { isAndroid } from "../../src/build-platform.ts";
 
 export async function checkComposerTools({
   reply,
@@ -186,6 +187,35 @@ export async function checkComposerMentionPicker(
   host: HTMLElement,
   field: HTMLTextAreaElement,
 ) {
+  if (isAndroid) {
+    const box = field.closest<HTMLElement>(".draft-box");
+    if (!box) throw Error("Missing Android quick actions");
+    const toolbar = within(box);
+    flushSync(() => fireEvent.input(field, { target: { value: "" } }));
+    toolbar.getByRole("button", { name: "Start a command" }).click();
+    await waitFor(() => {
+      if (field.value !== "/" || document.activeElement !== field)
+        throw Error("Command action lost the editor");
+    });
+    flushSync(() => fireEvent.input(field, { target: { value: "Hello" } }));
+    field.setSelectionRange(5, 5);
+    toolbar.getByRole("button", { name: "Mention someone" }).click();
+    await waitFor(() => {
+      if (field.value !== "Hello @" || document.activeElement !== field)
+        throw Error("Mention action lost the caret");
+    });
+    const repeated = toolbar.getByRole("button", { name: "Mention someone" });
+    repeated.click();
+    if (
+      field.value !== "Hello @" ||
+      !(
+        toolbar.getByRole("button", {
+          name: "Start a command",
+        }) as HTMLButtonElement
+      ).disabled
+    )
+      throw Error("Quick actions changed existing input");
+  }
   field.focus();
   flushSync(() =>
     fireEvent.input(field, { target: { value: "See ~fixture-room" } }),

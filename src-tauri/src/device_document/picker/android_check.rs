@@ -72,9 +72,49 @@ pub(crate) async fn run<R: Runtime>(window: &WebviewWindow<R>) {
         ) {
             return Err("reopen after owner cancellation");
         }
+        for (stage, media) in [
+            ("gallery", Media::Gallery { limit: 10 }),
+            ("camera", Media::Camera),
+        ] {
+            println!("UMMKA_PICKER_STAGE {stage}");
+            if !matches!(
+                pick_for_draft_files(window, &owner, Some(media)).await,
+                Err(PresentationError::Cancelled)
+            ) {
+                return Err("system media action cancellation");
+            }
+        }
+        for (stage, media, signature) in [
+            (
+                "select-photo",
+                Media::Gallery { limit: 1 },
+                b"\x89PNG".as_slice(),
+            ),
+            ("take-photo", Media::Camera, b"\xff\xd8\xff".as_slice()),
+        ] {
+            use tokio::io::AsyncReadExt;
+            println!("UMMKA_PICKER_STAGE {stage}");
+            let items = pick_for_draft_files(window, &owner, Some(media))
+                .await
+                .map_err(|_| stage)?;
+            let [item] = items.try_into().map_err(|_| "one media selection")?;
+            let source = item.into_source().await.map_err(|_| "media metadata")?;
+            if source.info().size.is_none_or(|size| size <= 32) {
+                return Err("empty media");
+            }
+            let mut reader = source.open().await.map_err(|_| "open selected media")?;
+            let mut prefix = vec![0; signature.len()];
+            reader
+                .read_exact(&mut prefix)
+                .await
+                .map_err(|_| "read selected media")?;
+            if prefix != signature {
+                return Err("selected media content");
+            }
+        }
         Ok(())
     };
-    match tokio::time::timeout(Duration::from_secs(150), check).await {
+    match tokio::time::timeout(Duration::from_secs(210), check).await {
         Ok(Ok(())) => println!("UMMKA_PICKER_STAGE checked"),
         Ok(Err(stage)) => println!("UMMKA_PICKER_STAGE failed {stage}"),
         Err(_) => println!("UMMKA_PICKER_STAGE failed timeout"),

@@ -100,7 +100,7 @@ impl FileDrop {
             .iter()
             .map(|path| {
                 NSURL::from_file_path(path)
-                    .map(PickedDocument)
+                    .map(PickedDocument::System)
                     .ok_or(PresentationError::Unavailable)
             })
             .collect()

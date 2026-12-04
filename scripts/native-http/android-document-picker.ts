@@ -64,12 +64,20 @@ export async function checkDocumentPicker(
   }
   async function waitUi(match: (xml: string) => boolean, label: string) {
     const deadline = Date.now() + 16_000;
+    let last = "";
     while (Date.now() < deadline) {
-      const xml = await ui();
-      if (match(xml)) return xml;
+      last = await ui();
+      if (match(last)) return last;
       await delay(100);
     }
-    throw Error(`Android document chooser did not show ${label}`);
+    const controls = [
+      ...new Set(
+        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
+      ),
+    ];
+    throw Error(
+      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
+    );
   }
   async function tapNode(
     match: (node: string) => boolean,
@@ -97,6 +105,15 @@ export async function checkDocumentPicker(
       "locations",
     );
     await tapNode(title("Downloads"), "Downloads");
+  }
+  const camera = /package="com.android.camera2"/u;
+  const gallery = /package="[^"]*providers\.media[^"]*"/u;
+  async function tapSystem(owner: RegExp, target: RegExp, label: string) {
+    const matches = (node: string) => owner.test(node) && target.test(node);
+    const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
+    const at = nodeCenter(xml, matches);
+    assert(at);
+    await adb("shell", "input", "tap", ...at);
   }
   await signal("START");
   try {
@@ -135,10 +152,44 @@ export async function checkDocumentPicker(
     await waitStage("reopened");
     await waitUi((x) => documents.test(x), "the reopened chooser");
     await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    // The pinned AOSP camera asks for its own permissions at first launch.
+    await adb(
+      "shell",
+      "pm",
+      "grant",
+      "com.android.camera2",
+      "android.permission.CAMERA",
+    );
+    await adb("shell", "wm", "user-rotation", "lock", "0");
+    for (const [stage, owner] of [
+      ["gallery", gallery],
+      ["camera", camera],
+    ] as const) {
+      await waitStage(stage);
+      await waitUi((xml) => owner.test(xml), "system " + stage);
+      await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    }
+    await waitStage("select-photo");
+    await tapSystem(
+      gallery,
+      /:id\/(icon_thumbnail|image_thumbnail|thumbnail)"|content-desc="Photo taken/iu,
+      "seeded gallery photo",
+    );
+    await waitStage("take-photo");
+    await tapSystem(
+      camera,
+      /:id\/shutter_button"|content-desc="(?:shutter|take photo|capture)"/iu,
+      "camera shutter",
+    );
+    await tapSystem(
+      camera,
+      /:id\/(review_done|done_button|btn_done)"|content-desc="(?:done|confirm|accept)"/iu,
+      "accept full-size photo",
+    );
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(
-      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation.",
+      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes.",
     );
   } finally {
     await adb("shell", "wm", "user-rotation", "lock", "0");

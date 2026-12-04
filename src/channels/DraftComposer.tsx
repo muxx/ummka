@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -496,6 +496,32 @@ function DraftField({
     change: changeMessage,
     sessionIssue,
   });
+  function startMobileToken(token: "@" | "/") {
+    const input = fieldRef.current;
+    if (
+      !input ||
+      input.hidden ||
+      input.disabled ||
+      input.readOnly ||
+      toolsDisabled ||
+      (token === "/" && input.value)
+    )
+      return;
+    const start = input.selectionStart;
+    input.focus({ preventScroll: true });
+    if (
+      token === "@" &&
+      start === input.selectionEnd &&
+      input.value[start - 1] === "@"
+    ) {
+      suggestions.type(input);
+      return;
+    }
+    const prefix =
+      token === "@" && start && !/\s/u.test(input.value[start - 1]) ? " " : "";
+    // Native insertion updates the controlled field, caret, IME and ordinary suggestion handler together.
+    document.execCommand("insertText", false, prefix + token);
+  }
   const conversationName = conversation?.name;
   useEffect(
     () =>
@@ -1033,6 +1059,27 @@ function DraftField({
             language={language}
             tools={tools}
             disabled={toolsDisabled}
+            quick={
+              isAndroid && !deletedRoot
+                ? {
+                    start: startMobileToken,
+                    hasText: Boolean(state.message),
+                    mediaEnabled: attachEnabled && visibleFiles.length < 10,
+                    pick:
+                      attachments &&
+                      upload?.kind === "allowed" &&
+                      !files?.denied
+                        ? (kind) =>
+                            chooseFiles({
+                              media:
+                                kind === "camera"
+                                  ? { kind }
+                                  : { kind, limit: 10 - visibleFiles.length },
+                            })
+                        : undefined,
+                  }
+                : undefined
+            }
             attachment={
               attachments &&
               upload?.kind === "allowed" &&

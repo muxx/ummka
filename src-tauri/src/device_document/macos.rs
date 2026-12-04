@@ -17,13 +17,10 @@ impl Drop for ScopedUrl {
     }
 }
 
-pub(super) enum Location {
-    Picked {
-        scope: ScopedUrl,
-        device: u64,
-        inode: u64,
-    },
-    Pasted(tempfile::NamedTempFile),
+pub(super) struct SystemLocation {
+    scope: ScopedUrl,
+    device: u64,
+    inode: u64,
 }
 fn read_file(path: &Path) -> Result<(File, std::fs::Metadata), DocumentUnavailable> {
     // A picker result may have been replaced by a FIFO since selection.
@@ -66,11 +63,11 @@ impl SelectedDocument {
             }
             Ok(Arc::new(Self {
                 info,
-                location: Location::Picked {
+                location: Location::System(SystemLocation {
                     scope,
                     device: meta.dev(),
                     inode: meta.ino(),
-                },
+                }),
             }))
         })
         .await
@@ -87,34 +84,27 @@ impl SelectedDocument {
             file.write_all(&bytes).map_err(|_| DocumentUnavailable)?;
             Ok(Arc::new(Self {
                 info,
-                location: Location::Pasted(file),
+                location: Location::Temporary(file),
             }))
         })
         .await
         .map_err(|_| DocumentUnavailable)?
     }
+}
 
-    pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
-        let source = self.clone();
+impl SystemLocation {
+    pub(super) async fn open(
+        &self,
+        source: Arc<SelectedDocument>,
+    ) -> Result<OpenedDocument, DocumentUnavailable> {
+        let path = self.scope.url.to_file_path().ok_or(DocumentUnavailable)?;
+        let device = self.device;
+        let inode = self.inode;
         tokio::task::spawn_blocking(move || {
-            let file = match &source.location {
-                Location::Pasted(file) => file.reopen().map_err(|_| DocumentUnavailable)?,
-                Location::Picked {
-                    scope,
-                    device,
-                    inode,
-                } => {
-                    let path = scope.url.to_file_path().ok_or(DocumentUnavailable)?;
-                    let (file, meta) = read_file(&path)?;
-                    if *device != meta.dev()
-                        || *inode != meta.ino()
-                        || source.info.size != Some(meta.len())
-                    {
-                        return Err(DocumentUnavailable);
-                    }
-                    file
-                }
-            };
+            let (file, meta) = read_file(&path)?;
+            if device != meta.dev() || inode != meta.ino() || source.info.size != Some(meta.len()) {
+                return Err(DocumentUnavailable);
+            }
             Ok(OpenedDocument {
                 reader: Box::pin(tokio::fs::File::from_std(file)),
                 length: source.info.size,

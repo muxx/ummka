@@ -205,12 +205,12 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     };
     std::fs::write(&path, content).map_err(|_| PresentationError::Unavailable)?;
     let url = NSURL::from_file_path(&path).ok_or(PresentationError::Unavailable)?;
-    Ok(PickedDocument(url))
+    Ok(PickedDocument::System(url))
 }
 
 #[cfg(target_os = "android")]
 fn document(name: &str) -> Result<PickedDocument, PresentationError> {
-    Ok(PickedDocument(format!(
+    Ok(PickedDocument::System(format!(
         "content://muxx.ummka.httpcheck.sourcecheck/draft-{name}"
     )))
 }

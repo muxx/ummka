@@ -10,7 +10,10 @@ type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
   | { kind: "denied" | "unknown" };
 
-export type ComposerFileSource = string | { images: File[] };
+export type ComposerFileSource =
+  | string
+  | { images: File[] }
+  | { media: { kind: "camera" } | { kind: "gallery"; limit: number } };
 
 type Document = { name: string; size: string | null; mimeType: string | null };
 type Failure = {
@@ -229,7 +232,7 @@ export async function openDraftFileWorkspace(
       source?: ComposerFileSource,
       signal = lifetime.signal,
     ) {
-      if (typeof source === "object") {
+      if (typeof source === "object" && "images" in source) {
         if (policy.kind !== "allowed") throw "permission_denied";
         const snapshot = await request<
           Pick<Snapshot, "channelDenial"> & { availableSlots: number }
@@ -302,10 +305,9 @@ export async function openDraftFileWorkspace(
         signal.throwIfAborted();
         return selected;
       }
-      const dropToken = source;
       return request<Selection[]>("choose_draft_files", {
         draft,
-        ...(dropToken && { dropToken }),
+        ...(typeof source === "string" ? { dropToken: source } : source),
         policy: uploadPolicy(policy),
       });
     },
