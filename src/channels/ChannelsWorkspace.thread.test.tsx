@@ -1576,7 +1576,39 @@ test.each([true, false])(
       updateAt: 300,
       message: "New reply during revisit",
     };
-    await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+    const feed = reopened
+      .getByText(reply.message)
+      .closest<HTMLElement>(".thread-feed");
+    if (!feed) throw Error("Missing reopened thread feed");
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => 300 },
+      scrollHeight: {
+        get: () => (reopened.queryByText(incoming.message) ? 1175 : 900),
+      },
+    });
+    feed.scrollTop = 600;
+    fireEvent.scroll(feed);
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      const divider = reopened.getByRole("separator", {
+        name: "Unread replies",
+      });
+      expect(
+        divider
+          .closest(".thread-reply")
+          ?.querySelector("[data-post-id]")
+          ?.getAttribute("data-post-id"),
+      ).toBe(incoming.id);
+      expect(feed.scrollTop).toBe(600);
+    } finally {
+      visibility.mockRestore();
+    }
     expect(await reopened.findByText(incoming.message)).toBeTruthy();
     expect(reopened.getByText(reply.message)).toBeTruthy();
 
@@ -1875,6 +1907,34 @@ test.each([
         ]),
       );
       expect(row.getBoundingClientRect().top).toBe(60);
+
+      // A card below the reading line can temporarily make that line unreachable.
+      for (const move of [false, true]) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = -440;
+        pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(120);
+        if (move) {
+          fireEvent.wheel(pane, { deltaY: -30 });
+          pane.scrollTop = 90;
+          fireEvent.scroll(pane);
+        }
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(move ? 90 : 160);
+      }
 
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
       for (const scrollFirst of [true, false]) {

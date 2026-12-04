@@ -509,7 +509,7 @@ function ThreadContent({
         const incoming = reader.getSnapshot().newReply;
         if (incoming?.source === "reopened" && announcedBy.current !== reader) {
           announcedBy.current = reader;
-          if (feedRef.current?.getReadingPlace()?.atEnd === false)
+          if (feedRef.current?.isReadingAtEnd() === false)
             setUnseenReply({ reader, id: incoming.id });
         }
         changed();
@@ -1291,8 +1291,13 @@ class ThreadFeed extends Component<FeedProps> {
 
   private rememberPlace = () => {
     const pane = this.pane.current;
-    if (pane?.clientHeight && isReadingVisible(pane))
-      this.readingPlace = this.capturePlace() ?? undefined;
+    if (!pane?.clientHeight || !isReadingVisible(pane)) return;
+    if (
+      this.lastCorrection?.clamped &&
+      this.lastCorrection.top === pane.scrollTop
+    )
+      return;
+    this.readingPlace = this.capturePlace() ?? undefined;
   };
 
   private watchContent(pane: HTMLElement) {
@@ -1558,6 +1563,12 @@ class ThreadFeed extends Component<FeedProps> {
     }
     return place;
   }
+  isReadingAtEnd() {
+    const pane = this.pane.current;
+    return Boolean(
+      pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
+    );
+  }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();
     if (!place) return null;
@@ -1586,6 +1597,9 @@ class ThreadFeed extends Component<FeedProps> {
         },
         this.lastCorrection,
       );
+      // The reply offset can become reachable again when a card below it expands.
+      if (this.lastCorrection.clamped)
+        this.readingPlace = { ...place, top: this.lastCorrection.top };
     } else {
       this.lastCorrection = undefined;
       pane.scrollTop = place.top;
