@@ -80,7 +80,11 @@ test("anchors reopened results within a standalone reading pane", () => {
         {...frame()}
         standalonePanel
         sidePanel={base}
-        searchDrawer={{ content: "Search results", collapse() {} }}
+        searchDrawer={{
+          queryKey: "window",
+          content: "Search results",
+          collapse() {},
+        }}
       />,
     );
     const overlay = view.getByText("Search results");
