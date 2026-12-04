@@ -352,8 +352,14 @@ export function SearchFilterField({
             </button>
           )}
         </div>
-        <button type="submit" disabled={pending || teamId === undefined}>
-          {text.run}
+        <button
+          type="submit"
+          aria-label={text.run}
+          title={text.run}
+          disabled={pending || teamId === undefined}
+        >
+          <SearchMark />
+          <span>{text.run}</span>
         </button>
         {inlineClose}
       </div>

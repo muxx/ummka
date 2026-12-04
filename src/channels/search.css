@@ -689,6 +689,28 @@ dialog.search-query-editor[data-layout="screen"] {
 .search-query-editor .search-suggestion-status {
   font-size: 0.82rem;
 }
+.search-input-row > button[type="submit"] svg {
+  display: none;
+}
+@container search-screen (width < calc(180px + 8em)) {
+  .search-query-editor[data-compact] .search-value > svg,
+  .search-query-editor[data-compact] button[type="submit"] span {
+    display: none;
+  }
+  .search-query-editor[data-compact] .search-value {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .search-query-editor[data-compact] .search-input-row > button[type="submit"] {
+    flex: 0 0 44px;
+    display: grid;
+    place-items: center;
+    padding-inline: 0;
+  }
+  .search-query-editor[data-compact] button[type="submit"] svg {
+    display: block;
+  }
+}
 .search-query-editor[data-compact] header {
   flex-wrap: wrap;
   min-height: 44px;
