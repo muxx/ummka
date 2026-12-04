@@ -1275,6 +1275,23 @@ class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
   private resize?: ResizeObserver;
+  private observedBlocks = new Set<Element>();
+  private readingPlace?: Place;
+
+  private rememberPlace = () => {
+    const pane = this.pane.current;
+    if (pane?.clientHeight && isReadingVisible(pane))
+      this.readingPlace = this.capturePlace() ?? undefined;
+  };
+
+  private watchContent(pane: HTMLElement) {
+    const next = new Set(pane.children);
+    for (const block of this.observedBlocks)
+      if (!next.has(block)) this.resize?.unobserve(block);
+    for (const block of next)
+      if (!this.observedBlocks.has(block)) this.resize?.observe(block);
+    this.observedBlocks = next;
+  }
   private readonly pane = createRef<HTMLElement>();
   private clearArrival?: () => void;
   private lastArrival?: number;
@@ -1319,12 +1336,25 @@ class ThreadFeed extends Component<FeedProps> {
           );
       };
       fit(frame.getBoundingClientRect());
-      this.resize = new ResizeObserver(([entry]) => {
-        if (!entry) return;
-        fit(entry.contentRect);
+      this.resize = new ResizeObserver((entries) => {
+        if (!pane.clientHeight || !isReadingVisible(pane)) return;
+        const place = this.readingPlace;
+        const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+        const samePosition =
+          place && pane.scrollTop === Math.min(place.top, end);
+        const frameEntry = entries.find((entry) => entry.target === frame);
+        if (frameEntry) fit(frameEntry.contentRect);
+        if (samePosition)
+          this.restorePlace(
+            pane,
+            place,
+            place.atEnd && this.props.state.down.status === "end",
+          );
+        this.rememberPlace();
         this.observeUnread();
       });
       this.resize.observe(frame);
+      this.watchContent(pane);
     }
     if (pane && this.props.retainedPlace) {
       this.positionOpeningReply = false;
@@ -1341,6 +1371,7 @@ class ThreadFeed extends Component<FeedProps> {
       this.placeOpeningEnd();
       this.placeUnread();
     }
+    this.rememberPlace();
     this.observeUnread();
   }
 
@@ -1525,6 +1556,7 @@ class ThreadFeed extends Component<FeedProps> {
   ) {
     const pane = this.pane.current;
     if (!pane || !place) return;
+    this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
       place.atEnd &&
@@ -1558,6 +1590,7 @@ class ThreadFeed extends Component<FeedProps> {
       )
         this.positionOpeningReply = false;
     }
+    this.rememberPlace();
     this.observeUnread();
     const { edge } = place;
     if (
@@ -1597,7 +1630,10 @@ class ThreadFeed extends Component<FeedProps> {
           onPointerDown={this.markUserScroll}
           onWheel={this.markUserScroll}
           onKeyDown={this.markUserScroll}
-          onScroll={this.observeUnread}
+          onScroll={() => {
+            this.rememberPlace();
+            this.observeUnread();
+          }}
           data-reading-end={this.props.state.down.status === "end" || undefined}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can page through this independently scrollable thread.
           tabIndex={0}

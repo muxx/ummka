@@ -1766,7 +1766,9 @@ test.each([
 ])(
   "retains the reader’s position $reading when the thread shrinks and a reply arrives",
   async ({ before, resized, delivered }) => {
-    type Fit = (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void;
+    type Fit = (
+      entries: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+    ) => void;
     const fits = new Map<Element, Fit>();
     vi.stubGlobal(
       "ResizeObserver",
@@ -1807,8 +1809,9 @@ test.each([
     const fit = pane.parentElement && fits.get(pane.parentElement);
     if (!fit) throw Error("The thread viewport should observe its frame");
     let top = before;
+    let quoteHeight = 0;
     const scrollHeight = () =>
-      700 + (thread.queryByText(pending.message) ? 40 : 0);
+      700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
     Object.defineProperties(pane, {
       clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
       scrollHeight: { get: scrollHeight },
@@ -1827,7 +1830,11 @@ test.each([
       () => new DOMRect(0, 220 - pane.scrollTop, 390, 40),
     );
 
-    act(() => fit([{ contentRect: new DOMRect(0, 0, 390, 180) }]));
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Missing frame");
+    act(() =>
+      fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 180) }]),
+    );
     expect(pane.scrollTop).toBe(resized);
 
     connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
@@ -1836,6 +1843,19 @@ test.each([
     fireEvent.focus(window);
     await thread.findByText(pending.message);
     expect(pane.scrollTop).toBe(delivered);
+    const group = row.closest(".timeline-day-group");
+    const resizeGroup = group && fits.get(group);
+    if (!group || !resizeGroup) throw Error("Missing reply size observer");
+    fireEvent.scroll(pane);
+    quoteHeight = 137;
+    act(() =>
+      resizeGroup([
+        { target: group, contentRect: new DOMRect(0, 0, 390, 337) },
+      ]),
+    );
+    expect(pane.scrollTop).toBe(
+      before === 400 ? delivered + quoteHeight : delivered,
+    );
   },
 );
 
