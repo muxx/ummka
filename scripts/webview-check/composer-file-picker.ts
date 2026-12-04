@@ -156,15 +156,28 @@ export async function checkChannelFilePicker(
       );
     });
     ready.click();
-    const details = await ui.findByRole("dialog", {
+    const gallery = await within(document.body).findByRole("dialog", {
       name: "composer-ready.png",
     });
-    within(details).getByText("72 B");
-    within(details).getByRole("button", { name: "Close" }).click();
+    await waitFor(
+      async () => {
+        const image = gallery.querySelector<HTMLImageElement>(
+          ".file-image-preview img",
+        );
+        check(image, "The ready image did not open in the gallery");
+        await image.decode();
+        check(
+          image.naturalWidth === 2 && image.naturalHeight === 1,
+          "The gallery did not decode the uploaded image",
+        );
+      },
+      { timeout: 8000 },
+    );
+    within(gallery).getByRole("button", { name: "Close" }).click();
     await waitFor(() =>
       check(
         document.activeElement === ready,
-        "Closing details didn’t restore focus",
+        "Closing the image gallery didn’t restore focus",
       ),
     );
     send.click();

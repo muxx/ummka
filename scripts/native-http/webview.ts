@@ -4705,6 +4705,8 @@ export function webviewServers(
         "composer-slow-1",
         "composer-ready-1",
         "composer-ready-thumbnail",
+        "composer-ready-info",
+        "composer-ready-preview",
         "composer-held-1",
         "composer-held-thumbnail",
         "composer-reply-1",
