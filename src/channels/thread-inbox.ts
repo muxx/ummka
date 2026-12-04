@@ -64,6 +64,7 @@ type Page = {
   rows: Row[] | null;
   nextBefore: string | null;
   refreshing?: boolean;
+  earlierThan?: number;
 };
 type Counts = { status: Status; value: Totals | null; serverError?: boolean };
 
@@ -141,7 +142,22 @@ export function openThreadInbox(
     Record<ThreadInboxTab, ThreadInboxPlace["position"]>
   > = {};
   const refreshNeeded = new Set<ThreadInboxTab>();
-  const cursors = { followed: new Set<string>(), unread: new Set<string>() };
+  // A failed replacement can leave an older page on screen. Retry the request
+  // that failed, independently of the visible page's next cursor.
+  const pageRequests: Partial<
+    Record<ThreadInboxTab, { before?: string; refreshing: boolean }>
+  > = {};
+  const requestedEarlier = new Map<
+    ThreadInboxTab,
+    {
+      beforeTime: number;
+      visibleIds: Set<string>;
+    }
+  >();
+  const cursors = {
+    followed: new Map<string, number>(),
+    unread: new Map<string, number>(),
+  };
   let pageReadOrder = 0;
   const deniedRoots = new Set<string>();
   const removedRoots = new Map<
@@ -170,6 +186,7 @@ export function openThreadInbox(
   const noUnreads = () => counts.value?.totalUnreadThreads === 0;
   const snapshot = () => ({
     tab,
+    awaitingEarlier: requestedEarlier.has(tab),
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -191,10 +208,12 @@ export function openThreadInbox(
     for (const filter of tabs) {
       pages[filter] = blank(status);
       cursors[filter].clear();
+      delete pageRequests[filter];
       delete positions[filter];
     }
     counts = { status, value: null };
     refreshNeeded.clear();
+    requestedEarlier.clear();
     retainedReadId = null;
     roots.clear();
     deniedRoots.clear();
@@ -609,12 +628,14 @@ export function openThreadInbox(
       cancel() {
         controller.abort();
         if (key === "totals") counts = { ...counts, status: "idle" };
-        else if (previous)
+        else if (previous) {
+          if (refreshing) refreshNeeded.add(key);
           pages[key] = {
             ...pages[key],
             status: previous.status,
             refreshing: previous.refreshing,
           };
+        }
       },
     });
     if (key === "totals") counts = { ...counts, status: "loading" };
@@ -653,31 +674,58 @@ export function openThreadInbox(
     filter: ThreadInboxTab,
     before?: string,
     refreshing = false,
+    transferFocus = false,
   ) {
     if (closed) return Promise.resolve();
     if (
       filter === "unread" &&
       !before &&
+      !refreshing &&
+      !requestedEarlier.has(filter) &&
       pages.unread.status === "idle" &&
       noUnreads()
     )
       return Promise.resolve();
+    if (transferFocus && before && !requestedEarlier.has(filter)) {
+      const beforeTime = cursors[filter].get(before);
+      if (beforeTime === undefined)
+        throw Error("Unknown Mattermost thread list cursor.");
+      requestedEarlier.set(filter, {
+        beforeTime,
+        visibleIds: new Set(
+          pages[filter].rows
+            ?.filter((row) => row.post || row.removedRoot)
+            .map((row) => row.id),
+        ),
+      });
+    }
     return run(
       filter,
       async (signal) => {
+        pageRequests[filter] = { before, refreshing };
         // Revalidate the entire loaded portion before replacing the visible list.
-        const depth = refreshing
-          ? Math.max(
-              1,
-              cursors[filter].size + Number(!pages[filter].nextBefore),
-            )
-          : 1;
+        const earlier = before ? undefined : requestedEarlier.get(filter);
+        const depth =
+          refreshing || earlier
+            ? Math.max(
+                1,
+                cursors[filter].size + Number(!pages[filter].nextBefore),
+              ) + Number(Boolean(earlier))
+            : 1;
         const nextCursors = before
-          ? new Set(cursors[filter])
-          : new Set<string>();
+          ? new Map(cursors[filter])
+          : new Map<string, number>();
         const observed = new Map<string, Row>();
+        // Mattermost applies Before to LastReplyAt before limiting the page.
+        // A remote read can move an older unread row into a refreshed page.
+        const earlierThan = earlier?.beforeTime;
+        let reachedEarlier = !earlier;
         let nextBefore = before;
-        for (let index = 0; index < depth; index++) {
+        for (
+          let index = 0;
+          index < depth || (!reachedEarlier && showing && tab === filter);
+          index++
+        ) {
           const order = ++pageReadOrder;
           const page = await account.publishFollowedThreads(
             { teamId, unread: filter === "unread", before: nextBefore },
@@ -693,11 +741,21 @@ export function openThreadInbox(
             },
           );
           if (signal.aborted) return;
+          if (!reachedEarlier && earlier)
+            reachedEarlier = withObservedRoots(page.items, filter).some(
+              (row) =>
+                (row.post || row.removedRoot) &&
+                row.lastReplyAt < earlier.beforeTime &&
+                !earlier.visibleIds.has(row.id),
+            );
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
           if (nextCursors.has(nextBefore))
             throw Error("Repeated Mattermost thread list cursor.");
-          nextCursors.add(nextBefore);
+          const boundary = page.items.at(-1);
+          if (!boundary)
+            throw Error("Missing Mattermost thread list boundary.");
+          nextCursors.set(nextBefore, boundary.lastReplyAt);
         }
         // A ready page must be able to start its next read immediately, even
         // when totals publish while this request is settling.
@@ -717,11 +775,13 @@ export function openThreadInbox(
               retainedReadId = null;
             else rows = [retained, ...rows];
           }
+          requestedEarlier.delete(filter);
           cursors[filter] = nextCursors;
           pages[filter] = {
             status: "ready",
             rows,
             nextBefore: nextBefore ?? null,
+            ...(earlierThan !== undefined && { earlierThan }),
           };
           updatePageRoots();
         };
@@ -741,7 +801,7 @@ export function openThreadInbox(
       pending.get(filter)?.request ??
       (refreshNeeded.delete(filter)
         ? fetchPage(filter, undefined, true)
-        : page.status === "idle"
+        : page.status === "idle" || requestedEarlier.has(filter)
           ? fetchPage(filter)
           : undefined);
     const totals =
@@ -796,6 +856,39 @@ export function openThreadInbox(
       }
       return { ...row, ...mark };
     });
+  }
+  function refreshReadState(delivery?: AbortSignal) {
+    if (closed || delivery?.aborted) return Promise.resolve();
+    cancelReads();
+    for (const filter of tabs)
+      if (pages[filter].rows || (showing && tab === filter))
+        refreshNeeded.add(filter);
+    counts = { ...counts, status: "idle" };
+    const request = showing ? show(tab) : refreshTotals();
+    if (!delivery) return request;
+    // A replacement delivery must not wait for an abandoned transport. Only
+    // retire requests started here: a local read may already have replaced them.
+    const owned = new Map(pending);
+    let release!: () => void;
+    const retired = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const abort = () => {
+      let changed = false;
+      for (const [key, task] of owned) {
+        if (pending.get(key) !== task) continue;
+        pending.delete(key);
+        task.cancel();
+        changed = true;
+      }
+      if (changed) publish();
+      release();
+    };
+    delivery.addEventListener("abort", abort, { once: true });
+    if (delivery.aborted) abort();
+    return Promise.race([request, retired]).finally(() =>
+      delivery.removeEventListener("abort", abort),
+    );
   }
   return {
     getSnapshot: () => current,
@@ -892,6 +985,7 @@ export function openThreadInbox(
     hide(reopenId: string | null = null) {
       if (closed || !showing) return;
       showing = false;
+      requestedEarlier.clear();
       for (const filter of tabs) {
         pending.get(filter)?.cancel();
         pending.delete(filter);
@@ -918,16 +1012,18 @@ export function openThreadInbox(
       pruneRoots();
       if (changed) publish();
     },
-    loadMore() {
+    loadMore(transferFocus = false) {
       if (!showing) return Promise.resolve();
       const page = pages[tab];
       const active = pending.get(tab);
       if (active) return active.request;
+      if (requestedEarlier.has(tab) && refreshNeeded.delete(tab))
+        return fetchPage(tab, undefined, true);
       return page.status === "ready" && page.nextBefore
-        ? fetchPage(tab, page.nextBefore)
+        ? fetchPage(tab, page.nextBefore, false, transferFocus)
         : Promise.resolve();
     },
-    retryPage() {
+    retryPage(transferFocus = false) {
       if (!showing) return Promise.resolve();
       const page = pages[tab];
       return page.status === "ready" ||
@@ -936,11 +1032,13 @@ export function openThreadInbox(
         ? Promise.resolve()
         : fetchPage(
             tab,
-            page.refreshing ? undefined : (page.nextBefore ?? undefined),
-            page.refreshing,
+            pageRequests[tab]?.before,
+            pageRequests[tab]?.refreshing,
+            transferFocus,
           );
     },
     refreshTotals,
+    refreshReadState,
     confirmRead,
     observeRead(mark: Read) {
       const changed = tabs.some((filter) =>
@@ -968,7 +1066,7 @@ export function openThreadInbox(
       if (closed) return Promise.resolve();
       cancelReads();
       for (const filter of tabs) {
-        pages[filter] = { ...pages[filter], status: "idle" };
+        pages[filter] = { ...pages[filter], status: "idle", nextBefore: null };
         cursors[filter].clear();
       }
       counts = { ...counts, status: "idle" };

@@ -9,6 +9,16 @@ function amount(value: number | undefined) {
   return value;
 }
 
+export function projectChannelTotals(channel: {
+  totalMsgCount?: number;
+  totalMsgCountRoot?: number;
+}) {
+  return {
+    totalMsgCount: amount(channel.totalMsgCount),
+    totalMsgCountRoot: amount(channel.totalMsgCountRoot),
+  };
+}
+
 export function projectMemberCounts(m: ChannelMember) {
   return {
     lastViewedAt: amount(m.lastViewedAt),
@@ -24,6 +34,10 @@ export type ChannelVisitReceipt = {
   channelId: string;
   order: string;
   counts: ReturnType<typeof projectMemberCounts>;
+  totals?: {
+    order: string;
+    counts: Pick<SavedChannel, "totalMsgCount" | "totalMsgCountRoot">;
+  };
 };
 
 export function projectTeamSidebar({
@@ -56,8 +70,7 @@ export function projectTeamSidebar({
         groupConstrained: c.groupConstrained === true,
         lastPostAt: amount(c.lastPostAt),
         lastRootPostAt: amount(c.lastRootPostAt),
-        totalMsgCount: amount(c.totalMsgCount),
-        totalMsgCountRoot: amount(c.totalMsgCountRoot),
+        ...projectChannelTotals(c),
         ...projectMemberCounts(m),
         muted: m.notifyProps?.markUnread === "mention",
         ...(m.roles === undefined ? {} : { roles: m.roles }),
@@ -111,9 +124,68 @@ export type SidebarSelectionReceipt = {
 
 export type TeamSidebar = {
   memberOrders?: Record<string, string>;
+  totalOrders?: Record<string, string>;
   data: { categories: FreshSidebar["categories"]; channels: SavedChannel[] };
   selectedChannel: string | null;
   selection?: SidebarSelection;
 };
 
+export function personalReadReceipts(sidebar: TeamSidebar | null) {
+  const receipts: ChannelVisitReceipt[] = [];
+  if (!sidebar?.memberOrders) return receipts;
+  for (const room of sidebar.data.channels) {
+    if (room.kind !== "D" && room.kind !== "G") continue;
+    const order = sidebar.memberOrders[room.id];
+    if (order === undefined) continue;
+    receipts.push(
+      channelReadReceipt({
+        channel: room,
+        memberOrder: order,
+        totalOrder: sidebar.totalOrders?.[room.id],
+      }),
+    );
+  }
+  return receipts;
+}
+
 export type StoredTeamSidebar = TeamSidebar & { selection: SidebarSelection };
+
+export function channelReadReceipt({
+  channel: room,
+  memberOrder: order,
+  totalOrder,
+}: {
+  channel: SavedChannel;
+  memberOrder: string;
+  totalOrder?: string;
+}): ChannelVisitReceipt {
+  const {
+    lastViewedAt,
+    msgCount,
+    msgCountRoot,
+    mentionCount,
+    mentionCountRoot,
+    urgentMentionCount,
+  } = room;
+  return {
+    channelId: room.id,
+    ...(totalOrder !== undefined && {
+      totals: {
+        order: totalOrder,
+        counts: {
+          totalMsgCount: room.totalMsgCount,
+          totalMsgCountRoot: room.totalMsgCountRoot,
+        },
+      },
+    }),
+    order,
+    counts: {
+      lastViewedAt,
+      msgCount,
+      msgCountRoot,
+      mentionCount,
+      mentionCountRoot,
+      urgentMentionCount,
+    },
+  };
+}

@@ -12,6 +12,10 @@ import type {
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import type { ReadStateCheck } from "../mattermost/native-rest.ts";
+import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
+import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
@@ -22,15 +26,26 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+type WorkspaceNotice =
+  | ChannelHistoryNotice
+  | ChannelReactionNotice
+  | Extract<ChannelEventNotice, { kind: "ownReadChange" }>;
+
+function changedChannels(notice: WorkspaceNotice) {
+  if (notice.kind === "reconcile") return null;
+  if (notice.kind !== "ownReadChange") return;
+  if (notice.scope === "channelViews") return Object.keys(notice.channelTimes);
+  if (notice.scope === "channelUnread") return [notice.channelId];
+}
+
+type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   signal: AbortSignal;
-  apply: (
-    notice: ChannelHistoryNotice | ChannelReactionNotice,
-    signal: AbortSignal,
-  ) => Promise<void>;
+  apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
+  catalog: RefObject<CatalogTarget | null>;
   retry: () => void;
   scheduledPosts: ReturnType<typeof createScheduledPostList>;
   workingDrafts: ReturnType<typeof createWorkingDraftList>;
@@ -40,8 +55,13 @@ export function useAccountPostObserver(
   account: WorkspaceConnection | null,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   onPolicyChanged?: () => void,
+  readState?: {
+    preferredTeam?: string | null;
+    check: ReadStateCheck;
+  },
 ) {
   const active = useRef<OpenEventTarget | null>(null);
+  const catalog = useRef<CatalogTarget | null>(null);
   const [scheduledPosts] = useState(() =>
     createScheduledPostList(sessionIssue),
   );
@@ -49,11 +69,13 @@ export function useAccountPostObserver(
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
   const refreshPolicy = useEffectEvent(() => onPolicyChanged?.());
+  const readSettings = useEffectEvent(() => readState);
   useEffect(() => {
     if (!account) return;
     const owner = new AbortController();
     const current = account;
     const audience = liveChannelAudience(current);
+    const visits = channelVisitsFor(current);
     let policyQueued = false;
     let policyGeneration = 0;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
@@ -83,24 +105,47 @@ export function useAccountPostObserver(
         );
       }
       if (
+        notice.kind !== "ownReadChange" &&
         notice.kind !== "posts" &&
         notice.kind !== "reconcile" &&
         notice.kind !== "reactions"
       )
         return;
-      const history = applyHistory(notice, delivery);
-      if (notice.kind !== "reconcile") return history;
-      await Promise.all([
-        history,
-        reconcileVisibleAvatars(
-          current,
-          AbortSignal.any([owner.signal, delivery]),
-          sessionIssue,
-        ),
+      const signal = AbortSignal.any([owner.signal, delivery]);
+
+      const state = readSettings();
+      const team = state?.preferredTeam;
+      const ids = changedChannels(notice);
+      const catalogs =
+        team && ids !== undefined
+          ? visits.afterPending(() => {
+              signal.throwIfAborted();
+              return current.refreshReadSidebars(
+                team,
+                ids,
+                signal,
+                visits.publishMany,
+                state.check,
+                (id) => {
+                  const target = catalog.current;
+                  return target?.teamId === id ? target.view : undefined;
+                },
+              );
+            })
+          : undefined;
+      const workspace = applyWorkspace(notice, delivery);
+      if (!catalogs && notice.kind !== "reconcile") return workspace;
+      await reconcileReadScopes(signal, [
+        catalogs,
+        workspace,
+        notice.kind === "reconcile"
+          ? reconcileVisibleAvatars(current, signal, sessionIssue)
+          : undefined,
       ]);
+      signal.throwIfAborted();
     }
-    async function applyHistory(
-      notice: ChannelHistoryNotice | ChannelReactionNotice,
+    async function applyWorkspace(
+      notice: WorkspaceNotice,
       delivery: AbortSignal,
     ) {
       while (active.current) {
@@ -174,5 +219,5 @@ export function useAccountPostObserver(
       owner.abort();
     };
   }, [account, sessionIssue, retry, scheduledPosts, workingDrafts]);
-  return { active, retry, scheduledPosts, workingDrafts };
+  return { active, catalog, retry, scheduledPosts, workingDrafts };
 }

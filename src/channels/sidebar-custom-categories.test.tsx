@@ -6,7 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import {
   ChannelsApi,
   Configuration,
@@ -684,6 +684,159 @@ test.each(["create", "delete"] as const)(
   },
 );
 
+test("returning to the window preserves an in-flight signed favorite verification", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    const { account } = start();
+    await draft();
+    const before = await account.readTeamSidebar(winter);
+    if (!before) throw Error("Missing sidebar");
+    const favorite = {
+      ...before,
+      data: {
+        ...before.data,
+        channels: before.data.channels.map((room) =>
+          room.id === other
+            ? { ...room, mentionCount: 1, mentionCountRoot: 1 }
+            : room,
+        ),
+        categories: before.data.categories.map((row) => ({
+          ...row,
+          channelIds:
+            row.kind === "favorites"
+              ? [...row.channelIds, home]
+              : row.channelIds.filter((id) => id !== home),
+        })),
+      },
+    };
+    const held = deferred();
+    account.refreshTeamSidebar.mockClear();
+    account.refreshTeamSidebar
+      .mockImplementationOnce(async () => {
+        await held.promise;
+        account.readTeamSidebar.mockResolvedValue(favorite);
+        return true;
+      })
+      .mockImplementationOnce(async () => {
+        account.readTeamSidebar.mockResolvedValue({
+          ...favorite,
+          data: {
+            ...favorite.data,
+            channels: favorite.data.channels.map((room) =>
+              room.id === other
+                ? {
+                    ...room,
+                    mentionCount: 0,
+                    mentionCountRoot: 0,
+                    msgCount: room.totalMsgCount,
+                    msgCountRoot: room.totalMsgCountRoot,
+                  }
+                : room,
+            ),
+          },
+        });
+        return true;
+      });
+    fireEvent.click(
+      (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
+    );
+    await waitFor(() =>
+      expect(account.refreshTeamSidebar).toHaveBeenCalledOnce(),
+    );
+    focus.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    focus.mockReturnValue(true);
+    await act(async () => {
+      fireEvent(window, new Event("focus"));
+    });
+    expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+    await act(async () => held.release());
+    await screen.findByText("Channel added to favorites");
+    expect(
+      within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+        "button",
+        { name: "Home" },
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("It is unclear whether this channel is in favorites"),
+    ).toBeNull();
+    await waitFor(() =>
+      expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Third channel" })
+          .hasAttribute("data-unread"),
+      ).toBe(false),
+    );
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  } finally {
+    focus.mockRestore();
+  }
+});
+
+test("a held foreground retry yields to the signed favorite confirmation", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => focus.mockRestore());
+  const { account } = start();
+  await draft();
+  const saved = await account.readTeamSidebar(winter);
+  if (!saved) throw Error("Missing sidebar");
+  account.moveSidebarChannels.mockImplementationOnce(async () => {
+    account.readTeamSidebar.mockResolvedValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        categories: saved.data.categories.map((row) => ({
+          ...row,
+          channelIds:
+            row.kind === "favorites"
+              ? [...row.channelIds, home]
+              : row.channelIds.filter((id) => id !== home),
+        })),
+      },
+    });
+  });
+  const entered = deferred();
+  const held = deferred();
+  account.refreshTeamSidebar.mockClear();
+  account.refreshTeamSidebar
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockImplementationOnce(async (_team, signal) => {
+      entered.release();
+      await held.promise;
+      signal?.throwIfAborted();
+      return true;
+    });
+  focus.mockReturnValue(false);
+  fireEvent(window, new Event("blur"));
+  focus.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  await entered.promise;
+  try {
+    fireEvent.click(
+      (await menu("Home")).getByRole("button", { name: "Add to favorites" }),
+    );
+    await screen.findByText("Channel added to favorites");
+    expect(
+      within(screen.getByRole("region", { name: "Favorites" })).getByRole(
+        "button",
+        { name: "Home" },
+      ),
+    ).toBeTruthy();
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => held.release());
+  }
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar.mock.calls.length).toBe(4),
+  );
+});
+
 test("favorite confirmation leaves a newer visible category intact when the signed catalog is older", async () => {
   const { account } = start();
   await draft();
@@ -1228,52 +1381,69 @@ test.each(["destination", "selected channel"] as const)(
   },
 );
 
-test("an uncertain category move reads the signed list without writing again", async () => {
-  const { account, remote } = start();
-  await draft();
-  await create("Teams");
-  fireEvent.click(save());
-  await screen.findByRole("region", { name: "Teams" });
-  const pending = deferred();
-  account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
-    await pending.promise;
-    moveInsideCatalog(remote, team, id, ids);
-    throw new TypeError("Connection lost", { cause: "network" });
-  });
-  account.refreshTeamSidebar.mockRejectedValueOnce(
-    new TypeError("Read failed", { cause: "network" }),
-  );
-  const first = (await openMove("Home")).getByRole("button", { name: "Teams" });
-  fireEvent.click(first);
-  const whileSending = (await openMove("Home")).getByRole("button", {
-    name: "Teams",
-  });
-  expect(whileSending.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(whileSending);
-  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
-  await act(async () => pending.release());
-  await screen.findAllByText(
-    "Could not confirm the move. Check the category list.",
-  );
-  const check = moveMenu().getByRole("button", { name: "Check the list" });
-  check.focus();
-  await userEvent.setup().keyboard("{Enter}");
-  expect(
-    await within(screen.getByRole("region", { name: "Teams" })).findByRole(
-      "button",
-      {
-        name: "Home",
-      },
-    ),
-  ).toBeTruthy();
-  expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
-  expect(document.activeElement).toBe(
-    within(screen.getByRole("region", { name: "Teams" })).getByRole("button", {
-      name: "Actions for Home",
-    }),
-  );
-  expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
-});
+test.each(["keyboard", "foreground"])(
+  "an uncertain category move is confirmed by %s without writing again",
+  async (trigger) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const { account, remote } = start();
+    await draft();
+    await create("Teams");
+    fireEvent.click(save());
+    await screen.findByRole("region", { name: "Teams" });
+    const pending = deferred();
+    account.moveSidebarChannels.mockImplementation(async (team, id, ids) => {
+      await pending.promise;
+      moveInsideCatalog(remote, team, id, ids);
+      throw new TypeError("Connection lost", { cause: "network" });
+    });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new TypeError("Read failed", { cause: "network" }),
+    );
+    const first = (await openMove("Home")).getByRole("button", {
+      name: "Teams",
+    });
+    fireEvent.click(first);
+    const whileSending = (await openMove("Home")).getByRole("button", {
+      name: "Teams",
+    });
+    expect(whileSending.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(whileSending);
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+    await act(async () => pending.release());
+    await screen.findAllByText(
+      "Could not confirm the move. Check the category list.",
+    );
+    const check = moveMenu().getByRole("button", { name: "Check the list" });
+    check.focus();
+    if (trigger === "keyboard") await userEvent.setup().keyboard("{Enter}");
+    else {
+      focus.mockReturnValue(false);
+      fireEvent(window, new Event("blur"));
+      focus.mockReturnValue(true);
+      fireEvent(window, new Event("focus"));
+    }
+    await screen.findAllByText("Moved 1 to “Teams”.");
+    expect(
+      await within(screen.getByRole("region", { name: "Teams" })).findByRole(
+        "button",
+        {
+          name: "Home",
+        },
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Move to…" })).toBeNull();
+    expect(document.activeElement).toBe(
+      within(screen.getByRole("region", { name: "Teams" })).getByRole(
+        "button",
+        {
+          name: "Actions for Home",
+        },
+      ),
+    );
+    expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
+  },
+);
 
 test.each([
   ["another client deleted Teams", true],

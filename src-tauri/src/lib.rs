@@ -255,6 +255,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::sidebar::begin_channel_member_load,
             rest_ipc::sidebar::store_channel_member_counts,
             rest_ipc::sidebar::cancel_channel_member_load,
+            rest_ipc::sidebar::read_state_teams,
             rest_ipc::sidebar::begin_sidebar_load,
             rest_ipc::sidebar::store_team_sidebar,
             rest_ipc::sidebar::cancel_sidebar_load,

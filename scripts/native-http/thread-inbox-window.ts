@@ -140,6 +140,7 @@ export function threadInboxWindowFixture(
       res.writeHead(204).end();
       visits.push("back");
     } else if (path === "system/ping" && query.step === "inbox-verify") {
+      console.log("Authenticated inbox requests:", visits.join(", "));
       assert.equal(req.headers.authorization, undefined);
       for (const key of [
         "follow",
@@ -151,8 +152,9 @@ export function threadInboxWindowFixture(
         "after",
       ])
         assert.equal(visits.filter((v) => v === key).length, 1, key);
-      const marked =
-        isAndroid() || process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1";
+      const restored =
+        !isAndroid() && process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1";
+      const marked = isAndroid() || restored;
       assert.equal(
         visits.filter((v) => v === "hidden").length,
         isAndroid() ? 0 : 1,
@@ -162,13 +164,36 @@ export function threadInboxWindowFixture(
         isAndroid() ? 1 : 0,
       );
       assert.equal(visits.filter((v) => v === "mark").length, marked ? 1 : 0);
-      assert.equal(visits.filter((v) => v === "totals").length, marked ? 4 : 3);
-      assert.equal(visits.filter((v) => v === "followed").length, 2);
+      if (restored) {
+        // AppKit brings the hidden window forward, then restores it from the Dock.
+        // On restore the local read may supersede an in-flight list read.
+        const firstFocus = visits.slice(
+          visits.indexOf("unread") + 1,
+          visits.indexOf("hidden"),
+        );
+        const secondFocus = visits.slice(
+          visits.indexOf("hidden") + 1,
+          visits.indexOf("unfollow"),
+        );
+        for (const phase of [firstFocus, secondFocus]) {
+          assert(
+            phase.includes("totals") && phase.includes("followed"),
+            JSON.stringify(phase),
+          );
+        }
+        assert(!firstFocus.includes("mark"));
+        assert(secondFocus.includes("mark"));
+      } else {
+        assert.equal(
+          visits.filter((v) => v === "totals").length,
+          marked ? 4 : 3,
+        );
+        assert.equal(visits.filter((v) => v === "followed").length, 2);
+      }
       assert(
         visits.indexOf("unfollow") < visits.indexOf("follow") && following,
       );
       assert(visits.lastIndexOf("totals") > visits.indexOf("follow"));
-      console.log("Authenticated inbox requests:", visits.join(", "));
       res.writeHead(204).end();
     } else if (path === "system/ping" && query.step?.startsWith("directory-")) {
       assert.equal(req.method, "GET");

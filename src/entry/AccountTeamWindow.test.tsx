@@ -57,6 +57,13 @@ function fixture(snapshot: JoinedTeams | null) {
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),
+    refreshReadSidebars: vi
+      .fn<
+        Awaited<
+          ReturnType<typeof openAccountRestConnection>
+        >["refreshReadSidebars"]
+      >()
+      .mockResolvedValue(undefined),
     observeChannelEvents: vi.fn<
       Awaited<
         ReturnType<typeof openAccountRestConnection>
@@ -92,7 +99,12 @@ function fixture(snapshot: JoinedTeams | null) {
   return fake;
 }
 const threadReads = createThreadReadCoordination();
-function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
+function view(
+  onSessionEnded = vi.fn(),
+  account = user,
+  siteName?: string,
+  simulateDenial = false,
+) {
   return (
     <AccountTeamWindow
       threadReads={threadReads}
@@ -105,6 +117,7 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
       {({
         team,
         teamChoice,
+        checkPersonalRead,
         userId,
         directoryNotice,
         directoryCode,
@@ -113,6 +126,20 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
         <>
           <button
             type="button"
+            onClick={
+              simulateDenial
+                ? () =>
+                    void checkPersonalRead(
+                      `team/${team.id}`,
+                      async () => {
+                        throw new ResponseError(
+                          new Response(null, { status: 403 }),
+                        );
+                      },
+                      new AbortController().signal,
+                    )
+                : undefined
+            }
             data-user={userId}
             data-notice={directoryNotice ?? ""}
             data-code={directoryCode ?? ""}
@@ -742,3 +769,50 @@ test.each(["older succeeds", "older fails"] as const)(
 );
 
 import { createThreadReadCoordination } from "../mattermost/thread-read-coordination.ts";
+
+test("a signed roster verification outlives switching teams and publishes the remaining choices", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  render(view(vi.fn(), user, undefined, true));
+  await waitFor(() => expect(db.readJoinedTeams).toHaveBeenCalledTimes(2));
+  const held = deferred<boolean>();
+  db.refreshJoinedTeams.mockReturnValueOnce(held.promise);
+  fireEvent.click(await screen.findByRole("button", { name: "Открыта Альфа" }));
+  await waitFor(() => expect(db.refreshJoinedTeams).toHaveBeenCalledTimes(2));
+  const active = db.refreshJoinedTeams.mock.lastCall?.[0];
+  expect(active?.aborted).toBe(false);
+  db.readJoinedTeams.mockResolvedValue({
+    teams: [first, second],
+    selectedTeam: second.id,
+  });
+  fireEvent.click(screen.getByRole("button", { name: second.displayName }));
+  await screen.findByRole("button", { name: "Открыта Бета" });
+  expect(active?.aborted).toBe(false);
+  db.readJoinedTeams.mockResolvedValue({
+    teams: [second],
+    selectedTeam: second.id,
+  });
+  await act(async () => held.resolve(true));
+  expect(screen.queryByRole("button", { name: first.displayName })).toBeNull();
+  expect(screen.getByRole("button", { name: "Открыта Бета" })).toBeTruthy();
+});
+
+test("a reconnect while choosing a team verifies every retained catalog", async () => {
+  const account = fixture({ teams: [first, second], selectedTeam: null });
+  render(view());
+  await waitFor(() =>
+    expect(account.observeChannelEvents).toHaveBeenCalledOnce(),
+  );
+  const [receive, signal] = account.observeChannelEvents.mock.calls[0];
+  await act(async () => receive({ kind: "reconcile" }, signal));
+  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
+    first.id,
+    null,
+    expect.any(AbortSignal),
+    expect.any(Function),
+    expect.any(Function),
+    expect.any(Function),
+  );
+  expect(
+    account.refreshReadSidebars.mock.calls[0][5]?.(first.id),
+  ).toBeUndefined();
+});

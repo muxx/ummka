@@ -58,11 +58,15 @@ type Problem = {
 };
 
 // The support code contains only constants from the client and the HTTP status.
+export function directoryErrorCause(error: unknown) {
+  return error instanceof DirectoryStepError ? error.cause : error;
+}
+
 export function directoryProblem(
   error: unknown,
 ): Problem | "session" | "unauthorized" {
   const step = error instanceof DirectoryStepError ? error.step : "directory";
-  const original = error instanceof DirectoryStepError ? error.cause : error;
+  const original = directoryErrorCause(error);
   if (original instanceof ResponseError) {
     releaseErrorBody(original);
     const status = original.response.status;

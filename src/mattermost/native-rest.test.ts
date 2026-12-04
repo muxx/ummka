@@ -10,12 +10,17 @@ import {
   PreferencesApi,
   type Reaction,
   ReactionsApi,
+  ResponseError,
   SystemApi,
   TeamsApi,
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
@@ -29,6 +34,7 @@ import {
   listAccountIds,
   openAccountRestConnection,
   openNativeRestConnection,
+  type ReadStateCheck,
 } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
 import * as ownMembership from "./own-channel-membership.ts";
@@ -36,12 +42,17 @@ import * as membership from "./own-membership.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
 import * as searchClock from "./search-timezone.ts";
+import { refreshNavigationSidebar } from "./sidebar-read-queue.ts";
+import { channelUnreadCounts } from "./sidebar-rows.ts";
 import { projectTeamSidebar } from "./team-sidebar.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as workspace from "./workspace-server.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const ipc = vi.mocked(invoke);
+const checkScope: ReadStateCheck = async (_scope, read, signal) => {
+  await read(signal);
+};
 beforeEach(() => {
   ipc.mockReset();
 });
@@ -1567,6 +1578,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshComposerPreferences",
     "refreshJoinedTeams",
     "refreshLivePostReactions",
+    "refreshReadSidebars",
     "refreshSavedProfiles",
     "refreshStoredScheduledPosts",
     "refreshStoredSyncedDrafts",
@@ -2567,7 +2579,10 @@ test("stores the exact signed unread counters and skips the POST after losing th
     });
   const { channelId: _channel, teamId: _team, userId: _user, ...counts } = mark;
   try {
-    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce("12");
+    ipc.mockResolvedValueOnce(39).mockResolvedValueOnce({
+      memberOrder: "12",
+      channel: { id: channelId, ...counts },
+    });
     expect(
       await account.recordChannelUnread(teamId, channelId, postId, false),
     ).toEqual({ channelId, order: "12", counts });
@@ -2593,6 +2608,753 @@ test("stores the exact signed unread counters and skips the POST after losing th
     await account.close();
   }
 });
+
+test("a remote unread observes the addressed channel total and membership without a view or a catalog load", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const userId = "u".repeat(26),
+    team = "t".repeat(26),
+    other = "o".repeat(26),
+    channel = "c".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const list = vi.spyOn(directory, "loadTeamDirectory");
+  const read = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({
+      userId,
+      channelId: channel,
+      lastViewedAt: 50,
+      mentionCount: 0,
+      mentionCountRoot: 0,
+      msgCount: 3,
+      msgCountRoot: 3,
+    });
+  const channelTotal = vi
+    .spyOn(ChannelsApi.prototype, "getChannel")
+    .mockImplementation(async ({ channelId }) => ({
+      id: channelId,
+      type: "D",
+      teamId: "",
+      deleteAt: 0,
+      totalMsgCount: 4,
+      totalMsgCountRoot: 4,
+    }));
+  function stored(order: string, args: unknown) {
+    const { data } = args as {
+      data: {
+        channelId: string;
+        totals: { totalMsgCount: number; totalMsgCountRoot: number };
+        msgCount: number;
+      };
+    };
+    return {
+      memberOrder: order,
+      totalOrder: order,
+      channel: { ...data, ...data.totals, id: data.channelId, muted: false },
+    };
+  }
+  const view = vi.spyOn(ChannelsApi.prototype, "viewChannelRaw");
+  const publish = vi.fn();
+  const signal = new AbortController().signal;
+  try {
+    ipc
+      .mockResolvedValueOnce({ [other]: [channel] })
+      .mockResolvedValueOnce(23)
+      .mockResolvedValueOnce(24)
+      .mockImplementationOnce(async (_op, args) => {
+        expect(args).toMatchObject({ load: 23, totalsLoad: 24 });
+        return stored("13", args);
+      });
+    await account.refreshReadSidebars(
+      team,
+      [channel],
+      signal,
+      publish,
+      checkScope,
+    );
+    expect(channelTotal).toHaveBeenCalledExactlyOnceWith(
+      { channelId: channel },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        channelId: channel,
+        order: "13",
+        counts: expect.objectContaining({
+          lastViewedAt: 50,
+          mentionCount: 0,
+          msgCountRoot: 3,
+        }),
+        totals: {
+          order: "13",
+          counts: { totalMsgCount: 4, totalMsgCountRoot: 4 },
+        },
+      }),
+    ]);
+    const mark = publish.mock.lastCall?.[0][0];
+    const row = { ...mark.counts, ...mark.totals.counts, muted: false };
+    for (const crt of [true, false])
+      expect(channelUnreadCounts(row, crt)).toEqual({
+        messages: 1,
+        mentions: 0,
+        unread: true,
+      });
+    expect(ipc).toHaveBeenCalledWith("begin_channel_member_load", {
+      rid: 7,
+      teamId: other,
+      channelId: channel,
+    });
+    ipc.mockResolvedValueOnce({});
+    await account.refreshReadSidebars(
+      team,
+      [channel],
+      signal,
+      publish,
+      checkScope,
+    );
+    expect(publish).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledOnce();
+    expect(list).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
+    channelTotal.mockRejectedValueOnce(new Error("interrupted total"));
+    ipc
+      .mockResolvedValueOnce({ [other]: [channel] })
+      .mockResolvedValueOnce(31)
+      .mockResolvedValueOnce(32);
+    await expect(
+      account.refreshReadSidebars(team, [channel], signal, publish, checkScope),
+    ).rejects.toThrow("interrupted total");
+    for (const load of [31, 32])
+      expect(ipc).toHaveBeenCalledWith("cancel_channel_member_load", {
+        rid: 7,
+        load,
+      });
+    const denied = "d".repeat(26);
+    const broken = "b".repeat(26);
+    const failure = new ResponseError(new Response(null, { status: 401 }));
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams")
+        return { [team]: [broken, channel, denied] };
+      if (
+        op === "begin_channel_member_load" &&
+        args &&
+        "channelId" in args &&
+        args.channelId === broken
+      )
+        throw "history_storage_unavailable";
+      if (op === "begin_channel_member_load")
+        return args && "channelId" in args && args.channelId === channel
+          ? 25
+          : 26;
+      if (op === "store_channel_member_counts") return stored("14", args);
+      if (op === "cancel_channel_member_load") return;
+      throw new Error("Unexpected native command: " + op);
+    });
+    read.mockImplementation(async (request) => {
+      if (request.channelId === denied) throw failure;
+      return {
+        userId,
+        channelId: channel,
+        lastViewedAt: 55,
+        mentionCount: 0,
+        msgCount: 5,
+      };
+    });
+    await expect(
+      account.refreshReadSidebars(
+        team,
+        [broken, channel, denied],
+        signal,
+        publish,
+        checkScope,
+      ),
+    ).rejects.toBe(failure);
+    expect(publish).toHaveBeenLastCalledWith([
+      expect.objectContaining({ channelId: channel, order: "14" }),
+    ]);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowRead = vi.fn();
+    read.mockImplementation(async ({ channelId }, init) => {
+      if (channelId === denied) throw failure;
+      slowRead(typeof init === "object" ? init.signal : undefined);
+      await held;
+      return { userId, channelId, msgCount: 6 };
+    });
+    try {
+      const session = vi.fn();
+      const request = account
+        .refreshReadSidebars(
+          team,
+          [broken, channel, denied],
+          signal,
+          publish,
+          checkScope,
+        )
+        .catch(session);
+      await vi.waitFor(() =>
+        expect(session).toHaveBeenCalledExactlyOnceWith(failure),
+      );
+      expect(slowRead).toHaveBeenCalledOnce();
+      expect(slowRead.mock.calls[0][0].aborted).toBe(true);
+      await request;
+    } finally {
+      release();
+    }
+  } finally {
+    ipc.mockReset();
+    channelTotal.mockRestore();
+    read.mockRestore();
+    list.mockRestore();
+    view.mockRestore();
+    await account.close();
+  }
+});
+
+test("a late passive SQLite reservation cannot displace navigation", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const open = "t".repeat(26),
+    origin = "o".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let passiveStart!: () => void;
+  const passiveStartDone = new Promise<void>((resolve) => {
+    passiveStart = resolve;
+  });
+  let resumePassive!: () => void;
+  const resumePassiveDone = new Promise<void>((resolve) => {
+    resumePassive = resolve;
+  });
+  let releaseHttp!: () => void;
+  const releaseHttpDone = new Promise<void>((resolve) => {
+    releaseHttp = resolve;
+  });
+  let next = 0,
+    current = 0;
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_state_teams") return { [origin]: [] };
+    if (op === "begin_sidebar_load") {
+      const id = ++next;
+      if (id === 1) {
+        passiveStart();
+        await resumePassiveDone;
+      }
+      current = id;
+      return id;
+    }
+    if (op === "store_team_sidebar")
+      return (args as { load: number }).load === current;
+    if (op === "read_team_sidebar") return null;
+  });
+  const list = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async () => {
+      await releaseHttpDone;
+      return { teamId: origin, channels: [], categories: [] };
+    });
+  const delivery = new AbortController();
+  const recovery = account.refreshReadSidebars(
+    open,
+    null,
+    delivery.signal,
+    vi.fn(),
+    checkScope,
+  );
+  try {
+    await passiveStartDone;
+    const navigation = refreshNavigationSidebar(
+      account,
+      origin,
+      new AbortController().signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resumePassive();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+    releaseHttp();
+    expect(await navigation).toBe(true);
+    await recovery;
+  } finally {
+    delivery.abort();
+    resumePassive();
+    releaseHttp();
+    await recovery.catch(() => {});
+    list.mockRestore();
+    await account.close();
+  }
+});
+
+test.each(["navigation", "reconnect", "two navigations"] as const)(
+  "prioritizes explicit roster reads across team transitions (%s)",
+  async (first) => {
+    const open = "t".repeat(26),
+      background = "b".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const owner = new AbortController();
+    let pending = 0;
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") return { [background]: [] };
+      if (op === "begin_team_directory_load") return ++pending;
+      if (op === "store_team_directory")
+        return (args as { load: number }).load === pending;
+      if (op === "begin_sidebar_load") return 7;
+    });
+    const deny = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const data = {
+      teams: [],
+      preferences: [],
+      formattingBarHidden: { post: false, comment: false, edit: false },
+      emojiTone: "default" as const,
+      recentSchedule: null,
+    };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const roster = vi
+      .spyOn(directory, "loadAccountDirectory")
+      .mockImplementationOnce(async () => {
+        await held;
+        return data;
+      })
+      .mockResolvedValue(data);
+    const requests: Promise<unknown>[] = [];
+    function track<T>(request: Promise<T>) {
+      requests.push(request);
+      return request;
+    }
+    const check = createReadStateChecks(
+      owner.signal,
+      (task) => task(),
+      vi.fn(),
+      createAccountRosterCheck(
+        account.lifetime,
+        (signal) => account.refreshJoinedTeams(signal, "passive"),
+        vi.fn(),
+      ),
+    );
+    const recover = () =>
+      track(
+        account.refreshReadSidebars(open, null, owner.signal, vi.fn(), check),
+      );
+    const navigate = () => track(account.refreshJoinedTeams(owner.signal));
+    try {
+      if (first === "navigation") {
+        const nav = navigate();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        const recovery = recover();
+        await vi.waitFor(() => expect(deny).toHaveBeenCalledOnce());
+        expect(pending).toBe(1);
+        release();
+        await expect(nav).resolves.toBe(true);
+        await recovery;
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
+      } else if (first === "two navigations") {
+        const firstRead = navigate();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        await expect(navigate()).resolves.toBe(true);
+        release();
+        await expect(firstRead).resolves.toBe(false);
+        expect(roster).toHaveBeenCalledTimes(2);
+      } else {
+        const recovery = recover();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        const signal = roster.mock.calls[0][2];
+        await expect(navigate()).resolves.toBe(true);
+        expect(signal?.aborted).toBe(true);
+        release();
+        await recovery;
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(3));
+      }
+    } finally {
+      release();
+      owner.abort();
+      await Promise.allSettled(requests);
+      deny.mockRestore();
+      roster.mockRestore();
+      await account.close();
+    }
+  },
+);
+
+test("reconnect waits for navigation in the origin team without delaying other teams", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const open = "t".repeat(26),
+    origin = "o".repeat(26),
+    another = "a".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  const directoryRead = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async (_config, _user, teamId) => {
+      if (teamId === origin && first) {
+        first = false;
+        await held;
+      }
+      return { teamId, channels: [], categories: [] };
+    });
+  ipc.mockImplementation(async (op) => {
+    if (op === "read_state_teams")
+      return { [open]: [], [origin]: [], [another]: [] };
+    if (op === "begin_sidebar_load") return 23;
+    if (op === "store_team_sidebar") return true;
+    if (op === "read_team_sidebar") return null;
+  });
+  const signal = new AbortController().signal;
+  try {
+    const navigation = refreshNavigationSidebar(account, origin, signal);
+    await vi.waitFor(() => expect(directoryRead).toHaveBeenCalledOnce());
+    const recovery = account.refreshReadSidebars(
+      open,
+      null,
+      signal,
+      vi.fn(),
+      checkScope,
+    );
+    await vi.waitFor(() =>
+      expect(directoryRead.mock.calls.map((call) => call[2])).toContain(
+        another,
+      ),
+    );
+    expect(
+      directoryRead.mock.calls.filter((call) => call[2] === origin),
+    ).toHaveLength(1);
+    release();
+    expect(await navigation).toBe(true);
+    await recovery;
+    expect(
+      directoryRead.mock.calls.filter((call) => call[2] === origin),
+    ).toHaveLength(2);
+  } finally {
+    release();
+    directoryRead.mockRestore();
+    await account.close();
+  }
+});
+
+test("after missed events all stored teams are checked; the active view receives its signed snapshot", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const team = "t".repeat(26),
+    other = "o".repeat(26);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async (_config, _user, teamId) => ({
+      teamId,
+      channels: [],
+      categories: [],
+    }));
+  const publish = vi.fn();
+  const counts = {
+    lastViewedAt: 20,
+    msgCount: 6,
+    msgCountRoot: null,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: null,
+  };
+  const totals = { totalMsgCount: 8, totalMsgCountRoot: 7 };
+  const shared = { ...totals, kind: "D", id: "d".repeat(26), ...counts };
+  const group = { ...totals, kind: "G", id: "g".repeat(26), ...counts };
+  const normal = { kind: "O", id: "c".repeat(26), ...counts };
+  try {
+    const stored = {
+      data: { channels: [shared, normal, group], categories: [] },
+      totalOrders: { [shared.id]: "45", [group.id]: "40" },
+      memberOrders: { [shared.id]: "42", [group.id]: "43", [normal.id]: "44" },
+    };
+    ipc.mockImplementation(async (op) => {
+      if (op === "read_state_teams") return { [team]: [], [other]: [] };
+      if (op === "begin_sidebar_load") return 23;
+      if (op === "store_team_sidebar") return true;
+      if (op === "read_team_sidebar") return stored;
+    });
+    const show = vi.fn();
+    await account.refreshReadSidebars(
+      team,
+      null,
+      new AbortController().signal,
+      publish,
+      checkScope,
+      (id) =>
+        id === team ? { begin: () => show, denied: vi.fn() } : undefined,
+    );
+    expect(show).toHaveBeenCalledExactlyOnceWith(stored);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledWith([
+      {
+        channelId: shared.id,
+        order: "42",
+        counts,
+        totals: { order: "45", counts: totals },
+      },
+      {
+        channelId: group.id,
+        order: "43",
+        counts,
+        totals: { order: "40", counts: totals },
+      },
+    ]);
+    expect(read.mock.calls.map((call) => call[2])).toEqual([team, other]);
+  } finally {
+    read.mockRestore();
+    await account.close();
+  }
+});
+
+test.each(["held catalog", "held retry"] as const)(
+  "a team switch keeps catalog ownership with the account (%s)",
+  async (kind) => {
+    const alpha = "a".repeat(26),
+      beta = "b".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const socket = new AbortController();
+    const reconnect = new AbortController();
+    const report = vi.fn();
+    const check = createReadStateChecks(
+      account.lifetime,
+      (run) => run(),
+      report,
+    );
+    const stored: string[] = [];
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") return { [alpha]: [], [beta]: [] };
+      if (op === "begin_sidebar_load")
+        return (args as { teamId: string }).teamId === alpha ? 1 : 2;
+      if (op === "store_team_sidebar") {
+        stored.push((args as { load: number }).load === 1 ? alpha : beta);
+        return true;
+      }
+      if (op === "read_team_sidebar")
+        return { data: { channels: [], categories: [] } };
+    });
+    let unhold!: () => void;
+    const held = new Promise<void>((done) => {
+      unhold = done;
+    });
+    let stalled: AbortSignal | undefined;
+    let betaAttempt = 0;
+    const http = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockImplementation(async (_config, _user, teamId, signal) => {
+        if (teamId === beta) betaAttempt++;
+        if (kind === "held retry" && teamId === beta && betaAttempt === 1)
+          throw new ResponseError(new Response(null, { status: 503 }));
+        if (
+          (kind === "held catalog" && teamId === alpha) ||
+          (kind === "held retry" && teamId === beta && betaAttempt === 2)
+        ) {
+          stalled = signal;
+          await held;
+        }
+        return { teamId, channels: [], categories: [] };
+      });
+    let selected = alpha;
+    const begin = vi.fn(() => vi.fn());
+    const read = (signal: AbortSignal) =>
+      account.refreshReadSidebars(
+        selected,
+        null,
+        signal,
+        vi.fn(),
+        check,
+        (id) => (id === selected ? { begin, denied: vi.fn() } : undefined),
+      );
+    const initial = read(socket.signal);
+    try {
+      await vi.waitFor(() => expect(stalled).toBeDefined(), { timeout: 3000 });
+      selected = beta;
+      if (kind === "held catalog") {
+        expect(stalled?.aborted).toBe(false);
+        unhold();
+        await initial;
+        expect(stored.sort()).toEqual([alpha, beta]);
+      } else {
+        await initial;
+        socket.abort();
+        await read(reconnect.signal);
+        expect(stalled?.aborted).toBe(true);
+        expect(betaAttempt).toBe(3);
+        expect(stored).toContain(beta);
+      }
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      unhold();
+      reconnect.abort();
+      socket.abort();
+      await initial;
+      http.mockRestore();
+      await account.close();
+    }
+  },
+);
+
+test("a departed team's transient catalog retry stops after its signed roster disappears", async () => {
+  vi.useFakeTimers();
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const team = "t".repeat(26);
+  let joined = true,
+    reservations = 0;
+  ipc.mockImplementation(async (op) => {
+    if (op === "read_state_teams") return joined ? { [team]: [] } : {};
+    if (op === "begin_sidebar_load") {
+      reservations++;
+      return joined ? 1 : null;
+    }
+    if (op === "read_joined_teams")
+      return { teams: joined ? [{ id: team }] : [], selectedTeam: null };
+  });
+  const http = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockRejectedValue(new ResponseError(new Response(null, { status: 503 })));
+  const report = vi.fn();
+  const check = createReadStateChecks(account.lifetime, (run) => run(), report);
+  const reconcile = () =>
+    account.refreshReadSidebars(team, null, account.lifetime, vi.fn(), check);
+  try {
+    await reconcile();
+    joined = false;
+    await reconcile();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reservations).toBe(2);
+    expect(http).toHaveBeenCalledOnce();
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    http.mockRestore();
+    await account.close();
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  "before reservation",
+  "before totals",
+  "before publication",
+  "last team",
+])(
+  "an addressed shared conversation follows current membership (%s)",
+  async (change) => {
+    vi.useFakeTimers();
+    const first = "a".repeat(26),
+      second = "b".repeat(26),
+      id = "d".repeat(26),
+      userId = "u".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    let joined = true,
+      order = 0;
+    const loads = new Map<number, string>();
+    const committed: string[] = [];
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") {
+        if (joined) {
+          if (change === "before reservation" || change === "last team")
+            joined = false;
+          return { [first]: [id] };
+        }
+        return change === "last team" ? {} : { [second]: [id] };
+      }
+      if (op === "begin_channel_member_load") {
+        const { teamId } = args as { teamId: string };
+        if (!joined && teamId === first) return null;
+        loads.set(++order, teamId);
+        return order;
+      }
+      if (op === "store_channel_member_counts") {
+        const { load, data } = args as {
+          load: number;
+          data: { totals: object };
+        };
+        if (joined) {
+          joined = false;
+          return null;
+        }
+        const storedTeam = loads.get(load);
+        if (!storedTeam) throw new Error("Missing membership reservation");
+        committed.push(storedTeam);
+        return {
+          memberOrder: "42",
+          totalOrder: "43",
+          channel: { id, ...data, ...data.totals },
+        };
+      }
+    });
+    const member = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockResolvedValue({ userId, channelId: id, msgCount: 3 });
+    const total = vi
+      .spyOn(ChannelsApi.prototype, "getChannel")
+      .mockResolvedValue({
+        id,
+        type: "D",
+        teamId: "",
+        totalMsgCount: 4,
+        totalMsgCountRoot: 4,
+      });
+    const report = vi.fn(),
+      publish = vi.fn();
+    const check = createReadStateChecks(
+      account.lifetime,
+      (run) => run(),
+      report,
+    );
+    try {
+      await account.refreshReadSidebars(
+        first,
+        [id],
+        account.lifetime,
+        publish,
+        check,
+      );
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(committed).toEqual(change === "last team" ? [] : [second]);
+      expect(publish).toHaveBeenCalledTimes(committed.length);
+      expect(member).toHaveBeenCalledTimes(
+        change === "last team" ? 0 : change === "before reservation" ? 1 : 2,
+      );
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      member.mockRestore();
+      total.mockRestore();
+      await account.close();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a visit stores only its signed membership while departure and an absent catalog row issue no member read", async () => {
   ipc.mockResolvedValueOnce(7);
@@ -2628,7 +3390,10 @@ test("a visit stores only its signed membership while departure and an absent ca
     .spyOn(ChannelsApi.prototype, "getChannelMember")
     .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
   try {
-    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce("13");
+    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce({
+      memberOrder: "13",
+      channel: { id: channelId, ...counts },
+    });
     expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
       channelId,
       order: "13",

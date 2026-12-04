@@ -13,6 +13,7 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import { channelVisitsFor } from "../channels/channel-visit.ts";
 import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
@@ -21,6 +22,10 @@ import { directConversationNavigation } from "../channels/direct-conversation-na
 import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import {
   ChannelEventTargetContext,
   useAccountPostObserver,
@@ -77,6 +82,7 @@ export type TeamWorkspace = {
   threadReads: AccountThreadReads;
   directoryNotice: Issue | null;
   directoryCode?: string;
+  checkPersonalRead: ReturnType<typeof createReadStateChecks>;
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
@@ -209,6 +215,9 @@ function AccountWindow({
     typeof observeComposerFormatting
   > | null>(null);
   const [bookmarkWrites] = useState(createChannelBookmarkWrites);
+  const personalChecks = useRef<ReturnType<
+    typeof createReadStateChecks
+  > | null>(null);
   const readScope = useRef<AccountThreadReads | null>(null);
   const exiting = useRef<"working" | "cleanup" | null>(null);
   const [cleanup, setCleanup] = useState<SessionCleanup | null>(null);
@@ -234,21 +243,27 @@ function AccountWindow({
     return result;
   }, []);
   const selectedTeamId = directory?.selectedTeam;
-  const eventAccount = selectedTeamId && !picker ? connection.current : null;
+  const eventAccount = directory?.teams.length ? connection.current : null;
   const events = useAccountPostObserver(
     eventAccount,
     sessionIssue,
     policy.retry,
+    personalChecks.current
+      ? {
+          preferredTeam: selectedTeamId ?? directory?.teams[0]?.id,
+          check: personalChecks.current,
+        }
+      : undefined,
   );
   const { scheduledPosts } = events;
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
   useLayoutEffect(() => {
     scheduledPosts.retainForSelection(
-      schedulingEnabled && eventAccount && selectedTeamId
+      schedulingEnabled && eventAccount && selectedTeamId && !picker
         ? { account: eventAccount, teamId: selectedTeamId }
         : null,
     );
-  }, [scheduledPosts, schedulingEnabled, eventAccount, selectedTeamId]);
+  }, [scheduledPosts, schedulingEnabled, eventAccount, selectedTeamId, picker]);
   const selection = useRef(false);
   const readVersion = useRef(0);
   const retryRemoval = useRef<(() => void) | null>(null);
@@ -295,7 +310,10 @@ function AccountWindow({
       formatting.current?.close();
       formatting.current = null;
     }
+    const rosterOwner = new AbortController();
     function withdraw() {
+      rosterOwner.abort();
+      personalChecks.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -342,6 +360,38 @@ function AccountWindow({
           return;
         }
         connection.current = acquired;
+        const current = acquired;
+        const active = () => connection.current === current && !exiting.current;
+        const lifetime = AbortSignal.any([
+          signal,
+          current.lifetime,
+          rosterOwner.signal,
+        ]);
+        function reportRead(error: unknown) {
+          if (!active()) return;
+          const problem = directoryProblem(error);
+          if (typeof problem === "string") invalidation.current?.(problem);
+          else setNotice(problem);
+        }
+        const verifyRoster = createAccountRosterCheck(
+          lifetime,
+          async (check) => {
+            const published = await current.refreshJoinedTeams(
+              check,
+              "passive",
+            );
+            if (published && !check.aborted && active())
+              await read(current, () => !check.aborted && active());
+            return published;
+          },
+          reportRead,
+        );
+        personalChecks.current = createReadStateChecks(
+          lifetime,
+          channelVisitsFor(current).afterPending,
+          reportRead,
+          verifyRoster,
+        );
         formatting.current = observeComposerFormatting(acquired);
         readScope.current = threadReads.bind(serverUrl, userId, acquired);
         initial = await read(acquired);
@@ -454,6 +504,7 @@ function AccountWindow({
       window.removeEventListener("online", reconnect);
       invalidation.current = null;
       controller.abort();
+      personalChecks.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -856,7 +907,13 @@ function AccountWindow({
       />
     );
   }
-  if (selected && connection.current && readScope.current && !picker) {
+  if (
+    selected &&
+    connection.current &&
+    readScope.current &&
+    personalChecks.current &&
+    !picker
+  ) {
     return (
       <ChannelEventTargetContext.Provider value={events}>
         <ComposerFormattingPreferences value={formatting.current}>
@@ -878,6 +935,7 @@ function AccountWindow({
             exit: { cleanup, run: runExit },
             directoryNotice: notice,
             directoryCode,
+            checkPersonalRead: personalChecks.current,
             teamChoice: {
               teams: orderJoinedTeams(teams, language),
               select: (team) =>

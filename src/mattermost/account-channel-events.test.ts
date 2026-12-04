@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
+import { channelVisitsFor } from "../channels/channel-visit.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
+import * as directory from "./navigation-data.ts";
+import { sidebarReadsFor } from "./sidebar-read-queue.ts";
 import * as workspace from "./workspace-server.ts";
 
 const platform = vi.hoisted(() => ({ mobile: false }));
@@ -34,6 +42,332 @@ afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
 });
+
+test("a replacement socket delivers a post while a retired catalog check waits for a local action", async () => {
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const entered = deferred<void>(),
+    held = deferred<void>();
+  const owner = new AbortController();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "close_channel_observer") stopped.resolve();
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+  });
+  const queue = sidebarReadsFor(owner.signal, "team");
+  const action = queue.action(owner.signal, () => held.promise);
+  const read = vi.fn(async () => {});
+  const observed = accountChannelEvents(7).observeChannelEvents(
+    async (notice, delivery) => {
+      if (notice.kind === "reconcile") {
+        entered.resolve();
+        await queue.passive(delivery, read);
+      }
+    },
+    owner.signal,
+  );
+  try {
+    const send = await started.promise;
+    send({
+      kind: "notice",
+      receipt: "old",
+      generation: 0,
+      notice: { kind: "reconcile" },
+    });
+    await entered.promise;
+    // Let the passive task reach the pending action before losing the socket.
+    await Promise.resolve();
+    send({ kind: "cancel", receipt: "old" });
+    send({ kind: "socket", generation: 0, socket: "replacement" });
+    send({ kind: "notice", receipt: "new", generation: 0, notice: created });
+    await vi.waitFor(() => expect(receipts).toEqual(["new"]));
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    held.resolve();
+    await action;
+    owner.abort();
+    await observed;
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
+test.each([403, 404, 503])(
+  "denied channel and background team reads (%s) keep the account observer delivering events",
+  async (status) => {
+    const team = "t".repeat(26),
+      channel = "c".repeat(26),
+      denied = "d".repeat(26),
+      userId = "u".repeat(26);
+    const started = deferred<(packet: unknown) => void>();
+    const stopped = deferred<void>(),
+      release = deferred<void>(),
+      retryStarted = deferred<void>(),
+      releaseRetry = deferred<void>();
+    const releaseRoster = deferred<void>();
+    const joined = status === 403 ? [team] : [team, denied];
+    const roster = vi
+      .spyOn(directory, "loadAccountDirectory")
+      .mockImplementation(async () => {
+        await releaseRoster.promise;
+        return {
+          teams: joined.map((id) => ({
+            team: { id, name: id, displayName: id, deleteAt: 0 },
+            membership: { teamId: id, userId, deleteAt: 0 },
+          })),
+          preferences: [],
+          formattingBarHidden: { post: false, comment: false, edit: false },
+          emojiTone: "default",
+          recentSchedule: null,
+        };
+      });
+    let storedTeams = [team, denied];
+    const acknowledgements: string[] = [];
+    vi.mocked(invoke)
+      .mockImplementation(async (op, args) => {
+        switch (op) {
+          case "prepare_channel_observer":
+            return "observer";
+          case "run_channel_observer":
+            started.resolve(
+              (args as { events: { onmessage(packet: unknown): void } }).events
+                .onmessage,
+            );
+            return stopped.promise;
+          case "close_channel_observer":
+            stopped.resolve();
+            return;
+          case "acknowledge_channel_notice":
+            acknowledgements.push((args as { receipt: string }).receipt);
+            return true;
+          case "read_state_teams":
+            return (args as { channels: string[] | null }).channels === null
+              ? { [team]: [], [denied]: [] }
+              : { [team]: (args as { channels: string[] }).channels };
+          case "begin_team_directory_load":
+            return 15;
+          case "store_team_directory":
+            storedTeams = (args as { teams: { id: string }[] }).teams.map(
+              (team) => team.id,
+            );
+            return true;
+          case "begin_sidebar_load":
+          case "begin_channel_member_load":
+            return 1;
+          case "store_channel_member_counts": {
+            const { data } = args as {
+              data: { channelId: string; totals: object };
+            };
+            return {
+              memberOrder: "14",
+              totalOrder: "14",
+              channel: { ...data, ...data.totals, id: data.channelId },
+            };
+          }
+          case "store_team_sidebar":
+            return true;
+          case "read_team_sidebar":
+            return {
+              data: {
+                channels: [{ id: "g".repeat(26), kind: "G", mentionCount: 0 }],
+              },
+              memberOrders: { ["g".repeat(26)]: "42" },
+            };
+          case "cancel_channel_member_load":
+            return;
+        }
+      })
+      .mockResolvedValueOnce(7);
+    const total = vi
+      .spyOn(ChannelsApi.prototype, "getChannel")
+      .mockImplementation(async ({ channelId }) => ({
+        id: channelId,
+        teamId: team,
+        type: "O",
+        deleteAt: 0,
+        totalMsgCount: 5,
+        totalMsgCountRoot: 5,
+      }));
+    let memberAttempts = 0;
+    const member = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockImplementation(async ({ channelId }) => {
+        if (channelId === denied && ++memberAttempts === 1) {
+          await release.promise;
+          throw new ResponseError(new Response(null, { status }));
+        }
+        if (channelId === denied && memberAttempts === 2) {
+          retryStarted.resolve();
+          await releaseRetry.promise;
+        }
+        return {
+          userId,
+          channelId,
+          lastViewedAt: 55,
+          mentionCount: 0,
+          msgCount: 5,
+        };
+      });
+    let deniedCatalog = true;
+    const catalog = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockImplementation(async (_config, _user, id) => {
+        if (id === denied && deniedCatalog) {
+          deniedCatalog = false;
+          throw new ResponseError(new Response(null, { status }));
+        }
+        return { teamId: id, channels: [], categories: [] };
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const owner = new AbortController();
+    const report = vi.fn();
+    const visits = channelVisitsFor(account);
+    const check = createReadStateChecks(
+      owner.signal,
+      visits.afterPending,
+      report,
+      createAccountRosterCheck(
+        account.lifetime,
+        (signal) => account.refreshJoinedTeams(signal, "passive"),
+        report,
+      ),
+    );
+    const publish = vi.fn(),
+      following = vi.fn();
+    const done = account.observeChannelEvents(async (notice, signal) => {
+      if (notice.kind === "ownReadChange" && notice.scope === "channelViews") {
+        await visits.afterPending(() =>
+          account.refreshReadSidebars(
+            team,
+            Object.keys(notice.channelTimes),
+            signal,
+            publish,
+            check,
+          ),
+        );
+      } else if (notice.kind === "reconcile") {
+        await account.refreshReadSidebars(team, null, signal, publish, check);
+      } else following(notice);
+    }, owner.signal);
+    try {
+      const send = await started.promise;
+      send({
+        kind: "notice",
+        receipt: "read",
+        generation: 0,
+        notice: {
+          kind: "ownReadChange",
+          scope: "channelViews",
+          channelTimes: { [channel]: 55, [denied]: 52 },
+        },
+      });
+      await vi.waitFor(() =>
+        expect(publish).toHaveBeenCalledExactlyOnceWith([
+          expect.objectContaining({ channelId: channel, order: "14" }),
+        ]),
+      );
+      expect(acknowledgements).toEqual([]);
+      release.resolve();
+      await vi.waitFor(() => expect(acknowledgements).toEqual(["read"]));
+      send({
+        kind: "notice",
+        generation: 0,
+        receipt: "next",
+        notice: { kind: "reconcile" },
+      });
+      await vi.waitFor(() =>
+        expect(acknowledgements).toEqual(["read", "next"]),
+      );
+      expect(catalog.mock.calls.map((call) => call[2])).toEqual([team, denied]);
+      expect(roster).toHaveBeenCalledTimes(status === 503 ? 0 : 1);
+      const next = {
+        kind: "ownReadChange",
+        scope: "teamThreads",
+        teamId: team,
+        timestamp: null,
+      };
+      send({
+        kind: "notice",
+        receipt: "after-denial",
+        generation: 0,
+        notice: next,
+      });
+      await vi.waitFor(() =>
+        expect(acknowledgements).toEqual(["read", "next", "after-denial"]),
+      );
+      expect(following).toHaveBeenCalledExactlyOnceWith(next);
+      releaseRoster.resolve();
+      await vi.waitFor(() => expect(storedTeams).toEqual(joined));
+      if (status === 503) {
+        await retryStarted.promise;
+        send({
+          kind: "notice",
+          receipt: "other-channel",
+          generation: 0,
+          notice: {
+            kind: "ownReadChange",
+            scope: "channelViews",
+            channelTimes: { [channel]: 56 },
+          },
+        });
+        send({
+          kind: "notice",
+          receipt: "post",
+          generation: 0,
+          notice: created,
+        });
+        await vi.waitFor(() =>
+          expect(acknowledgements.slice(-2)).toEqual(["other-channel", "post"]),
+        );
+        expect(following).toHaveBeenLastCalledWith(created);
+        releaseRetry.resolve();
+        await vi.waitFor(
+          () => {
+            expect(publish).toHaveBeenCalledWith([
+              expect.objectContaining({ channelId: denied }),
+            ]);
+            expect(catalog).toHaveBeenCalledTimes(3);
+            expect(publish).toHaveBeenCalledWith([
+              expect.objectContaining({
+                channelId: "g".repeat(26),
+                order: "42",
+                counts: expect.objectContaining({ mentionCount: 0 }),
+              }),
+            ]);
+          },
+          { timeout: 3000 },
+        );
+        expect(member.mock.calls.map(([request]) => request.channelId)).toEqual(
+          [channel, denied, denied, channel],
+        );
+      }
+      expect(report).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalledWith(
+        "close_channel_observer",
+        expect.anything(),
+      );
+    } finally {
+      releaseRoster.resolve();
+      total.mockRestore();
+      releaseRetry.resolve();
+      release.resolve();
+      owner.abort();
+      await done;
+      await account.close();
+    }
+  },
+);
 
 test.each([false, true])(
   "offline cancels an earlier generation before the next notice (personal reads: %s)",

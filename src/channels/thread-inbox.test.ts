@@ -1311,3 +1311,116 @@ test("a partial list read never replaces a later server edit, even when it arriv
   await view.show("followed");
   expect(view.getSnapshot().page.rows?.[0].post).toBe(edited);
 });
+
+test("retiring an old delivery leaves the local inbox read that replaced it running", async () => {
+  const { account, view } = setup();
+  const stale = deferred<Page>(),
+    local = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(local.promise);
+  await view.show("followed");
+  const delivery = new AbortController();
+  const retired = view.refreshReadState(delivery.signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const pending = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3),
+  );
+  delivery.abort();
+  await retired;
+  expect(account.readFollowedThreads.mock.calls.at(-1)?.[1]?.aborted).toBe(
+    false,
+  );
+  local.resolve(page([b]));
+  await pending;
+  stale.resolve(page([a]));
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});
+
+test("retiring a thread delivery releases its reads before the transport settles", async () => {
+  const { account, view } = setup();
+  const held = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce(page([b]));
+  await view.show("followed");
+  const delivery = new AbortController();
+  const finished = vi.fn();
+  const retired = view.refreshReadState(delivery.signal).then(finished);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const signal = account.readFollowedThreads.mock.calls.at(-1)?.[1];
+  try {
+    delivery.abort();
+    await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce());
+    expect(signal?.aborted).toBe(true);
+    await view.refreshReadState();
+    expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+  } finally {
+    held.resolve(page([a]));
+    await retired;
+  }
+  expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([b.id]);
+});
+
+test("remote read changes replace stale reads and refresh the loaded depth in place", async () => {
+  const { account, view } = setup();
+  const stale = deferred<Page>();
+  const fresh = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b]))
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise)
+    .mockResolvedValueOnce(page([d]));
+  await view.show("unread");
+  await view.loadMore();
+  view.select(b.id);
+  const position = { top: 73, id: b.id, offset: -3 };
+  view.rememberListPosition("unread", position);
+  const old = view.refreshReadState();
+  await Promise.resolve();
+  const signal = account.readFollowedThreads.mock.calls.at(-1)?.[1];
+  const newer = view.refreshReadState();
+  expect(signal?.aborted).toBe(true);
+  stale.resolve(page([a]));
+  await old;
+  expect(view.getSnapshot().page.rows).toEqual([a, b]);
+  fresh.resolve(page([c], true));
+  await newer;
+  expect(view.getSnapshot().page.rows).toEqual([c, d]);
+  expect(view.listPosition("unread")).toBe(position);
+  expect(account.readFollowedThreads.mock.lastCall?.[0].before).toBe(c.id);
+  view.close();
+});
+
+test("a local confirmation reissues the remote refresh for an adjacent thread", async () => {
+  const { account, view } = setup();
+  const slow = deferred<Page>();
+  const read = { lastViewedAt: 60, unreadReplies: 0, unreadMentions: 0 };
+  const rows = [
+    { ...a, ...read },
+    { ...b, ...read },
+  ];
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a, b]))
+    .mockReturnValueOnce(slow.promise)
+    .mockResolvedValueOnce(page(rows));
+  await view.show("followed");
+  const remote = view.refreshReadState();
+  await Promise.resolve();
+  const signal = account.readFollowedThreads.mock.lastCall?.[1];
+  await view.confirmRead({ id: a.id, ...read });
+  expect(signal?.aborted).toBe(true);
+  slow.resolve(page([a, b]));
+  await remote;
+  expect(view.getSnapshot().page.rows).toEqual(rows);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  view.close();
+});

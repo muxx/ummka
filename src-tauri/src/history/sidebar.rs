@@ -60,6 +60,7 @@ pub struct SidebarSnapshot {
     pub selected_channel: Option<String>,
     pub selection: SidebarSelection,
     pub member_orders: BTreeMap<String, String>,
+    pub total_orders: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -117,6 +118,7 @@ pub struct ChannelMemberLoad {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelMemberCounts {
+    totals: Option<ChannelTotals>,
     team_id: Option<String>,
     user_id: String,
     channel_id: String,
@@ -126,6 +128,21 @@ pub struct ChannelMemberCounts {
     mention_count: Option<i64>,
     mention_count_root: Option<i64>,
     urgent_mention_count: Option<i64>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChannelTotals {
+    total_msg_count: i64,
+    total_msg_count_root: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredChannelRead {
+    pub member_order: String,
+    pub total_order: String,
+    pub channel: SidebarChannel,
 }
 
 const VISIBLE_CHANNEL: &str = "SELECT EXISTS(SELECT 1 FROM sidebar_channel
@@ -176,6 +193,12 @@ const STORE_CHANNEL_TOTALS: &str = "INSERT INTO channel_read_state
     ON CONFLICT(channel_id) DO UPDATE SET total_order=excluded.total_order,
         total_msg_count=excluded.total_msg_count, total_msg_count_root=excluded.total_msg_count_root
     WHERE excluded.total_order > channel_read_state.total_order";
+const READ_STATE_TEAMS: &str = "SELECT c.channel_id,t.team_id
+    FROM joined_team t JOIN sidebar_team s USING(team_id)
+    CROSS JOIN json_each(?2) id
+    CROSS JOIN sidebar_channel c ON c.team_id=t.team_id AND c.channel_id=id.value
+    WHERE s.published=1 AND c.delete_at=0
+    ORDER BY (t.team_id=?1) DESC,t.position";
 const READ_CATEGORIES: &str =
     "SELECT category_id, kind, display_name, sorting, collapsed, muted FROM sidebar_category
     WHERE team_id = ?1 ORDER BY position";
@@ -364,6 +387,43 @@ impl SidebarData {
 }
 
 impl AccountHistory {
+    /// One joined catalog per affected channel is enough to refresh shared DM counts.
+    pub fn read_state_teams(
+        &mut self,
+        preferred: &str,
+        channels: Option<&[String]>,
+    ) -> Result<BTreeMap<String, Vec<String>>, HistoryError> {
+        if !is_mattermost_id(preferred)
+            || channels.is_some_and(|ids| ids.iter().any(|id| !is_mattermost_id(id)))
+        {
+            return Err(HistoryError::InvalidDirectory);
+        }
+        self.read(|tx| {
+            if let Some(channels) = channels {
+                let mut teams = BTreeMap::<String, Vec<String>>::new();
+                let mut matched = HashSet::new();
+                let json = serde_json::Value::from(channels.to_vec()).to_string();
+                let mut stmt = tx.prepare_cached(READ_STATE_TEAMS)?;
+                let mut rows = stmt.query(params![preferred, json])?;
+                while let Some(row) = rows.next()? {
+                    let channel: String = row.get(0)?;
+                    let team: String = row.get(1)?;
+                    if matched.insert(channel.clone()) {
+                        teams.entry(team).or_default().push(channel);
+                    }
+                }
+                Ok(teams)
+            } else {
+                tx.prepare_cached(
+                    "SELECT team_id FROM joined_team JOIN sidebar_team USING(team_id)
+                    WHERE sidebar_team.published=1 ORDER BY joined_team.position",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, Vec::new())))?
+                .collect()
+            }
+        })
+    }
+
     pub fn read_sidebar(&mut self, team: &str) -> Result<Option<SidebarSnapshot>, HistoryError> {
         if !is_mattermost_id(team) {
             return Err(HistoryError::InvalidDirectory);
@@ -380,10 +440,17 @@ impl AccountHistory {
                     None if explicit_list => SidebarSelection::List { version },
                     None => SidebarSelection::Initial { version },
                 };
-                let member_orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT)
-                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?
-                    .query_map([team], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                Ok(SidebarSnapshot { member_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
+                let mut orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT), CAST(total_order AS TEXT)
+                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?;
+                let mut rows = orders.query([team])?;
+                let mut member_orders = BTreeMap::new();
+                let mut total_orders = BTreeMap::new();
+                while let Some(row) = rows.next()? {
+                    let channel: String = row.get(0)?;
+                    member_orders.insert(channel.clone(), row.get(1)?);
+                    total_orders.insert(channel, row.get(2)?);
+                }
+                Ok(SidebarSnapshot { member_orders, total_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
             }).transpose()
         })
     }
@@ -466,11 +533,24 @@ impl AccountHistory {
     pub fn store_channel_member_counts(
         &mut self,
         load: ChannelMemberLoad,
+        totals_load: Option<ChannelMemberLoad>,
         counts: ChannelMemberCounts,
-    ) -> Result<Option<String>, HistoryError> {
+    ) -> Result<Option<StoredChannelRead>, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
         }
+        let totals_order = match (totals_load, &counts.totals) {
+            (Some(totals), Some(_))
+                if totals.owner == load.owner
+                    && totals.team == load.team
+                    && totals.channel == load.channel
+                    && totals.observation > load.observation =>
+            {
+                Some(totals.observation)
+            }
+            (None, None) => None,
+            _ => return Err(HistoryError::InvalidDirectory),
+        };
         if counts
             .team_id
             .as_ref()
@@ -484,6 +564,8 @@ impl AccountHistory {
                 counts.mention_count,
                 counts.mention_count_root,
                 counts.urgent_mention_count,
+                counts.totals.as_ref().map(|v| v.total_msg_count),
+                counts.totals.as_ref().map(|v| v.total_msg_count_root),
             ]
             .into_iter()
             .flatten()
@@ -521,7 +603,18 @@ impl AccountHistory {
                     counts.urgent_mention_count
                 ],
             )?;
-            Ok((changed == 1).then(|| order.to_string()))
+            let totals_changed = if let Some((totals, observed)) = counts.totals.zip(totals_order) {
+                tx.execute(STORE_CHANNEL_TOTALS, params![load.channel, observed, totals.total_msg_count, totals.total_msg_count_root])?
+            } else { 0 };
+            if changed == 0 && totals_changed == 0 { return Ok(None); }
+            // Either half can lose to a newer catalog or member observation.
+            // Publish the committed pair even when just one half changed.
+            tx.query_row(concat!("SELECT ", sidebar_channel_columns!(),
+                ",CAST(member_order AS TEXT) AS member_stamp, CAST(total_order AS TEXT) AS total_stamp
+                 FROM sidebar_channel JOIN channel_read_state USING(channel_id)
+                 WHERE team_id=?1 AND channel_id=?2"), params![load.team,load.channel], |row| {
+                    Ok(StoredChannelRead { member_order: row.get("member_stamp")?, total_order: row.get("total_stamp")?, channel: SidebarChannel::read_row(row)? })
+                 }).map(Some)
         })
     }
 

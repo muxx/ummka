@@ -1493,7 +1493,8 @@ class ThreadFeed extends Component<FeedProps> {
   private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
-      pane.scrollTop = pane.scrollHeight;
+      if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
+        pane.scrollTop = pane.scrollHeight;
       return;
     }
     const row =

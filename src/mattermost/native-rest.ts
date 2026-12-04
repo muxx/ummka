@@ -237,8 +237,13 @@ import { readPostDestination } from "./post-destination.ts";
 import { readPostEditHistory } from "./post-edit-history.ts";
 import { readPrivateConversationRoster } from "./private-conversation-roster.ts";
 import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
+import { reconcileReadScopes } from "./read-reconciliation.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
+import {
+  type ReadCatalogView,
+  reconcileTeamCatalog,
+} from "./reconcile-team-catalog.ts";
 import { createRestTransport } from "./rest-transport.ts";
 import {
   ComposerPreferenceBusyError,
@@ -257,12 +262,19 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
+import {
+  createDirectoryReadQueue,
+  sidebarReadsFor,
+} from "./sidebar-read-queue.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
 import { storedScheduledPosts } from "./stored-scheduled-posts.ts";
 import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
+  type ChannelVisitReceipt,
+  channelReadReceipt,
+  projectChannelTotals,
   projectMemberCounts,
   projectTeamSidebar,
   type SidebarSelectionDestination,
@@ -333,6 +345,13 @@ export type ComposerDraft = {
   adopted?: PublicationFields & { files: StoredPostFile[] };
 };
 export type DraftSave = { kind: "saved" | "conflict"; draft: ComposerDraft };
+
+export type ReadStateCheck = (
+  scope: `team/${string}` | `channel/${string}` | "teamDirectory",
+  read: (signal: AbortSignal) => Promise<unknown>,
+  delivery: AbortSignal,
+  onDenied?: (error: ResponseError, active: AbortSignal) => void,
+) => Promise<void>;
 
 export type AccountSignOut =
   | { status: "signed_out" }
@@ -691,6 +710,17 @@ export async function openAccountRestConnection(
     if (![userId, teamId, channelId].every(isMattermostId))
       throw new TypeError("Invalid Mattermost conversation identity.");
   }
+  const readJoinedTeams = () =>
+    invoke<JoinedTeams | null>("read_joined_teams", { rid });
+  const readStateTeams = (
+    preferred: string,
+    channels: readonly string[] | null,
+  ) =>
+    invoke<Record<string, string[]>>("read_state_teams", {
+      rid,
+      preferred,
+      channels,
+    });
   const readTeamSidebar = (teamId: string) =>
     invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
   function refreshTeamSidebar(
@@ -721,7 +751,10 @@ export async function openAccountRestConnection(
       const publishMembership = membershipChanges.beginCatalog(teamId, signal);
       return refreshNavigation(
         active,
-        () => invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+        () =>
+          sidebarReadsFor(accountLifetime.signal, teamId).reserve(active, () =>
+            invoke<number | null>("begin_sidebar_load", { rid, teamId }),
+          ),
         async () => {
           const data = projectTeamSidebar(
             await loadTeamDirectory(config, userId, teamId, active, expected),
@@ -751,47 +784,132 @@ export async function openAccountRestConnection(
     teamId: string,
     channelId: string,
     signal: AbortSignal,
-    request: () => Promise<ChannelMember & { teamId?: string }> = () =>
-      channels.getChannelMember({ userId, channelId }, { signal }),
+    {
+      request = () =>
+        channels.getChannelMember({ userId, channelId }, { signal }),
+      includeTotals = false,
+    }: {
+      request?: () => Promise<ChannelMember & { teamId?: string }>;
+      includeTotals?: boolean;
+    } = {},
   ) {
     assertKnownConversationIdentity(teamId, channelId);
-    const mark = await refreshNavigation(
-      signal,
-      () =>
-        invoke<number | null>("begin_channel_member_load", {
-          rid,
-          teamId,
-          channelId,
-        }),
-      async () => {
-        const member = await request();
-        if (
-          member.channelId !== channelId ||
-          member.userId !== userId ||
-          (member.teamId && member.teamId !== teamId)
-        )
-          throw new TypeError("Invalid Mattermost channel membership.");
-        return { counts: projectMemberCounts(member), teamId: member.teamId };
-      },
-      async (load, { counts, teamId: receiptTeam }) => {
-        const order = await invoke<string | null>(
-          "store_channel_member_counts",
-          {
+    const reserve = () =>
+      invoke<number | null>("begin_channel_member_load", {
+        rid,
+        teamId,
+        channelId,
+      });
+    async function cancel(load: number) {
+      try {
+        await invoke<void>("cancel_channel_member_load", { rid, load });
+      } catch (error) {
+        if (error !== "unknown_connection" && error !== "cancelled")
+          throw error;
+      }
+    }
+    let totalsLoad: number | null = null;
+    try {
+      const mark = await refreshNavigation(
+        signal,
+        reserve,
+        async () => {
+          const member = await request();
+          if (
+            member.channelId !== channelId ||
+            member.userId !== userId ||
+            (member.teamId && member.teamId !== teamId)
+          )
+            throw new TypeError("Invalid Mattermost channel membership.");
+          const counts = projectMemberCounts(member);
+          if (!includeTotals) return { counts, teamId: member.teamId };
+          signal.throwIfAborted();
+          totalsLoad = await reserve();
+          if (totalsLoad === null) return null;
+          signal.throwIfAborted();
+          const channel = await channels.getChannel({ channelId }, { signal });
+          if (
+            channel.id !== channelId ||
+            channel.totalMsgCount === undefined ||
+            channel.totalMsgCountRoot === undefined ||
+            !(
+              ((channel.type === "O" || channel.type === "P") &&
+                channel.teamId === teamId) ||
+              ((channel.type === "D" || channel.type === "G") &&
+                channel.teamId === "")
+            )
+          )
+            throw new TypeError("Invalid Mattermost channel for read counts.");
+          return {
+            counts,
+            totals: projectChannelTotals(channel),
+            teamId: member.teamId,
+          };
+        },
+        async (load, row) => {
+          if (!row) {
+            await cancel(load);
+            return null;
+          }
+          const { counts, totals, teamId: receiptTeam } = row;
+          const totalsReservation = totalsLoad;
+          totalsLoad = null;
+
+          const stored = await invoke<
+            Parameters<typeof channelReadReceipt>[0] | null
+          >("store_channel_member_counts", {
             rid,
             load,
+            ...(totalsReservation !== null && {
+              totalsLoad: totalsReservation,
+            }),
             data: {
               userId,
               channelId,
               ...counts,
+              ...(totals && { totals }),
               ...(receiptTeam !== undefined && { teamId: receiptTeam }),
             },
-          },
-        );
-        return order === null ? null : { channelId, order, counts };
+          });
+          return stored && channelReadReceipt(stored);
+        },
+        cancel,
+      );
+      return mark || null;
+    } finally {
+      if (totalsLoad !== null) await cancel(totalsLoad);
+    }
+  }
+  function checkAddressedChannel(
+    team: string,
+    id: string,
+    delivery: AbortSignal,
+    check: ReadStateCheck,
+    publish: (marks: readonly ChannelVisitReceipt[]) => void,
+  ) {
+    let candidate = team;
+    return check(
+      `channel/${id}`,
+      async (signal) => {
+        const mark = await loadChannelMember(candidate, id, signal, {
+          includeTotals: true,
+        });
+        signal.throwIfAborted();
+        if (mark) {
+          publish([mark]);
+          return;
+        }
+        // A newer count can supersede this read. Only a change of membership
+        // requires another signed request, through the remaining joined catalog.
+        const [retained] = Object.keys(await readStateTeams(candidate, [id]));
+        signal.throwIfAborted();
+        if (retained && retained !== candidate) {
+          candidate = retained;
+          return false;
+        }
       },
-      (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
+      delivery,
     );
-    return mark || null;
   }
   const channelReads = accountChannelReadState(config, userId, readWhileOpen);
   const visibility = storedConversationVisibility(
@@ -1387,6 +1505,92 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
+  const rosterReads = createDirectoryReadQueue("concurrent");
+  async function refreshJoinedTeams(active: AbortSignal) {
+    const finishImagePreferenceRead = observeImageDefault(
+      disclosureScope(canonicalServerUrl(serverUrl), userId),
+    );
+    let ticket: number | undefined;
+    let sourceTeams = new Set<string>();
+    let membership: SavedPostMembership | undefined;
+    try {
+      const accepted = await readWhileOpen(() =>
+        refreshWithRecentScheduleRecovery(
+          active,
+          (reserve, observe) =>
+            refreshNavigation(
+              active,
+              () =>
+                atDirectoryStep("begin", () =>
+                  rosterReads.reserve(active, () =>
+                    invoke<number>("begin_team_directory_load", { rid }),
+                  ),
+                ),
+              async () => {
+                const recoveryCheck = await reserve();
+                ticket = savedPosts.beginRead();
+                const directory = await loadAccountDirectory(
+                  config,
+                  userId,
+                  active,
+                  atDirectoryStep,
+                );
+                observe(directory.recentSchedule);
+                membership = projectSavedPostMembership(
+                  userId,
+                  directory.preferences,
+                );
+                const teams = projectJoinedTeams(directory);
+                sourceTeams = new Set(teams.map((team) => team.name));
+                return {
+                  teams,
+                  ...(recoveryCheck !== undefined && { recoveryCheck }),
+                  preferences: {
+                    ...(await atDirectoryStep("sidebar", () =>
+                      signedSidebarPreferences(userId, directory.preferences),
+                    )),
+                    composerPreferences: {
+                      formattingBarHidden: directory.formattingBarHidden,
+                      emojiTone: directory.emojiTone,
+                      recentSchedule: directory.recentSchedule,
+                    },
+                  },
+                };
+              },
+              (load, data) =>
+                atDirectoryStep("publish", () =>
+                  invoke<boolean>("store_team_directory", {
+                    rid,
+                    load,
+                    ...data,
+                  }),
+                ),
+              (load) =>
+                invoke<void>("cancel_team_directory_load", { rid, load }),
+            ),
+          (published) => published,
+        ),
+      );
+      if (accepted) {
+        historyChanges.reconcileSources({
+          kind: "roster",
+          teams: sourceTeams,
+        });
+        if (ticket !== undefined && membership && !active.aborted)
+          savedPosts.publish(ticket, membership);
+        finishImagePreferenceRead();
+        // The account can retain a committed update after its route is left.
+        for (const listener of workspacePreferenceListeners) listener();
+      }
+      return accepted;
+    } catch (error) {
+      if (ticket !== undefined && !active.aborted)
+        savedPosts.finishRead(ticket, error);
+      throw error;
+    } finally {
+      if (ticket !== undefined) savedPosts.finishRead(ticket);
+    }
+  }
   const api = {
     ...connection,
     imageSources,
@@ -2072,14 +2276,15 @@ export async function openAccountRestConnection(
       collapsedThreads: boolean,
     ) {
       return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal, () =>
-          channelReads.markPostUnread(
-            channelId,
-            postId,
-            signal,
-            collapsedThreads,
-          ),
-        ),
+        loadChannelMember(teamId, channelId, signal, {
+          request: () =>
+            channelReads.markPostUnread(
+              channelId,
+              postId,
+              signal,
+              collapsedThreads,
+            ),
+        }),
       );
     },
     checkChannelMember(teamId: string, channelId: string) {
@@ -2347,9 +2552,7 @@ export async function openAccountRestConnection(
       }
     },
     readJoinedTeams() {
-      return readWhileOpen(() =>
-        invoke<JoinedTeams | null>("read_joined_teams", { rid }),
-      );
+      return readWhileOpen(readJoinedTeams);
     },
     readRecentEmoji() {
       return readWhileOpen(() =>
@@ -2386,89 +2589,11 @@ export async function openAccountRestConnection(
         invoke<boolean>("select_joined_team", { rid, teamId }),
       );
     },
-    async refreshJoinedTeams(signal?: AbortSignal) {
-      const finishImagePreferenceRead = observeImageDefault(
-        disclosureScope(canonicalServerUrl(serverUrl), userId),
-      );
-      let ticket: number | undefined;
-      let sourceTeams = new Set<string>();
-      let membership: SavedPostMembership | undefined;
-      try {
-        const active = accountSignal(signal);
-        const accepted = await readWhileOpen(() =>
-          refreshWithRecentScheduleRecovery(
-            active,
-            (reserve, observe) =>
-              refreshNavigation(
-                active,
-                () =>
-                  atDirectoryStep("begin", () =>
-                    invoke<number>("begin_team_directory_load", { rid }),
-                  ),
-                async () => {
-                  const recoveryCheck = await reserve();
-                  ticket = savedPosts.beginRead();
-                  const directory = await loadAccountDirectory(
-                    config,
-                    userId,
-                    active,
-                    atDirectoryStep,
-                  );
-                  observe(directory.recentSchedule);
-                  membership = projectSavedPostMembership(
-                    userId,
-                    directory.preferences,
-                  );
-                  const teams = projectJoinedTeams(directory);
-                  sourceTeams = new Set(teams.map((team) => team.name));
-                  return {
-                    teams,
-                    ...(recoveryCheck !== undefined && { recoveryCheck }),
-                    preferences: {
-                      ...(await atDirectoryStep("sidebar", () =>
-                        signedSidebarPreferences(userId, directory.preferences),
-                      )),
-                      composerPreferences: {
-                        formattingBarHidden: directory.formattingBarHidden,
-                        emojiTone: directory.emojiTone,
-                        recentSchedule: directory.recentSchedule,
-                      },
-                    },
-                  };
-                },
-                (load, data) =>
-                  atDirectoryStep("publish", () =>
-                    invoke<boolean>("store_team_directory", {
-                      rid,
-                      load,
-                      ...data,
-                    }),
-                  ),
-                (load) =>
-                  invoke<void>("cancel_team_directory_load", { rid, load }),
-              ),
-            (published) => published,
-          ),
-        );
-        if (accepted) {
-          historyChanges.reconcileSources({
-            kind: "roster",
-            teams: sourceTeams,
-          });
-          if (ticket !== undefined && membership && !signal?.aborted)
-            savedPosts.publish(ticket, membership);
-          finishImagePreferenceRead();
-          // The account can retain a committed update after its route is left.
-          for (const listener of workspacePreferenceListeners) listener();
-        }
-        return accepted;
-      } catch (error) {
-        if (ticket !== undefined && !signal?.aborted)
-          savedPosts.finishRead(ticket, error);
-        throw error;
-      } finally {
-        if (ticket !== undefined) savedPosts.finishRead(ticket);
-      }
+    refreshJoinedTeams(
+      signal?: AbortSignal,
+      priority: "action" | "passive" = "action",
+    ) {
+      return rosterReads[priority](accountSignal(signal), refreshJoinedTeams);
     },
     ...delivery,
     subscribeToDraftChanges(listener: () => void) {
@@ -2747,6 +2872,48 @@ export async function openAccountRestConnection(
         onEventRoute?.(published.route, published.typing);
       }
       return true;
+    },
+    refreshReadSidebars(
+      teamId: string,
+      channels: readonly string[] | null,
+      signal: AbortSignal,
+      publish: (marks: readonly ChannelVisitReceipt[]) => void,
+      check: ReadStateCheck,
+      viewFor?: (id: string) => ReadCatalogView | undefined,
+    ) {
+      return withAccountLifetime(async (lifetime) => {
+        const owner = new AbortController();
+        const active = AbortSignal.any([lifetime, owner.signal]);
+        const targets = await readStateTeams(teamId, channels);
+        active.throwIfAborted();
+        const checks =
+          channels === null
+            ? Object.keys(targets).map((id) =>
+                reconcileTeamCatalog(
+                  {
+                    lifetime: accountLifetime.signal,
+                    refreshTeamSidebar,
+                    readTeamSidebar,
+                    readJoinedTeams,
+                  },
+                  id,
+                  active,
+                  check,
+                  publish,
+                  viewFor,
+                ),
+              )
+            : Object.entries(targets).flatMap(([team, ids]) =>
+                ids.map((id) =>
+                  checkAddressedChannel(team, id, active, check, publish),
+                ),
+              );
+        try {
+          await reconcileReadScopes(active, checks);
+        } finally {
+          owner.abort();
+        }
+      }, signal);
     },
     readTeamSidebar(teamId: string) {
       return readWhileOpen(() => readTeamSidebar(teamId));

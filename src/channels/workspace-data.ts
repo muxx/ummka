@@ -1,4 +1,5 @@
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import {
   eventProfileIds,
   isChannelSystemEvent,
@@ -72,22 +73,15 @@ export function workspaceFailure(
   error: unknown,
   source: "storage" | "network",
 ): Failure {
-  if (error instanceof ResponseError) {
-    void error.response.body?.cancel().catch(() => {});
-    if (error.response.status === 401) return "unauthorized";
-    if (error.response.status === 403 || error.response.status === 404)
-      return "forbidden";
-  }
+  const issue = directoryProblem(error);
+  if (typeof issue === "string") return issue;
+  if (
+    error instanceof ResponseError &&
+    [403, 404].includes(error.response.status)
+  )
+    return "forbidden";
   const code = nativeFailureCode(error);
-  if (typeof code === "string") {
-    if (
-      code === "session_unavailable" ||
-      code === "cancelled" ||
-      code === "unknown_connection"
-    )
-      return "session";
-    if (localErrors.has(code)) return "storage";
-  }
+  if (typeof code === "string" && localErrors.has(code)) return "storage";
   return source;
 }
 

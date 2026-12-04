@@ -14,6 +14,7 @@ import {
   publishFollowedThreads,
 } from "../mattermost/account-followed-threads.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { openThreadInbox } from "./thread-inbox.ts";
 import type {
   ThreadInboxModel,
@@ -50,11 +51,19 @@ function item(key: string, message: string): ThreadInboxRow {
     },
   };
 }
-function Harness({ model }: { model: ThreadInboxModel }) {
+function Harness({
+  model,
+  place,
+}: {
+  model: ThreadInboxModel;
+  place?: ThreadInboxPlace;
+}) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   return (
     <ThreadInboxPane
       model={model}
+      selected={place?.id}
+      place={place}
       state={state}
       locale="en"
       author={() => ({ name: "River" })}
@@ -80,7 +89,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-function setup() {
+function setup(place?: ThreadInboxPlace) {
   const read = vi.fn<FollowedPageRead>();
   const model = openThreadInbox(
     {
@@ -96,7 +105,7 @@ function setup() {
     },
     team,
   );
-  render(<Harness model={model} />);
+  render(<Harness model={model} place={place} />);
   return { model, read };
 }
 
@@ -207,6 +216,403 @@ test("keeps accepted entries when the edge fails and gives the first new discuss
     screen.getByText("Earlier discussions loaded. End of the list."),
   ).toBeTruthy();
 });
+test.each(["followed", "unread"] as const)(
+  "keyboard pagination keeps its original boundary when a remote read changes %s",
+  async (tab) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "First"), lastReplyAt: 50 };
+    const last = { ...item("d", "Last visible"), lastReplyAt: 40 };
+    const older = { ...item("b", "First older discussion"), lastReplyAt: 35 };
+    const second = { ...item("c", "Second older discussion"), lastReplyAt: 30 };
+    const recent = { ...item("n", "Newer discussion"), lastReplyAt: 60 };
+    const sameTime = {
+      ...item("e", "Same time as the old cursor"),
+      lastReplyAt: 40,
+    };
+    const shifted = tab === "unread" ? [sameTime, older] : [recent, first];
+    const cursor = shifted[1].id;
+    let finish!: (value: Awaited<ReturnType<FollowedPageRead>>) => void;
+    const held = new Promise<Awaited<ReturnType<FollowedPageRead>>>(
+      (resolve) => {
+        finish = resolve;
+      },
+    );
+    read
+      .mockResolvedValueOnce({ items: [first, last], nextBefore: last.id })
+      .mockReturnValueOnce(held)
+      .mockResolvedValueOnce({ items: shifted, nextBefore: cursor })
+      .mockResolvedValueOnce({
+        items: tab === "unread" ? [second] : [last, older],
+        nextBefore: null,
+      });
+    await act(() => model.show(tab));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    try {
+      await act(() => model.refreshReadState());
+      expect(read.mock.calls.map(([query]) => query.before)).toEqual([
+        undefined,
+        last.id,
+        undefined,
+        cursor,
+      ]);
+      const row = screen.getByRole("button", {
+        name: /First older discussion/,
+      });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+    } finally {
+      await act(async () => finish({ items: [], nextBefore: null }));
+    }
+  },
+);
+
+test("keyboard pagination passes newer pages until an older available discussion appears", async () => {
+  const { model, read } = setup();
+  const first = { ...item("a", "Original boundary"), lastReplyAt: 40 };
+  const newer = { ...item("n", "New discussion"), lastReplyAt: 50 };
+  const hidden = { ...item("h", "Hidden"), lastReplyAt: 35, post: null };
+  const older = { ...item("o", "Older discussion"), lastReplyAt: 30 };
+  let release!: () => void;
+  read
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return { items: [older], nextBefore: null };
+    })
+    .mockResolvedValueOnce({ items: [newer], nextBefore: newer.id })
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [hidden], nextBefore: hidden.id })
+    .mockResolvedValueOnce({ items: [older], nextBefore: null });
+  await act(() => model.show("unread"));
+  const button = screen.getByRole("button", {
+    name: "Show earlier discussions",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  try {
+    await act(() => model.refreshReadState());
+    const row = screen.getByRole("button", { name: /Older discussion/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  } finally {
+    await act(async () => release());
+  }
+});
+
+test("keyboard pagination retains the focus transfer when the refreshing socket retires", async () => {
+  const { model, read } = setup();
+  const first = { ...item("a", "First"), lastReplyAt: 40 };
+  const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  const heldPage = async () => {
+    await held;
+    return { items: [first], nextBefore: null };
+  };
+  read
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(heldPage)
+    .mockImplementationOnce(heldPage)
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+  await act(() => model.show("followed"));
+  const button = screen.getByRole("button", {
+    name: "Show earlier discussions",
+  });
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const delivery = new AbortController();
+  try {
+    await act(async () => {
+      void model.refreshReadState(delivery.signal);
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => delivery.abort());
+    await act(() => model.refreshReadState());
+    const row = screen.getByRole("button", { name: /Earlier discussion/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+  } finally {
+    await act(async () => release());
+  }
+});
+
+test.each(["read", "unfollow", "follow"] as const)(
+  "a local %s confirmation resumes the requested earlier page and its keyboard focus",
+  async (action) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "First"), lastReplyAt: 40 };
+    const denied = { ...item("r", "Unavailable discussion"), lastReplyAt: 45 };
+    const newer = { ...item("n", "Newer"), lastReplyAt: 50 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [denied, first], nextBefore: first.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [], nextBefore: null };
+      })
+      .mockResolvedValueOnce({ items: [newer, denied], nextBefore: denied.id })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    await act(() => model.show("followed"));
+    act(() => model.revokeRoot(denied.id));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    try {
+      await act(() => {
+        if (action === "follow") return model.confirmFollow();
+        if (action === "unfollow") return model.confirmUnfollow(first.id);
+        return model.confirmRead({ ...first, lastViewedAt: 50 });
+      });
+      const row = screen.getByRole("button", { name: /Earlier discussion/ });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      expect(
+        screen.queryByRole("button", { name: /Unavailable discussion/ }),
+      ).toBeNull();
+    } finally {
+      await act(async () => release());
+    }
+  },
+);
+
+test.each(["follow", "read during pagination"] as const)(
+  "a keyboard retry repeats the failed first page after %s",
+  async (action) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "Original"), lastReplyAt: 40 };
+    const newer = { ...item("n", "Newly followed"), lastReplyAt: 50 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    read.mockResolvedValueOnce({ items: [first], nextBefore: first.id });
+    await act(() => model.show("followed"));
+    let release: (() => void) | undefined;
+    if (action !== "follow") {
+      read.mockImplementationOnce(async () => {
+        await new Promise<void>((done) => {
+          release = done;
+        });
+        return { items: [], nextBefore: null };
+      });
+      const edge = screen.getByRole("button", {
+        name: "Show earlier discussions",
+      });
+      edge.focus();
+      fireEvent.click(edge);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    }
+    read
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({ items: [newer, first], nextBefore: first.id })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    try {
+      await act(() =>
+        action === "follow"
+          ? model.confirmFollow()
+          : model.confirmRead({ ...first, lastViewedAt: 50 }),
+      );
+      const retry = screen.getByRole("button", { name: "Try again" });
+      retry.focus();
+      fireEvent.click(retry);
+      await screen.findByRole("button", { name: /Newly followed/ });
+      const requests = read.mock.calls.map(([q]) => q.before);
+      expect(requests.slice(action === "follow" ? 1 : 2)).toEqual(
+        action === "follow"
+          ? [undefined, undefined]
+          : [undefined, undefined, first.id],
+      );
+      if (action !== "follow")
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: /Earlier discussion/ }),
+          ),
+        );
+    } finally {
+      await act(async () => release?.());
+    }
+  },
+);
+
+test.each(["retry", "another row", "tab"] as const)(
+  "a remote refresh replacing the pagination retry respects focus on %s",
+  async (destination) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "Original discussion"), lastReplyAt: 40 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [first], nextBefore: first.id };
+      })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    await act(() => model.show("followed"));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    let refreshed!: Promise<void>;
+    await act(async () => {
+      refreshed = model.refreshReadState();
+    });
+    const selected =
+      destination === "another row"
+        ? screen.getByRole("button", { name: /Original discussion/ })
+        : screen.getByRole("tab", { name: "Followed threads" });
+    if (destination !== "retry") selected.focus();
+    await act(async () => {
+      release();
+      await refreshed;
+    });
+    const older = screen.getByRole("button", { name: /Earlier discussion/ });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        destination === "retry" ? older : selected,
+      ),
+    );
+  },
+);
+
+test.each(["more", "end", "empty", "another control"] as const)(
+  "a passive page refresh preserves the unactivated pagination control: %s",
+  async (outcome) => {
+    const { model, read } = setup();
+    const row = item("a", "Current discussion");
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [row], nextBefore: row.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return {
+          items: outcome === "empty" ? [] : [row],
+          nextBefore: outcome === "more" ? row.id : null,
+        };
+      });
+    await act(() => model.show("followed"));
+    const more = () =>
+      screen.getByRole("button", { name: "Show earlier discussions" });
+    more().focus();
+    let refresh!: Promise<void>;
+    await act(async () => {
+      refresh = model.refreshReadState(new AbortController().signal);
+    });
+    const panel = screen.getByRole("tabpanel");
+    expect(document.activeElement).toBe(panel);
+    const tab = screen.getByRole("tab", { selected: true });
+    if (outcome === "another control") tab.focus();
+    await act(async () => {
+      release();
+      await refresh;
+    });
+    const target =
+      outcome === "another control"
+        ? tab
+        : outcome === "more"
+          ? more()
+          : outcome === "empty"
+            ? panel
+            : screen.getByRole("button", { name: /Current discussion/ });
+    expect(document.activeElement).toBe(target);
+    expect(read).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([
+  ["counts", false],
+  ["counts", true],
+  ["page", false],
+  ["page", true],
+] as const)(
+  "a passive refresh restores the %s retry focus unless the user moves it (moved: %s)",
+  async (kind, move) => {
+    const row = item("a", "Recovered discussion");
+    const page = { items: [row], nextBefore: null };
+    const counts = {
+      total: 1,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    const read = vi.fn<FollowedPageRead>().mockResolvedValue(page);
+    const totals = vi.fn(async () => counts);
+    const model = openThreadInbox(
+      {
+        publishFollowedThreads: publishFollowedThreads.bind({
+          readFollowedThreads: read,
+        }),
+        readFollowedThreadTotals: totals,
+      },
+      team,
+    );
+    render(<Harness model={model} />);
+    const request = kind === "counts" ? totals : read;
+    request.mockRejectedValueOnce(Error("offline"));
+    await act(() => model.show("followed"));
+    const retry = screen.getByRole("button", {
+      name: kind === "counts" ? "Retry loading counts" : "Try again",
+    });
+    retry.focus();
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    if (kind === "counts")
+      totals.mockImplementationOnce(async () => {
+        await held;
+        return counts;
+      });
+    else
+      read.mockImplementationOnce(async () => {
+        await held;
+        return page;
+      });
+    let refresh!: Promise<void>;
+    await act(async () => {
+      refresh = model.refreshReadState(new AbortController().signal);
+    });
+    expect(document.activeElement).toBe(
+      kind === "counts" ? retry : screen.getByRole("tabpanel"),
+    );
+    const other = screen.getByRole("tab", { name: "Unread" });
+    if (move) other.focus();
+    await act(async () => {
+      release();
+      await refresh;
+    });
+    const expected = move
+      ? other
+      : kind === "counts"
+        ? screen.getByRole("tab", { selected: true })
+        : screen.getByRole("button", { name: /Recovered discussion/ });
+    expect(document.activeElement).toBe(expected);
+    act(() => model.close());
+  },
+);
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },
@@ -349,4 +755,24 @@ test("the header uses the full accessible mention count, an unread dot, or no ma
       .getByRole("button", { name: /Already read/ })
       .querySelector(".inbox-row-indicator"),
   ).toBeNull();
+});
+
+test("a signed read refresh preserves the reader's new position after returning to a saved link", async () => {
+  const thread = item("r", "Returned discussion");
+  const place: ThreadInboxPlace = {
+    tab: "followed",
+    id: thread.id,
+    index: 0,
+    restoreRowLimit: 1,
+    position: { top: 10, offset: 0 },
+  };
+  const { model, read } = setup(place);
+  read.mockResolvedValue({ items: [thread], nextBefore: null });
+  await act(async () => model.show("followed"));
+  const list = screen.getByRole("tabpanel");
+  expect(list.scrollTop).toBe(10);
+  list.scrollTop = 90;
+  await act(async () => model.refreshReadState());
+  expect(list.scrollTop).toBe(90);
+  act(() => model.close());
 });

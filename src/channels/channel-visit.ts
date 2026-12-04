@@ -36,13 +36,43 @@ export function channelVisitQueue(account: View) {
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
-  function publishMark(mark: ChannelVisitReceipt) {
-    marks = new Map(marks).set(mark.channelId, mark);
+  function publishMany(receipts: readonly ChannelVisitReceipt[]) {
+    let next = marks;
+    for (const mark of receipts) {
+      const previous = next.get(mark.channelId);
+      const member =
+        previous && BigInt(previous.order) >= BigInt(mark.order)
+          ? previous
+          : mark;
+      const totals =
+        mark.totals &&
+        (!previous?.totals ||
+          BigInt(mark.totals.order) > BigInt(previous.totals.order))
+          ? mark.totals
+          : previous?.totals;
+      if (member === previous && totals === previous?.totals) continue;
+      if (next === marks) next = new Map(marks);
+      next.set(
+        mark.channelId,
+        member.totals === totals ? member : { ...member, totals },
+      );
+    }
+    if (next === marks) return;
+    marks = next;
     for (const listener of listeners) listener();
   }
+  function publish(mark: ChannelVisitReceipt) {
+    publishMany([mark]);
+  }
   return {
-    publishMark,
     enqueue,
+    // Passive retries wait for writes already in flight. SQLite reserves the
+    // observation order before each GET so later writes can still proceed.
+    afterPending<T>(read: () => Promise<T>) {
+      return tail.then(read);
+    },
+    publish,
+    publishMany,
     snapshot: () => marks,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -73,7 +103,7 @@ export function channelVisitQueue(account: View) {
         try {
           const mark = await account.recordChannelVisit(teamId, channel);
           active = channel;
-          if (mark) publishMark(mark);
+          if (mark) publish(mark);
           if (generation === request && channel !== null) receipt(mark);
         } catch (error) {
           if (generation === request) receipt(null, error);
@@ -87,7 +117,7 @@ export function channelVisitQueue(account: View) {
 }
 
 const queues = new WeakMap<View, ReturnType<typeof channelVisitQueue>>();
-function visits(account: View) {
+export function channelVisitsFor(account: View) {
   let queue = queues.get(account);
   if (!queue) {
     queue = channelVisitQueue(account);
@@ -95,23 +125,30 @@ function visits(account: View) {
   }
   return queue;
 }
-// A receipt changes only member counters. A concurrent catalog read still owns
-// its categories, channel metadata, selection and access confirmation.
+// SQLite orders member reads and channel totals independently. The open team
+// still owns its categories, channel metadata, selection and access confirmation.
 export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
-  const queue = visits(account);
+  const queue = channelVisitsFor(account);
   const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   return useMemo(() => {
     if (!sidebar || !marks.size) return sidebar;
     let changed = false;
     const channels = sidebar.data.channels.map((channel) => {
       const mark = marks.get(channel.id);
-      if (
-        !mark ||
-        BigInt(mark.order) <= BigInt(sidebar.memberOrders?.[channel.id] ?? 0)
-      )
-        return channel;
+      if (!mark) return channel;
+      const member =
+        BigInt(mark.order) > BigInt(sidebar.memberOrders?.[channel.id] ?? 0)
+          ? mark.counts
+          : undefined;
+      const totals =
+        mark.totals &&
+        BigInt(mark.totals.order) >
+          BigInt(sidebar.totalOrders?.[channel.id] ?? 0)
+          ? mark.totals.counts
+          : undefined;
+      if (!member && !totals) return channel;
       changed = true;
-      return { ...channel, ...mark.counts };
+      return { ...channel, ...member, ...totals };
     });
     return changed
       ? { ...sidebar, data: { ...sidebar.data, channels } }
@@ -144,7 +181,7 @@ export function useChannelVisit(
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
   const focused = useSyncExternalStore(subscribeForeground, foreground);
-  const queue = useMemo(() => visits(account), [account]);
+  const queue = useMemo(() => channelVisitsFor(account), [account]);
   const connected = useRef(online);
   const scope = useMemo(
     () => ({ channel, teamId, account, held: false, pending: false }),
@@ -229,7 +266,7 @@ export function useChannelVisit(
             postId,
             collapsedThreads,
           );
-          if (mark) queue.publishMark(mark);
+          if (mark) queue.publish(mark);
           if (current.current !== scope) return;
           if (!mark) {
             setManual(uncertain);
@@ -267,7 +304,7 @@ export function useChannelVisit(
     try {
       const mark = await account.checkChannelMember(teamId, channel);
       if (!mark) throw Error("Channel observation superseded");
-      queue.publishMark(mark);
+      queue.publish(mark);
       const sidebar = await account.readTeamSidebar(teamId);
       if (current.current !== scope || !sidebar) return;
       const row = sidebar.data.channels.find((row) => row.id === channel);
@@ -304,5 +341,10 @@ export function useChannelVisit(
           setFailed(null);
         }
       : null;
-  return { retry, markUnread, checkUnread, manual: ownManual };
+  return {
+    retry,
+    markUnread,
+    checkUnread,
+    manual: ownManual,
+  };
 }

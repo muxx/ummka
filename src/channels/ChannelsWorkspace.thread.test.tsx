@@ -48,9 +48,14 @@ import type {
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
-import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
+import {
+  personalReadReceipts,
+  projectTeamSidebar,
+  type TeamSidebar,
+} from "../mattermost/team-sidebar.ts";
 import {
   sidebarPreferences,
   workspaceServerPolicy,
@@ -62,6 +67,10 @@ import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
@@ -70,6 +79,7 @@ import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
+  useAccountPostObserver,
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
@@ -173,10 +183,28 @@ function deferred<T>() {
 
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 
+function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
+  const events = useAccountPostObserver(
+    workspace.connection,
+    workspace.sessionIssue,
+    undefined,
+    {
+      preferredTeam: workspace.team.id,
+      check: workspace.checkPersonalRead,
+    },
+  );
+  return (
+    <ChannelEventTargetContext.Provider value={events}>
+      <ChannelsWorkspace workspace={workspace} language="en" />
+    </ChannelEventTargetContext.Provider>
+  );
+}
+
 function mount(
   collapsed: boolean,
   online = true,
   options: {
+    accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
     direct?: "D" | "G";
@@ -336,6 +364,9 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    observeChannelEvents: vi
+      .fn<Connection["observeChannelEvents"]>()
+      .mockResolvedValue(undefined),
     ...emptyNavigationDrafts(),
     ...((options.workingDrafts || options.fileActions) && {
       openDraftFileWorkspace: vi.fn(async () => ({
@@ -422,7 +453,11 @@ function mount(
     recordChannelVisit: vi.fn().mockResolvedValue(null),
     checkChannelMember: vi.fn<Connection["checkChannelMember"]>(),
     recordChannelUnread: vi.fn<Connection["recordChannelUnread"]>(),
+    refreshJoinedTeams: vi.fn().mockResolvedValue(true),
     refreshTeamSidebar: vi.fn(),
+    refreshReadSidebars: vi
+      .fn<Connection["refreshReadSidebars"]>()
+      .mockResolvedValue(undefined),
     replaceSidebarSelection: vi.fn().mockResolvedValue(true),
     selectSidebarChannel: vi.fn().mockResolvedValue({
       version: "2".repeat(32),
@@ -596,6 +631,22 @@ function mount(
       : preferences;
   }
   const coordination = options.coordination ?? createThreadReadCoordination();
+  async function reconcileMountedCatalog(
+    ...[id, channels, signal, publish, check, viewFor]: Parameters<
+      Connection["refreshReadSidebars"]
+    >
+  ) {
+    if (channels === null)
+      await reconcileTeamCatalog(
+        connection as unknown as Connection,
+        id,
+        signal,
+        check,
+        publish,
+        viewFor,
+      );
+  }
+  connection.refreshReadSidebars.mockImplementation(reconcileMountedCatalog);
   const workspace: TeamWorkspace = {
     commandCatalog: null,
     bookmarkWrites: createChannelBookmarkWrites(),
@@ -642,6 +693,20 @@ function mount(
     team,
     online,
     directoryNotice: null,
+    checkPersonalRead: createReadStateChecks(
+      connection.lifetime,
+      (run) => run(),
+      vi.fn(),
+      createAccountRosterCheck(
+        connection.lifetime,
+        (signal) =>
+          (connection as unknown as Connection).refreshJoinedTeams(
+            signal,
+            "passive",
+          ),
+        vi.fn(),
+      ),
+    ),
     teamChoice: { teams: [], select: vi.fn() },
     sessionIssue: vi.fn(),
     exit: { cleanup: null, run: vi.fn() },
@@ -688,12 +753,15 @@ function mount(
   if (options.typing)
     liveChannelAudience(workspace.connection).socketChanged("fixture");
   const context = {
+    catalog: { current: null },
     active: options.eventSlot ?? { current: null },
     retry: vi.fn(),
     scheduledPosts: createScheduledPostList(vi.fn()),
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
   const renderWorkspace = (online: boolean) => {
+    if (options.accountEvents)
+      return <ObservedWorkspace workspace={{ ...workspace, online }} />;
     const content = (
       <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
     );
@@ -713,6 +781,14 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    reconcileMountedCatalog,
+    deliverAccountNotice(
+      notice: Parameters<Parameters<Connection["observeChannelEvents"]>[0]>[0],
+      signal = new AbortController().signal,
+    ) {
+      const [receive] = connection.observeChannelEvents.mock.calls[0];
+      return receive(notice, signal);
+    },
     refreshSavedProfiles: profileRefresh.mock,
     saved,
     writeSavedPost,
@@ -6578,6 +6654,8 @@ test("a denied live channel read removes the open messages and the thread compos
     screen.queryByRole("textbox", { name: "Reply in thread…" }),
   ).toBeNull();
   expect(target.signal.aborted).toBe(true);
+  const sidebar = slot.current;
+  if (!sidebar) throw Error("No team event consumer after channel denial");
 });
 
 function liveWorkspace(collapsed = true, second = false, viewer?: string) {
@@ -14724,5 +14802,338 @@ test.each([true, false])(
       await pane.findByRole("separator", { name: "Unread replies" });
       expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2);
     }
+  },
+);
+
+test.each(["thread", "teamThreads"] as const)(
+  "a remote %s read updates a shared DM in another team and preserves an open draft",
+  async (scope) => {
+    const { account, target } = liveWorkspace();
+    const post = unreadInbox(account, true);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Review this build/ });
+    const signalRead = async (changedTeam: string) => {
+      const owner = target();
+      await act(async () =>
+        owner.apply(
+          {
+            kind: "ownReadChange",
+            ...(scope === "teamThreads"
+              ? { scope, teamId: changedTeam, timestamp: null }
+              : {
+                  scope,
+                  teamId: changedTeam,
+                  threadId: post.id,
+                  channelId: post.channelId,
+                  timestamp: 125,
+                  unreadReplies: 0,
+                  unreadMentions: 0,
+                  previousUnreadReplies: 1,
+                  previousUnreadMentions: 0,
+                }),
+          },
+          owner.signal,
+        ),
+      );
+    };
+    account.readFollowedThreads.mockClear();
+    const renamed = { ...post, message: "Signed row after reading elsewhere" };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [
+        { ...inboxItem(renamed), unreadReplies: 0 },
+        inboxItem({ ...localRoot(), message: "Local channel still unread" }),
+      ],
+      nextBefore: null,
+    });
+    await signalRead("q".repeat(26));
+    expect(
+      (
+        await screen.findByRole("button", {
+          name: /Local channel still unread/,
+        })
+      ).closest("[data-unread]"),
+    ).toBeTruthy();
+    const updated = await screen.findByRole("button", {
+      name: /Signed row after reading elsewhere/,
+    });
+    expect(updated.closest("[data-unread]")).toBeNull();
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+    fireEvent.click(updated);
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const editor = await within(pane).findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(editor, { target: { value: "A draft on this device" } });
+    const before = account.markFollowedThreadRead.mock.calls.length;
+    await signalRead(team.id);
+    expect(screen.getByRole("complementary", { name: "Thread" })).toBe(pane);
+    expect(
+      within(pane).getByRole("textbox", { name: "Reply in thread…" }),
+    ).toHaveProperty("value", "A draft on this device");
+    expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(before);
+  },
+);
+
+test.each([403, 404])(
+  "a reconnect denial of the open team (%i) checks its signed roster",
+  async (status) => {
+    const account = mount(true, true, { accountEvents: true });
+    await screen.findByText(root.message);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+    expect(account.refreshJoinedTeams).toHaveBeenCalledExactlyOnceWith(
+      expect.any(AbortSignal),
+      "passive",
+    );
+    expect(screen.queryByText(root.message)).toBeNull();
+    expect(account.refreshJoinedTeams.mock.calls[0][0].aborted).toBe(false);
+    account.refreshTeamSidebar.mockResolvedValue(true);
+    await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+    expect(await screen.findByText(root.message)).toBeTruthy();
+  },
+);
+
+test("personal channel events refresh the signed sidebar even while only the Threads list is open", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  inboxRow(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  const delivery = new AbortController();
+  await act(async () =>
+    account.deliverAccountNotice(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [general]: 125 },
+      },
+      delivery.signal,
+    ),
+  );
+  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
+    team.id,
+    [general],
+    expect.any(AbortSignal),
+    expect.any(Function),
+    expect.any(Function),
+    expect.any(Function),
+  );
+  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+});
+
+test.each(["thread notice", "reconnect"])(
+  "retiring a %s releases the mounted Threads inbox",
+  async (kind) => {
+    const { account, target } = liveWorkspace();
+    const post = unreadInbox(account);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    await screen.findByRole("button", { name: /Review this build/ });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+    const started = deferred<AbortSignal | undefined>();
+    account.readFollowedThreads.mockImplementationOnce(
+      async (_query, signal) => {
+        started.resolve(signal);
+        return held.promise;
+      },
+    );
+    const delivery = new AbortController();
+    const done = vi.fn();
+    const notice =
+      kind === "reconnect"
+        ? { kind: "reconcile" as const }
+        : {
+            kind: "ownReadChange" as const,
+            scope: "teamThreads" as const,
+            teamId: team.id,
+            timestamp: null,
+          };
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = target().apply(notice, delivery.signal).then(done);
+    });
+    const active = await started.promise;
+    try {
+      await act(async () => delivery.abort());
+      expect(active?.aborted).toBe(true);
+      await waitFor(() => expect(done).toHaveBeenCalledOnce());
+      await act(async () => target().apply(notice, target().signal));
+      expect(
+        screen.getByRole("button", { name: /Review this build/ }),
+      ).toBeTruthy();
+    } finally {
+      await act(async () => {
+        held.resolve({ items: [inboxItem(post)], nextBefore: null });
+        await pending;
+      });
+    }
+  },
+);
+
+test("a held background catalog allows a manual unread write in the open channel", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  const button = await rowActions(root.message);
+  const entered = deferred<void>();
+  const held = deferred<void>();
+  account.refreshReadSidebars.mockImplementationOnce(async () => {
+    entered.resolve();
+    await held.promise;
+  });
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  account.recordChannelUnread.mockResolvedValue(null);
+
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = account.deliverAccountNotice({ kind: "reconcile" });
+  });
+  await entered.promise;
+  try {
+    fireEvent.click(button);
+    fireEvent.click(
+      (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+    );
+    await waitFor(() =>
+      expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+        team.id,
+        general,
+        root.id,
+        true,
+      ),
+    );
+  } finally {
+    await act(async () => {
+      held.resolve();
+      await pending;
+    });
+  }
+});
+
+test("the open DM accepts current member and message counts from a later background catalog", async () => {
+  const account = mount(true, true, { direct: "D", accountEvents: true });
+  await screen.findByText(root.message);
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  function snapshot(order: string, total: number, mentions: number) {
+    return {
+      ...saved,
+      memberOrders: { [general]: order },
+      totalOrders: { [general]: order },
+      data: {
+        ...saved.data,
+        channels: saved.data.channels.map((room) =>
+          room.id === general
+            ? {
+                ...room,
+                msgCount: 3,
+                msgCountRoot: 3,
+                totalMsgCount: total,
+                totalMsgCountRoot: total,
+                mentionCount: mentions,
+                mentionCountRoot: mentions,
+              }
+            : room,
+        ),
+      },
+    };
+  }
+  account.readTeamSidebar.mockResolvedValue(snapshot("41", 3, 1));
+  account.refreshTeamSidebar.mockResolvedValue(true);
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const background = deferred<void>();
+  account.refreshReadSidebars.mockImplementationOnce(async (...args) => {
+    const [, , , publish] = args;
+    await account.reconcileMountedCatalog(...args);
+    await background.promise;
+    publish(personalReadReceipts(snapshot("42", 4, 0)));
+  });
+  let done!: Promise<void>;
+  await act(async () => {
+    done = account.deliverAccountNotice({ kind: "reconcile" });
+  });
+  try {
+    expect(
+      await screen.findByRole("button", { name: "Direct message Mentions: 1" }),
+    ).toBeTruthy();
+  } finally {
+    await act(async () => {
+      background.resolve();
+      await done;
+    });
+  }
+  expect(
+    screen.queryByRole("button", { name: "Direct message Mentions: 1" }),
+  ).toBeNull();
+  const row = screen.getByRole("button", { name: /^Direct message/ });
+  expect(row.getAttribute("data-unread")).toBe("true");
+  expect(screen.getByText(root.message)).toBeTruthy();
+});
+
+test("returning to Threads reads signed state once even without a socket notice", async () => {
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account } = liveWorkspace();
+  const post = unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  account.readFollowedThreads.mockClear();
+  account.refreshTeamSidebar.mockClear();
+  focused.mockReturnValue(false);
+  fireEvent(window, new Event("blur"));
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  const locate = () =>
+    screen.getByRole("button", { name: /Review this build/ });
+  expect(locate().closest("[data-unread]")).toBeTruthy();
+  focused.mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(locate().closest("[data-unread]")).toBeNull());
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+  expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test.each([403, 404])(
+  "reconnect commits an accessible team's counters after a %i withdraws the open team's panel",
+  async (status) => {
+    const account = mount(true, true, { accountEvents: true });
+    await screen.findByText(root.message);
+    const started = deferred<void>(),
+      held = deferred<void>();
+    const commit = vi.fn();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      await started.promise;
+      throw new ResponseError(new Response(null, { status }));
+    });
+    account.refreshReadSidebars.mockImplementationOnce(async (...args) => {
+      const visible = account.reconcileMountedCatalog(...args);
+      started.resolve();
+      await held.promise;
+      args[2].throwIfAborted();
+      commit();
+      await visible;
+    });
+    let done!: Promise<void>;
+    await act(async () => {
+      done = account.deliverAccountNotice({ kind: "reconcile" });
+    });
+    try {
+      await waitFor(() =>
+        expect(account.refreshJoinedTeams).toHaveBeenCalledOnce(),
+      );
+      expect(screen.queryByText(root.message)).toBeNull();
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        held.resolve();
+        await done;
+      });
+    }
+    expect(commit).toHaveBeenCalledOnce();
+    expect(account.refreshReadSidebars).toHaveBeenCalledOnce();
   },
 );

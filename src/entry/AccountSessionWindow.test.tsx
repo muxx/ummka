@@ -57,6 +57,7 @@ async function fixture() {
   const refreshJoinedTeams = vi.fn().mockResolvedValue(true);
   const onEnded = vi.fn();
   const connection = {
+    lifetime: new AbortController().signal,
     rid: 17,
     signOut,
     signOutOnDevice,

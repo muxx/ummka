@@ -3,7 +3,7 @@ use crate::{
     history::{
         ChannelMemberCounts, ChannelMemberLoad, HistoryError, SidebarData, SidebarLoad,
         SidebarSelectionDestination, SidebarSelectionMode, SidebarSelectionReceipt,
-        SidebarSnapshot,
+        SidebarSnapshot, StoredChannelRead,
     },
     sessions::AccountSessions,
 };
@@ -11,6 +11,20 @@ use tauri::{Manager, Resource, ResourceId, Runtime, Webview};
 
 struct PendingSidebar(SidebarLoad);
 impl Resource for PendingSidebar {}
+
+#[tauri::command]
+pub(crate) async fn read_state_teams<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    preferred: String,
+    channels: Option<Vec<String>>,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |db| {
+            db.read_state_teams(&preferred, channels.as_deref())
+        })
+        .await
+}
 
 #[tauri::command]
 pub(crate) async fn read_team_sidebar<R: Runtime>(
@@ -120,16 +134,20 @@ pub(crate) async fn store_channel_member_counts<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
+    totals_load: Option<ResourceId>,
     data: serde_json::Value,
-) -> Result<Option<String>, ExchangeError> {
+) -> Result<Option<StoredChannelRead>, ExchangeError> {
     let account = session(&webview, rid)?;
     let pending =
         account.take_pending::<PendingMember>(load, ExchangeError::UnknownDirectoryLoad)?;
+    let totals = totals_load
+        .map(|rid| account.take_pending::<PendingMember>(rid, ExchangeError::UnknownDirectoryLoad))
+        .transpose()?;
     account
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             let data: ChannelMemberCounts =
                 serde_json::from_value(data).map_err(|_| HistoryError::InvalidDirectory)?;
-            db.store_channel_member_counts(pending.0, data)
+            db.store_channel_member_counts(pending.0, totals.map(|load| load.0), data)
         })
         .await
 }

@@ -1,0 +1,109 @@
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseErrorBody } from "./account-directory-error.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
+
+// A signed action owns its readback through publication. A passive check waits
+// for existing actions and yields its SQLite reservation when a new one starts.
+export function createDirectoryReadQueue(foreground: "ordered" | "concurrent") {
+  let actions = Promise.resolve();
+  let reservations = Promise.resolve();
+  let checks = Promise.resolve();
+  let idle = new AbortController();
+  function release<T>(result: Promise<T>) {
+    return result.then(
+      () => {},
+      () => {},
+    );
+  }
+  function action<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const previous = actions;
+    const start = foreground === "ordered" ? previous : Promise.resolve();
+    const result = start.then(() => {
+      signal.throwIfAborted();
+      return read(signal);
+    });
+    // Independent roster reads keep their original completion order. Passive
+    // work waits until all foreground readers have finished or left.
+    actions =
+      foreground === "ordered"
+        ? release(result)
+        : Promise.all([
+            previous,
+            release(waitForActiveRead(signal, result)),
+          ]).then(() => {});
+    idle.abort();
+    idle = new AbortController();
+    return result;
+  }
+  function passive<T>(
+    signal: AbortSignal,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    const result = checks.then(async () => {
+      for (;;) {
+        signal.throwIfAborted();
+        const turn = idle.signal;
+        await actions;
+        if (turn.aborted) continue;
+        const active = AbortSignal.any([signal, turn]);
+        try {
+          active.throwIfAborted();
+          const value = await read(active);
+          if (!turn.aborted) return value;
+        } catch (error) {
+          if (!turn.aborted) throw error;
+          if (error instanceof ResponseError) releaseErrorBody(error);
+        }
+      }
+    });
+    const current = waitForActiveRead(signal, result);
+    checks = release(current);
+    return current;
+  }
+  function reserve<T>(signal: AbortSignal, begin: () => Promise<T>) {
+    // IPC dispatch order does not determine SQLite lock order. Wait only for
+    // the preceding reservation, never for the signed HTTP read it started.
+    const result = reservations.then(() => {
+      signal.throwIfAborted();
+      return begin();
+    });
+    reservations = release(result);
+    return result;
+  }
+  return { action, passive, reserve };
+}
+
+const accounts = new WeakMap<
+  AbortSignal,
+  Map<string, ReturnType<typeof createDirectoryReadQueue>>
+>();
+
+export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
+  let teams = accounts.get(lifetime);
+  if (!teams) {
+    teams = new Map();
+    accounts.set(lifetime, teams);
+  }
+  let reads = teams.get(team);
+  if (!reads) {
+    reads = createDirectoryReadQueue("ordered");
+    teams.set(team, reads);
+  }
+  return reads;
+}
+
+export function refreshNavigationSidebar<T>(
+  account: {
+    lifetime: AbortSignal;
+    refreshTeamSidebar(team: string, signal: AbortSignal): Promise<T>;
+  },
+  team: string,
+  signal: AbortSignal,
+) {
+  return sidebarReadsFor(account.lifetime, team).action(signal, (active) =>
+    account.refreshTeamSidebar(team, active),
+  );
+}

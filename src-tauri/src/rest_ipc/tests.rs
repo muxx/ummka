@@ -559,6 +559,10 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 json!({"rid":0,"channelId":"x","postId":"y"}),
             ),
             ("check_thread_previews", json!({"rid":0,"previews":[]})),
+            (
+                "read_state_teams",
+                json!({"rid":0,"preferred":"x","channels":[]}),
+            ),
             ("read_team_sidebar", json!({"rid":0,"teamId":"x"})),
             (
                 "begin_conversation_visibility_write",
@@ -699,6 +703,16 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 "check_thread_previews",
                 LOCAL,
                 json!({"rid": rid, "previews": []})
+            )
+            .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            invoke(
+                main,
+                "read_state_teams",
+                LOCAL,
+                json!({"rid": rid, "preferred":"x", "channels": []})
             )
             .unwrap_err(),
             expected

@@ -166,6 +166,7 @@ fn main() {
         "begin_channel_profile_load",
         "store_channel_profiles",
         "cancel_channel_profile_load",
+        "read_state_teams",
         "read_team_sidebar",
         "begin_conversation_visibility_write",
         "end_conversation_visibility_write",

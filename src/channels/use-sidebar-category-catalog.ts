@@ -10,6 +10,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import { TeamCategoryReadDenied } from "../mattermost/account-category-edits.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import type { ExpectedChannelMembership } from "../mattermost/own-channel-membership.ts";
+import type { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -26,7 +27,6 @@ type Owner = {
   managed: Managed | null;
   reading: boolean;
   issue: Cause | null;
-  catalog: Promise<unknown>;
 };
 
 export function useSidebarCategoryCatalog({
@@ -34,6 +34,8 @@ export function useSidebarCategoryCatalog({
   teamId,
   online,
   snapshot,
+  orderRead,
+  beginRead,
   unavailable,
   access,
   publish,
@@ -44,9 +46,11 @@ export function useSidebarCategoryCatalog({
   teamId: string;
   online: boolean;
   snapshot: TeamSidebar | null;
+  beginRead: () => number;
+  orderRead: ReturnType<typeof sidebarReadsFor>;
   unavailable: boolean;
   access: { readonly revision: number };
-  publish: (sidebar: TeamSidebar) => void;
+  publish: (sidebar: TeamSidebar, confirmation: number) => void;
   deny: () => void;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
@@ -58,7 +62,6 @@ export function useSidebarCategoryCatalog({
       managed: null,
       reading: false,
       issue: null,
-      catalog: Promise.resolve(),
     }),
     [connection, teamId],
   );
@@ -180,30 +183,28 @@ export function useSidebarCategoryCatalog({
 
   // Favorites and category writes use the same active catalog. Order their reads
   // so a later write cannot lose its readback to the preceding generation.
-  function refresh(
-    signal: AbortSignal,
+  function readCatalog(
+    owner: AbortSignal,
     accept: (sidebar: TeamSidebar) => boolean = () => true,
     expected?: ExpectedChannelMembership,
   ) {
     const revision = access.revision;
-    const work = owner.catalog.then(async () => {
+    return orderRead.action(owner, async (signal) => {
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
+      const confirmation = beginRead();
       const refreshed = expected
         ? await connection.refreshTeamSidebar(teamId, signal, expected)
         : await connection.refreshTeamSidebar(teamId, signal);
+      signal.throwIfAborted();
       if (!refreshed) return null;
       const sidebar = await connection.readTeamSidebar(teamId);
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
-      if (sidebar && accept(sidebar)) current.current.publish(sidebar);
+      if (sidebar && accept(sidebar))
+        current.current.publish(sidebar, confirmation);
       return sidebar;
     });
-    owner.catalog = work.then(
-      () => {},
-      () => {},
-    );
-    return work;
   }
   return {
     scope: owner,
@@ -211,7 +212,22 @@ export function useSidebarCategoryCatalog({
     assignmentsKnown: owner.managed !== null,
     readAssignments,
     recheckAssignments,
-    refresh,
+    refresh(
+      signal: AbortSignal,
+      accept?: (sidebar: TeamSidebar) => boolean,
+      expected?: ExpectedChannelMembership,
+    ) {
+      return readCatalog(signal, accept, expected);
+    },
+    beginReconciliation() {
+      const active = owner.controller?.signal;
+      const revision = access.revision;
+      const confirmation = beginRead();
+      return (sidebar: TeamSidebar) => {
+        if (active && !active.aborted && revision === access.revision)
+          current.current.publish(sidebar, confirmation);
+      };
+    },
     failure,
     isManaged,
   };

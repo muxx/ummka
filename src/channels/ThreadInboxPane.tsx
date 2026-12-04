@@ -236,7 +236,7 @@ export function ThreadInboxPane({
   author: TimelineAuthor;
   channel: (id: string) => string | undefined;
 }) {
-  const { tab, page, totals } = state;
+  const { tab, page, totals, awaitingEarlier } = state;
   const text = threadInboxCopy[locale],
     workspace = workspaceCopy[locale];
   const prefix = useId();
@@ -244,7 +244,8 @@ export function ThreadInboxPane({
   const edge = useRef<HTMLDivElement>(null);
   const restore = useRef<{
     tab: State["tab"];
-    existing: Set<string>;
+    // Rows already visible when the reader activates a page request.
+    existing?: Set<string>;
     control: HTMLElement;
     refreshing?: boolean;
   } | null>(null);
@@ -289,12 +290,20 @@ export function ThreadInboxPane({
       });
   }, [selected, selectionOffset]);
   useLayoutEffect(() => {
-    if (place && restored.current !== place) {
+    if (place) origin.current = place;
+    restored.current = undefined;
+  }, [place]);
+  useLayoutEffect(() => {
+    if (
+      place &&
+      restored.current !== place &&
+      selected &&
+      tab === place.tab &&
+      page.status === "ready" &&
+      scroller.current
+    ) {
+      restoreList(scroller.current, place.position);
       restored.current = place;
-      origin.current = place;
-    }
-    if (place && selected && tab === place.tab && page.status === "ready") {
-      if (scroller.current) restoreList(scroller.current, place.position);
     }
   }, [place, selected, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {
@@ -391,11 +400,10 @@ export function ThreadInboxPane({
     : "";
   const showCountRetry = countsError || (countsPending && retrying.current);
   useLayoutEffect(() => {
-    if (countsPending || !retrying.current) return;
+    if (countsPending || countsError || !retrying.current) return;
     if (
-      !countsError &&
-      (document.activeElement === retryCounts.current ||
-        document.activeElement === document.body)
+      document.activeElement === retryCounts.current ||
+      document.activeElement === document.body
     )
       tabsNode.current
         ?.querySelector<HTMLElement>("[aria-selected=true]")
@@ -414,6 +422,7 @@ export function ThreadInboxPane({
       !visible ||
       !node ||
       !rows.length ||
+      awaitingEarlier ||
       !page.nextBefore ||
       page.status !== "ready"
     )
@@ -430,31 +439,94 @@ export function ThreadInboxPane({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [model, tab, page.nextBefore, page.status, rows.length, visible]);
+  }, [
+    model,
+    tab,
+    page.nextBefore,
+    page.status,
+    rows.length,
+    visible,
+    awaitingEarlier,
+  ]);
+  useEffect(() => {
+    if (!visible) return;
+    function leaveFooter(event: FocusEvent) {
+      const saved = restore.current;
+      const target = event.target;
+      if (target !== retryCounts.current) retrying.current = false;
+      if (
+        saved &&
+        target instanceof Node &&
+        target !== saved.control &&
+        !edge.current?.contains(target)
+      )
+        restore.current = null;
+    }
+    document.addEventListener("focusin", leaveFooter);
+    return () => document.removeEventListener("focusin", leaveFooter);
+  }, [visible]);
   useLayoutEffect(() => {
     const saved = restore.current;
     if (!visible) {
       restore.current = null;
       return;
     }
-    if (!saved || saved.tab !== tab || page.status === "loading") return;
-    restore.current = null;
+    if (!saved || saved.tab !== tab) return;
     const panel = scroller.current;
+    const active = document.activeElement;
     if (
-      !panel ||
-      (!panel.contains(document.activeElement) &&
-        document.activeElement !== document.body)
-    )
-      return;
-    if (error) {
-      edge.current?.querySelector("button")?.focus();
+      page.status === "loading" ||
+      page.status === "idle" ||
+      (!error && awaitingEarlier)
+    ) {
+      if (panel && !saved.control.isConnected && active === document.body) {
+        saved.control = panel;
+        panel.focus({ preventScroll: true });
+      }
       return;
     }
-    if (saved.refreshing) {
+    if (
+      !panel ||
+      (active !== document.body &&
+        active !== saved.control &&
+        !edge.current?.contains(active))
+    ) {
+      restore.current = null;
+      return;
+    }
+    if (error) {
+      const retry = edge.current?.querySelector("button");
+      if (retry) saved.control = retry;
+      else restore.current = null;
+      retry?.focus();
+      return;
+    }
+    const existing = saved.existing;
+    if (!existing) {
+      const button = edge.current?.querySelector("button");
+      if (button) {
+        saved.control = button;
+        button.focus({ preventScroll: true });
+      } else {
+        restore.current = null;
+        (
+          panel.querySelector<HTMLElement>("li:last-child [data-inbox-id]") ??
+          panel
+        ).focus({ preventScroll: true });
+      }
+      return;
+    }
+    restore.current = null;
+    if (saved.refreshing && page.earlierThan === undefined) {
       panel.focus({ preventScroll: true });
       return;
     }
-    const next = rows.find((row) => !saved.existing.has(row.id));
+    const next = rows.find(
+      (row) =>
+        (page.earlierThan === undefined ||
+          row.lastReplyAt < page.earlierThan) &&
+        !existing.has(row.id),
+    );
     const target = next
       ? panel.querySelector<HTMLButtonElement>(`[data-inbox-id="${next.id}"]`)
       : null;
@@ -464,7 +536,17 @@ export function ThreadInboxPane({
         panel.querySelector<HTMLButtonElement>("li:last-child button") ?? panel
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
-  }, [page.status, page.nextBefore, rows, tab, error, text.end, visible]);
+  }, [
+    page.status,
+    page.nextBefore,
+    page.earlierThan,
+    awaitingEarlier,
+    rows,
+    tab,
+    error,
+    text.end,
+    visible,
+  ]);
   const reason =
     page.status === "forbidden" ||
     page.status === "unauthorized" ||
@@ -479,18 +561,25 @@ export function ThreadInboxPane({
   const refreshing = page.refreshing === true && page.status === "loading";
   const showRefresh = useCollectionRefreshVisibility(refreshing);
   const offline = page.status === "network" && !online;
+  function rememberPageControl(control: HTMLButtonElement, activate = false) {
+    const saved = restore.current;
+    if (saved?.control === control && (!activate || saved.existing)) return;
+    restore.current = {
+      tab,
+      existing:
+        activate || error ? new Set(rows.map((row) => row.id)) : undefined,
+      control,
+      refreshing: page.refreshing,
+    };
+  }
   function readPage(event: MouseEvent<HTMLButtonElement>) {
-    if (document.activeElement === event.currentTarget) {
-      restore.current = {
-        tab,
-        existing: new Set(rows.map((row) => row.id)),
-        control: event.currentTarget,
-        refreshing: page.refreshing,
-      };
+    const transferFocus = document.activeElement === event.currentTarget;
+    if (transferFocus) {
+      rememberPageControl(event.currentTarget, true);
       edge.current?.focus({ preventScroll: true });
     }
-    if (error) void model.retryPage();
-    else void model.loadMore();
+    if (error) void model.retryPage(transferFocus);
+    else void model.loadMore(transferFocus);
   }
   return (
     <div className="thread-inbox">
@@ -554,6 +643,9 @@ export function ThreadInboxPane({
             aria-label={text.countsRetry}
             aria-disabled={countsPending}
             aria-busy={countsPending}
+            onFocus={() => {
+              retrying.current = true;
+            }}
             onClick={() => {
               if (countsPending) return;
               retrying.current = true;
@@ -760,7 +852,12 @@ export function ThreadInboxPane({
               title={offline ? workspace.offlineEmpty : text.firstError}
               message={offline ? text.offlineRetry : reason}
               action={
-                <PanelRetry onClick={readPage}>{workspace.retry}</PanelRetry>
+                <PanelRetry
+                  onFocus={(event) => rememberPageControl(event.currentTarget)}
+                  onClick={readPage}
+                >
+                  {workspace.retry}
+                </PanelRetry>
               }
             />
           ) : (
@@ -783,7 +880,11 @@ export function ThreadInboxPane({
                     : text.loading}
               </span>
               {(error || (page.status === "ready" && page.nextBefore)) && (
-                <button type="button" onClick={readPage}>
+                <button
+                  type="button"
+                  onFocus={(event) => rememberPageControl(event.currentTarget)}
+                  onClick={readPage}
+                >
                   {error ? workspace.retry : text.more}
                 </button>
               )}

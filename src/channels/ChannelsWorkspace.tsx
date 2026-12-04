@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
@@ -42,6 +43,9 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
+import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
   conversationRow,
@@ -96,7 +100,11 @@ import {
 } from "./channel-list-reading.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
 import { channelUploadCapability } from "./channel-upload-policy.ts";
-import { useChannelVisit, useVisitedSidebar } from "./channel-visit.ts";
+import {
+  channelVisitsFor,
+  useChannelVisit,
+  useVisitedSidebar,
+} from "./channel-visit.ts";
 import {
   closeConversationCopy,
   reopenConversationCopy,
@@ -164,6 +172,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
@@ -457,6 +466,7 @@ export function ChannelsWorkspace({
   const events = useContext(ChannelEventTargetContext);
   const workingDrafts = events?.workingDrafts;
   const eventSlot = events?.active;
+  const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
   const eventThread = useRef<ReturnType<typeof openThreadReplyWindow> | null>(
     null,
@@ -812,16 +822,23 @@ export function ChannelsWorkspace({
     (): Promise<TeamSidebar | null> => connection.readTeamSidebar(team.id),
     [connection, team.id],
   );
+  const orderSidebarRead = sidebarReadsFor(connection.lifetime, team.id);
   const sidebarReadAttempt = useRef(0);
+  const beginSidebarRead = useCallback(() => {
+    const attempt =
+      workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
+    sidebarReadAttempt.current = attempt;
+    return attempt;
+  }, [workingDrafts]);
   const refresh = useCallback(
-    async (signal: AbortSignal) => {
-      const attempt =
-        workingDrafts?.beginCatalogRead() ?? sidebarReadAttempt.current + 1;
-      sidebarReadAttempt.current = attempt;
-      const stored = await connection.refreshTeamSidebar(team.id, signal);
-      return stored ? attempt : undefined;
-    },
-    [connection, team.id, workingDrafts],
+    (owner: AbortSignal) =>
+      orderSidebarRead.passive(owner, async (signal) => {
+        signal.throwIfAborted();
+        const attempt = beginSidebarRead();
+        const stored = await connection.refreshTeamSidebar(team.id, signal);
+        return stored ? attempt : undefined;
+      }),
+    [connection, team.id, beginSidebarRead, orderSidebarRead],
   );
   const storedDirectory = useWorkspaceRead(
     connection,
@@ -890,13 +907,15 @@ export function ChannelsWorkspace({
       };
   }, []);
   const publishFavoriteSidebar = useCallback(
-    (sidebar: TeamSidebar) => {
+    (sidebar: TeamSidebar, confirmation: number) => {
       captureSidebarFocus();
-      publishSidebar(sidebar);
+      publishSidebar(sidebar, confirmation);
     },
     [publishSidebar, captureSidebarFocus],
   );
   const sidebarCatalog = useSidebarCategoryCatalog({
+    orderRead: orderSidebarRead,
+    beginRead: beginSidebarRead,
     connection,
     teamId: team.id,
     online,
@@ -3168,12 +3187,19 @@ export function ChannelsWorkspace({
     eventChannel && currentMode !== undefined
       ? JSON.stringify([
           connection.rid,
+          team.id,
           eventChannel,
           currentMode,
           paneId,
           inbox.visible,
         ])
-      : null;
+      : settings &&
+          (published ||
+            inbox.visible ||
+            directoryOpen ||
+            (isMobile && page !== "conversation"))
+        ? team.id
+        : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new timeline reader or sidebar surface starts a different reading visit.
   const channelUnread = useMemo(createLiveUnread, [
     timeline.viewport,
@@ -3327,8 +3353,14 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
-  const receive = useEffectEvent<OpenEventTarget["apply"]>(
-    async (notice, signal) => {
+  const receiveHistory = useEffectEvent(
+    async (
+      notice: Exclude<
+        Parameters<OpenEventTarget["apply"]>[0],
+        { kind: "ownReadChange" }
+      >,
+      signal: AbortSignal,
+    ) => {
       if (!eventChannel || !settings) return;
       const thread = eventThread.current;
       const activeReader =
@@ -3507,6 +3539,94 @@ export function ChannelsWorkspace({
       }
     },
   );
+  const receive = useEffectEvent<OpenEventTarget["apply"]>(
+    async (notice, signal) => {
+      if (notice.kind === "ownReadChange") {
+        if (
+          notice.scope !== "channelViews" &&
+          notice.scope !== "channelUnread"
+        ) {
+          // A shared D/G thread can be marked from any team. Read this team's
+          // signed list and totals even when the event names another team.
+          await inbox.model?.refreshReadState(signal);
+        }
+        return;
+      }
+      const history = receiveHistory(notice, signal);
+      if (notice.kind === "reconcile") {
+        await reconcileReadScopes(signal, [
+          history,
+          inbox.model?.refreshReadState(signal),
+        ]);
+      } else await history;
+    },
+  );
+  const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
+    void reconcileTeamCatalog(
+      connection,
+      team.id,
+      connection.lifetime,
+      workspace.checkPersonalRead,
+      channelVisitsFor(connection).publishMany,
+      () =>
+        signal.aborted
+          ? undefined
+          : {
+              begin: sidebarCatalog.beginReconciliation,
+              denied: (error, active) =>
+                sidebarCatalog.failure(error, active, true),
+            },
+    ).catch((error) => {
+      if (connection.lifetime.aborted) return;
+      const issue = workspaceFailure(error, "network");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      else if (!signal.aborted) reportFeedback(text.unreadUnknown);
+    });
+    void inbox.model?.refreshReadState();
+  });
+  useEffect(() => {
+    if (!online) return;
+    const owner = new AbortController();
+    let away = document.visibilityState === "hidden" || !document.hasFocus();
+    const leave = () => {
+      away = true;
+    };
+    const check = () => {
+      if (document.visibilityState === "hidden") leave();
+      else if (away && document.hasFocus()) {
+        away = false;
+        recheckOnReturn(owner.signal);
+      }
+    };
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      owner.abort();
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [online]);
+  const beginCatalog = useEffectEvent(() =>
+    sidebarCatalog.beginReconciliation(),
+  );
+  const denyCatalog = useEffectEvent(
+    (error: ResponseError, signal: AbortSignal) => {
+      sidebarCatalog.failure(error, signal, true);
+    },
+  );
+  useLayoutEffect(() => {
+    if (!catalogSlot) return;
+    const target = {
+      teamId: team.id,
+      view: { begin: beginCatalog, denied: denyCatalog },
+    };
+    catalogSlot.current = target;
+    return () => {
+      if (catalogSlot.current === target) catalogSlot.current = null;
+    };
+  }, [catalogSlot, team.id]);
   useLayoutEffect(() => {
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
