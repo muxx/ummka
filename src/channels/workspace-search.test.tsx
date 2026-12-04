@@ -1559,6 +1559,16 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   selected.scrollIntoView = vi.fn();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  const viewport = form.querySelector(".modal-scroll") as HTMLElement;
+  viewport.scrollTop = 90;
+  selected.scrollIntoView = () => {
+    viewport.scrollTop = 0;
+  };
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("from:");
+  expect(viewport.scrollTop).toBe(0);
+  fireEvent.keyDown(input, { key: "Enter", repeat: true });
+  expect(input.value).toBe("from:");
   fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("from:anya ");
   expect(fireEvent.keyDown(input, { key: "Enter", repeat: true })).toBe(false);

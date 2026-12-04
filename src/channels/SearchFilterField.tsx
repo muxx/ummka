@@ -55,6 +55,13 @@ type Props = {
   recent: () => void;
   children: ReactNode;
 };
+function revealFeedback(target: HTMLElement) {
+  const viewport = target.closest(".modal-scroll");
+  const previous = viewport?.scrollTop;
+  target.scrollIntoView?.({ block: "nearest" });
+  return viewport?.scrollTop !== previous;
+}
+
 export function SearchFilterField({
   account,
   input,
@@ -207,7 +214,7 @@ export function SearchFilterField({
     const feedback = document.getElementById(feedbackId);
     const scroll = feedback?.closest(".modal-scroll");
     if (!feedback || !scroll) return;
-    const reveal = () => feedback.scrollIntoView?.({ block: "nearest" });
+    const reveal = () => revealFeedback(feedback);
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(scroll);
@@ -311,12 +318,18 @@ export function SearchFilterField({
               const next = nextSuggestionIndex(e.key, index, rows.length);
               if (next !== null) {
                 e.preventDefault();
+                if (next === index) {
+                  const selected = document.getElementById(id + "-" + next);
+                  if (selected) revealFeedback(selected);
+                }
                 setIndex(next);
               } else if (
                 (e.key === "Enter" || e.key === "Tab") &&
                 rows[index]
               ) {
                 e.preventDefault();
+                const selected = document.getElementById(id + "-" + index);
+                if (e.repeat || (selected && revealFeedback(selected))) return;
                 completedWithEnter.current = e.key === "Enter";
                 apply(rows[index]);
               } else if (e.key === "ArrowDown" && !terms.trim()) {
