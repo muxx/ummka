@@ -575,6 +575,9 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
     let disconnected = view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap();
     assert_eq!(ids(&disconnected), [ROOT, A, B, C, D]);
     assert_eq!(disconnected.gaps_before, [ROOT]);
+    let visited = view.read_visited_window(CHANNEL, false, C, 4, 4)?.unwrap();
+    assert_eq!(ids(&visited), [ROOT, A, B, C, D, E]);
+    assert_eq!(visited.gaps_before, [ROOT]);
     assert_eq!(
         ids(&view.read_latest_window(CHANNEL, false, 2)?.unwrap()),
         [A, B]

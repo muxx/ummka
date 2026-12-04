@@ -20,6 +20,7 @@ import { channelUnreadCounts } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { VisibleProfileQuery } from "../mattermost/visible-profiles.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { readVisitedSpan } from "./timeline-window-span.ts";
 
 type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type Failure = "network" | "storage" | "forbidden" | "unauthorized" | "session";
@@ -341,7 +342,13 @@ export async function readTimelineEdge(
   // The pane can show more than twenty short messages. Keep the whole
   // visible span on the existing side, leaving room for at least one new post.
   const reading = new Set(visible);
-  let overlap = 20;
+  let overlap = Math.max(
+    20,
+    Math.min(
+      current.posts.length - 1,
+      localHistoryWindowLimit - channelPageSize - 1,
+    ),
+  );
   for (const [index, post] of current.posts.entries()) {
     if (reading.has(post.id))
       overlap = Math.max(
@@ -358,6 +365,7 @@ export async function readTimelineEdge(
     ...scope,
     kind: "around" as const,
     postId: boundary.id,
+    ...(current.gapsBefore?.length && { includeGaps: true }),
     newer: direction === "newer" ? advance : overlap,
     older: direction === "older" ? advance : overlap,
   };
@@ -376,7 +384,10 @@ export async function readTimelineEdge(
   };
   const cached = await connection.readChannelWindow(query);
   signal.throwIfAborted();
-  const saved = cached && advanced(cached) ? cached : null;
+  const saved =
+    cached && advanced(cached)
+      ? await readVisitedSpan(connection, scope, cached, current, signal)
+      : null;
   // A socket notice can precede its confirmed count. Recheck the newly
   // entered part of an event window in one ordinary channel page request.
   let events: string[] = [];
@@ -417,6 +428,15 @@ export async function readTimelineEdge(
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };
   return published && advanced(published)
-    ? { status: "ready", page: published }
+    ? {
+        status: "ready",
+        page: await readVisitedSpan(
+          connection,
+          scope,
+          published,
+          current,
+          signal,
+        ),
+      }
     : { status: "unavailable" };
 }

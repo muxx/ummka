@@ -1,8 +1,12 @@
 import { expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
-import type { LocalChannelWindow } from "../mattermost/local-history.ts";
+import type {
+  ChannelWindowQuery,
+  LocalChannelWindow,
+} from "../mattermost/local-history.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import {
   observeWorkspaceRead,
   openingChannel,
@@ -286,6 +290,123 @@ test("uses the visible boundary, preserves equal timestamps and advances through
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("five older pages stay together through cached paging and a live refresh at the end", async () => {
+  const ids = Array.from({ length: 380 }, (_, i) => 380 - i);
+  const scope = { channelId: id(20), collapsedThreads: true };
+  const signal = new AbortController().signal;
+  const native = {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor: vi.fn(),
+    refreshChannelHistory: vi.fn(),
+    readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
+      let start = 0,
+        stop = 0;
+      if (query.kind === "latest") stop = query.limit;
+      else if (query.kind === "around") {
+        const anchor = ids.indexOf(Number(query.postId));
+        if (anchor < 0) return null;
+        start = Math.max(0, anchor - query.newer);
+        stop = Math.min(ids.length, anchor + query.older + 1);
+      } else throw Error("Unexpected local query");
+      expect(stop - start).toBeLessThanOrEqual(200);
+      const slice = page(ids.slice(start, stop), ids[stop] ?? null);
+      if (start > 0) slice.newer = { kind: "more", postId: id(ids[start - 1]) };
+      return slice;
+    }),
+  };
+  const first = await native.readChannelWindow({
+    ...scope,
+    kind: "latest",
+    limit: 60,
+  });
+  if (!first) throw Error("Missing first page");
+  let shown = first;
+  for (let turn = 0; turn < 5; turn++) {
+    if (shown.older.kind !== "more") throw Error("Missing older edge");
+    const result = await readTimelineEdge(
+      native,
+      scope.channelId,
+      true,
+      shown,
+      "older",
+      shown.older.postId,
+      true,
+      signal,
+    );
+    if (result.status !== "ready") throw Error("Missing cached page");
+    expect(result.page.posts.slice(0, shown.posts.length)).toEqual(shown.posts);
+    shown = result.page;
+  }
+  expect(shown.posts.length).toBeGreaterThan(300);
+  const oldest = shown.posts.at(-1)?.id;
+  ids.splice(ids.indexOf(300), 1);
+  const read = await readCommittedTimeline(
+    native,
+    scope,
+    "latest",
+    signal,
+    shown,
+  );
+  expect(read.page?.posts.at(-1)?.id).toBe(oldest);
+  expect(read.page?.posts.some((p) => p.id === id(300))).toBe(false);
+  expect(read.page?.newer.kind).toBe("end");
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test("paging from a disconnected visit keeps both blocks and moves the gap after a deletion", async () => {
+  const scope = { channelId: id(20), collapsedThreads: true };
+  const signal = new AbortController().signal;
+  const rows = [15, 14, 13, 12, 8, 7, 6, 5];
+  const native = {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor: vi.fn(),
+    refreshChannelHistory: vi.fn(),
+    readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
+      if (q.kind === "latest")
+        return page(
+          rows.filter((id) => id >= 12),
+          null,
+        );
+      if (q.kind !== "around" || !q.includeGaps)
+        throw Error("Missing visited-block query");
+      const at = rows.indexOf(Number(q.postId));
+      if (at < 0) return null;
+      const start = Math.max(0, at - q.newer),
+        stop = Math.min(rows.length, at + q.older + 1);
+      const slice = page(rows.slice(start, stop), rows[stop] ?? null);
+      if (start > 0)
+        slice.newer = { kind: "more", postId: id(rows[start - 1]) };
+      const gap = slice.posts.filter((p) => Number(p.id) >= 12).at(-1)?.id;
+      if (gap && slice.posts.at(-1)?.id !== gap) slice.gapsBefore = [gap];
+      return slice;
+    }),
+  };
+  const initial = { ...page([15, 14, 13, 12, 8, 7], 6), gapsBefore: [id(12)] };
+  const older = await readTimelineEdge(
+    native,
+    scope.channelId,
+    true,
+    initial,
+    "older",
+    id(6),
+    false,
+    signal,
+  );
+  if (older.status !== "ready") throw Error("Missing visited page");
+  expect(older.page.posts.map((p) => Number(p.id))).toEqual(rows);
+  expect(older.page.gapsBefore).toEqual([id(12)]);
+  rows.splice(rows.indexOf(12), 1);
+  const updated = await readCommittedTimeline(
+    native,
+    scope,
+    "latest",
+    signal,
+    older.page,
+  );
+  expect(updated.page?.posts.map((p) => Number(p.id))).toEqual(rows);
+  expect(updated.page?.gapsBefore).toEqual([id(13)]);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {
   const current = page([12, 11], 10),
     expanded = page([12, 11, 10, 9]);

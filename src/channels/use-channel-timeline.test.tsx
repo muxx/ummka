@@ -1034,20 +1034,13 @@ test.each([true, false])(
       signed.resolve({ kind: "applied" });
       await pending;
     });
-    expect(view.result.current.page).toBe(reversed ? initial : previous);
+    expect(view.result.current.page?.posts).toEqual([newer, root, old]);
     expect(view.result.current.edges).toEqual({});
-    if (reversed) {
-      // The returned page is already in SQLite when the reader moves back.
-      view.result.current.viewport.current = viewport([root.id]);
-      native.readChannelWindow.mockResolvedValueOnce(previous);
-      await act(async () => view.result.current.loadEdge("older", old.id));
-      expect(view.result.current.page).toBe(previous);
-      expect(
-        native.refreshChannelHistory.mock.calls.filter(
-          ([q]) => q.kind === "before",
-        ),
-      ).toHaveLength(1);
-    }
+    expect(
+      native.refreshChannelHistory.mock.calls.filter(
+        ([q]) => q.kind === "before",
+      ),
+    ).toHaveLength(1);
   },
 );
 

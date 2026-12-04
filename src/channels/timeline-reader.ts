@@ -26,6 +26,7 @@ import {
   type TimelinePlace,
   type TimelineViewport,
 } from "./timeline-viewport.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
@@ -152,48 +153,6 @@ function sameReading(before: ReadingPosition, after: ReadingPosition) {
     ? before === after
     : before.length === after.length &&
         before.every((id, index) => after[index] === id);
-}
-
-export function restrictedPage(
-  page: LocalChannelWindow,
-  cutoff: number,
-  excludes?: (post: LocalPost) => boolean,
-): LocalChannelWindow {
-  if (!cutoff && !page.firstInaccessiblePostTime && !excludes) return page;
-  const boundary = Math.max(cutoff, page.firstInaccessiblePostTime);
-  const posts = page.posts.filter(
-    (post) => post.createAt > boundary && !excludes?.(post),
-  );
-  if (
-    posts.length === page.posts.length &&
-    boundary === page.firstInaccessiblePostTime
-  )
-    return page;
-  // Keep the gap between the remaining blocks when its first row loses access.
-  let gapsBefore = page.gapsBefore;
-  if (gapsBefore?.length && posts.length !== page.posts.length) {
-    const gaps = new Set(gapsBefore);
-    gapsBefore = [];
-    let visible = 0;
-    let crossed = false;
-    for (const post of page.posts) {
-      if (post === posts[visible]) {
-        if (crossed && visible > 0) gapsBefore.push(posts[visible - 1].id);
-        visible++;
-        crossed = false;
-      }
-      if (gaps.has(post.id)) crossed = true;
-    }
-  }
-  return {
-    ...page,
-    posts,
-    ...(gapsBefore && { gapsBefore }),
-    firstInaccessiblePostTime: boundary,
-    older: page.posts.some((post) => post.createAt <= boundary)
-      ? { kind: "end" }
-      : page.older,
-  };
 }
 
 // One reader owns one route and one position command. All publications belong to its current operation.

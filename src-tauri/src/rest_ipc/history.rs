@@ -33,6 +33,8 @@ pub(crate) enum ChannelWindowQuery {
         limit: u16,
     },
     Around {
+        #[serde(default)]
+        include_gaps: bool,
         channel_id: String,
         collapsed_threads: bool,
         post_id: String,
@@ -66,13 +68,30 @@ impl ChannelWindowQuery {
                 history.read_latest_window(&channel_id, collapsed_threads, limit)
             }
             Self::Around {
+                include_gaps,
                 channel_id,
                 collapsed_threads,
                 post_id,
                 newer,
                 older,
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => {
-                history.read_window_around(&channel_id, collapsed_threads, &post_id, newer, older)
+                if include_gaps {
+                    history.read_visited_window(
+                        &channel_id,
+                        collapsed_threads,
+                        &post_id,
+                        newer,
+                        older,
+                    )
+                } else {
+                    history.read_window_around(
+                        &channel_id,
+                        collapsed_threads,
+                        &post_id,
+                        newer,
+                        older,
+                    )
+                }
             }
             Self::Unread {
                 channel_id,

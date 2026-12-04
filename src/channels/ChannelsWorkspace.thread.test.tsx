@@ -6765,7 +6765,21 @@ async function unreadWorkspace({
   let latest = page;
   let earlier = false;
   account.readChannelWindow.mockImplementation(async (query) => {
-    if (query.kind === "around" && query.newer === 20) earlier = true;
+    if (query.kind === "around" && query.older === 60) {
+      earlier = true;
+      if (query.newer > 20) {
+        const at = latest.posts.findIndex((post) => post.id === query.postId);
+        if (at >= 0)
+          return {
+            ...olderPage,
+            posts: [
+              ...latest.posts.slice(Math.max(0, at - query.newer), at + 1),
+              past,
+            ],
+            newer: latest.newer,
+          };
+      }
+    }
     return query.kind === "around" && earlier ? olderPage : latest;
   });
   account.refreshChannelHistory.mockImplementation(
@@ -6826,13 +6840,12 @@ async function unreadWorkspace({
     await screen.findByText(past.message);
     pane.scrollTop = 42;
     fireEvent.scroll(pane);
-    expect(screen.queryByText(peer.message)).toBeNull();
     expect(account.readChannelWindow).toHaveBeenCalledWith({
       kind: "around",
       channelId: general,
       collapsedThreads: true,
       postId: root.id,
-      newer: 20,
+      newer: expect.any(Number),
       older: 60,
     });
   };
@@ -7638,6 +7651,7 @@ test("a reconciled post read at the end stays read after paging far enough backw
   await screen.findByText(peer.message);
   expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
   await finishAndPageBack();
+  expect(screen.getByText(peer.message)).toBeTruthy();
 
   await deliver({ ...liveRoot, postId: peer.id });
   expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(

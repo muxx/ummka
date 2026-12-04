@@ -198,6 +198,31 @@ impl AccountHistory {
         newer: u16,
         older: u16,
     ) -> Result<Option<WindowSlice>, HistoryError> {
+        self.read_anchored_window(channel, collapsed, post_id, |tx, anchor| {
+            around(tx, anchor, newer, older)
+        })
+    }
+
+    pub fn read_visited_window(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        post_id: &str,
+        newer: u16,
+        older: u16,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
+        self.read_anchored_window(channel, collapsed, post_id, |tx, anchor| {
+            visit_slice(tx, channel, collapsed, anchor, newer, older)
+        })
+    }
+
+    fn read_anchored_window(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        post_id: &str,
+        project: impl FnOnce(&Transaction<'_>, Anchor) -> rusqlite::Result<WindowSlice>,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
         if !is_mattermost_id(channel) || !is_mattermost_id(post_id) {
             return Err(HistoryError::InvalidPost);
         }
@@ -205,7 +230,7 @@ impl AccountHistory {
             let anchor: Option<Anchor> = tx.prepare_cached(
                 "SELECT m.post_id,m.window_id,m.created,m.tie FROM history_window_post m JOIN history_window w ON w.id=m.window_id JOIN history_visible_post p ON p.id=m.post_id WHERE m.post_id=?1 AND m.collapsed=?2 AND w.channel_id=?3")?
                 .query_row(params![post_id,collapsed,channel], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-            anchor.map(|row| around(tx,row,newer,older)).transpose()
+            anchor.map(|row| project(tx,row)).transpose()
         })
     }
 

@@ -4,6 +4,7 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
+import { readVisitedSpan } from "./timeline-window-span.ts";
 import {
   channelPageSize,
   eventRootIds,
@@ -19,12 +20,33 @@ export async function readCommittedTimeline(
   previous?: LocalChannelWindow,
 ): Promise<{ page: LocalChannelWindow | null; positionLost: boolean }> {
   if (position === "latest") {
-    const page = await account.readChannelWindow({
+    const limit = Math.min(
+      localHistoryWindowLimit,
+      Math.max(channelPageSize, previous?.posts.length ?? 0),
+    );
+    const withGaps = Boolean(previous?.gapsBefore?.length);
+    let page = await account.readChannelWindow({
       ...scope,
       kind: "latest",
-      limit: channelPageSize,
+      limit: withGaps ? 1 : limit,
     });
-    return { page, positionLost: false };
+    if (withGaps && page?.posts[0]) {
+      signal.throwIfAborted();
+      page = await account.readChannelWindow({
+        ...scope,
+        kind: "around",
+        postId: page.posts[0].id,
+        includeGaps: true,
+        newer: 0,
+        older: limit - 1,
+      });
+    }
+    return {
+      page: page
+        ? await readVisitedSpan(account, scope, page, previous, signal)
+        : null,
+      positionLost: false,
+    };
   }
   const half = channelPageSize / 2;
   for (const [index, postId] of position.entries()) {
@@ -44,6 +66,7 @@ export async function readCommittedTimeline(
     const page = await account.readChannelWindow({
       ...scope,
       kind: "around",
+      ...(previous?.gapsBefore?.length && { includeGaps: true }),
       postId,
       newer,
       older: Math.min(Math.max(half, mountedOlder), capacity - newer),
@@ -53,7 +76,10 @@ export async function readCommittedTimeline(
         (row) => row.id === postId && row.channelId === scope.channelId,
       )
     )
-      return { page, positionLost: false };
+      return {
+        page: await readVisitedSpan(account, scope, page, previous, signal),
+        positionLost: false,
+      };
   }
   return { page: null, positionLost: true };
 }
