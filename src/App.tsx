@@ -11,6 +11,7 @@ import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { desktopAccountConnections } from "./mattermost/desktop-account-connections";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { macNotifications } from "./mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
   createThreadReadCoordination,
@@ -25,7 +26,8 @@ type Launch =
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
     });
 
-type DesktopAccounts = ReturnType<typeof desktopAccountConnections>;
+type DesktopAccounts = ReturnType<typeof desktopAccountConnections> &
+  ReturnType<typeof macNotifications>;
 
 function prepareAccountConnection(
   serverUrl: string,
@@ -54,16 +56,22 @@ function prepareAccountConnection(
 }
 
 export function App({ language }: { language: EntryLanguage }) {
-  const [desktop] = useState(() =>
-    usesMacOSOverlay
-      ? desktopAccountConnections({
-          opened: () => {},
-          notice: () => {},
-          closed: () => {},
-        })
-      : null,
-  );
-  useEffect(() => () => desktop?.close(), [desktop]);
+  const [desktop] = useState(() => {
+    if (!usesMacOSOverlay) return null;
+    const notifications = macNotifications(language);
+    return {
+      ...desktopAccountConnections(notifications.listener),
+      ...notifications,
+    };
+  });
+  useEffect(() => {
+    if (!desktop) return;
+    window.addEventListener("focus", desktop.refreshPermission);
+    return () => {
+      window.removeEventListener("focus", desktop.refreshPermission);
+      desktop.close();
+    };
+  }, [desktop]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -273,6 +281,7 @@ function EntryRoute({
             serverUrl={launch.serverUrl}
             userId={launch.userId}
             openConnection={desktop?.acquire}
+            registerReading={desktop?.registerReading}
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}

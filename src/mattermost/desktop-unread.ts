@@ -1,0 +1,252 @@
+import {
+  type Channel,
+  type ChannelMember,
+  ChannelsApi,
+  type Configuration,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
+import type { accountFollowedThreads } from "./account-followed-threads.ts";
+import { directPartnerId, type NameFormat } from "./channel-profiles.ts";
+import { isMattermostId } from "./model-fields.ts";
+import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
+import { channelUnreadCounts } from "./sidebar-rows.ts";
+import { projectChannelTotals, projectMemberCounts } from "./team-sidebar.ts";
+import { loadVisibleProfiles } from "./visible-profiles.ts";
+import {
+  effectiveWorkspacePreferences,
+  sidebarPreferences,
+} from "./workspace-preferences.ts";
+import { loadWorkspaceConfiguration } from "./workspace-server.ts";
+
+type Row = { channel: Channel; membership: ChannelMember };
+type Threads = ReturnType<typeof accountFollowedThreads>;
+export type DesktopUnread = { mentions: number; unread: boolean };
+
+export function dockLabel(accounts: Iterable<DesktopUnread>) {
+  let mentions = 0;
+  let unread = false;
+  for (const account of accounts) {
+    mentions += account.mentions;
+    unread ||= account.unread;
+  }
+  return mentions ? String(mentions) : unread ? "•" : undefined;
+}
+
+export function desktopChannelUnread(
+  rows: Iterable<Row>,
+  userId: string,
+  activePeers: ReadonlySet<string>,
+  collapsed: boolean,
+) {
+  let mentions = 0;
+  let unread = false;
+  for (const { channel, membership } of rows) {
+    if (
+      channel.deleteAt !== 0 ||
+      membership.notifyProps?.markUnread === "mention"
+    )
+      continue;
+    if (
+      channel.type === "D" &&
+      !activePeers.has(directPartnerId(channel.name ?? "", userId) ?? "")
+    )
+      continue;
+    const counts = channelUnreadCounts(
+      {
+        ...projectChannelTotals(channel),
+        ...projectMemberCounts(membership),
+        muted: false,
+      },
+      collapsed,
+    );
+    mentions += counts.mentions;
+    unread ||= counts.unread;
+  }
+  return { mentions, unread };
+}
+
+// All maps belong to one login. A full snapshot replaces them after reconnect.
+// Between snapshots a receipt refreshes only the affected channels.
+export function accountDesktopUnread(
+  config: Configuration,
+  userId: string,
+  threads: Threads,
+) {
+  const api = new ChannelsApi(config);
+  let snapshot:
+    | {
+        rows: Map<string, Row>;
+        teams: string[];
+        names: Map<string, string>;
+        nameFormat: NameFormat;
+        allowGroups: boolean;
+        statuses: boolean;
+        presentation?: { allowPostUsernameOverride: boolean; siteName: string };
+        collapsed: boolean;
+        peers: Set<string>;
+        thread: DesktopUnread;
+      }
+    | undefined;
+  async function threadCounts(
+    teams: string[],
+    collapsed: boolean,
+    signal: AbortSignal,
+  ) {
+    const result = { mentions: 0, unread: false };
+    if (collapsed) {
+      const totals = await Promise.all(
+        teams.map((id, i) =>
+          threads.readFollowedThreadTotals(id, signal, i > 0),
+        ),
+      );
+      for (const item of totals) {
+        result.mentions += item.totalUnreadMentions;
+        result.unread ||= item.totalUnreadThreads > 0;
+      }
+    }
+    return result;
+  }
+  async function activePeers(rows: Iterable<Row>, signal: AbortSignal) {
+    const ids = Array.from(rows).flatMap(({ channel }) =>
+      channel.type === "D"
+        ? (directPartnerId(channel.name ?? "", userId) ?? [])
+        : [],
+    );
+    const profiles = await loadVisibleProfiles(
+      config,
+      { ids, usernames: [] },
+      signal,
+    );
+    return new Set(profiles.filter((p) => p.deleteAt === 0).map((p) => p.id));
+  }
+  async function readRow(
+    channelId: string,
+    signal: AbortSignal,
+  ): Promise<Row | null> {
+    try {
+      const [channel, membership] = await Promise.all([
+        api.getChannel({ channelId }, { signal }),
+        api.getChannelMember({ channelId, userId: "me" }, { signal }),
+      ]);
+      if (
+        channel.id !== channelId ||
+        membership.channelId !== channelId ||
+        membership.userId !== userId
+      )
+        throw new TypeError("Invalid unread channel owner");
+      return { channel, membership };
+    } catch (error) {
+      if (
+        error instanceof ResponseError &&
+        [403, 404].includes(error.response.status)
+      )
+        return null;
+      throw error;
+    }
+  }
+  const read = async (
+    changes: { channels: readonly string[]; threads: boolean } | null,
+    signal: AbortSignal,
+  ) => {
+    if (!snapshot || !changes) {
+      const [directory, { server, desktopPresentation: presentation }] =
+        await Promise.all([
+          loadAccountDirectory(config, userId, signal),
+          loadWorkspaceConfiguration(config, signal),
+        ]);
+      const { collapsedThreads: collapsed, nameFormat } =
+        effectiveWorkspacePreferences(
+          sidebarPreferences(userId, directory.preferences),
+          server,
+        );
+      const teams = directory.teams.map(({ team }) => team.id);
+      const [directories, thread] = await Promise.all([
+        Promise.all(
+          teams.map((id) => loadTeamDirectory(config, userId, id, signal)),
+        ),
+        threadCounts(teams, collapsed, signal),
+      ]);
+      const rows = new Map<string, Row>();
+      for (const team of directories) {
+        for (const row of team.channels)
+          if (isMattermostId(row.channel.id)) rows.set(row.channel.id, row);
+      }
+      const peers = await activePeers(rows.values(), signal);
+      signal.throwIfAborted();
+      snapshot = {
+        rows,
+        peers,
+        teams,
+        collapsed,
+        thread,
+        nameFormat,
+        statuses: server.userStatusesEnabled,
+        presentation,
+        names: new Map(directory.teams.map(({ team }) => [team.id, team.name])),
+        allowGroups: Boolean(
+          server.mentions?.customGroups || server.mentions?.ldapGroups,
+        ),
+      };
+    } else {
+      const { teams, collapsed } = snapshot;
+      const [updates, thread] = await Promise.all([
+        Promise.all(
+          changes.channels.map(async (id) => ({
+            id,
+            row: await readRow(id, signal),
+          })),
+        ),
+        changes.threads
+          ? threadCounts(teams, collapsed, signal)
+          : snapshot.thread,
+      ]);
+      const direct = updates.flatMap(({ row }) =>
+        row?.channel.type === "D" ? [row] : [],
+      );
+      const peers = await activePeers(direct, signal);
+      signal.throwIfAborted();
+      for (const { channel } of direct) {
+        const id = directPartnerId(channel.name ?? "", userId);
+        if (id && !peers.has(id)) snapshot.peers.delete(id);
+      }
+      for (const id of peers) snapshot.peers.add(id);
+      for (const { id, row } of updates) {
+        if (row) snapshot.rows.set(id, row);
+        else snapshot.rows.delete(id);
+      }
+      snapshot.thread = thread;
+    }
+    const result = desktopChannelUnread(
+      snapshot.rows.values(),
+      userId,
+      snapshot.peers,
+      snapshot.collapsed,
+    );
+    return {
+      mentions: result.mentions + snapshot.thread.mentions,
+      unread: result.unread || snapshot.thread.unread,
+    };
+  };
+  return {
+    read,
+    context(channelId: string) {
+      const row = snapshot?.rows.get(channelId);
+      if (!snapshot || !row || row.channel.deleteAt !== 0) return null;
+      const teamId = row.channel.teamId || snapshot.teams[0];
+      const team = snapshot.names.get(teamId);
+      if (!team) return null;
+      return {
+        ...row,
+        team,
+        teamId,
+        collapsed: snapshot.collapsed,
+        nameFormat: snapshot.nameFormat,
+        allowGroups: snapshot.allowGroups,
+        statuses: snapshot.statuses,
+        siteName: snapshot.presentation?.siteName ?? "",
+        allowPostUsernameOverride:
+          snapshot.presentation?.allowPostUsernameOverride === true,
+      };
+    },
+  };
+}

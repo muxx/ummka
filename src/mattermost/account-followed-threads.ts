@@ -113,6 +113,7 @@ export const threadBulkWaitMs = 30_000;
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
+  onChanged?: () => void,
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
@@ -181,7 +182,10 @@ export function accountFollowedThreads(
         return send(options);
       }, signal);
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
-    void request.then(release, release);
+    void request.then(() => {
+      release();
+      onChanged?.();
+    }, release);
     return Promise.race([request, interrupted]).finally(() => {
       signal.removeEventListener("abort", abort);
       clearTimeout(timer);
@@ -368,11 +372,19 @@ export function accountFollowedThreads(
         };
       }, signal);
     },
-    readFollowedThreadTotals(teamId: string, signal?: AbortSignal) {
+    readFollowedThreadTotals(
+      teamId: string,
+      signal?: AbortSignal,
+      excludeDirect = false,
+    ) {
       return whileOpen(async () => {
         signal?.throwIfAborted();
         const result = await api.getUserThreads(
-          { ...scope(teamId), totalsOnly: true },
+          {
+            ...scope(teamId),
+            totalsOnly: true,
+            ...(excludeDirect && { excludeDirect }),
+          },
           { signal },
         );
         signal?.throwIfAborted();

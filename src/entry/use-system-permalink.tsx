@@ -127,6 +127,7 @@ type Gate = {
   conversationScope: ConversationLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
+  recipient?: SystemChannelsLink["recipient"];
   handoff?: true;
   stopWatchingSource?: () => void;
   positioned?: boolean;
@@ -465,6 +466,17 @@ export function useSystemPermalink(
           });
           return;
         }
+        if (gate.recipient) {
+          if (
+            gate.route?.status !== "ready" ||
+            gate.route.target.serverUrl !== gate.recipient.serverUrl ||
+            gate.route.userId !== gate.recipient.userId
+          ) {
+            setState({ kind: "unavailable" });
+            return;
+          }
+          userId = gate.recipient.userId;
+        }
         const proposed = gate.source?.reading;
         const reading =
           proposed?.serverUrl === target.serverUrl && proposed.userId === userId
@@ -720,7 +732,10 @@ export function useSystemPermalink(
     const life = new AbortController();
     const { signal } = life;
     const begin = (link: SystemChannelsLink) =>
-      run(makeGate(link.id, link.route), signal);
+      run(
+        { ...makeGate(link.id, link.route), recipient: link.recipient },
+        signal,
+      );
     function subscribe() {
       subscribeAgain.current = null;
       void watchSystemChannelsLinks(

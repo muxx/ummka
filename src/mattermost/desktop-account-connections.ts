@@ -9,7 +9,7 @@ type Observe = Connection["observeChannelEvents"];
 type Listener = Parameters<Observe>;
 type Notice = Parameters<Listener[0]>[0];
 
-type DesktopAccount = {
+export type DesktopAccount = {
   serverUrl: string;
   userId: string;
   connection: Connection;
@@ -22,7 +22,7 @@ export type DesktopAccountListener = {
     notice: Notice,
     delivery: AbortSignal,
   ) => void;
-  closed: (serverUrl: string, userId: string) => void;
+  closed: (serverUrl: string, userId: string, removed: boolean) => void;
 };
 
 // A server keeps one native event reader while its Channels view comes and goes.
@@ -146,11 +146,11 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
   let discovery = new AbortController();
   const background = new Map<string, () => void>();
 
-  function remove(serverUrl: string, entry: Entry) {
+  function remove(serverUrl: string, entry: Entry, removed = true) {
     if (entries.get(serverUrl) !== entry) return;
     entries.delete(serverUrl);
     entry.owner.abort();
-    listener.closed(serverUrl, entry.userId);
+    listener.closed(serverUrl, entry.userId, removed);
     if (entry.leases === 0 && entry.raw)
       void entry.raw
         .close()
@@ -268,7 +268,7 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
     close() {
       discovery.abort();
       background.clear();
-      for (const [server, entry] of entries) remove(server, entry);
+      for (const [server, entry] of entries) remove(server, entry, false);
     },
   };
 }

@@ -27,6 +27,8 @@ mod history_check;
 pub(crate) mod image_pixels;
 pub(crate) mod image_resource;
 mod image_resource_raster;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_notifications;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod media_save;
 pub(crate) mod membership;

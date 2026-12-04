@@ -148,6 +148,8 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
+import { prepareDesktopPost } from "./desktop-post.ts";
+import { accountDesktopUnread } from "./desktop-unread.ts";
 import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
@@ -945,7 +947,19 @@ export async function openAccountRestConnection(
     acquireOriginal,
   );
   const commands = new CommandsApi(config);
-  const followedThreads = accountFollowedThreads(config, readWhileOpen);
+  type LocalReadChanged = (
+    channels: readonly string[],
+    threads: boolean,
+    viewed?: Record<string, number>,
+  ) => void;
+  const readListeners = new Set<LocalReadChanged>();
+  const notifyDesktopReads: LocalReadChanged = (channels, threads, viewed) => {
+    for (const listener of readListeners) listener(channels, threads, viewed);
+  };
+  const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
+    notifyDesktopReads([], true),
+  );
+  const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
     query: Parameters<typeof followedThreads.readFollowedThreads>[0],
     signal?: AbortSignal,
@@ -1807,6 +1821,41 @@ export async function openAccountRestConnection(
       },
     }),
     ...followedThreads,
+    prepareDesktopPost(
+      change: Parameters<typeof prepareDesktopPost>[2],
+      locale: Parameters<typeof prepareDesktopPost>[3],
+      since: number,
+      signal: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) =>
+          prepareDesktopPost(
+            config,
+            userId,
+            change,
+            locale,
+            since,
+            desktopUnread.context(change.channelId),
+            active,
+          ),
+        signal,
+      );
+    },
+    subscribeDesktopReads(listener: LocalReadChanged) {
+      readListeners.add(listener);
+      return () => {
+        readListeners.delete(listener);
+      };
+    },
+    readDesktopUnread(
+      changes: Parameters<typeof desktopUnread.read>[0],
+      signal: AbortSignal,
+    ) {
+      return withAccountLifetime(
+        (active) => desktopUnread.read(changes, active),
+        signal,
+      );
+    },
     readFollowedThreads: readCheckedThreadPage,
     publishFollowedThreads: readCheckedThreadPage,
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
@@ -2294,6 +2343,7 @@ export async function openAccountRestConnection(
           onNativeSend,
         );
         active.throwIfAborted();
+        notifyDesktopReads(channelIds, false, times);
         return { order, times };
       }, signal);
     },
@@ -2303,8 +2353,8 @@ export async function openAccountRestConnection(
       postId: string,
       collapsedThreads: boolean,
     ) {
-      return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal, {
+      return withAccountLifetime(async (signal) => {
+        const result = await loadChannelMember(teamId, channelId, signal, {
           request: () =>
             channelReads.markPostUnread(
               channelId,
@@ -2312,8 +2362,10 @@ export async function openAccountRestConnection(
               signal,
               collapsedThreads,
             ),
-        }),
-      );
+        });
+        notifyDesktopReads([channelId], true);
+        return result;
+      });
     },
     checkChannelMember(teamId: string, channelId: string) {
       return withAccountLifetime((signal) =>
@@ -2324,7 +2376,8 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (signal) => {
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
-        await channelReads.viewChannel(channelId, signal);
+        const times = await channelReads.viewChannel(channelId, signal);
+        if (channelId) notifyDesktopReads([channelId], false, times);
         return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },

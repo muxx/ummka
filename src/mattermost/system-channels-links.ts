@@ -5,7 +5,11 @@ import {
   routeChannelsLink,
 } from "./route-channels-link.ts";
 
-type Delivery = { id: string; href: string };
+type Delivery = {
+  id: string;
+  href: string;
+  recipient?: { serverUrl: string; userId: string };
+};
 type QueueHead = Delivery & { waiting: number };
 type Observers = {
   onEmpty?: () => void;
@@ -80,7 +84,15 @@ export async function watchSystemChannelsLinks(
             else onWaiting?.(id, waiting);
             const route = await routeChannelsLink(href);
             if (signal.aborted) return;
-            await navigate({ id, href, route }, signal);
+            await navigate(
+              {
+                id,
+                href,
+                route,
+                ...(link.recipient && { recipient: link.recipient }),
+              },
+              signal,
+            );
             observedHead = undefined;
             if (signal.aborted) return;
             completed = link.id;
