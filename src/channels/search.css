@@ -659,6 +659,12 @@ dialog.search-query-editor[data-layout="screen"] {
     order: -1;
   }
 }
+@container search-screen (height > 200px) {
+  .search-query-editor[data-layout="screen"]:not([data-compact]) header h2 {
+    box-sizing: border-box;
+    padding-inline-end: 48px;
+  }
+}
 @container search-screen (max-height: 200px) {
   .search-query-editor[data-layout="screen"] header {
     min-height: 44px;

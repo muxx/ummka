@@ -38,13 +38,40 @@ async function checkSearchKeyboardResize(
   const previousFont = root.style.fontSize;
   const draft = query.value;
   try {
-    root.style.fontSize = "32px";
-    dialog.style.paddingBlock = "24px";
-    for (const height of [160, 260, 400, 260, 160]) {
+    dialog.style.width = "320px";
+    dialog.style.padding = "24px";
+    for (const [height, font] of [
+      [160, 32],
+      [260, 32],
+      [256, 26],
+      [400, 32],
+      [260, 32],
+      [160, 32],
+    ]) {
+      root.style.fontSize = font + "px";
       dialog.style.height = dialog.style.maxHeight = height + "px";
       await new Promise<void>((done) =>
         requestAnimationFrame(() => requestAnimationFrame(() => done())),
       );
+      if (!dialog.hasAttribute("data-compact")) {
+        const ui = within(dialog);
+        const heading = ui.getByRole("heading", { level: 2 });
+        const close = ui
+          .getByRole("button", { name: /Close search|Закрыть поиск/ })
+          .getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(heading);
+        if (
+          Array.from(text.getClientRects()).some(
+            (r) =>
+              r.right > close.left &&
+              r.left < close.right &&
+              r.top < close.bottom &&
+              r.bottom > close.top,
+          )
+        )
+          throw Error("Search heading overlaps Close");
+      }
       if (
         !dialog.open ||
         !dialog.isConnected ||
@@ -59,7 +86,8 @@ async function checkSearchKeyboardResize(
     }
   } finally {
     root.style.fontSize = previousFont;
-    dialog.style.removeProperty("padding-block");
+    dialog.style.removeProperty("padding");
+    dialog.style.removeProperty("width");
     dialog.style.removeProperty("height");
     dialog.style.removeProperty("max-height");
   }

@@ -317,10 +317,11 @@ export function SearchDialog({
       const queryHeight = row.getBoundingClientRect().height;
       modal.style.setProperty("--search-row-height", queryHeight + "px");
       // Use the available space, independent of the content being rearranged.
-      // Desktop controls are smaller than fullscreen touch targets.
+      // The fullscreen header can wrap onto two touch rows. Reserve a third
+      // for the query, and four em plus the form gaps for wrapped feedback.
       const fontSize = parseFloat(style.fontSize);
       const minimum = screen
-        ? Math.max(150, 8 * fontSize)
+        ? 3 * Math.max(44, 2 * fontSize) + 4 * fontSize + 24
         : Math.max(120, 7 * fontSize);
       const inline = available < minimum;
       if (inline === compact) return;
