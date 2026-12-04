@@ -120,6 +120,34 @@ test.each([1, 200, 201])(
   },
 );
 
+test("the signed gap page preserves a tied post ordered before the mounted boundary", async () => {
+  const upper = "a".repeat(26),
+    missing = "x".repeat(26),
+    lower = "b".repeat(26);
+  const order = [missing, upper, lower];
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order,
+      posts: Object.fromEntries(
+        order.map((id) => [
+          id,
+          { ...wire(id), create_at: id === lower ? 90 : 100 },
+        ]),
+      ),
+    }),
+  );
+  await refreshChannelHistory(api, writer, {
+    ...request,
+    kind: "gap",
+    postId: upper,
+    createAt: 100,
+  });
+  expect(writer.store).toHaveBeenCalledWith(
+    17,
+    expect.objectContaining({ order }),
+  );
+});
+
 test("inconsistent signed offsets cannot join a gap using an unseen boundary", async () => {
   const ids = Array.from({ length: 200 }, (_, i) =>
     i.toString(36).padStart(26, "0"),

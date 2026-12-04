@@ -9,12 +9,11 @@ pub(in crate::history) const NEWER: &str = "SELECT m.post_id FROM history_window
 pub(in crate::history) const RECENT_ID: &str =
     "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2 AND recent=1";
 
-pub(in crate::history) const FIRST_AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
+pub(in crate::history) const AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
     FROM json_each(?1) c
     CROSS JOIN history_window_post m ON m.post_id=c.value AND m.collapsed=?2
     CROSS JOIN history_window w ON w.id=m.window_id AND w.channel_id=?3
-    CROSS JOIN history_visible_post p ON p.id=m.post_id
-    ORDER BY m.created,m.tie,m.post_id LIMIT 1";
+    CROSS JOIN history_visible_post p ON p.id=m.post_id";
 
 /// Find at most one candidate per saved block before comparing disconnected blocks.
 pub(in crate::history) const FIRST_UNREAD: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
@@ -283,6 +282,7 @@ impl AccountHistory {
         channel: &str,
         collapsed: bool,
         candidates: &[String],
+        newest_first: bool,
         newer: u16,
         older: u16,
     ) -> Result<Option<WindowSlice>, HistoryError> {
@@ -294,8 +294,13 @@ impl AccountHistory {
         }
         let encoded = serde_json::to_string(candidates).map_err(|_| HistoryError::InvalidPost)?;
         self.read(|tx| {
+            let order = if newest_first {
+                "m.created DESC,m.tie DESC,m.post_id DESC"
+            } else {
+                "m.created,m.tie,m.post_id"
+            };
             let anchor: Option<Anchor> = tx
-                .prepare_cached(FIRST_AMONG)?
+                .prepare_cached(&format!("{AMONG} ORDER BY {order} LIMIT 1"))?
                 .query_row(params![encoded, collapsed, channel], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
                 })

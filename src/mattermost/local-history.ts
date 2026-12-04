@@ -22,6 +22,7 @@ export type ChannelWindowQuery = ChannelScope &
       }
     | {
         kind: "aroundFirst";
+        newestFirst?: boolean;
         candidates: readonly string[];
         newer: number;
         older: number;

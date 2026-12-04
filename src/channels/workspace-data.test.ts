@@ -290,6 +290,17 @@ test("uses the visible boundary, preserves equal timestamps and advances through
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+function candidateExtent(
+  rows: number[],
+  query: Extract<ChannelWindowQuery, { kind: "aroundFirst" }>,
+) {
+  const match = (n: number) => query.candidates.includes(id(n));
+  const row = query.newestFirst
+    ? rows.find(match)
+    : [...rows].reverse().find(match);
+  return row === undefined ? null : page([row]);
+}
+
 test("five older pages stay together through cached paging and a live refresh at the end", async () => {
   const ids = Array.from({ length: 380 }, (_, i) => 380 - i);
   const scope = { channelId: id(20), collapsedThreads: true };
@@ -301,6 +312,7 @@ test("five older pages stay together through cached paging and a live refresh at
     readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
       let start = 0,
         stop = 0;
+      if (query.kind === "aroundFirst") return candidateExtent(ids, query);
       if (query.kind === "latest") stop = query.limit;
       else if (query.kind === "around") {
         const anchor = ids.indexOf(Number(query.postId));
@@ -355,6 +367,52 @@ test("five older pages stay together through cached paging and a live refresh at
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test.each(["latest", "anchored"] as const)(
+  "reprojects all 360 visited ties after both endpoints move inside the %s page",
+  async (position) => {
+    const visited = Array.from({ length: 360 }, (_, i) => 400 - i);
+    const rows = [
+      ...visited.slice(1, 150),
+      visited[visited.length - 1],
+      visited[0],
+      ...visited.slice(150, -1),
+      40,
+    ];
+    const scope = { channelId: id(20), collapsedThreads: true };
+    const readChannelWindow = async (q: ChannelWindowQuery) => {
+      let a = 0,
+        b = 0;
+      if (q.kind === "latest") b = q.limit;
+      else if (q.kind === "around" || q.kind === "aroundFirst") {
+        const row =
+          q.kind === "around"
+            ? Number(q.postId)
+            : (q.newestFirst ? rows : [...rows].reverse()).find((n) =>
+                q.candidates.includes(id(n)),
+              );
+        if (row === undefined) return null;
+        const at = rows.indexOf(row);
+        a = Math.max(0, at - q.newer);
+        b = at + 1 + q.older;
+      } else throw Error("Unexpected query");
+      const result = page(rows.slice(a, b), rows[b] ?? null);
+      if (a) result.newer = { kind: "more", postId: id(rows[a - 1]) };
+      return result;
+    };
+    const result = await readCommittedTimeline(
+      { readChannelWindow },
+      scope,
+      position === "latest" ? "latest" : [id(visited[155])],
+      new AbortController().signal,
+      page(visited, 40),
+    );
+    expect(result.page?.posts.map((p) => Number(p.id))).toEqual(
+      rows.slice(0, -1),
+    );
+    expect(result.page?.older).toEqual({ kind: "more", postId: id(40) });
+  },
+);
+
 test("paging from a disconnected visit keeps both blocks and moves the gap after a deletion", async () => {
   const scope = { channelId: id(20), collapsedThreads: true };
   const signal = new AbortController().signal;
@@ -364,6 +422,7 @@ test("paging from a disconnected visit keeps both blocks and moves the gap after
     readPostAnchor: vi.fn(),
     refreshChannelHistory: vi.fn(),
     readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
+      if (q.kind === "aroundFirst") return candidateExtent(rows, q);
       if (q.kind === "latest")
         return page(
           rows.filter((id) => id >= 12),
@@ -422,6 +481,8 @@ test("paging the outer block fetches its missing neighbor before showing unrelat
       return { kind: "applied" as const };
     }),
     readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
+      if (query.kind === "aroundFirst")
+        return candidateExtent([50, 49, 30, 29, 28, 10, 9], query);
       if (query.kind === "latest") return page([50], 49);
       if (query.kind !== "around") throw Error("Unexpected query");
       if (query.visitedPosts && !fetched) {
@@ -496,13 +557,7 @@ test("the live projection retains surviving blocks across recent-window replacem
           blocks[0].slice(0, q.limit),
           blocks[0][q.limit] ?? (blocks[0].length ? 240 : 48),
         );
-      if (q.kind === "aroundFirst") {
-        const first = blocks
-          .flat()
-          .filter((n) => q.candidates.includes(id(n)))
-          .at(-1);
-        return first ? page([first]) : null;
-      }
+      if (q.kind === "aroundFirst") return candidateExtent(blocks.flat(), q);
       if (q.kind !== "around") throw Error("Unexpected query");
       const anchor = Number(q.postId);
       const group = blocks.find((b) => b.includes(anchor));

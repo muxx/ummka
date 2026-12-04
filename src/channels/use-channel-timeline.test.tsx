@@ -1395,9 +1395,7 @@ test("an edge of an older slice retains the next visible surviving post; losing 
   const view = open(native, { online: false });
   await waitFor(() => expect(view.result.current.page).toBe(before));
   view.result.current.viewport.current = viewport([root.id, old.id], true);
-  native.readChannelWindow
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(kept);
+  native.readChannelWindow.mockResolvedValueOnce(null).mockResolvedValue(kept);
   await act(async () => native.notify(channelId));
   expect(view.result.current.page).toBe(kept);
   view.rerender({ online: true });
@@ -1406,6 +1404,7 @@ test("an edge of an older slice retains the next visible surviving post; losing 
   view.rerender({ online: false });
   expect(
     native.readChannelWindow.mock.calls
+      .filter(([q]) => q.kind === "around")
       .slice(-2)
       .map(([q]) => q.kind === "around" && q.postId),
   ).toEqual([root.id, old.id]);
@@ -1438,7 +1437,11 @@ test("a scroll while SQLite is reading picks the new visible anchor and ignores 
   view.result.current.viewport.current = viewport([old.id]);
   await act(async () => slow.resolve(original));
   expect(view.result.current.page).toBe(next);
-  expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+  expect(
+    native.readChannelWindow.mock.calls
+      .filter(([q]) => q.kind === "around")
+      .at(-1)?.[0],
+  ).toMatchObject({
     kind: "around",
     postId: old.id,
   });
@@ -1798,6 +1801,11 @@ test("two live-end updates preserve both blocks after paging away from the unrea
     older: { kind: "end" as const },
   };
   native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "aroundFirst") {
+      const rows = full.posts.filter((p) => q.candidates.includes(p.id));
+      const match = q.newestFirst ? rows[0] : rows.at(-1);
+      return match ? page(match) : null;
+    }
     if (q.kind === "unread") return gap;
     if (q.kind === "latest") return { ...full, posts: [newer] };
     if (q.kind === "around" && q.visitedPosts) {

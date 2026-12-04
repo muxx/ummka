@@ -131,7 +131,7 @@ async function readGapPage(
     if (index >= 0 && index < order.length - 1)
       return {
         ...response,
-        order: order.slice(index),
+        order,
         nextPostId: undefined,
         prevPostId: undefined,
         firstInaccessiblePostTime: cutoff,

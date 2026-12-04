@@ -25,6 +25,10 @@ export async function readVisitedSpan(
 ): Promise<LocalChannelWindow> {
   if (!previous?.posts.length || !page.posts.length) return page;
   const mounted = new Set(page.posts.map((post) => post.id));
+  if (previous.posts.every((post) => mounted.has(post.id))) return page;
+  const candidates = [
+    ...new Set([...mounted, ...previous.posts.map((post) => post.id)]),
+  ];
   const blocks = visitedBlockScope(
     previous,
     Boolean(page.gapsBefore?.length) ||
@@ -34,8 +38,22 @@ export async function readVisitedSpan(
   let result = page;
   for (const direction of ["newer", "older"] as const) {
     const older = direction === "older";
-    const limit = previous.posts[older ? previous.posts.length - 1 : 0];
-    const outside = previous[direction];
+    if (!disjoint && result[direction].kind !== "more") continue;
+    signal.throwIfAborted();
+    const extent = await account.readChannelWindow({
+      ...scope,
+      kind: "aroundFirst",
+      candidates,
+      newestFirst: !older,
+      newer: 0,
+      older: 0,
+    });
+    signal.throwIfAborted();
+    if (!extent) continue;
+    if (extent.firstInaccessiblePostTime > page.firstInaccessiblePostTime)
+      return restrictedPage(result, extent.firstInaccessiblePostTime);
+    const limit = extent.posts[0];
+    if (!limit) continue;
     while (!mounted.has(limit.id)) {
       signal.throwIfAborted();
       const edge = result[direction];
@@ -48,12 +66,6 @@ export async function readVisitedSpan(
       )
         break;
       if (!disjoint && (edge.kind !== "more" || mounted.has(edge.postId)))
-        break;
-      if (
-        edge.kind === "more" &&
-        outside.kind === "more" &&
-        edge.postId === outside.postId
-      )
         break;
       const size = localHistoryWindowLimit - 1;
       const slice = await account.readChannelWindow({
@@ -80,7 +92,6 @@ export async function readVisitedSpan(
       let after: LocalPost | undefined;
       for (const post of ordered.slice(1)) {
         if (
-          (outside.kind === "more" && post.id === outside.postId) ||
           (older
             ? post.createAt < limit.createAt
             : post.createAt > limit.createAt) ||

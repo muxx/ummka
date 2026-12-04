@@ -49,6 +49,8 @@ pub(crate) enum ChannelWindowQuery {
         older: u16,
     },
     AroundFirst {
+        #[serde(default)]
+        newest_first: bool,
         channel_id: String,
         collapsed_threads: bool,
         candidates: Vec<String>,
@@ -103,6 +105,7 @@ impl ChannelWindowQuery {
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => history
                 .read_unread_window(&channel_id, collapsed_threads, last_viewed_at, newer, older),
             Self::AroundFirst {
+                newest_first,
                 channel_id,
                 collapsed_threads,
                 candidates,
@@ -113,6 +116,7 @@ impl ChannelWindowQuery {
                     &channel_id,
                     collapsed_threads,
                     &candidates,
+                    newest_first,
                     newer,
                     older,
                 ),

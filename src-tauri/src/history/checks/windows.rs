@@ -453,7 +453,7 @@ fn upgrade_and_plans(root: &Path) -> Result<(), HistoryError> {
 
 #[test]
 fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), HistoryError> {
-    use crate::history::windows::read::FIRST_AMONG;
+    use crate::history::windows::read::AMONG;
 
     let root = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
     let identity = account(URL, ALICE);
@@ -467,11 +467,15 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
         &page(WindowSource::Latest, &[(A, 100), (C, 100)]),
     )?;
     let chosen = view
-        .read_window_around_first(CHANNEL, false, &[C.into(), A.into(), B.into()], 2, 0)?
+        .read_window_around_first(CHANNEL, false, &[C.into(), A.into(), B.into()], false, 2, 0)?
         .unwrap();
     assert_eq!(ids(&chosen), [A, C, B]);
+    let newest = view
+        .read_window_around_first(CHANNEL, false, &[C.into(), A.into(), B.into()], true, 0, 0)?
+        .unwrap();
+    assert_eq!(ids(&newest), [A]);
     assert!(
-        view.read_window_around_first(CHANNEL, true, &[B.into()], 2, 0)?
+        view.read_window_around_first(CHANNEL, true, &[B.into()], false, 2, 0)?
             .is_none()
     );
 
@@ -484,7 +488,7 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
             SELECT printf('%026d',n),?1,?2,200,200,0,'','unread','',0 FROM items", params![D, ALICE])?;
         tx.execute("INSERT INTO history_window_post SELECT id,0,?1,create_at,CAST(id AS INTEGER) FROM history_post WHERE channel_id=?2", params![window, D])?;
         tx.execute_batch("ANALYZE")?;
-        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {FIRST_AMONG}"))?;
+        let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {AMONG} ORDER BY m.created,m.tie,m.post_id LIMIT 1"))?;
         let plan = plan.query_map(params!["[]",false,D], |row| row.get::<_, String>(3))?
             .collect::<rusqlite::Result<Vec<_>>>()?.join(" ");
         assert!(plan.contains("SEARCH m USING PRIMARY KEY (post_id=? AND collapsed=?)") && !plan.contains("SCAN m"), "{plan}");
@@ -496,27 +500,27 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
         range.insert(0, B.into());
         range.insert(0, F.into());
         let chosen = view
-            .read_window_around_first(D, false, &range, 30, 30)?
+            .read_window_around_first(D, false, &range, false, 30, 30)?
             .unwrap();
         assert_eq!(chosen.posts.last().map(|post| &post.id), Some(&expected));
         assert_eq!(chosen.posts.len(), 31);
         assert_eq!(
             ids(&view
-                .read_window_around_first(CHANNEL, false, &range, 0, 0)?
+                .read_window_around_first(CHANNEL, false, &range, false, 0, 0)?
                 .unwrap()),
             [B]
         );
     }
     assert!(
-        view.read_window_around_first(D, false, &[], 30, 30)?
+        view.read_window_around_first(D, false, &[], false, 30, 30)?
             .is_none()
     );
     assert!(
-        view.read_window_around_first(D, false, &[F.into()], 30, 30)?
+        view.read_window_around_first(D, false, &[F.into()], false, 30, 30)?
             .is_none()
     );
     assert!(matches!(
-        view.read_window_around_first(D, false, &["wrong id".into()], 30, 30),
+        view.read_window_around_first(D, false, &["wrong id".into()], false, 30, 30),
         Err(HistoryError::InvalidPost)
     ));
     drop(view);
@@ -529,7 +533,7 @@ fn first_unread_window_uses_committed_ties_and_scoped_ids() -> Result<(), Histor
     let mut other = AccountHistory::open(root.path(), &other_identity)?;
     assert!(
         other
-            .read_window_around_first(D, false, &[expected], 30, 30)?
+            .read_window_around_first(D, false, &[expected], false, 30, 30)?
             .is_none()
     );
     Ok(())
@@ -648,12 +652,12 @@ fn signed_page_containing_the_gap_anchor_joins_a_same_time_post_without_losing_o
         .read_visited_window(CHANNEL, false, A, 0, 60, &visited)?
         .unwrap();
     assert_eq!(before.gaps_before, [B]);
-    let mut bridge = page(focus(B), &[(B, 100), (C, 100), (D, 90)]);
+    let mut bridge = page(focus(B), &[(F, 100), (B, 100), (C, 100), (D, 90)]);
     bridge.prev_post_id = None;
     bridge.next_post_id = None;
     apply(&mut view, &bridge)?;
     let joined = view.read_latest_window(CHANNEL, false, 60)?.unwrap();
-    assert_eq!(ids(&joined), [A, B, C, D]);
+    assert_eq!(ids(&joined), [A, F, B, C, D]);
     assert!(joined.gaps_before.is_empty());
     assert_eq!(joined.older, WindowEdge::More(E.into()));
     Ok(())
