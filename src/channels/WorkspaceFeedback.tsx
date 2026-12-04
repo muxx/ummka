@@ -25,6 +25,7 @@ export function useWorkspaceFeedback(
 ) {
   const owner = useMemo(() => ({ account, teamId }), [account, teamId]);
   const active = useRef<typeof owner | null>(null);
+  const activeRoutes = useRef<readonly string[]>([]);
   const [feedback, setFeedback] = useState<{
     owner: typeof owner;
     message: string;
@@ -46,7 +47,13 @@ export function useWorkspaceFeedback(
 
   const report = useCallback<ReportWorkspaceFeedback>(
     (message, options = {}) => {
-      if (active.current !== owner || owner.account.lifetime?.aborted) return;
+      if (
+        active.current !== owner ||
+        owner.account.lifetime?.aborted ||
+        (options.route !== undefined &&
+          !activeRoutes.current.includes(options.route))
+      )
+        return;
       setFeedback((previous) => ({
         owner,
         message,
@@ -57,9 +64,11 @@ export function useWorkspaceFeedback(
     },
     [owner],
   );
-  const discardOtherRoute = useCallback((route: string) => {
+  const setActiveRoutes = useCallback((routes: readonly string[]) => {
+    activeRoutes.current = routes;
     setFeedback((current) =>
-      current?.options.route !== undefined && current.options.route !== route
+      current?.options.route !== undefined &&
+      !routes.includes(current.options.route)
         ? null
         : current,
     );
@@ -79,7 +88,7 @@ export function useWorkspaceFeedback(
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  return { notice, report, discardOtherRoute };
+  return { notice, report, setActiveRoutes };
 }
 
 export function WorkspaceFeedback({

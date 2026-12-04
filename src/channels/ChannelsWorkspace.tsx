@@ -453,6 +453,7 @@ function signedChannelPage(
   return { removed, forward };
 }
 
+const threadListFeedbackRoute = "thread-list";
 const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
@@ -549,7 +550,7 @@ export function ChannelsWorkspace({
   const {
     notice: feedback,
     report: reportFeedback,
-    discardOtherRoute,
+    setActiveRoutes,
   } = useWorkspaceFeedback(connection, team.id);
   const archivePolicy = policy.server.value?.search?.archivedChannels;
   const browser = workspace.messages.browser;
@@ -4138,10 +4139,13 @@ export function ChannelsWorkspace({
     presentationScope,
     inbox.visible || channel ? displayedTitle : (selectedLabel ?? ""),
   );
-  useLayoutEffect(
-    () => discardOtherRoute(presentationScope),
-    [discardOtherRoute, presentationScope],
-  );
+  useLayoutEffect(() => {
+    setActiveRoutes(
+      inbox.visible
+        ? [presentationScope, threadListFeedbackRoute]
+        : [presentationScope],
+    );
+  }, [setActiveRoutes, presentationScope, inbox.visible]);
   const actions = usePostActionScope(
     presentationScope,
     workspace.serverUrl,
@@ -6166,7 +6170,7 @@ export function ChannelsWorkspace({
                 report: (message, options) =>
                   reportFeedback(message, {
                     ...options,
-                    route: presentationScope,
+                    route: threadListFeedbackRoute,
                   }),
                 account: connection,
                 reads: workspace.threadReads,
@@ -6570,14 +6574,7 @@ export function ChannelsWorkspace({
           : undefined}
       </span>
       <WorkspaceFeedback
-        notice={
-          revocationActive ||
-          resultRevocation ||
-          (feedback?.options.route !== undefined &&
-            feedback.options.route !== presentationScope)
-            ? null
-            : feedback
-        }
+        notice={revocationActive || resultRevocation ? null : feedback}
       />
       {resultRevocation && (
         <FeedbackNotice role="status">
