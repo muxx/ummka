@@ -710,6 +710,17 @@ export async function openAccountRestConnection(
     if (![userId, teamId, channelId].every(isMattermostId))
       throw new TypeError("Invalid Mattermost conversation identity.");
   }
+  const readJoinedTeams = () =>
+    invoke<JoinedTeams | null>("read_joined_teams", { rid });
+  const readStateTeams = (
+    preferred: string,
+    channels: readonly string[] | null,
+  ) =>
+    invoke<Record<string, string[]>>("read_state_teams", {
+      rid,
+      preferred,
+      channels,
+    });
   const readTeamSidebar = (teamId: string) =>
     invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
   function refreshTeamSidebar(
@@ -868,6 +879,37 @@ export async function openAccountRestConnection(
     } finally {
       if (totalsLoad !== null) await cancel(totalsLoad);
     }
+  }
+  function checkAddressedChannel(
+    team: string,
+    id: string,
+    delivery: AbortSignal,
+    check: ReadStateCheck,
+    publish: (marks: readonly ChannelVisitReceipt[]) => void,
+  ) {
+    let candidate = team;
+    return check(
+      `channel/${id}`,
+      async (signal) => {
+        const mark = await loadChannelMember(candidate, id, signal, {
+          includeTotals: true,
+        });
+        signal.throwIfAborted();
+        if (mark) {
+          publish([mark]);
+          return;
+        }
+        // A newer count can supersede this read. Only a change of membership
+        // requires another signed request, through the remaining joined catalog.
+        const [retained] = Object.keys(await readStateTeams(candidate, [id]));
+        signal.throwIfAborted();
+        if (retained && retained !== candidate) {
+          candidate = retained;
+          return false;
+        }
+      },
+      delivery,
+    );
   }
   const channelReads = accountChannelReadState(config, userId, readWhileOpen);
   const visibility = storedConversationVisibility(
@@ -2510,9 +2552,7 @@ export async function openAccountRestConnection(
       }
     },
     readJoinedTeams() {
-      return readWhileOpen(() =>
-        invoke<JoinedTeams | null>("read_joined_teams", { rid }),
-      );
+      return readWhileOpen(readJoinedTeams);
     },
     readRecentEmoji() {
       return readWhileOpen(() =>
@@ -2844,10 +2884,7 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (lifetime) => {
         const owner = new AbortController();
         const active = AbortSignal.any([lifetime, owner.signal]);
-        const targets = await invoke<Record<string, string[]>>(
-          "read_state_teams",
-          { rid, preferred: teamId, channels },
-        );
+        const targets = await readStateTeams(teamId, channels);
         active.throwIfAborted();
         const checks =
           channels === null
@@ -2857,6 +2894,7 @@ export async function openAccountRestConnection(
                     lifetime: accountLifetime.signal,
                     refreshTeamSidebar,
                     readTeamSidebar,
+                    readJoinedTeams,
                   },
                   id,
                   active,
@@ -2867,17 +2905,7 @@ export async function openAccountRestConnection(
               )
             : Object.entries(targets).flatMap(([team, ids]) =>
                 ids.map((id) =>
-                  check(
-                    `channel/${id}`,
-                    async (signal) => {
-                      const mark = await loadChannelMember(team, id, signal, {
-                        includeTotals: true,
-                      });
-                      signal.throwIfAborted();
-                      if (mark) publish([mark]);
-                    },
-                    active,
-                  ),
+                  checkAddressedChannel(team, id, active, check, publish),
                 ),
               );
         try {

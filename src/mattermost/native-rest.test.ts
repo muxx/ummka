@@ -3216,6 +3216,144 @@ test.each(["held catalog", "held retry"] as const)(
   },
 );
 
+test("a departed team's transient catalog retry stops after its signed roster disappears", async () => {
+  vi.useFakeTimers();
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const team = "t".repeat(26);
+  let joined = true,
+    reservations = 0;
+  ipc.mockImplementation(async (op) => {
+    if (op === "read_state_teams") return joined ? { [team]: [] } : {};
+    if (op === "begin_sidebar_load") {
+      reservations++;
+      return joined ? 1 : null;
+    }
+    if (op === "read_joined_teams")
+      return { teams: joined ? [{ id: team }] : [], selectedTeam: null };
+  });
+  const http = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockRejectedValue(new ResponseError(new Response(null, { status: 503 })));
+  const report = vi.fn();
+  const check = createReadStateChecks(account.lifetime, (run) => run(), report);
+  const reconcile = () =>
+    account.refreshReadSidebars(team, null, account.lifetime, vi.fn(), check);
+  try {
+    await reconcile();
+    joined = false;
+    await reconcile();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reservations).toBe(2);
+    expect(http).toHaveBeenCalledOnce();
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    http.mockRestore();
+    await account.close();
+    vi.useRealTimers();
+  }
+});
+
+test.each([
+  "before reservation",
+  "before totals",
+  "before publication",
+  "last team",
+])(
+  "an addressed shared conversation follows current membership (%s)",
+  async (change) => {
+    vi.useFakeTimers();
+    const first = "a".repeat(26),
+      second = "b".repeat(26),
+      id = "d".repeat(26),
+      userId = "u".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    let joined = true,
+      order = 0;
+    const loads = new Map<number, string>();
+    const committed: string[] = [];
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") {
+        if (joined) {
+          if (change === "before reservation" || change === "last team")
+            joined = false;
+          return { [first]: [id] };
+        }
+        return change === "last team" ? {} : { [second]: [id] };
+      }
+      if (op === "begin_channel_member_load") {
+        const { teamId } = args as { teamId: string };
+        if (!joined && teamId === first) return null;
+        loads.set(++order, teamId);
+        return order;
+      }
+      if (op === "store_channel_member_counts") {
+        const { load, data } = args as {
+          load: number;
+          data: { totals: object };
+        };
+        if (joined) {
+          joined = false;
+          return null;
+        }
+        committed.push(loads.get(load)!);
+        return {
+          memberOrder: "42",
+          totalOrder: "43",
+          channel: { id, ...data, ...data.totals },
+        };
+      }
+    });
+    const member = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockResolvedValue({ userId, channelId: id, msgCount: 3 });
+    const total = vi
+      .spyOn(ChannelsApi.prototype, "getChannel")
+      .mockResolvedValue({
+        id,
+        type: "D",
+        teamId: "",
+        totalMsgCount: 4,
+        totalMsgCountRoot: 4,
+      });
+    const report = vi.fn(),
+      publish = vi.fn();
+    const check = createReadStateChecks(
+      account.lifetime,
+      (run) => run(),
+      report,
+    );
+    try {
+      await account.refreshReadSidebars(
+        first,
+        [id],
+        account.lifetime,
+        publish,
+        check,
+      );
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(committed).toEqual(change === "last team" ? [] : [second]);
+      expect(publish).toHaveBeenCalledTimes(committed.length);
+      expect(member).toHaveBeenCalledTimes(
+        change === "last team" ? 0 : change === "before reservation" ? 1 : 2,
+      );
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      member.mockRestore();
+      total.mockRestore();
+      await account.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a visit stores only its signed membership while departure and an absent catalog row issue no member read", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(

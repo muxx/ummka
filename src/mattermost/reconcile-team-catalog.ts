@@ -1,4 +1,5 @@
 import type { ResponseError } from "../../vendor/mattermost/index.js";
+import type { JoinedTeams } from "./joined-teams.ts";
 import type { ReadStateCheck } from "./native-rest.ts";
 import { sidebarReadsFor } from "./sidebar-read-queue.ts";
 import { personalReadReceipts, type TeamSidebar } from "./team-sidebar.ts";
@@ -12,6 +13,7 @@ export type ReadCatalogView = {
 export function reconcileTeamCatalog(
   account: {
     lifetime: AbortSignal;
+    readJoinedTeams: () => Promise<JoinedTeams | null>;
     refreshTeamSidebar: (id: string, signal: AbortSignal) => Promise<boolean>;
     readTeamSidebar: (id: string) => Promise<TeamSidebar | null>;
   },
@@ -26,7 +28,12 @@ export function reconcileTeamCatalog(
     (signal) =>
       sidebarReadsFor(account.lifetime, id).passive(signal, async (current) => {
         const show = viewFor?.(id)?.begin();
-        if (!(await account.refreshTeamSidebar(id, current))) return false;
+        if (!(await account.refreshTeamSidebar(id, current))) {
+          current.throwIfAborted();
+          const joined = await account.readJoinedTeams();
+          current.throwIfAborted();
+          return !joined?.teams.some((team) => team.id === id);
+        }
         const sidebar = await account.readTeamSidebar(id);
         current.throwIfAborted();
         if (sidebar) show?.(sidebar);
