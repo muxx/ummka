@@ -294,6 +294,24 @@ export function createComposerFileWorkspace(
             if (choice.kind === "added") added.push(choice.file);
             else refused.push(choice);
           }
+          if (added.length) {
+            hasSelection = true;
+            const starts = await Promise.allSettled(
+              added.map(({ id }) => workspace.startUpload(id, policy)),
+            );
+            if (typeof source === "object" && "images" in source) {
+              const deniedAtStart = starts.some((result) =>
+                result.status === "rejected"
+                  ? result.reason === "permission_denied"
+                  : result.value.upload.kind === "failed" &&
+                    result.value.upload.failure.kind === "permissionDenied",
+              );
+              if (deniedAtStart) {
+                await Promise.all(added.map(({ id }) => workspace.remove(id)));
+                throw "permission_denied";
+              }
+            }
+          }
           if (refused.length) {
             publish({
               notice: {
@@ -304,12 +322,6 @@ export function createComposerFileWorkspace(
             });
             announce({ kind: "refused" });
           }
-          if (!added.length) return;
-          hasSelection = true;
-          // Even a lost start response is reconciled by reading the native snapshot.
-          await Promise.allSettled(
-            added.map(({ id }) => workspace.startUpload(id, policy)),
-          );
         });
       },
       async retry(file: DraftFile, policy: Allowed) {

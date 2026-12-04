@@ -522,3 +522,44 @@ test("adoption passes the shown revision and ordered selection on the same nativ
   expect(native.read).not.toHaveBeenCalled();
   space.close();
 });
+
+test("denial at paste upload startup removes the batch and preserves prior attachments", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  const existing = { ...ready, id: "previous" };
+  const sibling = { ...selected, id: "second-paste" };
+  native.choose.mockResolvedValue([
+    { kind: "added", file: selected },
+    { kind: "added", file: sibling },
+    { kind: "tooLarge", document: { ...selected.document, size: "101" } },
+  ]);
+  native.startUpload.mockResolvedValueOnce(reading).mockResolvedValueOnce({
+    ...sibling,
+    upload: {
+      kind: "failed",
+      failure: { kind: "permissionDenied", canRetry: false, status: 403 },
+    },
+  });
+  native.read.mockResolvedValue({
+    files: [existing],
+    channelDenial: { revision: "observed", status: 403 },
+  });
+  expect(
+    await draft.choose(allowed, {
+      images: [1, 1, 101].map(
+        (size) =>
+          new File([new Uint8Array(size)], "img.png", { type: "image/png" }),
+      ),
+    }),
+  ).toBe(false);
+  expect(native.remove.mock.calls).toEqual([
+    [channel, selected.id],
+    [channel, sibling.id],
+  ]);
+  expect(draft.snapshot()).toMatchObject({
+    denied: true,
+    files: [existing],
+    notice: null,
+  });
+  space.close();
+});
