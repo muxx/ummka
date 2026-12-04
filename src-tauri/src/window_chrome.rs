@@ -223,7 +223,6 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         return;
                     }
                     Change::Exited => {
-                        crate::window_state::save_fullscreen(&app, false);
                         // Tao restores the native style and can replace WebKit's responder
                         // in this same notification. Run after the delegate returns.
                         let window = window.clone();
@@ -240,7 +239,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&restore) };
                         return publish(&app, Chrome::Windowed);
                     }
-                    Change::Entered => crate::window_state::save_fullscreen(&app, true),
+                    Change::Entered => crate::window_state::record_fullscreen_entry(&app),
                     _ => {}
                 }
 
