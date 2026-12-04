@@ -125,11 +125,37 @@ export async function checkSystemPaste(
         field.selectionEnd === end,
       "Oversized paste changed the draft",
     );
+    // The refusal is visible before the native workspace finishes rereading its snapshot.
+    await waitFor(() =>
+      check(
+        ui
+          .getByRole("button", { name: "Attach a file" })
+          .getAttribute("aria-disabled") !== "true",
+        "The refused paste did not release its workspace",
+      ),
+    );
   }
   await invoke("prepare_draft_picker_fixture", {
     choice: { composerPaste: { mixed: false } },
   });
-  const retry = await ui.findByRole("button", { name: /^Retry uploading / });
+  const retry = await waitFor(
+    () => {
+      const button = ui.queryByRole("button", { name: /^Retry uploading / });
+      const feedback = [
+        ...form.querySelectorAll(
+          ".draft-attachments, .draft-attachment-note, .draft-submit-error",
+        ),
+      ]
+        .map((node) => node.textContent)
+        .join(" ");
+      check(
+        button,
+        "Missing pasted-image retry control. Attachment state: " + feedback,
+      );
+      return button;
+    },
+    { timeout: 8000 },
+  );
   check(
     document.activeElement === field &&
       field.value === old &&
