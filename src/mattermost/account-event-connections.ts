@@ -41,11 +41,16 @@ function channelViewDelivery(
   const invalid = new Set<string>();
   let discarding: Promise<void> | undefined;
   function discardOverflow() {
-    if (!invalid.size || discarding) return discarding;
+    if (discarding || !invalid.size) return discarding;
     async function discard() {
       for (const channel of invalid) {
-        await discardHistory(channel);
         invalid.delete(channel);
+        try {
+          await discardHistory(channel);
+        } catch (error) {
+          invalid.add(channel);
+          throw error;
+        }
       }
     }
     discarding = discard().finally(() => {
@@ -78,6 +83,8 @@ function channelViewDelivery(
       if (changed.size + posted.size > recoveryLimit) {
         recoverUnreadChannel = change.channelId;
         for (const row of changed.values()) invalid.add(row.channelId);
+        // Retry failed evictions on the view’s own backoff.
+        void discardOverflow()?.catch(() => {});
         // Keep both ends of the live interval. The unread and latest pages
         // supply confirmed timestamps and authors for the jump after recovery.
         const first = posted.values().next().value;
@@ -116,7 +123,7 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        if (invalid.size) {
+        if (invalid.size || discarding) {
           await discardOverflow();
           continue;
         }
@@ -149,8 +156,6 @@ function channelViewDelivery(
         return;
       }
       compact(notice);
-      // Compaction can also follow a failed view read after its receipt was acknowledged.
-      void discardOverflow()?.catch(() => {});
       timer = setTimeout(() => {
         timer = undefined;
         void drain();
@@ -175,9 +180,7 @@ function channelViewDelivery(
       if (backlog.length >= 64) compact();
       if (snapshot) preservePosts(notice);
       else backlog.push(notice);
-      const local = discardOverflow();
       void drain();
-      return local;
     },
   };
 }
@@ -223,7 +226,7 @@ function shareAccountEvents(
         async (notice, delivery) => {
           if (signal.aborted || delivery.aborted) return;
           listener.notice(account, notice, delivery);
-          await deliveryToView?.receive(notice);
+          deliveryToView?.receive(notice);
         },
         signal,
         (value) => {

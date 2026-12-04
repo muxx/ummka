@@ -546,9 +546,10 @@ test("history backoff ignores peer channel traffic and bounds active-channel rec
   try {
     let receive!: Parameters<Account["observeChannelEvents"]>[0];
     const lifetime = new AbortController().signal;
+    const eviction = deferred<void>();
     const discard = vi
       .fn<(channelId: string) => Promise<void>>()
-      .mockResolvedValue(undefined);
+      .mockImplementation(() => eviction.promise);
     vi.mocked(openAccountRestConnection).mockResolvedValue({
       lifetime,
       close: async () => {},
@@ -606,10 +607,22 @@ test("history backoff ignores peer channel traffic and bounds active-channel rec
         },
         lifetime,
       );
-    expect(listener.notice).toHaveBeenCalledTimes(4496);
+    await receive(
+      {
+        kind: "posts",
+        changes: [
+          { kind: "edited", channelId: "peer", postId: "next", rootId: null },
+        ],
+      },
+      lifetime,
+    );
+    expect(listener.notice).toHaveBeenCalledTimes(4497);
     expect(discard.mock.calls.every((args) => args[0] === "open")).toBe(true);
     expect(discard).toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
+    expect(apply).toHaveBeenCalledOnce();
+    eviction.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     const notices = apply.mock.calls.map(([notice]) => notice);
     expect(notices.at(-1)).toEqual({
       kind: "reconcile",

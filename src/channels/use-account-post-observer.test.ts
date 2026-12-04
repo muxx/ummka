@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
 import { useAccountPostObserver } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -62,6 +63,43 @@ test.each<ChannelEventNotice>([
     notice,
     expect.any(AbortSignal),
   );
+});
+
+test("finished workspace deliveries detach their listener from a mounted target in older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const { observe, account } = observer();
+  const { result, unmount } = renderHook(() =>
+    useAccountPostObserver(account, session),
+  );
+  try {
+    const [receive, owner] = observe.mock.calls[0];
+    const target = new AbortController().signal;
+    const add = vi.spyOn(target, "addEventListener"),
+      remove = vi.spyOn(target, "removeEventListener");
+    result.current.active.current = {
+      signal: target,
+      apply: async () => {},
+      suppressDesktopNotification: () => false,
+    };
+    for (let i = 0; i < 8; i++)
+      await receive(
+        {
+          kind: "posts",
+          changes: [
+            { kind: "edited", channelId: "c", rootId: null, postId: String(i) },
+          ],
+        },
+        owner,
+      );
+    expect(add).toHaveBeenCalledTimes(8);
+    expect(remove).toHaveBeenCalledTimes(8);
+  } finally {
+    unmount();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
 });
 
 test("delivery waits for the first real write and the next batch starts only after it finishes", async () => {
