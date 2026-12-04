@@ -28,6 +28,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
@@ -45,6 +46,7 @@ import type {
   ComposerDraft,
   DraftLocation,
 } from "../mattermost/native-rest.ts";
+import * as accountRest from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
@@ -398,6 +400,7 @@ function mount(
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
+    notifySourceChanged: changes.sourceChanged,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,
@@ -8532,6 +8535,117 @@ test("the open channel reserves reconciled posts until their own signed addresse
   expect(jump()).toBeNull();
 });
 
+test.each([false, true])(
+  "the unread jump survives snapshot recovery (overflow: %s)",
+  async (overflow) => {
+    const { account, target, pane, peer } = await unreadWorkspace();
+    type Account = Awaited<
+      ReturnType<typeof accountRest.openAccountRestConnection>
+    >;
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const stop = new AbortController();
+    const open = vi
+      .spyOn(accountRest, "openAccountRestConnection")
+      .mockResolvedValue({
+        ...account,
+        lifetime: stop.signal,
+        discardChannelHistory: vi.fn(async () => {}),
+        refreshWorkspaceServerPolicy: async () => true,
+        observeChannelEvents: (apply: typeof receive) => {
+          receive = apply;
+          return new Promise<void>(() => {});
+        },
+        close: async () => {},
+      } as unknown as Account);
+    const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+    const pool = accountEventConnections(listener);
+    try {
+      const lease = await pool.acquire("https://winter.test", foreign);
+      let fail = true;
+      const watching = lease.observeChannelEvents(async (notice, signal) => {
+        if (fail) {
+          fail = false;
+          throw Error("offline");
+        }
+        if (notice.kind === "posts" || notice.kind === "reconcile")
+          await target().apply(notice, signal);
+      }, stop.signal);
+      await act(async () => {
+        if (overflow) {
+          for (let i = 0; i < 125; i++)
+            await receive(
+              {
+                kind: "posts",
+                changes: [
+                  {
+                    kind: "edited",
+                    postId: String(i),
+                    channelId: general,
+                    rootId: null,
+                  },
+                ],
+              },
+              stop.signal,
+            );
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                { ...liveRoot, postId: "own-before", authorId: userId },
+              ],
+            },
+            stop.signal,
+          );
+        }
+        await receive(
+          { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+          stop.signal,
+        );
+        if (overflow) {
+          await receive({ kind: "posts", changes: [liveReply] }, stop.signal);
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "edited",
+                  postId: "last-edit",
+                  channelId: general,
+                  rootId: null,
+                },
+              ],
+            },
+            stop.signal,
+          );
+        }
+      });
+      expect(listener.notice).toHaveBeenCalledTimes(overflow ? 129 : 1);
+      expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+      const jump = await screen.findByRole(
+        "button",
+        { name: "New messages" },
+        { timeout: 4000 },
+      );
+      const row = screen.getByText(peer.message).closest("article");
+      expect(
+        screen
+          .getByRole("separator", { name: "Unread messages" })
+          .closest("[data-live-unread]")?.nextElementSibling,
+      ).toBe(row);
+      expect(pane.scrollTop).toBe(42);
+      fireEvent.click(jump);
+      expect(document.activeElement).toBe(row);
+      stop.abort();
+      await watching;
+      await lease.close();
+    } finally {
+      stop.abort();
+      pool.close();
+      open.mockRestore();
+    }
+  },
+);
+
 test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {
   const { account, deliver, pane, peer } = await unreadWorkspace({
     focusedTail: "complete",
@@ -11029,6 +11143,15 @@ test("reaction notices schedule exact visible rows across both panes and leave t
   const opened = live.account.refreshLivePostReactions.mock.lastCall?.[0];
   expect(opened).toContainEqual(hiddenAddress);
   expect(opened).not.toContainEqual(otherChannel);
+  live.account.refreshLivePostReactions.mockClear();
+  live.account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  await act(async () => target.apply({ kind: "reconcile" }, target.signal));
+  await waitFor(() =>
+    expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
+      expect.arrayContaining([rootAddress, replyAddress]),
+      target.signal,
+    ),
+  );
 });
 
 test("changing the open root inside one channel cancels the previous focused event read", async () => {
@@ -11070,6 +11193,56 @@ const removedOpenRoot = {
   postId: root.id,
   rootId: null,
 };
+
+test("a signed deletion locks the open draft while history reconciliation is still blocked", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  const pane = within(await openThread());
+  const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const text = "Keep the last line to copy";
+  fireEvent.change(field, { target: { value: text } });
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  account.refreshChannelHistory.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    throw Error("offline");
+  });
+  const mounted = target();
+  const snapshot = mounted
+    .apply({ kind: "reconcile" }, mounted.signal)
+    .catch(() => {});
+  try {
+    await entered.promise;
+    act(() =>
+      account.notifySourceChanged(general, {
+        kind: "deleted",
+        postId: root.id,
+        rootId: null,
+      }),
+    );
+    const locked = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked).toBe(field);
+    expect(locked.readOnly).toBe(true);
+    locked.select();
+    expect(locked.value.slice(locked.selectionStart, locked.selectionEnd)).toBe(
+      text,
+    );
+    expect(
+      pane.getByRole<HTMLButtonElement>("button", { name: "Send message" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.keyDown(locked, { key: "Enter" });
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await act(async () => snapshot);
+  }
+});
 
 test("the current unsaved reply stays selectable after the signed root deletion", async () => {
   const { account, openThread, deliver } = liveWorkspace();

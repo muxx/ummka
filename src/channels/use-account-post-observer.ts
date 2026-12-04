@@ -7,6 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  releaseAbortSignal,
+  withAbortSignals,
+} from "../device/abort-signal.ts";
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
@@ -48,6 +52,7 @@ function changedChannels(notice: WorkspaceNotice) {
 
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
+  channelId?: string | null;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -138,6 +143,7 @@ export function useAccountPostObserver(
         })
         .finally(() => {
           if (!signal.aborted && unfinished === run) unfinished = undefined;
+          releaseAbortSignal(signal);
         });
     }
     function connectionChanged(available: boolean) {
@@ -183,23 +189,19 @@ export function useAccountPostObserver(
         notice.kind !== "reactions"
       )
         return;
-      const signal = AbortSignal.any([owner.signal, delivery]);
-
-      if (notice.kind === "reconcile") {
-        startCatalogs(delivery);
+      const ids = changedChannels(notice);
+      if (notice.kind !== "reconcile" && !ids)
+        return applyWorkspace(notice, delivery);
+      if (notice.kind === "reconcile") startCatalogs(delivery);
+      await withAbortSignals([owner.signal, delivery], async (signal) => {
         await reconcileReadScopes(signal, [
           applyWorkspace(notice, delivery),
-          reconcileVisibleAvatars(current, signal, sessionIssue),
+          ids
+            ? readCatalogs(ids, signal)
+            : reconcileVisibleAvatars(current, signal, sessionIssue),
         ]);
-      } else {
-        const ids = changedChannels(notice);
-        if (!ids) return applyWorkspace(notice, delivery);
-        await reconcileReadScopes(signal, [
-          readCatalogs(ids, signal),
-          applyWorkspace(notice, delivery),
-        ]);
-      }
-      signal.throwIfAborted();
+        signal.throwIfAborted();
+      });
     }
     async function applyWorkspace(
       notice: WorkspaceNotice,
@@ -208,10 +210,21 @@ export function useAccountPostObserver(
       while (active.current) {
         delivery.throwIfAborted();
         const target = active.current;
-        const signal = AbortSignal.any([owner.signal, delivery, target.signal]);
         try {
-          await target.apply(notice, signal);
-          signal.throwIfAborted();
+          // Reaction confirmation is queued after this callback and belongs to the mounted target.
+          if (notice.kind === "reactions") {
+            await target.apply(notice, target.signal);
+            target.signal.throwIfAborted();
+            delivery.throwIfAborted();
+            return;
+          }
+          await withAbortSignals(
+            [owner.signal, delivery, target.signal],
+            async (signal) => {
+              await target.apply(notice, signal);
+              signal.throwIfAborted();
+            },
+          );
           return;
         } catch (error) {
           owner.signal.throwIfAborted();
@@ -263,6 +276,7 @@ export function useAccountPostObserver(
             }
           },
           connectionChanged,
+          () => active.current?.channelId ?? null,
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

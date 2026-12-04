@@ -3326,6 +3326,50 @@ export function ChannelsWorkspace({
         inbox.hideRoot(access.postId, "forbidden");
     },
   );
+  const showDeletedRoot = useEffectEvent(
+    (eventChannel: string, rootId: string) => {
+      const focus = timeline.focus;
+      if (selection && panePost?.id === rootId)
+        inbox.removeOpenedRoot({
+          id: rootId,
+          channelId: eventChannel,
+          createAt: panePost.createAt,
+          rootId: null,
+          deleted: true,
+        });
+      if (
+        !selection &&
+        focus?.focusedReply &&
+        focus.focusedReply === panePost &&
+        focus.requestId === position?.request.requestId
+      )
+        setDeletedAddress({
+          requestId: focus.requestId,
+          post: panePost,
+        });
+      if (eventChannel === chosen)
+        timeline.restrictHistory({
+          kind: "unavailable",
+          postId: rootId,
+        });
+    },
+  );
+  const receiveSourceDeletion = useEffectEvent(
+    (channelId: string, postId: string) => {
+      const reader = eventThread.current;
+      if (
+        connection.lifetime.aborted ||
+        channelId !== eventChannel ||
+        reader?.rootId !== eventRoot ||
+        !reader
+      )
+        return;
+      if (
+        reader.deleteRoot({ kind: "deleted", channelId, postId, rootId: null })
+      )
+        showDeletedRoot(channelId, postId);
+    },
+  );
   const watchedHistoryChannels = JSON.stringify([
     ...new Set([
       ...retainedChannels.keys(),
@@ -3369,6 +3413,11 @@ export function ChannelsWorkspace({
           )
             reserveSignedChannelPage(rows, order);
         },
+        undefined,
+        (change) => {
+          if (change.kind === "deleted" && change.rootId === null)
+            receiveSourceDeletion(channelId, change.postId);
+        },
       ),
     );
     return () => {
@@ -3397,7 +3446,8 @@ export function ChannelsWorkspace({
       postId,
     }));
   });
-  const reactionViewportChanged = useRef<() => void>(undefined);
+  const reactionViewportChanged =
+    useRef<(recheckVisible?: boolean) => void>(undefined);
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
@@ -3446,6 +3496,8 @@ export function ChannelsWorkspace({
       let channelBaseline = channelBefore;
       const threadBefore = activeReader?.getSnapshot();
       const reconcile = notice.kind === "reconcile";
+      const recovered =
+        reconcile && notice.recoverUnreadChannel === eventChannel;
       const addresses = notice.kind === "posts" ? notice.changes : [];
       const channelChanges = addresses.filter(
         (row) =>
@@ -3496,7 +3548,12 @@ export function ChannelsWorkspace({
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
-                reconcile ? { kind: "signed-page", removed } : threadChanges,
+                reconcile
+                  ? {
+                      kind: recovered ? "recovered-page" : "signed-page",
+                      removed,
+                    }
+                  : threadChanges,
                 received,
                 before,
                 userId,
@@ -3504,32 +3561,7 @@ export function ChannelsWorkspace({
                 extendsKnownTail,
               );
             },
-            onThreadDeleted(rootId) {
-              const focus = timeline.focus;
-              if (selection && panePost?.id === rootId)
-                inbox.removeOpenedRoot({
-                  id: rootId,
-                  channelId: eventChannel,
-                  createAt: panePost.createAt,
-                  rootId: null,
-                  deleted: true,
-                });
-              if (
-                !selection &&
-                focus?.focusedReply &&
-                focus.focusedReply === panePost &&
-                focus.requestId === position?.request.requestId
-              )
-                setDeletedAddress({
-                  requestId: focus.requestId,
-                  post: panePost,
-                });
-              if (eventChannel === chosen)
-                timeline.restrictHistory({
-                  kind: "unavailable",
-                  postId: rootId,
-                });
-            },
+            onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
             onHistoryAccess(access) {
               signal.throwIfAborted();
               inbox.windows?.restrictWindows(eventChannel, access);
@@ -3543,12 +3575,13 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBaseline && channelChanges.length)
+      if (reconcile && !outcome) reactionViewportChanged.current?.(true);
+      if (!outcome && channelBaseline && (channelChanges.length || recovered))
         channelUnread.record(
-          channelChanges,
-          [...committed.values()].sort(
-            (first, second) => first.createAt - second.createAt,
-          ),
+          recovered ? { kind: "recovered-page" } : channelChanges,
+          [...committed.values()]
+            .filter((row) => !settings.collapsedThreads || !row.rootId)
+            .sort((first, second) => first.createAt - second.createAt),
           channelBaseline.posts,
           userId,
           unreadViewportPosition(timeline.viewport.current, "channel"),
@@ -3723,6 +3756,7 @@ export function ChannelsWorkspace({
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target: OpenEventTarget = {
+      channelId: eventChannel,
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3759,7 +3793,9 @@ export function ChannelsWorkspace({
       previous = new Set();
       schedule();
     }
-    reactionViewportChanged.current = schedule;
+    const checkViewport = (recheckVisible?: boolean) =>
+      recheckVisible ? foreground() : schedule();
+    reactionViewportChanged.current = checkViewport;
     pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
     window.addEventListener("online", foreground);
     document.addEventListener("visibilitychange", foreground);
@@ -3771,12 +3807,19 @@ export function ChannelsWorkspace({
       pane?.removeEventListener("scroll", scroll, true);
       window.removeEventListener("online", foreground);
       document.removeEventListener("visibilitychange", foreground);
-      if (reactionViewportChanged.current === schedule)
+      if (reactionViewportChanged.current === checkViewport)
         reactionViewportChanged.current = undefined;
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
+  }, [
+    eventSlot,
+    eventLocation,
+    eventChannel,
+    retryEvents,
+    connection,
+    timeline.viewport,
+  ]);
 
   const readingBackVisible =
     page === "conversation" &&

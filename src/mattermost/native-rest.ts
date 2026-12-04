@@ -1664,6 +1664,7 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
+      _viewChannel?: () => string | null,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -1673,63 +1674,66 @@ export async function openAccountRestConnection(
       };
       document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
-        channelEvents.observeChannelEvents(
-          (notice, delivery) => {
-            if (notice.kind === "collapsePreference") {
-              clearImageDisclosure(
-                disclosureScope(canonicalServerUrl(serverUrl), userId),
-                notice.collapsed,
-              );
-            } else if (notice.kind === "reconcile") {
-              historyChanges.reconcileSources(
-                notice.joinedTeams
-                  ? { kind: "roster", teams: new Set(notice.joinedTeams) }
-                  : { kind: "reconcile" },
-              );
-            } else if (notice.kind === "ownChannelMembership") {
-              historyChanges.sourceChanged(notice.channelId, {
-                kind: notice.change,
-              });
-            } else if (notice.kind === "posts") {
-              for (const change of notice.changes) {
-                if (change.kind === "deleted" || change.kind === "edited")
-                  historyChanges.sourceChanged(change.channelId, {
-                    kind: change.kind,
-                    postId: change.postId,
-                  });
+        withAbortSignals([signal, accountLifetime.signal], (active) =>
+          channelEvents.observeChannelEvents(
+            (notice, delivery) => {
+              if (notice.kind === "collapsePreference") {
+                clearImageDisclosure(
+                  disclosureScope(canonicalServerUrl(serverUrl), userId),
+                  notice.collapsed,
+                );
+              } else if (notice.kind === "reconcile") {
+                historyChanges.reconcileSources(
+                  notice.joinedTeams
+                    ? { kind: "roster", teams: new Set(notice.joinedTeams) }
+                    : { kind: "reconcile" },
+                );
+              } else if (notice.kind === "ownChannelMembership") {
+                historyChanges.sourceChanged(notice.channelId, {
+                  kind: notice.change,
+                });
+              } else if (notice.kind === "posts") {
+                for (const change of notice.changes) {
+                  if (change.kind === "deleted" || change.kind === "edited")
+                    historyChanges.sourceChanged(change.channelId, {
+                      kind: change.kind,
+                      postId: change.postId,
+                      rootId: change.rootId,
+                    });
+                }
               }
-            }
-            // The native reader drains old receipts before opening the next socket.
-            if (
-              notice.kind !== "typing" ||
-              (readerActive &&
-                document.visibilityState !== "hidden" &&
-                notice.ageMs <= performance.now() - foregroundSince)
-            )
-              incomingTyping.apply(
-                notice,
-                liveTyping?.enabled ? liveTyping.intervalMs : null,
-              );
-            return apply(notice, delivery);
-          },
-          accountSignal(signal),
-          onSocket,
-          (change) => {
-            if (change.kind === "policyChanged") {
-              if (change.policyGeneration < policyGeneration) return;
-              if (change.policyGeneration > policyGeneration) {
-                policyGeneration = change.policyGeneration;
-                liveTyping = null;
-                incomingTyping.clear();
+              // The native reader drains old receipts before opening the next socket.
+              if (
+                notice.kind !== "typing" ||
+                (readerActive &&
+                  document.visibilityState !== "hidden" &&
+                  notice.ageMs <= performance.now() - foregroundSince)
+              )
+                incomingTyping.apply(
+                  notice,
+                  liveTyping?.enabled ? liveTyping.intervalMs : null,
+                );
+              return apply(notice, delivery);
+            },
+            active,
+            onSocket,
+            (change) => {
+              if (change.kind === "policyChanged") {
+                if (change.policyGeneration < policyGeneration) return;
+                if (change.policyGeneration > policyGeneration) {
+                  policyGeneration = change.policyGeneration;
+                  liveTyping = null;
+                  incomingTyping.clear();
+                }
               }
-            }
-            onAudience?.(change);
-          },
-          (active) => {
-            readerActive = active;
-            onReader?.(active);
-            if (!active) incomingTyping.clear();
-          },
+              onAudience?.(change);
+            },
+            (active) => {
+              readerActive = active;
+              onReader?.(active);
+              if (!active) incomingTyping.clear();
+            },
+          ),
         ),
       ).finally(() =>
         document.removeEventListener("visibilitychange", visibilityChanged),
@@ -3144,6 +3148,12 @@ export async function openAccountRestConnection(
           ),
         signal,
       );
+    },
+    async discardChannelHistory(channelId: string) {
+      await readWhileOpen(() =>
+        invoke<void>("discard_channel_history", { rid, channelId }),
+      );
+      historyChanges.notify(channelId);
     },
     subscribeToChannelHistory: historyChanges.subscribe,
     notifyChannelHistoryChanged(channelId: string) {

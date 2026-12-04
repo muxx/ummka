@@ -69,6 +69,21 @@ test("only new, committed foreign posts join the boundary of the visible visit",
   });
 });
 
+test("overflow recovery restores a committed peer arrival between own posts without individual addresses", () => {
+  const unread = createLiveUnread();
+  const old = post("old", 10);
+  const batch = [
+    old,
+    post("mine", 20, "me"),
+    post("peer", 21),
+    post("another-own", 22, "me"),
+  ];
+  unread.record({ kind: "signed-page" }, batch, [old], "me", "away", true);
+  expect(unread.getSnapshot().fresh.size).toBe(0);
+  unread.record({ kind: "recovered-page" }, batch, [old], "me", "away", true);
+  expect([...unread.getSnapshot().fresh.keys()]).toEqual(["peer"]);
+});
+
 test("jump keeps the divider until the reader reaches the end and a new episode begins", () => {
   const unread = createLiveUnread();
   const add = (id: string, readingAway = true) => {
