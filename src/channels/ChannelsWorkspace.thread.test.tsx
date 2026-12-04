@@ -2445,7 +2445,10 @@ test("one return at a time preserves search, thread and channel, including each 
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(panel.isConnected).toBe(true);
   const step = () => (activeBack ? act(() => activeBack()) : handleEscape());
-  fireEvent.click(within(panel).getByRole("button", { name: /Edit.*winter/i }));
+  const editQuery = within(panel).getByRole("button", {
+    name: /Edit.*winter/i,
+  });
+  fireEvent.click(editQuery);
   const form = within(await screen.findByRole("dialog"));
   fireEvent.change(form.getByRole("searchbox"), {
     target: { value: "unsubmitted" },
@@ -2457,7 +2460,7 @@ test("one return at a time preserves search, thread and channel, including each 
     panel,
   );
   expect(readSearchTimezone).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(editQuery);
   step();
   const restored = await screen.findByRole("complementary", { name: "Thread" });
   expect(

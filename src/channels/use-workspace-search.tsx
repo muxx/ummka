@@ -49,7 +49,7 @@ const isAvailableScope = (
 ) =>
   teamId === null ? teams.length > 1 : teams.some(({ id }) => id === teamId);
 
-type DraftSlot = { current: SearchDraft | null };
+type DraftSlot = SearchSource["draft"];
 type SearchForm = {
   initial: SearchDraft;
   slot: DraftSlot;
@@ -486,14 +486,13 @@ export function useWorkspaceSearch(
       if (result.current !== source.model) result.current?.close();
       result.current = source.model;
       setCollapsed(false);
-      setEntry((current) => ({
-        draft:
-          current?.result === source.model ? current.draft : { current: null },
+      setEntry({
+        draft: source.draft,
         query: source.query,
         result: source.model,
         policyKey,
         removed: [],
-      }));
+      });
       setRestore(row);
       return true;
     },
@@ -636,6 +635,7 @@ export function useWorkspaceSearch(
                 kind: "search",
                 model: session,
                 query: entry.query,
+                draft: entry.draft,
                 tab: source.kind === "file" ? "files" : "posts",
                 policy: policyKey,
               },
