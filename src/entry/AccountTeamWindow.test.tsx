@@ -99,7 +99,12 @@ function fixture(snapshot: JoinedTeams | null) {
   return fake;
 }
 const threadReads = createThreadReadCoordination();
-function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
+function view(
+  onSessionEnded = vi.fn(),
+  account = user,
+  siteName?: string,
+  simulateDenial = false,
+) {
   return (
     <AccountTeamWindow
       threadReads={threadReads}
@@ -112,7 +117,7 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
       {({
         team,
         teamChoice,
-        verifyTeamRoster,
+        checkPersonalRead,
         userId,
         directoryNotice,
         directoryCode,
@@ -121,7 +126,20 @@ function view(onSessionEnded = vi.fn(), account = user, siteName?: string) {
         <>
           <button
             type="button"
-            onClick={verifyTeamRoster}
+            onClick={
+              simulateDenial
+                ? () =>
+                    void checkPersonalRead(
+                      `team/${team.id}`,
+                      async () => {
+                        throw new ResponseError(
+                          new Response(null, { status: 403 }),
+                        );
+                      },
+                      new AbortController().signal,
+                    )
+                : undefined
+            }
             data-user={userId}
             data-notice={directoryNotice ?? ""}
             data-code={directoryCode ?? ""}
@@ -754,11 +772,12 @@ import { createThreadReadCoordination } from "../mattermost/thread-read-coordina
 
 test("a signed roster verification outlives switching teams and publishes the remaining choices", async () => {
   const db = fixture({ teams: [first, second], selectedTeam: first.id });
-  render(view());
+  render(view(vi.fn(), user, undefined, true));
   await waitFor(() => expect(db.readJoinedTeams).toHaveBeenCalledTimes(2));
   const held = deferred<boolean>();
   db.refreshJoinedTeams.mockReturnValueOnce(held.promise);
   fireEvent.click(await screen.findByRole("button", { name: "Открыта Альфа" }));
+  await waitFor(() => expect(db.refreshJoinedTeams).toHaveBeenCalledTimes(2));
   const active = db.refreshJoinedTeams.mock.lastCall?.[0];
   expect(active?.aborted).toBe(false);
   db.readJoinedTeams.mockResolvedValue({
@@ -791,6 +810,9 @@ test("a reconnect while choosing a team verifies every retained catalog", async 
     expect.any(AbortSignal),
     expect.any(Function),
     expect.any(Function),
-    null,
+    expect.any(Function),
   );
+  expect(
+    account.refreshReadSidebars.mock.calls[0][5]?.(first.id),
+  ).toBeUndefined();
 });

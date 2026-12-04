@@ -184,13 +184,12 @@ export function useSidebarCategoryCatalog({
   // Favorites and category writes use the same active catalog. Order their reads
   // so a later write cannot lose its readback to the preceding generation.
   function readCatalog(
-    kind: "action" | "passive",
     owner: AbortSignal,
     accept: (sidebar: TeamSidebar) => boolean = () => true,
     expected?: ExpectedChannelMembership,
   ) {
     const revision = access.revision;
-    return orderRead[kind](owner, async (signal) => {
+    return orderRead.action(owner, async (signal) => {
       signal.throwIfAborted();
       if (revision !== access.revision) return null;
       const confirmation = beginRead();
@@ -218,10 +217,16 @@ export function useSidebarCategoryCatalog({
       accept?: (sidebar: TeamSidebar) => boolean,
       expected?: ExpectedChannelMembership,
     ) {
-      return readCatalog("action", signal, accept, expected);
+      return readCatalog(signal, accept, expected);
     },
-    reconcile(signal: AbortSignal) {
-      return readCatalog("passive", signal);
+    beginReconciliation() {
+      const active = owner.controller?.signal;
+      const revision = access.revision;
+      const confirmation = beginRead();
+      return (sidebar: TeamSidebar) => {
+        if (active && !active.aborted && revision === access.revision)
+          current.current.publish(sidebar, confirmation);
+      };
     },
     failure,
     isManaged,

@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
@@ -43,6 +44,7 @@ import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -170,7 +172,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
-import { createReadStateChecks } from "./read-state-checks.ts";
+
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
@@ -3350,41 +3352,6 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
-  const reportReadFailure = useEffectEvent((error: unknown) => {
-    const issue = workspaceFailure(error, "network");
-    if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-    else reportFeedback(text.unreadUnknown);
-  });
-  const readChecks = useRef<ReturnType<typeof createReadStateChecks> | null>(
-    null,
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new team or network session retires its outstanding checks.
-  useLayoutEffect(() => {
-    const owner = new AbortController();
-    const lifetime = AbortSignal.any([owner.signal, connection.lifetime]);
-    readChecks.current = createReadStateChecks(
-      lifetime,
-      channelVisitsFor(connection).afterPending,
-      reportReadFailure,
-      workspace.verifyTeamRoster,
-    );
-    return () => {
-      owner.abort();
-      readChecks.current = null;
-    };
-  }, [connection, team.id, online, workspace.verifyTeamRoster]);
-  const checkVisibleSidebar = useEffectEvent(async (signal: AbortSignal) => {
-    const check = readChecks.current;
-    if (!check) return;
-    await check(
-      `team/${team.id}`,
-      (active) => sidebarCatalog.reconcile(active),
-      signal,
-      (error, active) => {
-        sidebarCatalog.failure(error, active, true);
-      },
-    );
-  });
   const receiveHistory = useEffectEvent(
     async (
       notice: Exclude<
@@ -3588,15 +3555,31 @@ export function ChannelsWorkspace({
       if (notice.kind === "reconcile") {
         await reconcileReadScopes(signal, [
           history,
-          checkVisibleSidebar(signal),
           inbox.model?.refreshReadState(signal),
         ]);
       } else await history;
     },
   );
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
-    void checkVisibleSidebar(signal).catch((error) => {
-      if (!signal.aborted) reportReadFailure(error);
+    void reconcileTeamCatalog(
+      connection,
+      team.id,
+      connection.lifetime,
+      workspace.checkPersonalRead,
+      channelVisitsFor(connection).publishMany,
+      () =>
+        signal.aborted
+          ? undefined
+          : {
+              begin: sidebarCatalog.beginReconciliation,
+              denied: (error, active) =>
+                sidebarCatalog.failure(error, active, true),
+            },
+    ).catch((error) => {
+      if (connection.lifetime.aborted) return;
+      const issue = workspaceFailure(error, "network");
+      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
+      else if (!signal.aborted) reportFeedback(text.unreadUnknown);
     });
     void inbox.model?.refreshReadState();
   });
@@ -3624,11 +3607,22 @@ export function ChannelsWorkspace({
       document.removeEventListener("visibilitychange", check);
     };
   }, [online]);
+  const beginCatalog = useEffectEvent(() =>
+    sidebarCatalog.beginReconciliation(),
+  );
+  const denyCatalog = useEffectEvent(
+    (error: ResponseError, signal: AbortSignal) => {
+      sidebarCatalog.failure(error, signal, true);
+    },
+  );
   useLayoutEffect(() => {
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target = {
-      teamId: team.id,
+      catalog: {
+        teamId: team.id,
+        view: { begin: beginCatalog, denied: denyCatalog },
+      },
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),

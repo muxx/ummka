@@ -533,11 +533,24 @@ impl AccountHistory {
     pub fn store_channel_member_counts(
         &mut self,
         load: ChannelMemberLoad,
+        totals_load: Option<ChannelMemberLoad>,
         counts: ChannelMemberCounts,
     ) -> Result<Option<StoredChannelRead>, HistoryError> {
         if self.owner != load.owner {
             return Err(HistoryError::StaleOwner);
         }
+        let totals_order = match (totals_load, &counts.totals) {
+            (Some(totals), Some(_))
+                if totals.owner == load.owner
+                    && totals.team == load.team
+                    && totals.channel == load.channel
+                    && totals.observation > load.observation =>
+            {
+                Some(totals.observation)
+            }
+            (None, None) => None,
+            _ => return Err(HistoryError::InvalidDirectory),
+        };
         if counts
             .team_id
             .as_ref()
@@ -590,8 +603,8 @@ impl AccountHistory {
                     counts.urgent_mention_count
                 ],
             )?;
-            let totals_changed = if let Some(totals) = counts.totals {
-                tx.execute(STORE_CHANNEL_TOTALS, params![load.channel, load.observation, totals.total_msg_count, totals.total_msg_count_root])?
+            let totals_changed = if let Some((totals, observed)) = counts.totals.zip(totals_order) {
+                tx.execute(STORE_CHANNEL_TOTALS, params![load.channel, observed, totals.total_msg_count, totals.total_msg_count_root])?
             } else { 0 };
             if changed == 0 && totals_changed == 0 { return Ok(None); }
             // Either half can lose to a newer catalog or member observation.

@@ -240,6 +240,10 @@ import { publishedCustomEmojiIds } from "./published-custom-emoji.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
+import {
+  type ReadCatalogView,
+  reconcileTeamCatalog,
+} from "./reconcile-team-catalog.ts";
 import { createRestTransport } from "./rest-transport.ts";
 import {
   ComposerPreferenceBusyError,
@@ -270,7 +274,6 @@ import { storedSyncedDrafts } from "./stored-synced-drafts.ts";
 import {
   type ChannelVisitReceipt,
   channelReadReceipt,
-  personalReadReceipts,
   projectChannelTotals,
   projectMemberCounts,
   projectTeamSidebar,
@@ -780,63 +783,91 @@ export async function openAccountRestConnection(
     } = {},
   ) {
     assertKnownConversationIdentity(teamId, channelId);
-    const mark = await refreshNavigation(
-      signal,
-      () =>
-        invoke<number | null>("begin_channel_member_load", {
-          rid,
-          teamId,
-          channelId,
-        }),
-      async () => {
-        const member = await request();
-        if (
-          member.channelId !== channelId ||
-          member.userId !== userId ||
-          (member.teamId && member.teamId !== teamId)
-        )
-          throw new TypeError("Invalid Mattermost channel membership.");
-        const counts = projectMemberCounts(member);
-        if (!includeTotals) return { counts, teamId: member.teamId };
-        signal.throwIfAborted();
-        const channel = await channels.getChannel({ channelId }, { signal });
-        if (
-          channel.id !== channelId ||
-          channel.totalMsgCount === undefined ||
-          channel.totalMsgCountRoot === undefined ||
-          !(
-            ((channel.type === "O" || channel.type === "P") &&
-              channel.teamId === teamId) ||
-            ((channel.type === "D" || channel.type === "G") &&
-              channel.teamId === "")
+    const reserve = () =>
+      invoke<number | null>("begin_channel_member_load", {
+        rid,
+        teamId,
+        channelId,
+      });
+    async function cancel(load: number) {
+      try {
+        await invoke<void>("cancel_channel_member_load", { rid, load });
+      } catch (error) {
+        if (error !== "unknown_connection" && error !== "cancelled")
+          throw error;
+      }
+    }
+    let totalsLoad: number | null = null;
+    try {
+      const mark = await refreshNavigation(
+        signal,
+        reserve,
+        async () => {
+          const member = await request();
+          if (
+            member.channelId !== channelId ||
+            member.userId !== userId ||
+            (member.teamId && member.teamId !== teamId)
           )
-        )
-          throw new TypeError("Invalid Mattermost channel for read counts.");
-        return {
-          counts,
-          totals: projectChannelTotals(channel),
-          teamId: member.teamId,
-        };
-      },
-      async (load, { counts, totals, teamId: receiptTeam }) => {
-        const stored = await invoke<
-          Parameters<typeof channelReadReceipt>[0] | null
-        >("store_channel_member_counts", {
-          rid,
-          load,
-          data: {
-            userId,
-            channelId,
-            ...counts,
-            ...(totals && { totals }),
-            ...(receiptTeam !== undefined && { teamId: receiptTeam }),
-          },
-        });
-        return stored && channelReadReceipt(stored);
-      },
-      (load) => invoke<void>("cancel_channel_member_load", { rid, load }),
-    );
-    return mark || null;
+            throw new TypeError("Invalid Mattermost channel membership.");
+          const counts = projectMemberCounts(member);
+          if (!includeTotals) return { counts, teamId: member.teamId };
+          signal.throwIfAborted();
+          totalsLoad = await reserve();
+          if (totalsLoad === null) return null;
+          signal.throwIfAborted();
+          const channel = await channels.getChannel({ channelId }, { signal });
+          if (
+            channel.id !== channelId ||
+            channel.totalMsgCount === undefined ||
+            channel.totalMsgCountRoot === undefined ||
+            !(
+              ((channel.type === "O" || channel.type === "P") &&
+                channel.teamId === teamId) ||
+              ((channel.type === "D" || channel.type === "G") &&
+                channel.teamId === "")
+            )
+          )
+            throw new TypeError("Invalid Mattermost channel for read counts.");
+          return {
+            counts,
+            totals: projectChannelTotals(channel),
+            teamId: member.teamId,
+          };
+        },
+        async (load, row) => {
+          if (!row) {
+            await cancel(load);
+            return null;
+          }
+          const { counts, totals, teamId: receiptTeam } = row;
+          const totalsReservation = totalsLoad;
+          totalsLoad = null;
+
+          const stored = await invoke<
+            Parameters<typeof channelReadReceipt>[0] | null
+          >("store_channel_member_counts", {
+            rid,
+            load,
+            ...(totalsReservation !== null && {
+              totalsLoad: totalsReservation,
+            }),
+            data: {
+              userId,
+              channelId,
+              ...counts,
+              ...(totals && { totals }),
+              ...(receiptTeam !== undefined && { teamId: receiptTeam }),
+            },
+          });
+          return stored && channelReadReceipt(stored);
+        },
+        cancel,
+      );
+      return mark || null;
+    } finally {
+      if (totalsLoad !== null) await cancel(totalsLoad);
+    }
   }
   const channelReads = accountChannelReadState(config, userId, readWhileOpen);
   const visibility = storedConversationVisibility(
@@ -2808,7 +2839,7 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       publish: (marks: readonly ChannelVisitReceipt[]) => void,
       check: ReadStateCheck,
-      visibleTeam: string | null = teamId,
+      viewFor?: (id: string) => ReadCatalogView | undefined,
     ) {
       return withAccountLifetime(async (lifetime) => {
         const owner = new AbortController();
@@ -2820,24 +2851,20 @@ export async function openAccountRestConnection(
         active.throwIfAborted();
         const checks =
           channels === null
-            ? Object.keys(targets)
-                .filter((id) => id !== visibleTeam)
-                .map((id) =>
-                  check(
-                    `team/${id}`,
-                    (signal) =>
-                      sidebarReadsFor(accountLifetime.signal, id).passive(
-                        signal,
-                        async (current) => {
-                          if (!(await refreshTeamSidebar(id, current))) return;
-                          const stored = await readTeamSidebar(id);
-                          current.throwIfAborted();
-                          publish(personalReadReceipts(stored));
-                        },
-                      ),
-                    active,
-                  ),
-                )
+            ? Object.keys(targets).map((id) =>
+                reconcileTeamCatalog(
+                  {
+                    lifetime: accountLifetime.signal,
+                    refreshTeamSidebar,
+                    readTeamSidebar,
+                  },
+                  id,
+                  active,
+                  check,
+                  publish,
+                  viewFor,
+                ),
+              )
             : Object.entries(targets).flatMap(([team, ids]) =>
                 ids.map((id) =>
                   check(

@@ -1023,7 +1023,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
             .unwrap()
             .unwrap();
         let order = db
-            .store_channel_member_counts(view, counts())
+            .store_channel_member_counts(view, None, counts())
             .unwrap()
             .unwrap();
         let total_order = catalog.observation.to_string();
@@ -1051,7 +1051,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
             .unwrap();
         save(&mut db, OTHER, &data);
         assert!(
-            db.store_channel_member_counts(late, counts())
+            db.store_channel_member_counts(late, None, counts())
                 .unwrap()
                 .is_none()
         );
@@ -1062,7 +1062,7 @@ fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_count
         data.channels[0].delete_at = 400;
         save(&mut db, TEAM, &data);
         assert!(
-            db.store_channel_member_counts(archived, counts())
+            db.store_channel_member_counts(archived, None, counts())
                 .unwrap()
                 .is_none()
         );
@@ -1103,10 +1103,14 @@ fn addressed_unread_publishes_and_persists_both_observations_in_their_own_order(
         mention_count_root: Some(0),
         urgent_mention_count: Some(0),
     };
-    let old_catalog = db.begin_sidebar_load(TEAM).unwrap().unwrap();
+    let old_catalog = db.begin_sidebar_load(OTHER).unwrap().unwrap();
     let load = reserve(&mut db);
+    // A catalog can finish while the membership GET is pending. The totals
+    // GET starts afterwards and observes the fourth post.
+    save(&mut db, TEAM, &initial);
+    let total = reserve(&mut db);
     let saved = db
-        .store_channel_member_counts(load, counts(3, Some(4)))
+        .store_channel_member_counts(load, Some(total), counts(3, Some(4)))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1131,11 +1135,12 @@ fn addressed_unread_publishes_and_persists_both_observations_in_their_own_order(
     let pending = reserve(&mut db);
     let newer = reserve(&mut db);
     let local = db
-        .store_channel_member_counts(newer, counts(1, None))
+        .store_channel_member_counts(newer, None, counts(1, None))
         .unwrap()
         .unwrap();
+    let total = reserve(&mut db);
     let crossed = db
-        .store_channel_member_counts(pending, counts(3, Some(5)))
+        .store_channel_member_counts(pending, Some(total), counts(3, Some(5)))
         .unwrap()
         .unwrap();
     assert_eq!(crossed.member_order, local.member_order);
@@ -1143,6 +1148,21 @@ fn addressed_unread_publishes_and_persists_both_observations_in_their_own_order(
         (crossed.channel.msg_count, crossed.channel.total_msg_count),
         (Some(1), Some(5))
     );
+    let member = reserve(&mut db);
+    let foreign = db
+        .begin_channel_member_load(OTHER.into(), id.clone())
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        db.store_channel_member_counts(member, Some(foreign), counts(3, Some(99))),
+        Err(HistoryError::InvalidDirectory)
+    ));
+    let old = reserve(&mut db);
+    let member = reserve(&mut db);
+    assert!(matches!(
+        db.store_channel_member_counts(member, Some(old), counts(3, Some(99))),
+        Err(HistoryError::InvalidDirectory)
+    ));
 }
 
 #[test]
@@ -1174,7 +1194,7 @@ fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
         .unwrap();
     let pending = db.begin_sidebar_load(TEAM).unwrap().unwrap();
     assert!(
-        db.store_channel_member_counts(send, mark.clone())
+        db.store_channel_member_counts(send, None, mark.clone())
             .unwrap()
             .is_some()
     );
@@ -1192,7 +1212,7 @@ fn persists_only_the_marked_membership_without_overwriting_a_newer_sidebar() {
         .unwrap()
         .unwrap();
     assert!(matches!(
-        db.store_channel_member_counts(foreign, mark),
+        db.store_channel_member_counts(foreign, None, mark),
         Err(HistoryError::InvalidDirectory)
     ));
 }
@@ -1226,7 +1246,7 @@ fn manually_moving_a_shared_read_mark_back_reaches_both_offline_catalogs() {
             .unwrap()
             .unwrap();
         assert!(
-            db.store_channel_member_counts(load, mark.clone())
+            db.store_channel_member_counts(load, None, mark.clone())
                 .unwrap()
                 .is_some()
         );

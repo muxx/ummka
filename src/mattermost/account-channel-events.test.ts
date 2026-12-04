@@ -216,10 +216,16 @@ test.each([403, 404, 503])(
           msgCount: 5,
         };
       });
+    let deniedCatalog = true;
     const catalog = vi
       .spyOn(directory, "loadTeamDirectory")
-      .mockRejectedValueOnce(new ResponseError(new Response(null, { status })))
-      .mockResolvedValue({ teamId: denied, channels: [], categories: [] });
+      .mockImplementation(async (_config, _user, id) => {
+        if (id === denied && deniedCatalog) {
+          deniedCatalog = false;
+          throw new ResponseError(new Response(null, { status }));
+        }
+        return { teamId: id, channels: [], categories: [] };
+      });
     const account = await openAccountRestConnection(
       "https://chat.example.test",
       userId,
@@ -283,7 +289,7 @@ test.each([403, 404, 503])(
       await vi.waitFor(() =>
         expect(acknowledgements).toEqual(["read", "next"]),
       );
-      expect(catalog.mock.calls.map((call) => call[2])).toEqual([denied]);
+      expect(catalog.mock.calls.map((call) => call[2])).toEqual([team, denied]);
       expect(roster).toHaveBeenCalledTimes(status === 503 ? 0 : 1);
       const next = {
         kind: "ownReadChange",
@@ -331,7 +337,7 @@ test.each([403, 404, 503])(
             expect(publish).toHaveBeenCalledWith([
               expect.objectContaining({ channelId: denied }),
             ]);
-            expect(catalog).toHaveBeenCalledTimes(2);
+            expect(catalog).toHaveBeenCalledTimes(3);
             expect(publish).toHaveBeenCalledWith([
               expect.objectContaining({
                 channelId: "g".repeat(26),

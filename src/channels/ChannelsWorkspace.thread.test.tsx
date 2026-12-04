@@ -48,6 +48,7 @@ import type {
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import {
@@ -66,7 +67,10 @@ import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
-import { createAccountRosterCheck } from "./read-state-checks.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
@@ -186,8 +190,7 @@ function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
     undefined,
     {
       preferredTeam: workspace.team.id,
-      verifyRoster: workspace.verifyTeamRoster,
-      report: vi.fn(),
+      check: workspace.checkPersonalRead,
     },
   );
   return (
@@ -628,6 +631,22 @@ function mount(
       : preferences;
   }
   const coordination = options.coordination ?? createThreadReadCoordination();
+  async function reconcileMountedCatalog(
+    ...[id, channels, signal, publish, check, viewFor]: Parameters<
+      Connection["refreshReadSidebars"]
+    >
+  ) {
+    if (channels === null)
+      await reconcileTeamCatalog(
+        connection as unknown as Connection,
+        id,
+        signal,
+        check,
+        publish,
+        viewFor,
+      );
+  }
+  connection.refreshReadSidebars.mockImplementation(reconcileMountedCatalog);
   const workspace: TeamWorkspace = {
     commandCatalog: null,
     bookmarkWrites: createChannelBookmarkWrites(),
@@ -674,14 +693,19 @@ function mount(
     team,
     online,
     directoryNotice: null,
-    verifyTeamRoster: createAccountRosterCheck(
+    checkPersonalRead: createReadStateChecks(
       connection.lifetime,
-      (signal) =>
-        (connection as unknown as Connection).refreshJoinedTeams(
-          signal,
-          "passive",
-        ),
+      (run) => run(),
       vi.fn(),
+      createAccountRosterCheck(
+        connection.lifetime,
+        (signal) =>
+          (connection as unknown as Connection).refreshJoinedTeams(
+            signal,
+            "passive",
+          ),
+        vi.fn(),
+      ),
     ),
     teamChoice: { teams: [], select: vi.fn() },
     sessionIssue: vi.fn(),
@@ -756,6 +780,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    reconcileMountedCatalog,
     deliverAccountNotice(
       notice: Parameters<Parameters<Connection["observeChannelEvents"]>[0]>[0],
       signal = new AbortController().signal,
@@ -14851,19 +14876,18 @@ test.each(["thread", "teamThreads"] as const)(
 test.each([403, 404])(
   "a reconnect denial of the open team (%i) checks its signed roster",
   async (status) => {
-    const { account, target } = liveWorkspace();
+    const account = mount(true, true, { accountEvents: true });
     await screen.findByText(root.message);
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     account.refreshTeamSidebar.mockRejectedValueOnce(
       new ResponseError(new Response(null, { status })),
     );
-    const owner = target();
-    await act(() => owner.apply({ kind: "reconcile" }, owner.signal));
+    await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
     expect(account.refreshJoinedTeams).toHaveBeenCalledExactlyOnceWith(
       expect.any(AbortSignal),
       "passive",
     );
-    expect(owner.signal.aborted).toBe(true);
+    expect(screen.queryByText(root.message)).toBeNull();
     expect(account.refreshJoinedTeams.mock.calls[0][0].aborted).toBe(false);
   },
 );
@@ -14890,7 +14914,7 @@ test("personal channel events refresh the signed sidebar even while only the Thr
     expect.any(AbortSignal),
     expect.any(Function),
     expect.any(Function),
-    team.id,
+    expect.any(Function),
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
@@ -15014,12 +15038,12 @@ test("the open DM accepts current member and message counts from a later backgro
   account.refreshTeamSidebar.mockResolvedValue(true);
   account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
   const background = deferred<void>();
-  account.refreshReadSidebars.mockImplementationOnce(
-    async (_team, _channels, _signal, publish) => {
-      await background.promise;
-      publish(personalReadReceipts(snapshot("42", 4, 0)));
-    },
-  );
+  account.refreshReadSidebars.mockImplementationOnce(async (...args) => {
+    const [, , , publish] = args;
+    await account.reconcileMountedCatalog(...args);
+    await background.promise;
+    publish(personalReadReceipts(snapshot("42", 4, 0)));
+  });
   let done!: Promise<void>;
   await act(async () => {
     done = account.deliverAccountNotice({ kind: "reconcile" });
@@ -15081,15 +15105,14 @@ test.each([403, 404])(
       await started.promise;
       throw new ResponseError(new Response(null, { status }));
     });
-    account.refreshReadSidebars.mockImplementationOnce(
-      async (_preferred, _channels, signal, _publish, _check, visible) => {
-        expect(visible).toBe(team.id);
-        started.resolve();
-        await held.promise;
-        signal.throwIfAborted();
-        commit();
-      },
-    );
+    account.refreshReadSidebars.mockImplementationOnce(async (...args) => {
+      const visible = account.reconcileMountedCatalog(...args);
+      started.resolve();
+      await held.promise;
+      args[2].throwIfAborted();
+      commit();
+      await visible;
+    });
     let done!: Promise<void>;
     await act(async () => {
       done = account.deliverAccountNotice({ kind: "reconcile" });

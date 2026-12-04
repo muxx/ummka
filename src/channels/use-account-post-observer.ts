@@ -12,14 +12,15 @@ import type {
   ChannelHistoryNotice,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import type { ReadCatalogView } from "../mattermost/reconcile-team-catalog.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
   reconcileVisibleAvatars,
 } from "./profile-avatar-store.ts";
-import { createReadStateChecks } from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
@@ -38,7 +39,7 @@ function changedChannels(notice: WorkspaceNotice) {
 }
 
 export type OpenEventTarget = {
-  teamId?: string;
+  catalog?: { teamId: string; view: ReadCatalogView };
   signal: AbortSignal;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
 };
@@ -55,8 +56,7 @@ export function useAccountPostObserver(
   onPolicyChanged?: () => void,
   readState?: {
     preferredTeam?: string | null;
-    verifyRoster: () => void;
-    report: (error: unknown) => void;
+    check: ReadStateCheck;
   },
 ) {
   const active = useRef<OpenEventTarget | null>(null);
@@ -67,23 +67,13 @@ export function useAccountPostObserver(
   const resume = useRef<(() => void) | null>(null);
   const retry = useCallback(() => resume.current?.(), []);
   const refreshPolicy = useEffectEvent(() => onPolicyChanged?.());
-  const preferredTeam = useEffectEvent(() => readState?.preferredTeam);
-  const verifyRoster = useEffectEvent(() => readState?.verifyRoster());
-  const reportRead = useEffectEvent((error: unknown) =>
-    readState?.report(error),
-  );
+  const readSettings = useEffectEvent(() => readState);
   useEffect(() => {
     if (!account) return;
     const owner = new AbortController();
     const current = account;
     const audience = liveChannelAudience(current);
     const visits = channelVisitsFor(current);
-    const check = createReadStateChecks(
-      owner.signal,
-      visits.afterPending,
-      reportRead,
-      verifyRoster,
-    );
     let policyQueued = false;
     let policyGeneration = 0;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
@@ -120,8 +110,9 @@ export function useAccountPostObserver(
       )
         return;
       const signal = AbortSignal.any([owner.signal, delivery]);
-      const visible = active.current?.teamId ?? null;
-      const team = preferredTeam();
+
+      const state = readSettings();
+      const team = state?.preferredTeam;
       const ids = changedChannels(notice);
       const catalogs =
         team && ids !== undefined
@@ -132,8 +123,11 @@ export function useAccountPostObserver(
                 ids,
                 signal,
                 visits.publishMany,
-                check,
-                visible,
+                state.check,
+                (id) => {
+                  const catalog = active.current?.catalog;
+                  return catalog?.teamId === id ? catalog.view : undefined;
+                },
               );
             })
           : undefined;

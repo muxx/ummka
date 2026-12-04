@@ -134,16 +134,20 @@ pub(crate) async fn store_channel_member_counts<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     load: ResourceId,
+    totals_load: Option<ResourceId>,
     data: serde_json::Value,
 ) -> Result<Option<StoredChannelRead>, ExchangeError> {
     let account = session(&webview, rid)?;
     let pending =
         account.take_pending::<PendingMember>(load, ExchangeError::UnknownDirectoryLoad)?;
+    let totals = totals_load
+        .map(|rid| account.take_pending::<PendingMember>(rid, ExchangeError::UnknownDirectoryLoad))
+        .transpose()?;
     account
         .with_history(&webview.state::<AccountSessions>(), move |db| {
             let data: ChannelMemberCounts =
                 serde_json::from_value(data).map_err(|_| HistoryError::InvalidDirectory)?;
-            db.store_channel_member_counts(pending.0, data)
+            db.store_channel_member_counts(pending.0, totals.map(|load| load.0), data)
         })
         .await
 }

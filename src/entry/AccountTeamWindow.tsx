@@ -13,6 +13,7 @@ import {
   type ChannelBookmarkWrites,
   createChannelBookmarkWrites,
 } from "../channels/channel-bookmark-writes.ts";
+import { channelVisitsFor } from "../channels/channel-visit.ts";
 import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
@@ -21,7 +22,10 @@ import { directConversationNavigation } from "../channels/direct-conversation-na
 import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
-import { createAccountRosterCheck } from "../channels/read-state-checks.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import {
   ChannelEventTargetContext,
   useAccountPostObserver,
@@ -78,7 +82,7 @@ export type TeamWorkspace = {
   threadReads: AccountThreadReads;
   directoryNotice: Issue | null;
   directoryCode?: string;
-  verifyTeamRoster: () => void;
+  checkPersonalRead: ReturnType<typeof createReadStateChecks>;
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
@@ -211,7 +215,9 @@ function AccountWindow({
     typeof observeComposerFormatting
   > | null>(null);
   const [bookmarkWrites] = useState(createChannelBookmarkWrites);
-  const rosterCheck = useRef<(() => void) | null>(null);
+  const personalChecks = useRef<ReturnType<
+    typeof createReadStateChecks
+  > | null>(null);
   const readScope = useRef<AccountThreadReads | null>(null);
   const exiting = useRef<"working" | "cleanup" | null>(null);
   const [cleanup, setCleanup] = useState<SessionCleanup | null>(null);
@@ -227,12 +233,6 @@ function AccountWindow({
     (issue: "session" | "unauthorized") => invalidation.current?.(issue),
     [],
   );
-  function reportAccountRead(error: unknown) {
-    if (exiting.current) return;
-    const problem = directoryProblem(error);
-    if (typeof problem === "string") sessionIssue(problem);
-    else setNotice(problem);
-  }
   const writes = useRef(Promise.resolve());
   const enqueue: MessageNavigation["enqueue"] = useCallback((work) => {
     const result = writes.current.then(work);
@@ -248,11 +248,12 @@ function AccountWindow({
     eventAccount,
     sessionIssue,
     policy.retry,
-    {
-      preferredTeam: selectedTeamId ?? directory?.teams[0]?.id,
-      verifyRoster: () => rosterCheck.current?.(),
-      report: reportAccountRead,
-    },
+    personalChecks.current
+      ? {
+          preferredTeam: selectedTeamId ?? directory?.teams[0]?.id,
+          check: personalChecks.current,
+        }
+      : undefined,
   );
   const { scheduledPosts } = events;
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
@@ -312,7 +313,7 @@ function AccountWindow({
     const rosterOwner = new AbortController();
     function withdraw() {
       rosterOwner.abort();
-      rosterCheck.current = null;
+      personalChecks.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -361,8 +362,19 @@ function AccountWindow({
         connection.current = acquired;
         const current = acquired;
         const active = () => connection.current === current && !exiting.current;
-        rosterCheck.current = createAccountRosterCheck(
-          AbortSignal.any([signal, current.lifetime, rosterOwner.signal]),
+        const lifetime = AbortSignal.any([
+          signal,
+          current.lifetime,
+          rosterOwner.signal,
+        ]);
+        function reportRead(error: unknown) {
+          if (!active()) return;
+          const problem = directoryProblem(error);
+          if (typeof problem === "string") invalidation.current?.(problem);
+          else setNotice(problem);
+        }
+        const verifyRoster = createAccountRosterCheck(
+          lifetime,
           async (check) => {
             const published = await current.refreshJoinedTeams(
               check,
@@ -372,12 +384,13 @@ function AccountWindow({
               await read(current, () => !check.aborted && active());
             return published;
           },
-          (error) => {
-            if (!active()) return;
-            const problem = directoryProblem(error);
-            if (typeof problem === "string") invalidation.current?.(problem);
-            else setNotice(problem);
-          },
+          reportRead,
+        );
+        personalChecks.current = createReadStateChecks(
+          lifetime,
+          channelVisitsFor(current).afterPending,
+          reportRead,
+          verifyRoster,
         );
         formatting.current = observeComposerFormatting(acquired);
         readScope.current = threadReads.bind(serverUrl, userId, acquired);
@@ -491,7 +504,7 @@ function AccountWindow({
       window.removeEventListener("online", reconnect);
       invalidation.current = null;
       controller.abort();
-      rosterCheck.current = null;
+      personalChecks.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -898,7 +911,7 @@ function AccountWindow({
     selected &&
     connection.current &&
     readScope.current &&
-    rosterCheck.current &&
+    personalChecks.current &&
     !picker
   ) {
     return (
@@ -922,7 +935,7 @@ function AccountWindow({
             exit: { cleanup, run: runExit },
             directoryNotice: notice,
             directoryCode,
-            verifyTeamRoster: rosterCheck.current,
+            checkPersonalRead: personalChecks.current,
             teamChoice: {
               teams: orderJoinedTeams(teams, language),
               select: (team) =>
