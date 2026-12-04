@@ -7,6 +7,7 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
@@ -99,6 +100,54 @@ test("a replacement socket delivers a post while a retired catalog check waits f
     await observed;
   }
   expect(read).not.toHaveBeenCalled();
+});
+
+test("acknowledged receipts release their observer abort listeners on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const owner = new AbortController();
+  const add = vi.spyOn(owner.signal, "addEventListener");
+  const remove = vi.spyOn(owner.signal, "removeEventListener");
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "close_channel_observer") stopped.resolve();
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+  });
+  const watching = accountChannelEvents(7).observeChannelEvents(
+    async () => {},
+    owner.signal,
+  );
+  try {
+    const send = await started.promise;
+    const baseline = add.mock.calls.length - remove.mock.calls.length;
+    for (const receipt of ["first", "second", "third"]) {
+      send({
+        kind: "notice",
+        generation: 0,
+        receipt,
+        notice: { kind: "reconcile" },
+      });
+      await vi.waitFor(() => expect(receipts).toContain(receipt));
+      expect(add.mock.calls.length - remove.mock.calls.length).toBe(baseline);
+    }
+  } finally {
+    owner.abort();
+    await watching;
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
 });
 
 test("a replayed reconciliation is acknowledged when the typing writer becomes ready before its receipt", async () => {

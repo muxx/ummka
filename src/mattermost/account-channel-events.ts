@@ -1,38 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
+import { withAbortSignals } from "../device/abort-signal.ts";
+import type { ChannelPostChange } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
-export type PostNotificationMetadata = {
-  channelKind?: "O" | "P" | "D" | "G";
-  channelDisplayName?: string;
-  senderName?: string;
-  image?: boolean;
-  otherFile?: boolean;
-};
-
-export const channelPostEventBatchSize = 32;
-
-export type ChannelPostChange = {
-  channelId: string;
-  postId: string;
-  rootId: string | null;
-} & (
-  | {
-      kind: "created";
-      authorId?: string;
-      audience: {
-        mentioned: boolean | null;
-        following: boolean | null;
-      };
-      notification: PostNotificationMetadata;
-    }
-  | {
-      kind: "edited" | "deleted";
-      audience?: never;
-      notification?: never;
-      authorId?: never;
-    }
-);
+export type {
+  ChannelPostChange,
+  PostNotificationMetadata,
+} from "./channel-post-event.ts";
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
@@ -285,7 +260,6 @@ async function observe(
       return;
     }
     const attempt = new AbortController();
-    const delivery = AbortSignal.any([signal, attempt.signal]);
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
     // The WebView can suspend channel callbacks after Rust sends the packet.
@@ -307,39 +281,41 @@ async function observe(
     const receivedAt = notice.kind === "typing" ? performance.now() : 0;
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
     applying = applying.then(async () => {
-      if (delivery.aborted) return;
       try {
-        const receiptId =
-          notice.kind === "ownPostReminderReceipt"
-            ? notice.receiptId
-            : undefined;
-        if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
-          await apply(
-            notice.kind === "typing"
-              ? {
-                  ...notice,
-                  ageMs:
-                    notice.ageMs + Math.trunc(performance.now() - receivedAt),
-                }
-              : notice,
-            delivery,
-          );
-          if (!delivery.aborted && receiptId !== undefined) {
-            reminderReceipts.add(receiptId);
-            if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
-              const oldest = reminderReceipts.values().next().value;
-              if (oldest !== undefined) reminderReceipts.delete(oldest);
+        if (signal.aborted || attempt.signal.aborted) return;
+        await withAbortSignals([signal, attempt.signal], async (delivery) => {
+          const receiptId =
+            notice.kind === "ownPostReminderReceipt"
+              ? notice.receiptId
+              : undefined;
+          if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
+            await apply(
+              notice.kind === "typing"
+                ? {
+                    ...notice,
+                    ageMs:
+                      notice.ageMs + Math.trunc(performance.now() - receivedAt),
+                  }
+                : notice,
+              delivery,
+            );
+            if (!delivery.aborted && receiptId !== undefined) {
+              reminderReceipts.add(receiptId);
+              if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
+                const oldest = reminderReceipts.values().next().value;
+                if (oldest !== undefined) reminderReceipts.delete(oldest);
+              }
             }
           }
-        }
-        if (!delivery.aborted) {
-          await invoke<boolean>("acknowledge_channel_notice", {
-            ...owner,
-            receipt: packet.receipt,
-          });
-        }
+          if (!delivery.aborted) {
+            await invoke<boolean>("acknowledge_channel_notice", {
+              ...owner,
+              receipt: packet.receipt,
+            });
+          }
+        });
       } catch (error) {
-        if (!delivery.aborted) fail(error);
+        if (!signal.aborted && !attempt.signal.aborted) fail(error);
       } finally {
         if (current?.receipt === packet.receipt) current = undefined;
       }

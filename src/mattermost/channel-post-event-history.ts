@@ -6,7 +6,7 @@ import {
 import {
   type ChannelPostChange,
   channelPostEventBatchSize,
-} from "./account-channel-events.ts";
+} from "./channel-post-event.ts";
 import {
   channelPostChange,
   type ChannelPostChange as StoredChange,

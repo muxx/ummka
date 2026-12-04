@@ -1,6 +1,6 @@
 import { withAbortSignals } from "../device/abort-signal.ts";
-import { channelPostEventBatchSize } from "./account-channel-events.ts";
 import { directoryProblem } from "./account-directory-error.ts";
+import { channelPostEventBatchSize } from "./channel-post-event.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -36,7 +36,7 @@ function channelViewDelivery(
   const backlog: Notice[] = [];
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
-  const removed = new Map<string, Post>();
+  const changed = new Map<string, Post>();
   function takeBatch(posts: Map<string, Post>): Notice {
     const changes: Post[] = [];
     for (const [id, change] of posts) {
@@ -49,11 +49,11 @@ function channelViewDelivery(
   function preservePosts(notice: Notice | undefined) {
     if (notice?.kind !== "posts") return;
     for (const change of notice.changes) {
-      if (change.kind === "created" && !removed.has(change.postId))
-        posted.set(change.postId, change);
-      else if (change.kind === "deleted") {
-        posted.delete(change.postId);
-        removed.set(change.postId, change);
+      if (changed.get(change.postId)?.kind === "deleted") continue;
+      if (change.kind === "created") posted.set(change.postId, change);
+      else {
+        if (change.kind === "deleted") posted.delete(change.postId);
+        changed.set(change.postId, change);
       }
     }
   }
@@ -73,7 +73,7 @@ function channelViewDelivery(
       clearTimeout(timer);
       backlog.length = 0;
       posted.clear();
-      removed.clear();
+      changed.clear();
     },
     { once: true },
   );
@@ -84,8 +84,8 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        if (removed.size) {
-          notice = takeBatch(removed);
+        if (changed.size) {
+          notice = takeBatch(changed);
         } else if (snapshot) {
           notice = { kind: "reconcile" };
           snapshot = false;
