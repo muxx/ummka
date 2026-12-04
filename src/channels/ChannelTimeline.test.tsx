@@ -142,6 +142,105 @@ test.each([true, false])(
   },
 );
 
+function channelJoin(id: string, at: number) {
+  return {
+    ...post(id, at, id),
+    type: "system_join_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: id,
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: [] },
+  };
+}
+
+test("older pages join consecutive members across hours and keep the first timestamp", () => {
+  const day = Date.UTC(2026, 9, 29);
+  const joins = [121, 511, 539, 549, 566, 1079, 1132].map((minute, i) =>
+    channelJoin("member" + i, day + minute * 60_000),
+  );
+  const previous = channelJoin("yesterday", day - 60_000);
+  const next = channelJoin("tomorrow", day + 86_400_000);
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline([...joins.slice(3), next]));
+  expect(screen.getByRole("button", { name: "and 3 others" })).toBeTruthy();
+  view.rerender(timeline([previous, ...joins, next]));
+  const rows = screen.getAllByRole("article", { name: "System event" });
+  expect(rows).toHaveLength(3);
+  const summary = rows[1];
+  expect(summary.dataset.postId).toBe("member0");
+  expect(summary.textContent).toContain(
+    "@member0 and 6 others joined the channel.",
+  );
+  expect(summary.querySelector("time")?.dateTime).toBe(
+    new Date(joins[0].createAt).toISOString(),
+  );
+  fireEvent.click(
+    within(summary).getByRole("button", { name: "and 6 others" }),
+  );
+  expect(summary.textContent).toContain(
+    "@member0, @member1, @member2, @member3, @member4, @member5, and @member6 joined the channel.",
+  );
+  expect(within(summary).queryByRole("button", { name: /others/ })).toBeNull();
+});
+
+test("joins preserve both names in a pair and separate conversations and discussed events", () => {
+  const joins = Array.from({ length: 6 }, (_, i) =>
+    channelJoin("p" + i, 100 + i),
+  );
+  const open = vi.fn();
+  const discussed = {
+    ...joins[2],
+    threadSummary: { replyCount: 1, lastReplyAt: 200, participantIds: [] },
+  };
+  const chat = post("hello", 103.5);
+  render(
+    <ChannelTimeline
+      {...base}
+      onOpenThread={open}
+      page={page(
+        joins[5],
+        joins[4],
+        chat,
+        joins[3],
+        discussed,
+        joins[1],
+        joins[0],
+      )}
+    />,
+  );
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events).toHaveLength(4);
+  expect(events[0].textContent).toContain("@p0 and @p1 joined the channel.");
+  fireEvent.click(
+    within(events[1]).getByRole("button", { name: /Open thread/ }),
+  );
+  expect(open).toHaveBeenCalledWith(discussed);
+  expect(events[3].textContent).toContain("@p4 and @p5 joined the channel.");
+});
+
+test("joins on opposite sides of the unread marker stay in separate rows", () => {
+  const joins = Array.from({ length: 7 }, (_, i) =>
+    channelJoin("p" + i, 100 + i),
+  );
+  render(
+    <ChannelTimeline
+      {...base}
+      initialUnreadId="p3"
+      page={page(...joins.reverse())}
+    />,
+  );
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events.map((row) => row.dataset.postId)).toEqual(["p0", "p3", "p4"]);
+  expect(screen.getAllByRole("button", { name: "and 2 others" })).toHaveLength(
+    2,
+  );
+});
+
 test("respects hidden guest labels on joins and grouped invitations", () => {
   const events = ["first", "second", "third", "join"].map((id, i) => ({
     ...post(id, i + 10),

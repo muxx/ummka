@@ -1,5 +1,6 @@
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { isAndroid } from "../build-platform.ts";
+import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
@@ -17,9 +18,10 @@ import {
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
 
-function eligibleAddition(post: TimelineMessage) {
+function eligibleMemberEvent(post: TimelineMessage) {
   return !post.outgoing &&
-    (post.type === "system_add_to_channel" ||
+    (isChannelJoin(post.type) ||
+      post.type === "system_add_to_channel" ||
       post.type === "system_add_guest_to_chan") &&
     post.channelEvent?.kind === "member" &&
     !post.rootId &&
@@ -208,16 +210,19 @@ export function TimelineDays({
       !separateEvents.has(post.id) &&
       valid &&
       (!profileGroup || profileGroup.id !== post.id || profileGroup.members)
-        ? eligibleAddition(post)
+        ? eligibleMemberEvent(post)
         : undefined;
     if (first && separateEvents) {
+      const joined = isChannelJoin(first.type);
       const members = new Map<string, GroupedMember>();
       for (let nextIndex = index; nextIndex < messages.length; nextIndex++) {
-        const next = eligibleAddition(messages[nextIndex]);
+        const next = eligibleMemberEvent(messages[nextIndex]);
         if (
           next?.channelEvent?.kind !== "member" ||
           next.type !== first.type ||
-          next.userId !== first.userId ||
+          (!joined &&
+            (next.userId !== first.userId ||
+              next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
           (nextIndex > index && nextIndex === boundary?.index) ||
           separateEvents.has(next.id) ||
@@ -226,7 +231,6 @@ export function TimelineDays({
             !profileGroup.members?.has(next.id)) ||
           !Number.isFinite(new Date(next.createAt).getTime()) ||
           next.createAt < first.createAt ||
-          next.createAt - first.createAt >= 300_000 ||
           formats.key.format(next.createAt) !== calendar ||
           members.has(next.channelEvent.memberId)
         )
@@ -236,7 +240,7 @@ export function TimelineDays({
           postId: next.id,
         });
       }
-      if (members.size >= 3) {
+      if (members.size >= (joined ? 2 : 3)) {
         day.rows.push({
           post,
           continuation: false,

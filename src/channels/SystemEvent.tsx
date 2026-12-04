@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { HideGuestTags } from "./display-preferences.ts";
@@ -298,22 +299,6 @@ export function SystemEventText({
     />
   );
   switch (post.type) {
-    case "system_join_channel":
-    case "system_guest_join_channel": {
-      const guest = !hideGuests && post.type === "system_guest_join_channel";
-      return (
-        <>
-          {member(data)}{" "}
-          {ru
-            ? guest
-              ? "теперь в канале как гость."
-              : "теперь в канале."
-            : guest
-              ? "joined the channel as a guest."
-              : "joined the channel."}
-        </>
-      );
-    }
     case "system_leave_channel":
       return ru ? (
         <>Выход из канала · {member(data)}</>
@@ -327,24 +312,25 @@ export function SystemEventText({
         <>{member(data)} was removed from the channel.</>
       );
   }
-  const first = members?.find((p) => p.memberId === self) ?? data;
+  const joined = isChannelJoin(post.type);
+  const first = joined
+    ? data
+    : (members?.find((p) => p.memberId === self) ?? data);
   const others = members?.filter((p) => p.memberId !== first.memberId) ?? [];
-  const guest = !hideGuests && post.type === "system_add_guest_to_chan";
-  const destination = guest
-    ? others.length
-      ? " to the channel as guests."
-      : " to the channel as a guest."
-    : " to the channel.";
-  return (
+  const people = (
     <>
-      {ru ? guest ? "Гости канала: " : "Теперь в канале " : <>{actor} added </>}
-      {member(first, true)}
-      {expanded ? (
+      {member(first, !joined)}
+      {others.length === 1 ? (
+        <>
+          {ru ? " и " : " and "}
+          {member(others[0], !joined)}
+        </>
+      ) : expanded ? (
         <span ref={revealed} tabIndex={-1}>
           {others.map((p, index) => (
             <Fragment key={p.memberId}>
               {!ru && index === others.length - 1 ? ", and " : ", "}
-              {member(p, true)}
+              {member(p, !joined)}
             </Fragment>
           ))}
         </span>
@@ -366,7 +352,37 @@ export function SystemEventText({
           </>
         )
       )}
-      {ru ? <> · Инициатор {actor}</> : destination}
+    </>
+  );
+  const guest =
+    !hideGuests &&
+    (post.type === "system_guest_join_channel" ||
+      post.type === "system_add_guest_to_chan");
+  const guestSuffix = others.length ? " as guests" : " as a guest";
+  if (joined) {
+    if (ru)
+      return (
+        <>
+          {people} теперь в канале
+          {guest && (others.length ? " как гости" : " как гость")}.
+        </>
+      );
+    return (
+      <>
+        {people} joined the channel{guest && guestSuffix}.
+      </>
+    );
+  }
+  if (ru)
+    return (
+      <>
+        {guest ? "Гости канала: " : "Теперь в канале "}
+        {people} · Инициатор {actor}
+      </>
+    );
+  return (
+    <>
+      {actor} added {people} to the channel{guest && guestSuffix}.
     </>
   );
 }
