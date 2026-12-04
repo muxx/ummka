@@ -465,6 +465,15 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
     const saved = this.readingPlace;
+    // A row can grow before React appends a post and before ResizeObserver
+    // sees the growth. Keep the last live end unless the reader moved.
+    if (
+      saved?.place === null &&
+      !historical &&
+      isReadingVisible(pane) &&
+      isTimelineScrollPosition(pane, saved)
+    )
+      return saved;
     // Responsive rows can already have reflowed at the old pane width.
     if (saved && (this.viewportChanged() || this.lastCorrection?.clamped)) {
       const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
