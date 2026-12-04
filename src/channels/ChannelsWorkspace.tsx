@@ -15,7 +15,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
@@ -3367,6 +3366,7 @@ export function ChannelsWorkspace({
       lifetime,
       channelVisitsFor(connection).afterPending,
       reportReadFailure,
+      (signal) => connection.refreshJoinedTeams(signal, "passive"),
     );
     return () => {
       owner.abort();
@@ -3377,23 +3377,12 @@ export function ChannelsWorkspace({
     const check = readChecks.current;
     if (!check) return;
     await check(
-      "team/" + team.id,
-      async (active) => {
-        try {
-          await sidebarCatalog.reconcile(active);
-        } catch (error) {
-          if (
-            !active.aborted &&
-            error instanceof ResponseError &&
-            [403, 404].includes(error.response.status)
-          ) {
-            sidebarCatalog.failure(error, active, true);
-            return;
-          }
-          throw error;
-        }
-      },
+      `team/${team.id}`,
+      (active) => sidebarCatalog.reconcile(active),
       signal,
+      (error, active) => {
+        sidebarCatalog.failure(error, active, true);
+      },
     );
   });
   const refreshReadSidebars = useEffectEvent(

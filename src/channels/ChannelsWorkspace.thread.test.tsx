@@ -426,6 +426,7 @@ function mount(
     recordChannelVisit: vi.fn().mockResolvedValue(null),
     checkChannelMember: vi.fn<Connection["checkChannelMember"]>(),
     recordChannelUnread: vi.fn<Connection["recordChannelUnread"]>(),
+    refreshJoinedTeams: vi.fn().mockResolvedValue(true),
     refreshTeamSidebar: vi.fn(),
     refreshReadSidebars: vi
       .fn<Connection["refreshReadSidebars"]>()
@@ -14819,6 +14820,26 @@ test.each(["thread", "teamThreads"] as const)(
       within(pane).getByRole("textbox", { name: "Reply in thread…" }),
     ).toHaveProperty("value", "A draft on this device");
     expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(before);
+  },
+);
+
+test.each([403, 404])(
+  "a reconnect denial of the open team (%i) checks its signed roster",
+  async (status) => {
+    const { account, target } = liveWorkspace();
+    await screen.findByText(root.message);
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.refreshTeamSidebar.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    const owner = target();
+    await act(() => owner.apply({ kind: "reconcile" }, owner.signal));
+    expect(account.refreshJoinedTeams).toHaveBeenCalledExactlyOnceWith(
+      expect.any(AbortSignal),
+      "passive",
+    );
+    expect(owner.signal.aborted).toBe(true);
+    expect(account.refreshJoinedTeams.mock.calls[0][0].aborted).toBe(false);
   },
 );
 

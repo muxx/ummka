@@ -224,6 +224,7 @@ test.each([403, 404, 503])(
       owner.signal,
       visits.afterPending,
       report,
+      (signal) => account.refreshJoinedTeams(signal, "passive"),
     );
     const publish = vi.fn(),
       following = vi.fn();

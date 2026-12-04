@@ -34,10 +34,7 @@ import {
   type PublicationFields,
   type StoredPostFile,
 } from "./account-delivery.ts";
-import {
-  atDirectoryStep,
-  releaseErrorBody,
-} from "./account-directory-error.ts";
+import { atDirectoryStep } from "./account-directory-error.ts";
 import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
@@ -347,9 +344,10 @@ export type ComposerDraft = {
 export type DraftSave = { kind: "saved" | "conflict"; draft: ComposerDraft };
 
 export type ReadStateCheck = (
-  scope: string,
+  scope: `team/${string}` | `channel/${string}` | "teamDirectory",
   read: (signal: AbortSignal) => Promise<unknown>,
   delivery: AbortSignal,
+  onDenied?: (error: ResponseError, active: AbortSignal) => void,
 ) => Promise<void>;
 
 export type AccountSignOut =
@@ -2520,8 +2518,11 @@ export async function openAccountRestConnection(
         invoke<boolean>("select_joined_team", { rid, teamId }),
       );
     },
-    refreshJoinedTeams(signal?: AbortSignal) {
-      return rosterReads.action(accountSignal(signal), refreshJoinedTeams);
+    refreshJoinedTeams(
+      signal?: AbortSignal,
+      priority: "action" | "passive" = "action",
+    ) {
+      return rosterReads[priority](accountSignal(signal), refreshJoinedTeams);
     },
     ...delivery,
     subscribeToDraftChanges(listener: () => void) {
@@ -2816,51 +2817,30 @@ export async function openAccountRestConnection(
           { rid, preferred: teamId, channels },
         );
         active.throwIfAborted();
-        async function reconcileTeam(
-          id: string,
-          signal: AbortSignal,
-        ): Promise<void> {
-          try {
-            await sidebarReadsFor(accountLifetime.signal, id).passive(
-              signal,
-              async (current) => {
-                if (!(await refreshTeamSidebar(id, current))) return;
-                const stored = await readTeamSidebar(id);
-                current.throwIfAborted();
-                publish(personalReadReceipts(stored));
-              },
-            );
-          } catch (error) {
-            if (
-              !(error instanceof ResponseError) ||
-              ![403, 404].includes(error.response.status)
-            )
-              throw error;
-            releaseErrorBody(error);
-            // Only a signed roster can distinguish a departure from a refusal
-            // of one of the catalog's component requests.
-            await check(
-              "teamDirectory",
-              (current) => rosterReads.passive(current, refreshJoinedTeams),
-              signal,
-            );
-          }
-        }
         const checks =
           channels === null
             ? Object.keys(targets)
                 .filter((id) => id !== teamId)
                 .map((id) =>
                   check(
-                    "team/" + id,
-                    (current) => reconcileTeam(id, current),
+                    `team/${id}`,
+                    (signal) =>
+                      sidebarReadsFor(accountLifetime.signal, id).passive(
+                        signal,
+                        async (current) => {
+                          if (!(await refreshTeamSidebar(id, current))) return;
+                          const stored = await readTeamSidebar(id);
+                          current.throwIfAborted();
+                          publish(personalReadReceipts(stored));
+                        },
+                      ),
                     active,
                   ),
                 )
             : Object.entries(targets).flatMap(([team, ids]) =>
                 ids.map((id) =>
                   check(
-                    "channel/" + id,
+                    `channel/${id}`,
                     async (signal) => {
                       const mark = await loadChannelMember(team, id, signal, {
                         includeTotals: true,

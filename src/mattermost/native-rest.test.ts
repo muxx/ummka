@@ -17,6 +17,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
+import { createReadStateChecks } from "../channels/read-state-checks.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
@@ -2915,15 +2916,15 @@ test.each(["navigation", "reconnect", "two navigations"] as const)(
       requests.push(request);
       return request;
     }
+    const check = createReadStateChecks(
+      owner.signal,
+      (task) => task(),
+      vi.fn(),
+      (signal) => account.refreshJoinedTeams(signal, "passive"),
+    );
     const recover = () =>
       track(
-        account.refreshReadSidebars(
-          open,
-          null,
-          owner.signal,
-          vi.fn(),
-          checkScope,
-        ),
+        account.refreshReadSidebars(open, null, owner.signal, vi.fn(), check),
       );
     const navigate = () => track(account.refreshJoinedTeams(owner.signal));
     try {

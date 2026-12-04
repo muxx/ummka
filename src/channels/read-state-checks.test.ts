@@ -11,7 +11,7 @@ test("a newer receipt supersedes a queued retry and closing the scope clears out
   const owner = new AbortController();
   const run = vi.fn(async (work: () => Promise<void>) => work());
   const report = vi.fn();
-  const check = createReadStateChecks(owner.signal, run, report);
+  const check = createReadStateChecks(owner.signal, run, report, vi.fn());
   const old = vi
     .fn()
     .mockRejectedValue(new TypeError("disconnected", { cause: "network" }));
@@ -33,7 +33,12 @@ test("a retry reports an expired session once and stops retrying", async () => {
   vi.useFakeTimers();
   const owner = new AbortController();
   const report = vi.fn();
-  const check = createReadStateChecks(owner.signal, (task) => task(), report);
+  const check = createReadStateChecks(
+    owner.signal,
+    (task) => task(),
+    report,
+    vi.fn(),
+  );
   const expired = new ResponseError(new Response(null, { status: 401 }));
   const read = vi
     .fn()
@@ -51,7 +56,12 @@ test("a retry reports an expired session once and stops retrying", async () => {
 test("a rate-limited read waits for the server's retry time", async () => {
   vi.useFakeTimers();
   const owner = new AbortController();
-  const check = createReadStateChecks(owner.signal, (task) => task(), vi.fn());
+  const check = createReadStateChecks(
+    owner.signal,
+    (task) => task(),
+    vi.fn(),
+    vi.fn(),
+  );
   const read = vi
     .fn()
     .mockRejectedValueOnce(
@@ -72,7 +82,12 @@ test("a replacement reconnect acquires the same team queue while the retired ret
   vi.useFakeTimers();
   const owner = new AbortController();
   const report = vi.fn();
-  const check = createReadStateChecks(owner.signal, (work) => work(), report);
+  const check = createReadStateChecks(
+    owner.signal,
+    (work) => work(),
+    report,
+    vi.fn(),
+  );
   const queue = sidebarReadsFor(owner.signal, "team");
   let release!: () => void;
   const held = new Promise<void>((done) => {
@@ -88,12 +103,12 @@ test("a replacement reconnect acquires the same team queue while the retired ret
       retrySignal = active;
       await held;
     });
-  await check("team", (signal) => queue.passive(signal, old), owner.signal);
+  await check("team/a", (signal) => queue.passive(signal, old), owner.signal);
   await vi.advanceTimersByTimeAsync(1000);
   expect(retrySignal?.aborted).toBe(false);
   const fresh = vi.fn().mockResolvedValue(undefined);
   const reconnect = check(
-    "team",
+    "team/a",
     (signal) => queue.passive(signal, fresh),
     owner.signal,
   );
@@ -114,7 +129,12 @@ test("a superseded roster and a transient signed directory step retry without an
   vi.useFakeTimers();
   const owner = new AbortController();
   const report = vi.fn();
-  const check = createReadStateChecks(owner.signal, (task) => task(), report);
+  const check = createReadStateChecks(
+    owner.signal,
+    (task) => task(),
+    report,
+    vi.fn(),
+  );
   const read = vi
     .fn()
     .mockResolvedValueOnce(false)
@@ -130,5 +150,34 @@ test("a superseded roster and a transient signed directory step retry without an
   await vi.advanceTimersByTimeAsync(30_000);
   expect(read).toHaveBeenCalledTimes(3);
   expect(report).not.toHaveBeenCalled();
+  owner.abort();
+});
+
+test("a confirmed team denial keeps account session handling after the open channel retires", async () => {
+  const owner = new AbortController();
+  const channel = new AbortController();
+  const expired = new ResponseError(new Response(null, { status: 401 }));
+  const roster = vi.fn(async (signal: AbortSignal) => {
+    await Promise.resolve();
+    expect(signal.aborted).toBe(false);
+    throw expired;
+  });
+  const report = vi.fn();
+  const check = createReadStateChecks(
+    owner.signal,
+    (task) => task(),
+    report,
+    roster,
+  );
+  await check(
+    "team/open",
+    async () => {
+      throw new ResponseError(new Response(null, { status: 403 }));
+    },
+    channel.signal,
+    () => channel.abort(),
+  );
+  expect(roster).toHaveBeenCalledOnce();
+  expect(report).toHaveBeenCalledExactlyOnceWith(expired);
   owner.abort();
 });

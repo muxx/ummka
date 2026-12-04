@@ -25,6 +25,7 @@ export function createReadStateChecks(
   owner: AbortSignal,
   afterPending: (read: () => Promise<void>) => Promise<void>,
   report: (error: unknown) => void,
+  readRoster: (signal: AbortSignal) => Promise<boolean>,
 ): ReadStateCheck {
   type Attempt = {
     controller: AbortController;
@@ -39,7 +40,7 @@ export function createReadStateChecks(
     },
     { once: true },
   );
-  return async (key, read, delivery) => {
+  const schedule: ReadStateCheck = async (key, read, delivery, onDenied) => {
     owner.throwIfAborted();
     delivery.throwIfAborted();
     const previous = pending.get(key);
@@ -92,6 +93,18 @@ export function createReadStateChecks(
           [403, 404].includes(error.response.status)
         ) {
           releaseErrorBody(error);
+          // Hiding a denied open channel retires its event target. Once the
+          // signed denial arrives, the owning workspace must finish checking the roster.
+          const verification = key.startsWith("team/")
+            ? schedule("teamDirectory", readRoster, owner)
+            : undefined;
+          onDenied?.(error, signal);
+          try {
+            await verification;
+          } catch (cause) {
+            if (!signal.aborted) throw cause;
+            if (!owner.aborted) report(cause);
+          }
           return;
         }
         throw failure;
@@ -100,4 +113,5 @@ export function createReadStateChecks(
     }
     await check(AbortSignal.any([active, delivery]), 1000);
   };
+  return schedule;
 }
