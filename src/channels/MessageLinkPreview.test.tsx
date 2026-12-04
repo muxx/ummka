@@ -103,6 +103,25 @@ function renderQuote(
   return open;
 }
 
+test.each([
+  { title: "Integration release", text: "Secondary text" },
+  { text: "**Integration release**" },
+])("an integration-only quote includes its published excerpt", async (card) => {
+  renderQuote({
+    readPermalinkPost: vi.fn().mockResolvedValue({
+      ...source,
+      message: "",
+      cards: [{ ...card, fields: [] }],
+    }),
+    readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
+    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+  });
+  const excerpt = await screen.findByText("Integration release");
+  expect(excerpt.closest("a")).toBeNull();
+  expect(screen.queryByText("Secondary text")).toBeNull();
+});
+
 test("reprojecting the same permalink keeps its card mounted and does not issue another read", async () => {
   const account = {
     connection: {

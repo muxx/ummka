@@ -232,7 +232,9 @@ export function ImageStage({
       );
     };
     let background = false;
+    let backgroundRelease: { x: number; y: number } | undefined;
     const down = (e: PointerEvent) => {
+      backgroundRelease = undefined;
       if (
         e.button !== 0 ||
         (e.target instanceof Element && e.target.closest("button, a"))
@@ -278,7 +280,7 @@ export function ImageStage({
         navigate(dx < 0 ? "next" : "previous");
       } else if (Math.hypot(dx, dy) < 10) {
         if (background && (!visibleImage() || outside(e.clientX, e.clientY))) {
-          dismiss();
+          backgroundRelease = { x: e.clientX, y: e.clientY };
           return;
         }
         const now = performance.now();
@@ -289,7 +291,23 @@ export function ImageStage({
         } else lastTap = now;
       }
     };
+    const click = (e: MouseEvent) => {
+      const release = backgroundRelease;
+      backgroundRelease = undefined;
+      if (
+        release &&
+        e.detail > 0 &&
+        e.button === 0 &&
+        !e.defaultPrevented &&
+        !(e.target instanceof Element && e.target.closest("button, a")) &&
+        Math.hypot(e.clientX - release.x, e.clientY - release.y) < 10
+      ) {
+        e.stopPropagation();
+        dismiss();
+      }
+    };
     const cancel = (e: PointerEvent) => {
+      backgroundRelease = undefined;
       points.delete(e.pointerId);
       pinched = true;
     };
@@ -312,6 +330,7 @@ export function ImageStage({
     box.addEventListener("pointermove", move);
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
+    box.addEventListener("click", click);
     return () => {
       frames.disconnect();
       dialog?.removeEventListener("keydown", key);
@@ -319,6 +338,7 @@ export function ImageStage({
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
+      box.removeEventListener("click", click);
     };
   }, []);
   return (

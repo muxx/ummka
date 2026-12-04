@@ -15,7 +15,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
-import { MediaDownloads } from "./MediaViewer.tsx";
+import { ImageStage, MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
@@ -819,6 +819,37 @@ test.each([true, false])(
     expect(dialog.getByRole("heading", { name: "sky.png" })).toBeTruthy();
   },
 );
+
+test("the image stage dismisses only on the click completing a background tap", () => {
+  const close = vi.fn();
+  const view = render(
+    <ImageStage close={close} language="en">
+      <img src="/photo.png" alt="Mountains" />
+    </ImageStage>,
+  );
+  const image = view.getByRole("img");
+  const stage = image.parentElement;
+  if (!stage) throw Error("Missing image stage");
+  stage.setPointerCapture = vi.fn();
+  vi.spyOn(image, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(50, 50, 100, 100),
+  );
+  const pointer = { pointerId: 1, button: 0, clientX: 20, clientY: 20 };
+  const click = { ...pointer, detail: 1 };
+  fireEvent.click(stage, click);
+  fireEvent.pointerDown(stage, pointer);
+  fireEvent.pointerCancel(stage, pointer);
+  fireEvent.click(stage, click);
+  fireEvent.pointerDown(stage, { ...pointer, clientX: 60, clientY: 60 });
+  fireEvent.pointerUp(stage, { ...pointer, clientX: 60, clientY: 60 });
+  fireEvent.click(stage, { ...click, clientX: 60, clientY: 60 });
+  fireEvent.pointerDown(stage, pointer);
+  fireEvent.pointerUp(stage, pointer);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(stage, click);
+  fireEvent.click(stage, click);
+  expect(close).toHaveBeenCalledTimes(1);
+});
 
 test("reconnect keeps the offline image until the authorized exact preview arrives", async ({
   onTestFinished,

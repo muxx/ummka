@@ -29,6 +29,8 @@ import {
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
+import { publishedPostDocument } from "./published-post-document.ts";
+import { publishedPostSummary } from "./published-post-summary.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./message-link-preview.css";
 
@@ -209,6 +211,10 @@ function Permalink({
     };
   }, [account, channelId, postId, channelType, team]);
   if (!quoted || !navigation) return null;
+  const excerpt =
+    quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
+      ? publishedPostSummary(quoted.post)
+      : undefined;
   const href =
     navigation.serverUrl.replace(/\/$/, "") +
     "/" +
@@ -246,12 +252,16 @@ function Permalink({
       </PublishedPostLink>
       <PublishedMentionChannel channelId={reference.channelId}>
         <PostBodyDisclosure locale={language} maxHeight={110}>
-          <PublishedPostBody
-            source={quoted.post}
-            message={quoted.post.message}
-            locale={language}
-            authorName={quoted.author}
-          />
+          {excerpt ? (
+            <div>{excerpt}</div>
+          ) : (
+            <PublishedPostBody
+              source={quoted.post}
+              message={quoted.post.message}
+              locale={language}
+              authorName={quoted.author}
+            />
+          )}
         </PostBodyDisclosure>
       </PublishedMentionChannel>
       {reference.channelName && (
