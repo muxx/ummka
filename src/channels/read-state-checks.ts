@@ -23,7 +23,10 @@ function retryDelay(error: unknown, delay: number) {
 // other notices. A newer check of the same scope replaces the delayed one.
 export function createReadStateChecks(
   owner: AbortSignal,
-  afterPending: (read: () => Promise<void>) => Promise<void>,
+  afterPending: (
+    read: () => Promise<void>,
+    channelIds?: readonly string[],
+  ) => Promise<void>,
   report: (error: unknown) => void,
   onTeamDenied?: () => void,
 ): ReadStateCheck {
@@ -96,9 +99,14 @@ export function createReadStateChecks(
             clearTimeout(timer);
           }
           delay = Math.min(30_000, delay * 2);
-          await afterPending(async () => {
-            next = await check(active, delay);
-          });
+          await afterPending(
+            async () => {
+              next = await check(active, delay);
+            },
+            key.startsWith("channel/")
+              ? [key.slice("channel/".length)]
+              : undefined,
+          );
         }
       } catch (error) {
         if (!active.aborted) throw error;

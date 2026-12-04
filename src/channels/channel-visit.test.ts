@@ -272,6 +272,46 @@ test("a manual unread queued behind its category leaves a different channel visi
   expect(write).toHaveBeenCalledOnce();
 });
 
+test("the confirmed unread on a post survives leaving its channel while the category is writing", async () => {
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn().mockResolvedValue(null),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ channel }) =>
+      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+    { initialProps: { channel: "A" } },
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = channelVisitsFor(account).markChannels(["A"], () => held);
+  let manual: ReturnType<typeof hook.result.current.markUnread> | undefined;
+  act(() => {
+    manual = hook.result.current.markUnread(
+      { id: "post", createAt: 100 },
+      true,
+    );
+  });
+  hook.rerender({ channel: "B" });
+  expect(account.recordChannelUnread).not.toHaveBeenCalled();
+  await act(async () => {
+    release();
+    await Promise.all([bulk, manual]);
+  });
+  expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+    "team",
+    "A",
+    "post",
+    true,
+  );
+  expect(hook.result.current.manual).toBeFalsy();
+  hook.unmount();
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;

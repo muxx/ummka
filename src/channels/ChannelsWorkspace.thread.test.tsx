@@ -15157,6 +15157,9 @@ test.each([403, 404])(
 );
 
 test("bulk thread reading names its scope, handles a lost receipt and only checks on retry", async () => {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    throw new TypeError("AbortSignal.timeout is unavailable in this WebView");
+  });
   const account = mount(true);
   const post = unreadInbox(account);
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
@@ -15344,7 +15347,10 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
 });
 
 test("a category confirmation keeps newly unread channels outside the original selection", async () => {
-  const account = mount(true, true, { unreadCategory: true });
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
   const button = await screen.findByRole("button", {
     name: "Actions for Channels",
   });
@@ -15386,7 +15392,8 @@ test("a category confirmation keeps newly unread channels outside the original s
       }),
     );
     await returnToWindow(saved);
-    account.markChannelsRead.mockResolvedValue({ [general]: 125 });
+    const held = deferred<Record<string, number>>();
+    account.markChannelsRead.mockReturnValueOnce(held.promise);
     fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
     await waitFor(() =>
       expect(account.markChannelsRead).toHaveBeenCalledExactlyOnceWith(
@@ -15394,6 +15401,29 @@ test("a category confirmation keeps newly unread channels outside the original s
         expect.any(AbortSignal),
       ),
     );
+    account.refreshReadSidebars.mockClear();
+    const delivery = account.deliverAccountNotice(
+      {
+        kind: "ownReadChange",
+        scope: "channelViews",
+        channelTimes: { [design]: 200 },
+      },
+      new AbortController().signal,
+    );
+    try {
+      await waitFor(() =>
+        expect(
+          account.refreshReadSidebars.mock.calls.some(([, ids]) =>
+            ids?.includes(design),
+          ),
+        ).toBe(true),
+      );
+    } finally {
+      held.resolve({ [general]: 125 });
+      await act(async () => {
+        await delivery;
+      });
+    }
   } finally {
     focused.mockRestore();
   }

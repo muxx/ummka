@@ -295,7 +295,6 @@ export function useChannelVisit(
     queue.select(teamId, null, true, receive);
     try {
       return await queue.enqueue(async () => {
-        if (current.current !== scope) return;
         try {
           const mark = await account.recordChannelUnread(
             teamId,

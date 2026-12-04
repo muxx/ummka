@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -91,10 +92,17 @@ export function useTeamThreadRead(
         }
       }
       set("checking");
-      const confirmed = await check(
-        AbortSignal.any([signal, AbortSignal.timeout(threadBulkWaitMs)]),
-      );
-      set(confirmed && !signal.aborted ? "complete" : "unknown");
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(), threadBulkWaitMs);
+      try {
+        const confirmed = await withAbortSignals(
+          [signal, deadline.signal],
+          check,
+        );
+        set(confirmed && !signal.aborted ? "complete" : "unknown");
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (error) {
       if (signal.aborted) {
         set("unknown");

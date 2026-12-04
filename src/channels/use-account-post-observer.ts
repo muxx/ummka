@@ -105,7 +105,7 @@ export function useAccountPostObserver(
             return target?.teamId === id ? target.view : undefined;
           },
         );
-      });
+      }, ids ?? undefined);
     }
     function startCatalogs(delivery: AbortSignal) {
       unfinished?.controller.abort();

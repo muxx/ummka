@@ -130,14 +130,14 @@ export function accountFollowedThreads(
       )
       .map(([done]) => done);
     const preparation = new AbortController();
-    const signal = caller
-      ? AbortSignal.any([caller, preparation.signal])
-      : preparation.signal;
+    const signal = preparation.signal;
+    const ownerClosed = () => preparation.abort(caller?.reason);
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
     });
     function release() {
+      caller?.removeEventListener("abort", ownerClosed);
       writes.delete(done);
       finish();
     }
@@ -173,7 +173,8 @@ export function accountFollowedThreads(
         onNativeSend?.();
       },
     };
-    if (signal.aborted) abort();
+    caller?.addEventListener("abort", ownerClosed, { once: true });
+    if (caller?.aborted) ownerClosed();
     const start = () =>
       whileOpen(async () => {
         signal.throwIfAborted();
