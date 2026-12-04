@@ -4483,6 +4483,7 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
           nameFormat: "username",
           lockNameFormat: false,
           userStatusesEnabled: true,
+          delayChannelAutocomplete: true,
           fileUpload: { kind: "enabled", maxFileBytes: "16" },
         },
         eventAddress: { url: "", securePort: "443" },
@@ -4508,7 +4509,9 @@ test.each(["newer", "abort", "close", "storage", "superseded"] as const)(
         expect(ipc).toHaveBeenCalledWith("store_workspace_policy", {
           rid: 41,
           load: 10,
-          server: expect.any(Object),
+          server: expect.not.objectContaining({
+            delayChannelAutocomplete: true,
+          }),
           eventAddress: { url: "", securePort: "443" },
         }),
       );

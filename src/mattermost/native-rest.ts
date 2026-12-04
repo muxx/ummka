@@ -1129,9 +1129,13 @@ export async function openAccountRestConnection(
   }
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;
-  let liveLastActiveTime: boolean | undefined;
-  let liveMobileFileDownload = false;
-  let liveFileUpload: ServerPolicy["fileUpload"];
+  let liveServerSettings: Pick<
+    ServerPolicy,
+    | "delayChannelAutocomplete"
+    | "fileUpload"
+    | "mobileFileDownload"
+    | "lastActiveTimeEnabled"
+  > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   let liveTyping: ChannelTypingPolicy | null = null;
@@ -2685,17 +2689,9 @@ export async function openAccountRestConnection(
         const saved = await readWorkspaceSettings();
         return {
           ...saved,
-          ...(saved.server &&
-            (liveFileUpload ||
-              liveMobileFileDownload ||
-              liveLastActiveTime) && {
-              server: {
-                ...saved.server,
-                ...(liveMobileFileDownload && { mobileFileDownload: true }),
-                ...(liveFileUpload && { fileUpload: liveFileUpload }),
-                ...(liveLastActiveTime && { lastActiveTimeEnabled: true }),
-              },
-            }),
+          ...(saved.server && {
+            server: { ...saved.server, ...liveServerSettings },
+          }),
           ...(liveSyncedDrafts !== undefined && {
             syncedDraftsAllowed: liveSyncedDrafts,
           }),
@@ -2822,6 +2818,7 @@ export async function openAccountRestConnection(
               load,
               {
                 server: {
+                  delayChannelAutocomplete,
                   fileUpload,
                   mobileFileDownload,
                   lastActiveTimeEnabled,
@@ -2833,7 +2830,7 @@ export async function openAccountRestConnection(
                 ownProfilePolicy,
               },
             ) => {
-              // Upload uses live settings. Keep the saved JSON readable by older clients.
+              // These settings govern live server requests. Keep them out of the stored policy.
               const route = await invoke<AccountEventRoute | null>(
                 "store_workspace_policy",
                 {
@@ -2846,9 +2843,14 @@ export async function openAccountRestConnection(
               return (
                 route && {
                   route,
-                  mobileFileDownload,
-                  fileUpload,
-                  lastActiveTimeEnabled,
+                  liveSettings: {
+                    ...(delayChannelAutocomplete && {
+                      delayChannelAutocomplete,
+                    }),
+                    ...(fileUpload && { fileUpload }),
+                    ...(mobileFileDownload && { mobileFileDownload }),
+                    ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                  },
                   syncedDraftsAllowed,
                   typing,
                   ownProfilePolicy,
@@ -2862,9 +2864,7 @@ export async function openAccountRestConnection(
       );
       if (!published || generation !== policyGeneration) return false;
       if (!retired && latestPolicyRead === read && !signal?.aborted) {
-        liveFileUpload = published.fileUpload;
-        liveMobileFileDownload = published.mobileFileDownload === true;
-        liveLastActiveTime = published.lastActiveTimeEnabled;
+        liveServerSettings = published.liveSettings;
         liveSyncedDrafts = published.syncedDraftsAllowed;
         liveOwnProfilePolicy = published.ownProfilePolicy;
         liveTyping =

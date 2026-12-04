@@ -57,6 +57,12 @@ async function checkTypingRefresh(
       throw Error("incorrect signed typing policy");
     const { server } = await account.readWorkspaceSettings();
     if (
+      server?.delayChannelAutocomplete !== (guest === false ? undefined : true)
+    )
+      throw Error(
+        "wrong channel autocomplete delay after signed policy refresh",
+      );
+    if (
       !server ||
       server.hideGuestTags !== guest ||
       Object.hasOwn(server, "hideGuestTags") !== (guest !== undefined)
