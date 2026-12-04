@@ -638,3 +638,53 @@ async fn closing_the_workspace_window_or_login_prevents_late_additions() {
         close_rest_connection(view.clone(), new_rid).unwrap();
     }
 }
+
+#[tokio::test]
+async fn denial_while_preparing_the_last_image_prevents_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = document(&dir.path().join("first.png"), b"a").await;
+    let last = document(&dir.path().join("last.png"), b"b").await;
+    let weak = Arc::downgrade(&last);
+    let mut state = WorkspaceState::default();
+    let draft = address(None);
+    let lifetime = CancellationToken::new();
+    let accepted = publish_files(
+        &mut state,
+        &draft,
+        &lifetime,
+        None,
+        MAX_FILES,
+        vec![Ok(first)],
+    )
+    .unwrap()
+    .into_iter()
+    .map(added)
+    .collect::<Vec<_>>();
+    let prepared = prepare_files(
+        &lifetime,
+        SIZE,
+        [async {
+            state.channel_denials.insert(
+                draft.channel_id.clone(),
+                ChannelUploadDenial {
+                    revision: Uuid::new_v4(),
+                    response: crate::app_error::PublicError {
+                        status_code: 403,
+                        id: None,
+                        message: None,
+                        request_id: None,
+                    },
+                },
+            );
+            Ok(last)
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        publish_files(&mut state, &draft, &lifetime, None, MAX_FILES - 1, prepared),
+        Err(DraftFilesError::PermissionDenied)
+    );
+    assert_eq!(state.files(&draft), accepted);
+    assert!(weak.upgrade().is_none());
+}

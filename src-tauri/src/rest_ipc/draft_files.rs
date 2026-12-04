@@ -578,6 +578,9 @@ fn publish_files(
     if lifetime.is_cancelled() {
         return Err(DraftFilesError::Cancelled);
     }
+    if state.channel_denials.contains_key(&draft.channel_id) {
+        return Err(DraftFilesError::PermissionDenied);
+    }
     let edited_at = edit_time();
     Ok(prepared
         .into_iter()
