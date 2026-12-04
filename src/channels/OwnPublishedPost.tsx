@@ -408,7 +408,7 @@ export function OwnPostInlineEditor({
         {...suggestions.fieldProps}
         aria-describedby={
           [
-            message.length > limit ? description + "-length" : undefined,
+            description + "-length",
             held ? description : quiet ? help : undefined,
             suggestions.fieldProps["aria-describedby"],
           ]

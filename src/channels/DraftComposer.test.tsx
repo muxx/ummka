@@ -1556,7 +1556,7 @@ test("the thread editor chooses triggers and argument completions before sending
     expect(document.activeElement).toBe(input);
     await act(async () => vi.advanceTimersByTime(200));
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(input.hasAttribute("aria-describedby")).toBe(false);
+    expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
     expect(props.sendContext.performOther).not.toHaveBeenCalled();
     expect(connection.submitDraft).not.toHaveBeenCalled();
   } finally {
@@ -1585,7 +1585,9 @@ test("free arguments use a described sample, and the saved example remains avail
   typeCommand(input, "/Me  MiX  ");
   const sample = await screen.findByText("/me [text]");
   expect(screen.queryByRole("listbox")).toBeNull();
-  expect(input.getAttribute("aria-describedby")).toBe(sample.parentElement?.id);
+  expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+    sample.parentElement?.id,
+  );
   expect(read).toHaveBeenCalledExactlyOnceWith(
     {
       teamId: "team",
@@ -1601,12 +1603,12 @@ test("free arguments use a described sample, and the saved example remains avail
     screen.getByText("Действие. Варианты аргументов — когда вернётся связь."),
   ).toBeTruthy();
   fireEvent.keyDown(input, { key: "Escape" });
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   expect(input.value).toBe("/Me  MiX  ");
   typeCommand(input, "/missing");
   expect(input.hasAttribute("aria-describedby")).toBe(true);
   fireEvent.keyDown(input, { key: "Tab" });
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   expect(input.value).toBe("/missing");
   view.rerender(
     <DraftComposer
@@ -1616,7 +1618,7 @@ test("free arguments use a described sample, and the saved example remains avail
     />,
   );
   typeCommand(input, "/missing-prefix");
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   view.rerender(
     <DraftComposer
       {...props}
@@ -2256,6 +2258,13 @@ test("selection link, history browsing and the length warning preserve the draft
   input.focus();
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("второе");
+  const lengthRegion = document.getElementById(
+    input
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .find((id) => id.endsWith("-length"))!,
+  );
+  expect(lengthRegion?.textContent).toBe("");
   rememberComposerText(connection.lifetime, "из другого треда", "id2");
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("первое");
@@ -2267,6 +2276,7 @@ test("selection link, history browsing and the length warning preserve the draft
   expect(input.value).toBe("План выпуска");
   input.setSelectionRange(5, 12);
   fireEvent.keyDown(input, { key: "л", code: "KeyK", metaKey: true });
+  expect(lengthRegion?.textContent).toContain("24 / 12");
   expect(input.value).toBe("План [выпуска](https://)");
   expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
     "https://",
@@ -2281,4 +2291,31 @@ test("selection link, history browsing and the length warning preserve the draft
   ).toBe(true);
   fireEvent.change(input, { target: { value: "допустимо" } });
   expect(screen.queryByText(/Сообщение слишком длинное/)).toBeNull();
+});
+
+test("an over-limit slash command can run, while a recalled slash post keeps its original send intent", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  const slash = "/fixture command";
+  rememberComposerText(connection.lifetime, slash, "id");
+  props.sendContext.route.mockResolvedValue({ kind: "command" });
+  props.sendContext.performOther.mockResolvedValue({
+    kind: "post",
+    result: "unchanged",
+  });
+  const view = render(<DraftComposer {...props} online maxPostSize={5} />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: slash } });
+  fireEvent.click(screen.getByRole("button", { name: "Выполнить команду" }));
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+  );
+  view.rerender(<DraftComposer {...props} online maxPostSize={40} />);
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe(slash);
+  fireEvent.click(screen.getByRole("button", { name: "Отправить сообщение" }));
+  await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
+  expect(props.sendContext.performOther).toHaveBeenCalledOnce();
 });

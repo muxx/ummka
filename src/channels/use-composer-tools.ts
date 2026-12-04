@@ -151,6 +151,7 @@ export function useComposerTools({
     setPreview(!preview);
   }
   function apply(next: { text: string; selection: ComposerSelection }) {
+    history.current = null;
     selection.current = { text: next.text, range: next.selection };
     if (next.text === message) focusField();
     else {
@@ -245,7 +246,8 @@ export function useComposerTools({
       return;
     const modifier = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
-    plainPaste.current = modifier && event.shiftKey && key === "v";
+    plainPaste.current =
+      modifier && event.shiftKey && (key === "v" || event.code === "KeyV");
     const input = field.current;
     if (
       input &&
@@ -288,8 +290,8 @@ export function useComposerTools({
           const text = rows[index] ?? "";
           event.preventDefault();
           event.stopPropagation();
-          history.current = { rows, index };
           apply({ text, selection: [text.length, text.length, "none"] });
+          history.current = { rows, index };
           return;
         }
       }
@@ -324,6 +326,7 @@ export function useComposerTools({
     endPlainPaste: () => {
       plainPaste.current = false;
     },
+    recalled: () => history.current?.rows[history.current.index],
     resetHistory: () => {
       history.current = null;
     },

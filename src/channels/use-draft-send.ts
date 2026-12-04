@@ -61,6 +61,7 @@ export function useDraftSend(
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
   announce?: (message: string) => void,
+  maxPostSize?: number,
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
@@ -133,6 +134,7 @@ export function useDraftSend(
     message?: string,
     textRevision?: string,
     submitFiles?: SubmitDraftFiles,
+    publishRecalled = false,
   ) {
     if (!context || active.current || !online || context.signal?.aborted)
       return;
@@ -152,7 +154,7 @@ export function useDraftSend(
       if (textRevision !== undefined && prepared.revision !== textRevision)
         return;
       const route =
-        textRevision === undefined
+        textRevision === undefined && !publishRecalled
           ? await context.route(
               prepared.message,
               signal,
@@ -175,6 +177,8 @@ export function useDraftSend(
         }
         return;
       }
+      if (maxPostSize !== undefined && prepared.message.length > maxPostSize)
+        return;
       const decision = await prepareVisiblePost(
         context.post,
         prepared.message,

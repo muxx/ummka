@@ -18,7 +18,9 @@ test("a pasted URL replaces a label while pasting inside the URL slot remains or
   expect(composerPasteText(data, "See [x] now", 4, 7)).toBe(
     "[\\[x\\]](https://example.org/a%28b%29)",
   );
-  expect(composerPasteText(data, "[label](https://)", 8, 16)).toBeUndefined();
+  expect(composerPasteText(data, "[label](https://)", 8, 16)).toBe(
+    "https://example.org/a%28b%29",
+  );
   expect(composerPasteText(data, "label", 2, 2)).toBeUndefined();
   expect(
     composerPasteText(clipboard("https://"), "label", 0, 5),
@@ -169,4 +171,36 @@ test("copied GitHub source uses the exact plain-text body and a fence long enoug
   expect(composerPasteText(clipboard(code, html), "ab", 1, 1)).toBe(
     "\n````\n" + code + "\n````\n",
   );
+});
+
+test("link delimiters stay inside a replaced destination and table links survive publication", () => {
+  const url = "https://example.org/a)b";
+  const draft = '[Docs](old "Reference")';
+  const insert = composerPasteText(clipboard(url), draft, 7, 10);
+  expect(lexPostMarkdown(draft.replace("old", insert!))[0]).toMatchObject({
+    tokens: [
+      { type: "link", title: "Reference", href: "https://example.org/a%29b" },
+    ],
+  });
+  const table = composerPasteText(
+    clipboard(
+      "",
+      '<table><tr><th>Report</th></tr><tr><td><a href="https://example.org/1">Quarterly</a></td></tr></table>',
+    ),
+    "",
+    0,
+    0,
+  );
+  expect(lexPostMarkdown(table!)[0]).toMatchObject({
+    type: "table",
+    rows: [
+      [
+        {
+          tokens: [
+            { type: "link", text: "Quarterly", href: "https://example.org/1" },
+          ],
+        },
+      ],
+    ],
+  });
 });

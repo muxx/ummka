@@ -165,3 +165,7 @@
   font-size: 0.83rem;
   line-height: 1.4;
 }
+
+.composer-length-notice:empty {
+  margin: 0;
+}

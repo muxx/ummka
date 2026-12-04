@@ -270,6 +270,7 @@ function DraftField({
   const id = useId();
   const copy = draftCopy[language];
   const [sendError, setSendError] = useState("");
+  const limit = composerLimit(editing.maxPostSize);
   const sending = useDraftSend(
     editor,
     sendContext,
@@ -286,6 +287,7 @@ function DraftField({
       else setSendError(copy.sendFailed);
     },
     setAnnouncement,
+    limit,
   );
   const feedback = feedbackForDraft(
     sending.feedback,
@@ -343,10 +345,7 @@ function DraftField({
         ? copy.settlementFailed
         : draftActionFeedback(feedback, language)
       : "";
-  const limit = composerLimit(editing.maxPostSize);
-  const tooLong = state.message.length > limit;
   const lengthId = id + "-length";
-  const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
   const blockedByFiles = fileSendBlock(files);
   const blockReason = blockedByFiles && fileCopy[blockedByFiles];
@@ -354,7 +353,14 @@ function DraftField({
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
     if (editor.getSnapshot().changingFiles) return;
-    if ((amended ?? state.message).length > limit) {
+    const message = amended ?? state.message;
+    const publishRecalled = tools.recalled() === state.message;
+    if (
+      (textRevision !== undefined ||
+        publishRecalled ||
+        !message.startsWith("/")) &&
+      message.length > limit
+    ) {
       if (amended !== undefined && amended !== state.message)
         changeMessage(amended, state.message);
       return;
@@ -373,7 +379,7 @@ function DraftField({
       return;
     }
     const stageFiles = attachments?.prepareSubmission();
-    void sending.begin(amended, textRevision, stageFiles);
+    void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
   const installing = useInstallingUpdate();
   function changeMessage(message: string, expected?: string) {
@@ -427,6 +433,10 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  const command =
+    state.message.startsWith("/") && tools.recalled() !== state.message;
+  const tooLong = state.message.length > limit;
+  const labelSend = command ? copy.command : copy.send;
   const attachEnabled = Boolean(
     attachments &&
       upload?.kind === "allowed" &&
@@ -769,7 +779,7 @@ function DraftField({
           {textRevision !== null && (
             <button
               type="button"
-              disabled={!online || sending.busy}
+              disabled={!online || sending.busy || tooLong}
               onClick={() => submit(undefined, textRevision)}
             >
               {copy.asText}
@@ -822,7 +832,7 @@ function DraftField({
                 ? id + "-hint"
                 : suggestions.fieldProps["aria-describedby"],
               quiet && quietId,
-              tooLong && lengthId,
+              lengthId,
             ]
               .filter(Boolean)
               .join(" ") || undefined
@@ -975,7 +985,7 @@ function DraftField({
           />
         )}
         <ComposerLengthNotice
-          count={state.message.length}
+          count={command && textRevision === null ? 0 : state.message.length}
           limit={limit}
           language={language}
           id={lengthId}
@@ -1028,7 +1038,7 @@ function DraftField({
             data-tooltip={labelSend}
             disabled={
               !holdId &&
-              (tooLong ||
+              ((tooLong && !command) ||
                 !online ||
                 sending.busy ||
                 state.changingFiles ||

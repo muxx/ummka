@@ -16,11 +16,11 @@ export function ComposerLengthNotice({
   language: EntryLanguage;
   id: string;
 }) {
-  if (count <= limit) return null;
+  const label =
+    language === "ru" ? "Сообщение слишком длинное" : "Message is too long";
   return (
     <p className="composer-length-notice" id={id} role="status">
-      {language === "ru" ? "Сообщение слишком длинное" : "Message is too long"}{" "}
-      · {count} / {limit}
+      {count > limit ? `${label} · ${count} / ${limit}` : ""}
     </p>
   );
 }

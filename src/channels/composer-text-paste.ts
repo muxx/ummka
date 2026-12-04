@@ -11,15 +11,16 @@ export function composerPasteText(
   const plain = data.getData("text/plain");
   const url = plain.trim();
   if (start !== end && /^https?:\/\/[^\s]+$/iu.test(url) && isWebAddress(url)) {
+    const destination = markdownDestination(url);
     const opener = /\]\(\s*(<?)$/u.exec(message.slice(0, start));
     if (opener) {
       // Let the Markdown lexer recognize angle delimiters, escapes and optional titles.
       const probe = "[link](" + opener[1] + "destination" + message.slice(end);
       const first = marked.Lexer.lexInline(probe)[0];
-      if (first?.type === "link" && first.href === "destination") return;
+      if (first?.type === "link" && first.href === "destination")
+        return destination === plain ? undefined : destination;
     }
-    const label = message.slice(start, end).replace(/([\\[\]])/gu, "\\$1");
-    return `[${label}](${url.replaceAll("(", "%28").replaceAll(")", "%29")})`;
+    return `[${markdownLabel(message.slice(start, end))}](${destination})`;
   }
 
   const html = data.getData("text/html");
@@ -62,10 +63,7 @@ export function composerPasteText(
       for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
         for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
       }
-      rows[y][x] = (cell.textContent ?? "")
-        .trim()
-        .replace(/\s+/gu, " ")
-        .replace(/([\\|])/gu, "\\$1");
+      rows[y][x] = cellMarkdown(cell).trim().replace(/\s+/gu, " ");
       x += cell.colSpan;
     }
   }
@@ -101,4 +99,27 @@ function isWebAddress(value: string) {
   } catch {
     return false;
   }
+}
+
+function markdownLabel(label: string) {
+  return label.replace(/([\\[\]])/gu, "\\$1");
+}
+
+function cellMarkdown(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE)
+    return (node.textContent ?? "").replace(/([\\|])/gu, "\\$1");
+  const content = Array.from(node.childNodes, cellMarkdown).join("");
+  if (node instanceof HTMLAnchorElement) {
+    const href = node.getAttribute("href")?.trim();
+    if (href && /^https?:\/\//iu.test(href) && isWebAddress(href))
+      return `[${content.replace(/([[\]])/gu, "\\$1")}](${markdownDestination(href)})`;
+  }
+  return content;
+}
+
+function markdownDestination(url: string) {
+  return url
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29")
+    .replace(/[\\<>|\s]/gu, encodeURIComponent);
 }
