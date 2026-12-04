@@ -71,6 +71,8 @@ CHROME_BIN="/path/to/chrome-headless-shell" npm run test:reaction-surfaces
 
 The frontend and its REST tests use the generated ES modules and TypeScript declarations in `vendor/mattermost/`. A native connection supplies the generated client's `basePath` and `fetchApi`. The platform checks call `SystemApi.getPing` over HTTPS at the server root and under a path prefix. After `npm ci`, run `npm test` or `npm run build`.
 
+When changing an HTTP cache policy, exercise mixed-case directives, expiry with and without an Age header, and the byte and entry limits. For server-selected routes, switch routes while the previous response is fresh and verify the preview and original export.
+
 The caller owns each signed native REST response body, including the body on a generated `ResponseError`. Read it to EOF, pass ownership to a caller that needs the payload, or cancel it before returning. When propagating only an HTTP refusal status, await `releaseErrorBody(error)` and rethrow the original error to preserve its status.
 
 To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contract`. It selects operations from the pinned Mattermost 10.10.1 sources, applies the verified history corrections, compares the generated files and tests requests against a local HTTP server. The native connection checks each request against `contracts/mattermost/operations.json`. The verified document is written to `artifacts/mattermost-v10.10.1.openapi.json`. When updating the contract, run `make generate-bindings` with rsync installed and review the generated changes. [History corrections](../scripts/contract/history-corrections.ts)

@@ -8,7 +8,7 @@ use crate::{
 };
 use reqwest::{Method, Request, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Instant};
 
 mod cache;
 pub(super) use cache::CardImageCache;
@@ -251,8 +251,9 @@ async fn anonymous_image(
             cache_entry: None,
         });
     }
+    let sent = Instant::now();
     let response = client()?.send(Request::new(Method::GET, url)).await?;
-    DeliveredImage::read(request, response, cache).await
+    DeliveredImage::read(request, response, cache, sent).await
 }
 
 pub(super) struct DeliveredImage {
@@ -265,9 +266,10 @@ impl DeliveredImage {
         request: Request,
         response: Response,
         cache: Option<&CardImageCache>,
+        sent: Instant,
     ) -> Result<Self, CardImageDeliveryError> {
         let cache_entry = cache
-            .and_then(|_| CardImageCache::policy(&request, &response))
+            .and_then(|_| CardImageCache::policy(&request, &response, sent.elapsed()))
             .map(|policy| (request.url().clone(), policy));
         Ok(Self {
             bytes: Arc::new(image_bytes(response).await?),
@@ -299,6 +301,9 @@ impl RestConnection {
             Target::File(request) => return self.read_card_file(request).await.map(Into::into),
             Target::External(external) => external,
         };
+        if !self.card_image_proxy_enabled().await? {
+            return anonymous_image(external, anonymous, cache).await;
+        }
         let mut proxy = proxy_route(&self.base);
         proxy
             .query_pairs_mut()
@@ -310,12 +315,10 @@ impl RestConnection {
                 cache_entry: None,
             });
         }
-        if !self.card_image_proxy_enabled().await? {
-            return anonymous_image(external, anonymous, cache).await;
-        }
+        let sent = Instant::now();
         let response = self.request_card_proxy(proxy.clone()).await?;
         if response.status() != StatusCode::FOUND {
-            return DeliveredImage::read(request, response, cache).await;
+            return DeliveredImage::read(request, response, cache, sent).await;
         }
         let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
         drop(response);

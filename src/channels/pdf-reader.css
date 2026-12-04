@@ -31,7 +31,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pdf-reader button {
+.pdf-content button {
   min-height: 32px;
   padding: 4px 6px;
   border: 0;
@@ -42,11 +42,11 @@
   cursor: pointer;
 }
 @media (hover: hover) {
-  .pdf-reader button:not([aria-disabled="true"]):hover {
+  .pdf-content button:not([aria-disabled="true"]):hover {
     background: var(--canvas);
   }
 }
-.pdf-reader button[aria-disabled="true"] {
+.pdf-content button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
 }
@@ -208,7 +208,7 @@
     border: 0;
     border-radius: 0;
   }
-  .pdf-reader button {
+  .pdf-content button {
     min-width: 44px;
     min-height: 44px;
   }

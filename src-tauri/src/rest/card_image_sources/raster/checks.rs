@@ -8,6 +8,7 @@ use crate::{
 use reqwest::{Certificate, Method, Request, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::Digest;
 
 type Check<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -86,13 +87,13 @@ async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -
         [1, 3, 0, 2],
     ];
     let render = async |input: &[u8], bounds: (i32, i32)| {
-        let file = private_descriptor(directory, input.to_vec()).map_err(|_| PdfError::Storage)?;
+        let file = private_descriptor(directory, input).map_err(|_| PdfError::Storage)?;
         pdf::decode_image(cancel.clone(), move || {
             pdf::card_image_pixels(file, bounds.0, bounds.1)
         })
         .await
         .map(|frame| {
-            use sha2::{Digest, Sha256};
+            use sha2::Sha256;
             CardImageRaster::from_frame(frame, Sha256::digest(input).into())
         })
     };
@@ -357,7 +358,50 @@ async fn signed_cards(
         Err(PdfError::RasterBounds)
     );
 
+    // Give the signed proxy a still-fresh, visibly different representation
+    // of the first image. The stock fixture also serves its original directly.
+    let selected = seen.select(&[image(0)]).await?;
+    let mut proxy: reqwest::Url = format!("{base}/api/v4/image").parse()?;
+    proxy
+        .query_pairs_mut()
+        .append_pair("url", &selected[0].as_ref().unwrap().url);
+    let response = tauri::http::Response::builder()
+        .header("cache-control", "max-age=600")
+        .body(())?;
+    let policy = http_cache_semantics::CachePolicy::new(
+        &Request::new(Method::GET, proxy.clone()),
+        &response,
+    );
+    let proxy_bytes = seen.deliver(image(1), &cancel).await?.unwrap();
+    reader
+        .card_image_cache
+        .insert(&proxy, policy, std::sync::Arc::new(proxy_bytes));
+    assert_eq!(
+        seen.raster(image(0), 100, 100, &cancel).await?.as_ref(),
+        Some(&second)
+    );
+
     assert_eq!(control::<u16>(&http, base, "proxy-off").await?, 200);
+    let seen = window.observe(fixture.reply_version)?;
+    let direct = seen
+        .raster_with(
+            image(0),
+            (100, 100),
+            &cancel,
+            fixture_transport,
+            pdf::card_image_pixels,
+        )
+        .await?
+        .unwrap();
+    assert_eq!(direct, first);
+    let exported = seen
+        .deliver_with(image(0), &cancel, fixture_transport)
+        .await?
+        .unwrap();
+    assert_eq!(
+        direct.original_digest.as_slice(),
+        sha2::Sha256::digest(&exported).as_slice()
+    );
     let avif = seen
         .raster_with(
             image(8),

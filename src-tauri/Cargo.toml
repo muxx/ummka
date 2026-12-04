@@ -22,6 +22,7 @@ webview-check = ["dep:dispatch2", "objc2-app-kit/NSEvent", "objc2-app-kit/NSGrap
 
 [dependencies]
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+httpdate = "=1.0.3"
 http-cache-semantics = { version = "=3.0.0", default-features = false, features = ["reqwest"] }
 mime = "=0.3.18"
 png = "=0.18.1"
