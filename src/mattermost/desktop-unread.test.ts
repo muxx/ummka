@@ -121,6 +121,41 @@ test("an account activity receipt removes and restores a direct mention without 
   expect(directory.loadTeamDirectory).toHaveBeenCalledOnce();
 });
 
+test("a full account refresh replaces the cached user thread mode", async () => {
+  const me = "u".repeat(26);
+  let mode = "on";
+  vi.spyOn(directory, "loadAccountDirectory").mockImplementation(
+    async () =>
+      ({
+        teams: [],
+        preferences: [
+          {
+            userId: me,
+            category: "display_settings",
+            name: "collapsed_reply_threads",
+            value: mode,
+          },
+        ],
+      }) as unknown as Awaited<
+        ReturnType<typeof directory.loadAccountDirectory>
+      >,
+  );
+  vi.spyOn(configuration, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: { collapsedThreads: "default_on" },
+  } as unknown as Awaited<
+    ReturnType<typeof configuration.loadWorkspaceConfiguration>
+  >);
+  const unread = accountDesktopUnread(
+    new Configuration(),
+    me,
+    {} as Parameters<typeof accountDesktopUnread>[2],
+  );
+  const signal = new AbortController().signal;
+  expect((await unread.read(null, signal)).collapsed).toBe(true);
+  mode = "off";
+  expect((await unread.read(null, signal)).collapsed).toBe(false);
+});
+
 test("live delivery checks signed channel membership independently of the team unread directory", async () => {
   const userId = "a".repeat(26),
     teamId = "t".repeat(26),

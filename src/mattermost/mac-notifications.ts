@@ -502,7 +502,7 @@ function observeAccount(
         if (notice.change === "left") dismiss({ channel: notice.channelId });
         pending.full = true;
         break;
-      case "collapsePreference":
+      case "threadModeChanged":
         invalidatePolicy();
         return;
       case "reconcile":

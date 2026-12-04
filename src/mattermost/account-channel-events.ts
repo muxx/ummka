@@ -71,6 +71,7 @@ export type ChannelEventNotice =
     }
   | { kind: "followedThreadsChanged" }
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
+  | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {

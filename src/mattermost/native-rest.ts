@@ -1693,7 +1693,7 @@ export async function openAccountRestConnection(
           channelEvents.observeChannelEvents(
             (notice, delivery) => {
               if (
-                notice.kind === "collapsePreference" ||
+                notice.kind === "threadModeChanged" ||
                 notice.kind === "reconcile" ||
                 notice.kind === "ownChannelMembership"
               )

@@ -964,11 +964,7 @@ test("flat history clears previously threaded replies through the channel read t
     filter: { server, user, views: { c: 100 }, thread: "" },
   });
   collapsed = false;
-  listener.notice(
-    login,
-    { kind: "collapsePreference", collapsed },
-    connection.lifetime,
-  );
+  listener.notice(login, { kind: "threadModeChanged" }, connection.lifetime);
   listener.notice(
     login,
     {

@@ -31,6 +31,7 @@ pub(crate) enum Notice {
         #[serde(rename = "channelId")]
         channel_id: String,
     },
+    ThreadModeChanged,
     CollapsePreference {
         collapsed: bool,
     },
@@ -499,6 +500,7 @@ enum Address {
     TeamDeparture(String),
     FollowedThreadsChanged,
     ChannelStateChanged { channel_id: String, archived: bool },
+    ThreadModeChanged,
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -657,6 +659,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                 archived: false,
             }));
         }
+        if event.thread_mode_changed(self.account.user_id())? {
+            return Ok(Some(Address::ThreadModeChanged));
+        }
         if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
             return Ok(Some(Address::CollapsePreference(collapsed)));
         }
@@ -804,6 +809,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                     channel_id,
                     archived,
                 },
+                Address::ThreadModeChanged => Notice::ThreadModeChanged,
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),

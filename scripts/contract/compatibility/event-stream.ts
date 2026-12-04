@@ -16,6 +16,7 @@ export type FixtureFrame = {
   data?: {
     channel_times?: Record<string, number>;
     should_ack?: boolean;
+    preferences?: string;
     thread_id?: string;
     timestamp?: number;
     unread_replies?: number;

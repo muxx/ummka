@@ -187,6 +187,7 @@ export function accountDesktopUnread(
     } | null,
     signal: AbortSignal,
   ) => {
+    if (!changes) currentPolicy = undefined;
     if (!snapshot || !changes) {
       const { teams, collapsed } = await policy(signal);
       const [directories, thread] = await Promise.all([

@@ -108,6 +108,28 @@ impl ServerEvent {
         })
     }
 
+    pub(crate) fn thread_mode_changed(&self, user: &str) -> Result<bool, EventConnectionError> {
+        if !matches!(
+            self.name.as_str(),
+            "preferences_changed" | "preferences_deleted"
+        ) || !self.addressed_to(user)?
+        {
+            return Ok(false);
+        }
+        let malformed = || EventConnectionError::Protocol(StreamError::InvalidFrame);
+        let raw = self
+            .data
+            .get("preferences")
+            .and_then(Value::as_str)
+            .ok_or_else(malformed)?;
+        let preferences: Vec<Value> = serde_json::from_str(raw).map_err(|_| malformed())?;
+        Ok(preferences.iter().any(|pref| {
+            pref["user_id"] == user
+                && pref["category"] == "display_settings"
+                && pref["name"] == "collapsed_reply_threads"
+        }))
+    }
+
     pub(crate) fn workspace_policy_changed(&self) -> Result<bool, StreamError> {
         Ok(self.name == "config_changed"
             && self.data.get("config").is_some_and(Value::is_object)

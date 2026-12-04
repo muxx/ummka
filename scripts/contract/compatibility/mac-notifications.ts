@@ -6,6 +6,7 @@ import {
   ChannelsApi,
   type Configuration,
   PostsApi,
+  PreferencesApi,
 } from "../../../vendor/mattermost/index.js";
 
 import { subscribe } from "./event-stream.ts";
@@ -136,6 +137,42 @@ export async function checkMacNotifications(
     assert.equal(beforeArchive.mentions, final.mentions + 1);
     await channels.deleteChannel({ channelId });
     assert.equal((await unread.read(delta, signal)).mentions, final.mentions);
+    const preferences = new PreferencesApi(reader);
+    const me = { userId: "me" };
+    const mode = {
+      userId,
+      category: "display_settings",
+      name: "collapsed_reply_threads",
+      value: "off",
+    };
+    const previous = (await preferences.getPreferences(me))?.find(
+      (row) => row.category === mode.category && row.name === mode.name,
+    );
+    await preferences.updatePreferences({ ...me, preference: [mode] });
+    try {
+      const updated = await stream.until(
+        (frame) => frame.event === "preferences_changed",
+      );
+      assert.equal(updated.broadcast?.user_id, userId);
+      assert.ok(
+        JSON.parse(updated.data?.preferences ?? "[]").some(
+          (row: {
+            user_id: string;
+            category: string;
+            name: string;
+            value: string;
+          }) =>
+            row.user_id === userId &&
+            row.category === mode.category &&
+            row.name === mode.name &&
+            row.value === "off",
+        ),
+      );
+    } finally {
+      if (previous)
+        await preferences.updatePreferences({ ...me, preference: [previous] });
+      else await preferences.deletePreferences({ ...me, preference: [mode] });
+    }
   } finally {
     await stream.close();
   }

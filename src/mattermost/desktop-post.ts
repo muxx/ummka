@@ -7,7 +7,10 @@ import {
 import { desktopNotificationCopy } from "../channels/desktop-notification-copy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelPostChange } from "./account-channel-events.ts";
-import { rethrowWithoutBody } from "./account-directory-error.ts";
+import {
+  directoryProblem,
+  rethrowWithoutBody,
+} from "./account-directory-error.ts";
 import { profileNames } from "./channel-profiles.ts";
 import { desktopNotificationDecision } from "./desktop-notification-policy.ts";
 import { desktopNotificationSound } from "./desktop-notification-sound.ts";
@@ -102,10 +105,14 @@ export async function prepareDesktopPost(
         "not-following": "not_following_thread",
       }[decision];
   }
-  const authors = await users.getUsersByIds(
-    { requestBody: [post.userId] },
-    { signal },
-  );
+  const authors = await users
+    .getUsersByIds({ requestBody: [post.userId] }, { signal })
+    .catch((error: unknown) => {
+      const issue = directoryProblem(error);
+      signal.throwIfAborted();
+      if (typeof issue === "string") throw error;
+      return [];
+    });
   const author = authors.find((row) => row.id === post.userId);
   const { title, body } = desktopNotificationCopy({
     locale,
