@@ -533,9 +533,13 @@ test("cancelling a transfer keeps the file missing and retries only on explicit 
 
 test("an Android viewer policy refusal leaves the cached document open", async () => {
   const r = readerFixture(async () => true);
-  const openOriginalInViewer = vi
-    .fn()
-    .mockRejectedValue({ kind: "mobile_download_disabled" });
+  let refuse!: () => void;
+  const openOriginalInViewer = vi.fn(
+    () =>
+      new Promise<never>((_, reject) => {
+        refuse = () => reject({ kind: "mobile_download_disabled" });
+      }),
+  );
   setup([pdf()], "en", true, {
     ...r.connection,
     saveCachedAttachment: undefined,
@@ -543,10 +547,15 @@ test("an Android viewer policy refusal leaves the cached document open", async (
   });
   fireEvent.click(pdfTrigger());
   const doc = await screen.findByRole("document", { name: /Pages of/ });
-  fireEvent.click(screen.getByRole("button", { name: "Open in another app" }));
+  const open = screen.getByRole("button", { name: "Open in another app" });
+  fireEvent.click(open);
+  expect(open.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(open);
+  refuse();
   await screen.findByText(
     "The server does not allow opening this file in another app.",
   );
+  expect(open.getAttribute("aria-disabled")).toBeNull();
   expect(openOriginalInViewer).toHaveBeenCalledExactlyOnceWith(
     pdf().id,
     a,

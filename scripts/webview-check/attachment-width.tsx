@@ -153,14 +153,23 @@ export async function checkAttachmentWidth() {
     const table = await within(csv).findByRole("table");
     const sheet = table.closest(".media-paper");
     const corner = table.querySelector("th");
+    if (!sheet || !corner || !corner.nextElementSibling)
+      throw Error("CSV fixture is missing its sheet or header cells");
+    // A one-CSS-pixel stroke snaps to physical pixels at fractional device scales.
+    const outer = Number.parseFloat(getComputedStyle(sheet).borderTopWidth);
+    const divider = getComputedStyle(
+      corner.nextElementSibling,
+    ).borderInlineStartWidth;
+    const edge = getComputedStyle(corner);
     if (
-      !sheet ||
-      !corner ||
-      getComputedStyle(sheet).borderTopWidth !== "1px" ||
-      getComputedStyle(corner).borderTopWidth !== "0px" ||
-      getComputedStyle(corner).borderInlineStartWidth !== "0px"
+      !(outer > 0 && outer <= 1) ||
+      outer !== Number.parseFloat(divider) ||
+      edge.borderTopWidth !== "0px" ||
+      edge.borderInlineStartWidth !== "0px"
     )
-      throw Error("CSV must have one outer frame around the cell grid");
+      throw Error(
+        `CSV perimeter: outer ${outer}, divider ${divider}, corner ${edge.borderTopWidth} / ${edge.borderInlineStartWidth}`,
+      );
     const width = csv.clientWidth;
     if (table.getBoundingClientRect().width < width - 70)
       throw Error("CSV did not use the available width");

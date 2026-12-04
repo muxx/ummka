@@ -81,11 +81,15 @@
   color: inherit;
   cursor: pointer;
 }
-.media-action:hover {
+.media-action:where(:not(:disabled, [aria-disabled="true"])):hover {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.media-action:active {
+.media-action:where(:not(:disabled, [aria-disabled="true"])):active {
   background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.media-action:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.55;
+  cursor: default;
 }
 .media-action:focus-visible {
   outline: 2px solid currentColor;

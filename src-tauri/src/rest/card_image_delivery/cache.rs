@@ -95,6 +95,7 @@ impl CardImageCache {
             CacheOptions {
                 shared: false,
                 cache_heuristic: 0.0,
+                immutable_min_time_to_live: Duration::ZERO,
                 ..CacheOptions::default()
             },
         );
@@ -195,27 +196,31 @@ mod tests {
             Url::parse("https://chat.example/photo").unwrap(),
         );
         let date = SystemTime::now() - Duration::from_secs(120);
-        for (expiry, age, delay, fresh) in [
-            (60, None, 0, false),
-            (60, Some("5"), 0, false),
-            (300, None, 0, true),
-            (300, Some("310"), 0, false),
-            (300, Some("295"), 10, false),
-        ] {
-            let mut builder = tauri::http::Response::builder()
-                .header(header::DATE, httpdate::fmt_http_date(date))
-                .header(
-                    header::EXPIRES,
-                    httpdate::fmt_http_date(date + Duration::from_secs(expiry)),
+        for control in ["private", "immutable"] {
+            for (expiry, age, delay, fresh) in [
+                (60, None, 0, false),
+                (60, Some("5"), 0, false),
+                (300, None, 0, true),
+                (300, Some("310"), 0, false),
+                (300, Some("295"), 10, false),
+            ] {
+                let mut builder = tauri::http::Response::builder()
+                    .header(header::CACHE_CONTROL, control)
+                    .header(header::DATE, httpdate::fmt_http_date(date))
+                    .header(
+                        header::EXPIRES,
+                        httpdate::fmt_http_date(date + Duration::from_secs(expiry)),
+                    );
+                if let Some(age) = age {
+                    builder = builder.header(header::AGE, age);
+                }
+                let response = builder.body(Vec::new()).unwrap().into();
+                assert_eq!(
+                    CardImageCache::policy(&request, &response, Duration::from_secs(delay))
+                        .is_some(),
+                    fresh
                 );
-            if let Some(age) = age {
-                builder = builder.header(header::AGE, age);
             }
-            let response = builder.body(Vec::new()).unwrap().into();
-            assert_eq!(
-                CardImageCache::policy(&request, &response, Duration::from_secs(delay)).is_some(),
-                fresh
-            );
         }
     }
 
@@ -226,6 +231,7 @@ mod tests {
             Url::parse("https://chat.example/api/v4/image?url=a").unwrap(),
         );
         for (control, age, vary) in [
+            ("immutable", "0", "origin"),
             ("no-store, max-age=100", "0", "origin"),
             ("No-Store, MAX-AGE=100", "0", "origin"),
             ("nO-cAcHe, max-age=100", "0", "origin"),
