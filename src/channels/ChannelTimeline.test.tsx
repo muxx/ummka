@@ -1798,16 +1798,18 @@ test("a failed visible gap keeps Retry while a second visible gap loads", () => 
     gapsBefore: ["middle", "upper"],
   };
   const load = vi.fn();
-  const { container } = render(
+  const timeline = (busy: boolean) => (
     <ChannelTimeline
       {...base}
       page={history}
       onReadEdge={load}
       edgeReads={{
         middle: { postId: "middle", status: "error", reason: "server" },
+        ...(busy && { upper: { postId: "upper", status: "loading" as const } }),
       }}
-    />,
+    />
   );
+  const { container, rerender } = render(timeline(false));
   const pane = screen.getByRole("region", { name: "Channel messages" });
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
@@ -1820,10 +1822,20 @@ test("a failed visible gap keeps Retry while a second visible gap loads", () => 
     vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 80, 500, 25),
     );
-  expect(pane.querySelector("[data-history-gap=middle] button")).toBeTruthy();
+  const retry = screen.getByRole("button", { name: /Try again$/ });
+  retry.focus();
+  fireEvent.keyDown(retry, { key: "PageDown" });
   pane.scrollTop = 150;
   fireEvent.scroll(pane);
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+  rerender(timeline(true));
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  expect(load).toHaveBeenCalledTimes(1);
+  rerender(timeline(false));
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  expect(load).toHaveBeenLastCalledWith("older", "middle");
 });
 test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
   const history = page(post("first", 10), post("last", 20));

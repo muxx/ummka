@@ -26,7 +26,7 @@ import {
   type TimelinePlace,
   type TimelineViewport,
 } from "./timeline-viewport.ts";
-import { restrictedPage } from "./timeline-window-span.ts";
+import { readVisitedSpan, restrictedPage } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
@@ -797,16 +797,27 @@ export function createTimelineReader(
           online,
           signal,
           read: async () => {
-            if (boundary) {
-              const page = await account.readChannelWindow({
+            const unread =
+              boundary &&
+              (await account.readChannelWindow({
                 ...scope,
                 kind: "unread",
                 ...size,
                 lastViewedAt: boundary.lastViewedAt,
-              });
-              if (page || signal.aborted) return page;
-            }
-            return account.readChannelWindow(latest);
+              }));
+            signal.throwIfAborted();
+            const page = unread ?? (await account.readChannelWindow(latest));
+            signal.throwIfAborted();
+            return (
+              page &&
+              readVisitedSpan(
+                account,
+                scope,
+                page,
+                state.page ?? undefined,
+                signal,
+              )
+            );
           },
           refresh: (signal) =>
             account.refreshChannelHistory(

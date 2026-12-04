@@ -962,6 +962,7 @@ export function ChannelTimeline({
   );
   function gapMarker(postId: string) {
     const read = edgeReads[postId];
+    const busy = edgeLoading(edgeReads);
     const description =
       read?.status === "error"
         ? historyPageError(locale, text.failed.older, read.reason)
@@ -980,8 +981,10 @@ export function ChannelTimeline({
             type="button"
             className="history-page-edge__action"
             aria-label={`${description} ${workspaceCopy[locale].retry}`}
-            disabled={offline || edgeLoading(edgeReads)}
+            disabled={offline}
+            aria-disabled={busy || undefined}
             onClick={(event) => {
+              if (busy) return;
               focusHistoryMarker(event);
               onReadEdge?.("older", postId);
             }}
