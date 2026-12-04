@@ -47,6 +47,22 @@ test("fills only the qualifier at the caret and keeps its sign, quotes and suffi
   });
 });
 
+test("completes a spaced value from the colon and preserves the next condition", () => {
+  for (const caret of [6, 7, 8, 10]) {
+    const terms = '-from:  "bo an" end';
+    const token = searchFilterAt(terms, caret);
+    if (!token) throw Error("Missing spaced author");
+    expect(insertSearchValue(terms, token, "bob")).toEqual({
+      terms: '-from:  "bob" end',
+      caret: 14,
+    });
+  }
+  const terms = "from: in:town";
+  const token = searchFilterAt(terms, 5);
+  if (!token) throw Error("Missing incomplete author");
+  expect(insertSearchValue(terms, token, "bob").terms).toBe("from:bob in:town");
+});
+
 test("date choices use the calendar even for months without loaded messages", () => {
   expect(searchDays("2024-02-2", "2026-12-04")).toEqual([
     "2024-02-29",

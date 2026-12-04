@@ -84,26 +84,15 @@ export function changeSearchScope(terms: string) {
 }
 
 export function searchFilterAt(terms: string, caret: number) {
-  const words = Array.from(queryWords(terms));
-  for (const [index, word] of words.entries()) {
-    if (word.index > caret) break;
-    const match = filterPrefix.exec(word[0]);
-    if (!match) continue;
-    const start = word.index + word[0].indexOf(":") + 1;
-    if (caret < start) continue;
-    let valueStart = start;
-    let end = word.index + word[0].length;
-    const next = words[index + 1];
-    if (!match[3] && next && (next.index === end || caret >= next.index)) {
-      if (filterPrefix.test(next[0])) continue;
-      valueStart = next.index;
-      end = valueStart + next[0].length;
-    }
-    if (caret > end) continue;
-    const raw = terms.slice(valueStart, end);
+  for (const { key, start, end } of searchConditions(terms, true)) {
+    if (key === "word" || caret < start || caret > end) continue;
+    const colon = terms.indexOf(":", start);
+    if (caret <= colon) continue;
+    const raw = terms.slice(colon + 1, end).trimStart();
+    const valueStart = end - raw.length;
     const quoted = raw.startsWith('"');
     return {
-      key: match[2].toLowerCase() as Flag,
+      key,
       start: valueStart,
       end,
       quoted,
