@@ -88,8 +88,9 @@
 .attachment-status button:disabled {
   color: var(--muted);
 }
-@media (max-width: 740px) {
+@media (max-width: 740px), (pointer: coarse) {
   .attachment-status button {
+    min-width: 44px;
     min-height: 44px;
   }
 }

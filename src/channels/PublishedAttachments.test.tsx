@@ -841,8 +841,11 @@ test("Channel Files keeps an open signed document with a source post absent from
   expect(readMessageDocument).toHaveBeenCalledTimes(1);
   expect(reader.scrollTop).toBe(111);
   view.rerender(fixture(true));
-  await screen.findByText("Preview unavailable.");
-  expect(screen.queryByRole("heading", { name: "Manual" })).toBeNull();
+  await act(async () => {});
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: "Manual" })).toBe(h);
+  expect(reader.scrollTop).toBe(111);
   expect(readMessageDocument).toHaveBeenLastCalledWith(
     b,
     a,

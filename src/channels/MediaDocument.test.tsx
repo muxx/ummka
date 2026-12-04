@@ -11,8 +11,24 @@ test("CSV preserves quoted newlines, delimiters, escaped quotes, empty cells and
   expect(() => csvRows('"open')).toThrow();
   expect(() => csvRows(",".repeat(12000))).toThrow();
 });
+test("recognizes semicolons and tabs outside quoted CSV fields", () => {
+  expect(
+    csvRows('\uFEFF"name, alias";note;amount\r\n"last; first";"a""b\nc";1,25'),
+  ).toEqual([
+    ["name, alias", "note", "amount"],
+    ["last; first", 'a"b\nc', "1,25"],
+  ]);
+  expect(csvRows("name\tprice\nitem\t1,25")).toEqual([
+    ["name", "price"],
+    ["item", "1,25"],
+  ]);
+  expect(csvRows('name,value\n"one;two","x;y"')).toEqual([
+    ["name", "value"],
+    ["one;two", "x;y"],
+  ]);
+});
 test("switches between table and original without fetching the document again", async () => {
-  const read = vi.fn().mockResolvedValue('name,note\r\none,"a,b"');
+  const read = vi.fn().mockResolvedValue('name;note\r\none;"a,b"');
   const props = {
     read,
     fileId: "file",
@@ -28,7 +44,7 @@ test("switches between table and original without fetching the document again", 
   );
   view.rerender(<MediaDocument {...props} raw />);
   expect(view.container.querySelector("pre")?.textContent).toBe(
-    'name,note\r\none,"a,b"',
+    'name;note\r\none;"a,b"',
   );
   expect(read).toHaveBeenCalledTimes(1);
 });

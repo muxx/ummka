@@ -2,9 +2,46 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 
+function csvDelimiter(text: string) {
+  const separators = [",", ";", "\t"];
+  const records: number[][] = [];
+  let counts = [0, 0, 0];
+  let quoted = false;
+  let start = 0;
+  // Sample complete records so quoted line breaks and punctuation are data.
+  for (let i = 0; i <= text.length && records.length < 8; i++) {
+    const c = text[i];
+    if (c === '"') quoted = !quoted;
+    else if (!quoted) {
+      if (c === "\n" || c === "\r" || i === text.length) {
+        if (i > start) records.push(counts);
+        counts = [0, 0, 0];
+        start = i + 1;
+      } else {
+        const index = separators.indexOf(c);
+        if (index >= 0) counts[index]++;
+      }
+    }
+  }
+  const header = records[0];
+  if (!header) return ",";
+  let best = 0;
+  let bestScore = 0;
+  for (const [index, count] of header.entries()) {
+    if (!count) continue;
+    const score = records.filter((row) => row[index] === count).length;
+    if (score > bestScore || (score === bestScore && count > header[best])) {
+      best = index;
+      bestScore = score;
+    }
+  }
+  return separators[best];
+}
+
 // Bound the number of DOM cells separately from the byte limit on the native reader.
 export function csvRows(source: string): string[][] {
   const text = source.replace(/^\uFEFF/, "");
+  const delimiter = csvDelimiter(text);
   const rows: string[][] = [];
   let row: string[] = [],
     field = "",
@@ -28,7 +65,7 @@ export function csvRows(source: string): string[][] {
         quoted = false;
         closed = true;
       }
-    } else if (c === ",") cell();
+    } else if (c === delimiter) cell();
     else if (c === "\r" || c === "\n") {
       cell();
       rows.push(row);
@@ -180,8 +217,16 @@ export function MediaDocument({
   raw: boolean;
 }) {
   const obtain = workspace === undefined && online;
-  const [result, setResult] = useState<{ text: string } | { error: true }>();
+  const [result, setResult] = useState<
+    { fileId: string; text: string } | { error: true }
+  >();
+  const confirmed = Boolean(
+    signedDescriptor && result && "text" in result && result.fileId === fileId,
+  );
   useEffect(() => {
+    // A Mattermost file ID identifies immutable bytes. The owner revalidates
+    // the descriptor on reconnect and unmounts this reader on revoked access.
+    if (confirmed) return;
     const needsSignedAccess =
       workspace === undefined && (signedDescriptor || postId === null);
     // A server descriptor can refer to a post absent from local history.
@@ -191,19 +236,17 @@ export function MediaDocument({
       return;
     }
     const owner = new AbortController();
-    setResult((current) =>
-      needsSignedAccess && current && "text" in current ? current : undefined,
-    );
+    setResult(undefined);
     void read(postId, fileId, obtain, owner.signal, workspace).then(
       (text) => {
-        if (!owner.signal.aborted) setResult({ text });
+        if (!owner.signal.aborted) setResult({ fileId, text });
       },
       () => {
         if (!owner.signal.aborted) setResult({ error: true });
       },
     );
     return () => owner.abort();
-  }, [read, postId, fileId, obtain, workspace, signedDescriptor]);
+  }, [read, postId, fileId, obtain, workspace, signedDescriptor, confirmed]);
   return (
     <section
       key={String(raw)}
