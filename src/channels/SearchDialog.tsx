@@ -306,14 +306,11 @@ export function SearchDialog({
         parseFloat(style.paddingBottom);
       const queryHeight = row.getBoundingClientRect().height;
       modal.style.setProperty("--search-row-height", queryHeight + "px");
-      // Allow room for the type switch, the query, and a complete touch target.
+      // Three touch rows at normal size; allow more room for enlarged text.
+      // The breakpoint must stay independent of the row it rearranges.
       const inline =
         modal.dataset.layout === "screen" &&
-        available <
-          Math.max(52, 3.25 * parseFloat(style.fontSize)) +
-            queryHeight +
-            44 +
-            8;
+        available < Math.max(150, 8 * parseFloat(style.fontSize));
       if (inline === compact) return;
       const active = document.activeElement;
       movedFocus.current = active?.matches(".search-editor-close")

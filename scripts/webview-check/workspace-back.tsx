@@ -30,6 +30,41 @@ import {
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
 
+async function checkSearchKeyboardResize(
+  dialog: HTMLDialogElement,
+  query: HTMLInputElement,
+) {
+  const root = document.documentElement;
+  const previousFont = root.style.fontSize;
+  const draft = query.value;
+  try {
+    root.style.fontSize = "32px";
+    dialog.style.paddingBlock = "24px";
+    for (const height of [160, 260, 400, 260, 160]) {
+      dialog.style.height = dialog.style.maxHeight = height + "px";
+      await new Promise<void>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done())),
+      );
+      if (
+        !dialog.open ||
+        !dialog.isConnected ||
+        query.value !== draft ||
+        document.activeElement !== query ||
+        dialog.hasAttribute("data-compact") !== height < 400
+      ) {
+        throw Error(
+          `Search lost its layout, draft or focus at keyboard height ${height}`,
+        );
+      }
+    }
+  } finally {
+    root.style.fontSize = previousFont;
+    dialog.style.removeProperty("padding-block");
+    dialog.style.removeProperty("height");
+    dialog.style.removeProperty("max-height");
+  }
+}
+
 export function inspectChannelTable(table: ReturnType<typeof within>) {
   const score = table.getByRole("columnheader", { name: "Score" });
   if (
@@ -479,6 +514,7 @@ export async function verifyWorkspaceBack(
     );
     if (!mac)
       await fixtureStep("back-search-keyboard", async () => {
+        await checkSearchKeyboardResize(editedDialog, editedQuery);
         await dismissIme("search-ime-back", editedQuery);
         if (
           !editedDialog.open ||
