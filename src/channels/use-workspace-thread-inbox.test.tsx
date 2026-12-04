@@ -347,10 +347,12 @@ function ReturnScreen({
   account,
   opener,
   savedId,
+  compact,
 }: {
   account: WorkspaceConnection;
   opener: LocalPost;
   savedId: string;
+  compact: boolean;
 }) {
   const place = {
     tab: "followed" as const,
@@ -380,6 +382,8 @@ function ReturnScreen({
         model={inbox.model}
         state={inbox.state}
         selected={inbox.selectedId}
+        compact={compact}
+        visible={!compact || !inbox.selectedId}
         threadOpen={Boolean(inbox.selection)}
         place={inbox.returnPlace}
         finishListReturn={inbox.finishListReturn}
@@ -397,6 +401,7 @@ function renderReturnScreen(
   read: WorkspaceConnection["readFollowedThreads"],
   opener: LocalPost = root,
   savedId = opener.id,
+  compact = false,
 ) {
   const account = {
     publishFollowedThreads,
@@ -417,7 +422,12 @@ function renderReturnScreen(
     },
   );
   return render(
-    <ReturnScreen account={account} opener={opener} savedId={savedId} />,
+    <ReturnScreen
+      account={account}
+      opener={opener}
+      savedId={savedId}
+      compact={compact}
+    />,
   );
 }
 
@@ -631,3 +641,32 @@ test("choosing Unread while Back reveals a pending Followed return keeps the new
     vi.unstubAllGlobals();
   }
 });
+
+test.each([false, true])(
+  "apply the return viewport once when the list is visible (compact: %s)",
+  async (compact) => {
+    const read = vi
+      .fn<WorkspaceConnection["readFollowedThreads"]>()
+      .mockResolvedValue({ items: [row], nextBefore: null });
+    const view = renderReturnScreen(read, root, root.id, compact);
+    const bounds = measureReturnAnchor();
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+      await screen.findByRole("button", { name: /Previously readable root/ });
+      const list = screen.getByRole("tabpanel");
+      if (compact) expect(list.scrollTop).toBe(0);
+      else {
+        await waitFor(() => expect(list.scrollTop).toBe(90));
+        list.scrollTop = 120;
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      });
+      expect(list.scrollTop).toBe(compact ? 90 : 120);
+    } finally {
+      bounds.mockRestore();
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);

@@ -307,7 +307,7 @@ export function ThreadInboxPane({
       place &&
       restored.current !== place &&
       !restoring &&
-      selected &&
+      visible &&
       tab === place.tab &&
       page.status === "ready" &&
       scroller.current
@@ -315,7 +315,7 @@ export function ThreadInboxPane({
       restoreList(scroller.current, place.position);
       restored.current = place;
     }
-  }, [place, restoring, selected, tab, page.status]);
+  }, [place, restoring, visible, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {
     const list = scroller.current;
     const previous =
@@ -364,7 +364,7 @@ export function ThreadInboxPane({
     const list = scroller.current;
     queueMicrotask(() => {
       if (!list?.isConnected) return;
-      restoreList(list, opener.position);
+      if (!place) restoreList(list, opener.position);
       const selectedRow =
         current === opener.id
           ? undefined
