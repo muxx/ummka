@@ -797,11 +797,6 @@ export function createTimelineReader(
         }
       } else {
         const size = { newer: channelPageSize / 2, older: channelPageSize / 2 };
-        const latest = {
-          ...scope,
-          kind: "latest" as const,
-          limit: channelPageSize,
-        };
         await observeWorkspaceRead({
           online,
           signal,
@@ -815,18 +810,17 @@ export function createTimelineReader(
                 lastViewedAt: boundary.lastViewedAt,
               }));
             signal.throwIfAborted();
-            const page = unread ?? (await account.readChannelWindow(latest));
-            signal.throwIfAborted();
-            return (
-              page &&
-              readVisitedSpan(
-                account,
-                scope,
-                page,
-                state.page ?? undefined,
-                signal,
-              )
+            const previous = state.page ?? undefined;
+            if (unread)
+              return readVisitedSpan(account, scope, unread, previous, signal);
+            const latest = await readCommittedTimeline(
+              account,
+              scope,
+              "latest",
+              signal,
+              previous,
             );
+            return latest.page;
           },
           refresh: (signal) =>
             account.refreshChannelHistory(

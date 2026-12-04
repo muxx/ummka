@@ -1790,12 +1790,13 @@ test("opens at the first stored foreign post and freezes the old visit across me
 
 function visitedWindows(
   combined: LocalChannelWindow,
-  windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow },
+  windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow | null },
 ): TimelineAccount["readChannelWindow"] {
   const { posts, gapsBefore } = combined;
   return async (query) => {
     if (query.kind === "latest" && windows.latest) return windows.latest;
-    if (query.kind === "unread" && windows.unread) return windows.unread;
+    if (query.kind === "unread" && windows.unread !== undefined)
+      return windows.unread;
     if (query.kind === "aroundFirst") {
       const matching = posts.filter((p) => query.candidates.includes(p.id));
       const match = query.newestFirst ? matching[0] : matching.at(-1);
@@ -1840,6 +1841,27 @@ test("the opening refresh retains the cached block shown before the request retu
   await act(async () => loading.resolve({ kind: "applied" }));
   expect(view.result.current.status).toBe("ready");
   expect(view.result.current.page).toEqual(combined);
+});
+
+test("deleting the unread anchor during opening keeps the surviving older block", async () => {
+  const native = account();
+  const older = { ...old, createAt: 10 };
+  const unread = { ...root, createAt: 40 };
+  const cached = { ...end(unread, older), gapsBefore: [unread.id] };
+  const loading = deferred<{ kind: "applied" }>();
+  native.refreshChannelHistory.mockReturnValue(loading.promise);
+  native.readChannelWindow.mockResolvedValue(cached);
+  const view = open(native, { visit: { userId: "me", lastViewedAt: 20 } });
+  await waitFor(() => expect(view.result.current.status).toBe("refreshing"));
+  expect(view.result.current.page?.posts).toEqual([unread, older]);
+  expect(view.result.current.initialUnreadId).toBe(unread.id);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(end(older), { unread: null, latest: end() }),
+  );
+  await act(async () => loading.resolve({ kind: "applied" }));
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page?.posts).toEqual([older]);
+  expect(view.result.current.initialUnreadId).toBeNull();
 });
 
 test("an anchored unread notification retains the visited row outside the refreshed quota", async () => {
