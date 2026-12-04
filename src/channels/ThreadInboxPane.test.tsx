@@ -485,6 +485,53 @@ test.each(["retry", "another row", "tab"] as const)(
   },
 );
 
+test.each(["more", "end", "empty", "another control"] as const)(
+  "a passive page refresh preserves the unactivated pagination control: %s",
+  async (outcome) => {
+    const { model, read } = setup();
+    const row = item("a", "Current discussion");
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [row], nextBefore: row.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return {
+          items: outcome === "empty" ? [] : [row],
+          nextBefore: outcome === "more" ? row.id : null,
+        };
+      });
+    await act(() => model.show("followed"));
+    const more = () =>
+      screen.getByRole("button", { name: "Show earlier discussions" });
+    more().focus();
+    let refresh!: Promise<void>;
+    await act(async () => {
+      refresh = model.refreshReadState(new AbortController().signal);
+    });
+    const panel = screen.getByRole("tabpanel");
+    expect(document.activeElement).toBe(panel);
+    const tab = screen.getByRole("tab", { selected: true });
+    if (outcome === "another control") tab.focus();
+    await act(async () => {
+      release();
+      await refresh;
+    });
+    const target =
+      outcome === "another control"
+        ? tab
+        : outcome === "more"
+          ? more()
+          : outcome === "empty"
+            ? panel
+            : screen.getByRole("button", { name: /Current discussion/ });
+    expect(document.activeElement).toBe(target);
+    expect(read).toHaveBeenCalledTimes(2);
+  },
+);
+
 test.each([
   ["counts", false],
   ["counts", true],

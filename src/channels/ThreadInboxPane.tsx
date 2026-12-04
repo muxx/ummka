@@ -244,7 +244,8 @@ export function ThreadInboxPane({
   const edge = useRef<HTMLDivElement>(null);
   const restore = useRef<{
     tab: State["tab"];
-    existing: Set<string>;
+    // Rows already visible when the reader activates a page request.
+    existing?: Set<string>;
     control: HTMLElement;
     refreshing?: boolean;
   } | null>(null);
@@ -492,6 +493,21 @@ export function ThreadInboxPane({
       retry?.focus();
       return;
     }
+    const existing = saved.existing;
+    if (!existing) {
+      const button = edge.current?.querySelector("button");
+      if (button) {
+        saved.control = button;
+        button.focus({ preventScroll: true });
+      } else {
+        restore.current = null;
+        (
+          panel.querySelector<HTMLElement>("li:last-child [data-inbox-id]") ??
+          panel
+        ).focus({ preventScroll: true });
+      }
+      return;
+    }
     restore.current = null;
     if (saved.refreshing && page.earlierThan === undefined) {
       panel.focus({ preventScroll: true });
@@ -501,7 +517,7 @@ export function ThreadInboxPane({
       (row) =>
         (page.earlierThan === undefined ||
           row.lastReplyAt < page.earlierThan) &&
-        !saved.existing.has(row.id),
+        !existing.has(row.id),
     );
     const target = next
       ? panel.querySelector<HTMLButtonElement>(`[data-inbox-id="${next.id}"]`)
@@ -537,11 +553,13 @@ export function ThreadInboxPane({
   const refreshing = page.refreshing === true && page.status === "loading";
   const showRefresh = useCollectionRefreshVisibility(refreshing);
   const offline = page.status === "network" && !online;
-  function rememberPageControl(control: HTMLButtonElement) {
-    if (restore.current?.control === control) return;
+  function rememberPageControl(control: HTMLButtonElement, activate = false) {
+    const saved = restore.current;
+    if (saved?.control === control && (!activate || saved.existing)) return;
     restore.current = {
       tab,
-      existing: new Set(rows.map((row) => row.id)),
+      existing:
+        activate || error ? new Set(rows.map((row) => row.id)) : undefined,
       control,
       refreshing: page.refreshing,
     };
@@ -549,7 +567,7 @@ export function ThreadInboxPane({
   function readPage(event: MouseEvent<HTMLButtonElement>) {
     const transferFocus = document.activeElement === event.currentTarget;
     if (transferFocus) {
-      rememberPageControl(event.currentTarget);
+      rememberPageControl(event.currentTarget, true);
       edge.current?.focus({ preventScroll: true });
     }
     if (error) void model.retryPage(transferFocus);
@@ -856,11 +874,7 @@ export function ThreadInboxPane({
               {(error || (page.status === "ready" && page.nextBefore)) && (
                 <button
                   type="button"
-                  onFocus={
-                    error
-                      ? (event) => rememberPageControl(event.currentTarget)
-                      : undefined
-                  }
+                  onFocus={(event) => rememberPageControl(event.currentTarget)}
                   onClick={readPage}
                 >
                   {error ? workspace.retry : text.more}
