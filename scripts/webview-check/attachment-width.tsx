@@ -153,7 +153,7 @@ export async function checkAttachmentWidth() {
     const table = await within(csv).findByRole("table");
     const sheet = table.closest(".media-paper");
     const corner = table.querySelector("th");
-    if (!sheet || !corner || !corner.nextElementSibling)
+    if (!sheet || !corner?.nextElementSibling)
       throw Error("CSV fixture is missing its sheet or header cells");
     // A one-CSS-pixel stroke snaps to physical pixels at fractional device scales.
     const outer = Number.parseFloat(getComputedStyle(sheet).borderTopWidth);
