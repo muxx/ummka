@@ -1292,11 +1292,8 @@ class ThreadFeed extends Component<FeedProps> {
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
-    if (
-      this.lastCorrection?.clamped &&
-      this.lastCorrection.top === pane.scrollTop
-    )
-      return;
+    if (this.lastCorrection?.top === pane.scrollTop) return;
+    this.lastCorrection = undefined;
     this.readingPlace = this.capturePlace() ?? undefined;
   };
 
@@ -1597,9 +1594,8 @@ class ThreadFeed extends Component<FeedProps> {
         },
         this.lastCorrection,
       );
-      // The reply offset can become reachable again when a card below it expands.
-      if (this.lastCorrection.clamped)
-        this.readingPlace = { ...place, top: this.lastCorrection.top };
+      // Layout moved the viewport, but the reader is still reading the same reply.
+      this.readingPlace = { ...place, top: this.lastCorrection.top };
     } else {
       this.lastCorrection = undefined;
       pane.scrollTop = place.top;

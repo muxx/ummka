@@ -1909,19 +1909,24 @@ test.each([
       expect(row.getBoundingClientRect().top).toBe(60);
 
       // A card below the reading line can temporarily make that line unreachable.
-      for (const move of [false, true]) {
+      for (const [shrunkenEnd, move] of [
+        [120, false],
+        [120, true],
+        [159, false],
+        [165, false],
+      ] as const) {
         quoteHeight = 137;
         replyOffset = 180;
         pane.scrollTop = 160;
         fireEvent.scroll(pane);
-        quoteHeight = -440;
-        pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+        quoteHeight = shrunkenEnd - 560;
+        pane.scrollTop = Math.min(pane.scrollTop, shrunkenEnd);
         act(() =>
           resizeRow([
             { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
           ]),
         );
-        expect(pane.scrollTop).toBe(120);
+        expect(pane.scrollTop).toBe(Math.min(160, shrunkenEnd));
         if (move) {
           fireEvent.wheel(pane, { deltaY: -30 });
           pane.scrollTop = 90;
