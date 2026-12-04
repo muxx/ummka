@@ -816,3 +816,29 @@ test("a reconnect while choosing a team verifies every retained catalog", async 
     account.refreshReadSidebars.mock.calls[0][5]?.(first.id),
   ).toBeUndefined();
 });
+
+test("a reconnect releases the next notice while a catalog is held and a late 401 retires the account", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  const ended = vi.fn();
+  render(view(ended));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const held = deferred<void>(),
+    acknowledged = vi.fn();
+  db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
+  const [receive, signal] = db.observeChannelEvents.mock.calls[0];
+  const delivery = receive({ kind: "reconcile" }, signal).then(acknowledged);
+  try {
+    await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+    await receive(
+      { kind: "ownReadChange", scope: "channelViews", channelTimes: {} },
+      signal,
+    );
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => {
+      held.reject(new ResponseError(new Response(null, { status: 401 })));
+      await delivery.catch(() => {});
+    });
+  }
+  await waitFor(() => expect(ended).toHaveBeenCalledOnce());
+});

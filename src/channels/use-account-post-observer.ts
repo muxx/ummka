@@ -58,6 +58,7 @@ export function useAccountPostObserver(
   readState?: {
     preferredTeam?: string | null;
     check: ReadStateCheck;
+    report: (error: unknown) => void;
   },
 ) {
   const active = useRef<OpenEventTarget | null>(null);
@@ -134,14 +135,19 @@ export function useAccountPostObserver(
             })
           : undefined;
       const workspace = applyWorkspace(notice, delivery);
-      if (!catalogs && notice.kind !== "reconcile") return workspace;
-      await reconcileReadScopes(signal, [
-        catalogs,
-        workspace,
-        notice.kind === "reconcile"
-          ? reconcileVisibleAvatars(current, signal, sessionIssue)
-          : undefined,
-      ]);
+      if (notice.kind !== "reconcile") {
+        if (!catalogs) return workspace;
+        await reconcileReadScopes(signal, [catalogs, workspace]);
+      } else {
+        // A catalog can finish after the native queue advances to the next post.
+        void catalogs?.catch((error) => {
+          if (!signal.aborted) state?.report(error);
+        });
+        await reconcileReadScopes(signal, [
+          workspace,
+          reconcileVisibleAvatars(current, signal, sessionIssue),
+        ]);
+      }
       signal.throwIfAborted();
     }
     async function applyWorkspace(

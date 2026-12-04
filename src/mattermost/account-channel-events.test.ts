@@ -100,6 +100,54 @@ test("a replacement socket delivers a post while a retired catalog check waits f
   expect(read).not.toHaveBeenCalled();
 });
 
+test("acknowledged reconnect work keeps its socket lifetime only through that connection", async () => {
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "close_channel_observer") stopped.resolve();
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+  });
+  const owner = new AbortController();
+  const apply = vi.fn(
+    async (_notice: ChannelEventNotice, _signal: AbortSignal) => {},
+  );
+  const done = accountChannelEvents(7).observeChannelEvents(
+    apply,
+    owner.signal,
+  );
+  try {
+    const send = await started.promise;
+    send({ kind: "socket", generation: 0, socket: "first" });
+    send({
+      kind: "notice",
+      generation: 0,
+      receipt: "sync",
+      notice: { kind: "reconcile" },
+    });
+    await vi.waitFor(() => expect(receipts).toEqual(["sync"]));
+    send({ kind: "notice", generation: 0, receipt: "post", notice: created });
+    await vi.waitFor(() => expect(receipts).toEqual(["sync", "post"]));
+    const signal = apply.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    send({ kind: "socket", generation: 0, socket: null });
+    expect(signal.aborted).toBe(true);
+    expect(owner.signal.aborted).toBe(false);
+  } finally {
+    owner.abort();
+    await done;
+  }
+});
+
 test.each([403, 404, 503])(
   "denied channel and background team reads (%s) keep the account observer delivering events",
   async (status) => {

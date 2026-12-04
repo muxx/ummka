@@ -182,8 +182,13 @@ async function observe(
   const owner = { rid, observer };
   let generation = 0;
   let socket: string | null = null;
+  let socketLifetime = new AbortController();
   let audienceRevision = 0;
-  function publishSocket(next: string | null) {
+  function publishSocket(next: string | null, retiring = false) {
+    if (retiring || socket !== next) {
+      socketLifetime.abort();
+      socketLifetime = new AbortController();
+    }
     if (socket === next) return;
     socket = next;
     audienceRevision = 0;
@@ -194,7 +199,7 @@ async function observe(
   function close() {
     current?.attempt.abort();
     onReader?.(false);
-    publishSocket(null);
+    publishSocket(null, true);
     closed ??= invoke<void>("close_channel_observer", owner).catch(
       (error: unknown) => {
         // Retiring the login or destroying its window releases all native resources.
@@ -218,7 +223,7 @@ async function observe(
     active = next;
     current?.attempt.abort();
     onReader?.(false);
-    publishSocket(null);
+    publishSocket(null, true);
     const args = { ...owner, active, generation: ++generation };
     transitions = transitions
       .then(() => invoke<void>("set_channel_observer_active", args))
@@ -283,7 +288,11 @@ async function observe(
       return;
     }
     const attempt = new AbortController();
-    const delivery = AbortSignal.any([signal, attempt.signal]);
+    const delivery = AbortSignal.any(
+      packet.notice.kind === "reconcile"
+        ? [signal, attempt.signal, socketLifetime.signal]
+        : [signal, attempt.signal],
+    );
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
     // The WebView can suspend channel callbacks after Rust sends the packet.

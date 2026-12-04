@@ -297,6 +297,7 @@ export function ThreadInboxPane({
     if (
       place &&
       restored.current !== place &&
+      !restoring &&
       selected &&
       tab === place.tab &&
       page.status === "ready" &&
@@ -305,7 +306,7 @@ export function ThreadInboxPane({
       restoreList(scroller.current, place.position);
       restored.current = place;
     }
-  }, [place, selected, tab, page.status]);
+  }, [place, restoring, selected, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {
     if (!origin.current) {
       const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
