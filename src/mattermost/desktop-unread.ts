@@ -283,7 +283,7 @@ export function accountDesktopUnread(
         current,
         readRow(channelId, signal),
       ]);
-      if (!row || row.channel.deleteAt !== 0) return null;
+      if (row?.channel.deleteAt !== 0) return null;
       let settings = initial;
       while (current !== currentPolicy) {
         signal.throwIfAborted();
