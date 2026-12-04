@@ -549,7 +549,7 @@ test("the live projection retains surviving blocks across recent-window replacem
     signal,
   );
   expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "latest" }),
+    expect.objectContaining({ kind: "gap", postId: id(241) }),
     signal,
   );
   if (loaded.status !== "ready") throw Error("Unfilled gap");
@@ -573,8 +573,8 @@ test("fills a split timestamp from a strictly newer cursor, and does not recheck
   joined.posts[3] = prior.posts[2];
   const upper = { ...prior, posts: prior.posts.slice(0, 2), gapsBefore: [] };
   let stored: LocalChannelWindow = upper;
-  const refresh = vi.fn(async (q: { kind: string; postId?: string }) => {
-    if (q.kind === "before" && q.postId === id(51)) stored = joined;
+  const refresh = vi.fn(async (q: { kind: string; before?: string }) => {
+    if (q.kind === "gap" && q.before === id(51)) stored = joined;
     return { kind: "applied" as const };
   });
   const account = {
@@ -600,7 +600,7 @@ test("fills a split timestamp from a strictly newer cursor, and does not recheck
     page: { posts: joined.posts },
   });
   expect(refresh).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "before", postId: id(51) }),
+    expect.objectContaining({ kind: "gap", postId: id(50), before: id(51) }),
     signal,
   );
   refresh.mockClear();

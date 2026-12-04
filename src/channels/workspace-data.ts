@@ -415,35 +415,27 @@ export async function readTimelineEdge(
     observer?.showSaved(saved);
   }
   if (!online) return { status: "offline" };
-  // Mattermost's before/after comparison excludes the cursor's entire timestamp.
-  // For a split timestamp, fetch across it from the closest strictly later row.
-  const splitTime =
-    gap && current.posts[gapIndex + 1]?.createAt === boundary.createAt;
-  const above = splitTime
+  // The missing row can share the boundary timestamp even if the visible row below does not.
+  const before = gap
     ? current.posts
         .slice(0, gapIndex)
         .reverse()
-        .find((post) => post.createAt > boundary.createAt)
+        .find((row) => row.createAt > boundary.createAt)?.id
     : undefined;
-  const below =
-    splitTime && !above
-      ? current.posts
-          .slice(gapIndex + 1)
-          .find((post) => post.createAt < boundary.createAt)
-      : undefined;
-  const request = {
-    ...scope,
-    ...(splitTime && !above && !below
-      ? { kind: "latest" as const }
-      : {
-          kind:
-            below || direction === "newer"
-              ? ("after" as const)
-              : ("before" as const),
-          postId: (above ?? below ?? boundary).id,
-        }),
-    perPage: splitTime ? localHistoryWindowLimit : channelPageSize,
-  };
+  const request = gap
+    ? {
+        ...scope,
+        kind: "gap" as const,
+        postId: boundary.id,
+        createAt: boundary.createAt,
+        before,
+      }
+    : {
+        ...scope,
+        kind: direction === "older" ? ("before" as const) : ("after" as const),
+        postId: boundary.id,
+        perPage: channelPageSize,
+      };
   const write = saved
     ? await refreshRevisitedHistory(
         connection,

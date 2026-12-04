@@ -55,6 +55,93 @@ function setup(fetchApi: typeof fetch) {
   };
   return { api, writer };
 }
+test.each([1, 200, 201])(
+  "a gap after %i same-time posts uses one signed overlapping page",
+  async (cached) => {
+    const postId = (i: number) => i.toString(36).padStart(26, "0");
+    const above = postId(500);
+    const known = Array.from({ length: cached }, (_, i) => postId(i + 1));
+    const upper = known[cached - 1],
+      missing = postId(495),
+      lower = postId(496);
+    const order = [above, ...known, missing, lower];
+    const stamp = (id: string) =>
+      id === above ? 101 : id === lower ? 90 : 100;
+    const calls: number[][] = [];
+    const { api, writer } = setup(async (input) => {
+      const target = new URL(String(input));
+      const before = target.searchParams.get("before");
+      expect(before).toBe(above);
+      const size = Number(target.searchParams.get("per_page"));
+      const cursor = Number(target.searchParams.get("page"));
+      calls.push([cursor, size]);
+      const batch = order
+        .filter((id) => stamp(id) < stamp(above))
+        .slice(cursor * size, (cursor + 1) * size);
+      return Response.json({
+        order: batch,
+        posts: Object.fromEntries(
+          batch.map((id) => [
+            id,
+            { ...wire(id), create_at: stamp(id), update_at: stamp(id) },
+          ]),
+        ),
+      });
+    });
+    await refreshChannelHistory(api, writer, {
+      ...request,
+      kind: "gap",
+      postId: upper,
+      createAt: 100,
+      before: above,
+    });
+    expect(calls).toEqual(
+      cached === 1
+        ? [[0, 200]]
+        : cached === 200
+          ? [
+              [0, 200],
+              [1, 199],
+            ]
+          : [
+              [0, 200],
+              [1, 200],
+            ],
+    );
+    expect(writer.store).toHaveBeenCalledExactlyOnceWith(
+      17,
+      expect.objectContaining({
+        order: [upper, missing, lower],
+        source: expect.objectContaining({ kind: "focused", postId: upper }),
+        nextPostId: undefined,
+        prevPostId: undefined,
+      }),
+    );
+  },
+);
+
+test("inconsistent signed offsets cannot join a gap using an unseen boundary", async () => {
+  const ids = Array.from({ length: 200 }, (_, i) =>
+    i.toString(36).padStart(26, "0"),
+  );
+  const { api, writer } = setup(async () =>
+    Response.json({
+      order: ids,
+      posts: Object.fromEntries(ids.map((id) => [id, wire(id)])),
+    }),
+  );
+  await expect(
+    refreshChannelHistory(api, writer, {
+      ...request,
+      kind: "gap",
+      postId: id,
+      createAt: 10,
+    }),
+  ).rejects.toThrow("did not confirm");
+  expect(writer.store).not.toHaveBeenCalled();
+  expect(writer.cancel).toHaveBeenCalledExactlyOnceWith(17);
+});
+
 test("flat permalinks load the full thread and counted channel neighbors", async () => {
   const parent = "r".repeat(26);
   const { api, writer } = setup(async (url) => {
