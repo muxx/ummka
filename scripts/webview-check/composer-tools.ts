@@ -215,6 +215,11 @@ export async function checkComposerMentionPicker(
       ).disabled
     )
       throw Error("Quick actions changed existing input");
+    flushSync(() => fireEvent.input(field, { target: { value: "Hello ＠" } }));
+    field.setSelectionRange(7, 7);
+    repeated.click();
+    if (String(field.value) !== "Hello ＠")
+      throw Error("Duplicated full-width mention trigger");
     flushSync(() => fireEvent.input(field, { target: { value: "alice@" } }));
     field.setSelectionRange(6, 6);
     repeated.click();

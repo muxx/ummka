@@ -513,8 +513,7 @@ function DraftField({
     if (
       token === "@" &&
       start === input.selectionEnd &&
-      input.value[start - 1] === "@" &&
-      composerMentionTerm(input.value, start)
+      composerMentionTerm(input.value, start)?.term === ""
     ) {
       suggestions.type(input);
       return;

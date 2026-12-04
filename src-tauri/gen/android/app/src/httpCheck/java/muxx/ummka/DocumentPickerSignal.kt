@@ -13,6 +13,21 @@ class DocumentPickerSignal : BroadcastReceiver() {
     private external fun signal(command: Int)
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
+            "ummka.fixture.DOCUMENTS_SEED" -> {
+                check(android.os.Build.VERSION.SDK_INT >= 29)
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "ummka-gallery.png")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val image = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+                val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+                checkNotNull(resolver.openOutputStream(image)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                check(resolver.update(image, values, null, null) == 1)
+            }
             START -> {
                 if (android.os.Build.VERSION.SDK_INT < 29) error("This fixture requires MediaStore Downloads")
                 check(!File(context.cacheDir, "composer-camera/IMG_orphan.jpg").exists())
@@ -34,18 +49,6 @@ class DocumentPickerSignal : BroadcastReceiver() {
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     check(resolver.update(uri, values, null, null) == 1)
                 }
-                val resolver = context.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "ummka-gallery.png")
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val image = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
-                val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
-                checkNotNull(resolver.openOutputStream(image)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                check(resolver.update(image, values, null, null) == 1)
                 signal(0)
             }
             CANCEL -> signal(1)

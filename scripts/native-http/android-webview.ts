@@ -7,7 +7,10 @@ import {
   warmLink,
 } from "../webview-check/link-examples.ts";
 import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
-import { checkDocumentPicker } from "./android-document-picker.ts";
+import {
+  checkDocumentPicker,
+  mediaControls,
+} from "./android-document-picker.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -53,7 +56,10 @@ export type AndroidIme = {
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type AndroidForeground = (visible: boolean) => Promise<void>;
-export type CancelAndroidMedia = (media: "gallery" | "camera") => Promise<void>;
+export type DriveAndroidMedia = (
+  media: "gallery" | "camera",
+  accept: boolean,
+) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -64,7 +70,7 @@ export type OnAndroidInputReady = (
   ime: AndroidIme,
   assertIme: AssertAndroidIme,
   foreground: AndroidForeground,
-  cancelMedia: CancelAndroidMedia,
+  driveMedia: DriveAndroidMedia,
 ) => void;
 
 export async function launchWebview(
@@ -405,7 +411,25 @@ export async function launchWebview(
     },
     waitForIme,
     foreground,
-    async (media) => {
+    async (media, accept) => {
+      if (accept && media === "gallery")
+        await adb(
+          "shell",
+          "am",
+          "broadcast",
+          "-n",
+          app + "/muxx.ummka.DocumentPickerSignal",
+          "-a",
+          "ummka.fixture.DOCUMENTS_SEED",
+        );
+      if (media === "camera")
+        await adb(
+          "shell",
+          "pm",
+          "grant",
+          "com.android.camera2",
+          "android.permission.CAMERA",
+        );
       await keyevent("KEYCODE_ENTER");
       const target =
         media === "camera" ? "com.android.camera2" : "providers.media";
@@ -422,7 +446,8 @@ export async function launchWebview(
         );
         await delay(100);
       }
-      await keyevent("KEYCODE_BACK");
+      if (accept) await mediaControls(adb).chooseMedia(media, true);
+      else await keyevent("KEYCODE_BACK");
     },
   );
   if (runningPid === undefined) {

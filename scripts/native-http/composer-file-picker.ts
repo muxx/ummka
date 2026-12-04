@@ -4,6 +4,8 @@ import { arrayBuffer } from "node:stream/consumers";
 import { PNG } from "pngjs";
 
 export const composerFileIds = {
+  "composer-gallery": "uploadgallery".padEnd(26, "0"),
+  "composer-camera": "uploadcamera".padEnd(26, "0"),
   "composer-paste": "uploadclipboard".padEnd(26, "0"),
   "composer-slow": "uploadslow".padEnd(26, "0"),
   "composer-ready": "uploadready".padEnd(26, "0"),
@@ -15,7 +17,9 @@ const member = "f".repeat(26);
 
 export function composerFilePickerFixture(
   signal: (name: string, step: "received" | "closed") => void,
+  android: () => boolean,
 ) {
+  const mediaBytes = new Map<string, { bytes: Buffer; type: string }>();
   const attempts = new Map<string, number>();
   const requestIds = new Set<string>();
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -37,6 +41,19 @@ export function composerFilePickerFixture(
       res.once("close", () => signal("composer-held-thumbnail", "closed"));
       signal("composer-held-thumbnail", "received");
       return "composer-held-thumbnail";
+    }
+    for (const media of ["composer-gallery", "composer-camera"] as const) {
+      if (
+        url.pathname !==
+        `/browser-action-check/api/v4/files/${composerFileIds[media]}/thumbnail`
+      )
+        continue;
+      const image = mediaBytes.get(media);
+      assert(image);
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, { "Content-Type": image.type }).end(image.bytes);
+      return media + "-thumbnail";
     }
     const pasted = `/browser-action-check/api/v4/files/${composerFileIds["composer-paste"]}/thumbnail`;
     if (url.pathname === pasted) {
@@ -91,10 +108,31 @@ export function composerFilePickerFixture(
     assert(file instanceof File);
     const name = file.name.startsWith("composer-")
       ? file.name.slice(0, -4)
-      : "composer-paste";
+      : !android()
+        ? "composer-paste"
+        : /\.jpe?g$/iu.test(file.name)
+          ? "composer-camera"
+          : "composer-gallery";
     assert(Object.hasOwn(composerFileIds, name));
     const id = composerFileIds[name as keyof typeof composerFileIds];
-    if (name === "composer-paste") {
+    if (name === "composer-gallery" || name === "composer-camera") {
+      const bytes = Buffer.from(await file.arrayBuffer());
+      if (name === "composer-gallery") {
+        const image = PNG.sync.read(bytes);
+        assert.equal(image.width, 32);
+        assert.equal(image.height, 32);
+        assert(image.data.every((byte) => byte === 0));
+      } else {
+        assert.match(file.name, /^IMG_.*\.jpg$/u);
+        assert(bytes.length > 1024);
+        assert.deepEqual([...bytes.subarray(0, 3)], [255, 216, 255]);
+        assert.deepEqual([...bytes.subarray(-2)], [255, 217]);
+      }
+      mediaBytes.set(name, {
+        bytes,
+        type: name === "composer-gallery" ? "image/png" : "image/jpeg",
+      });
+    } else if (name === "composer-paste") {
       // WebKit can re-encode native PNG data and supplies the filename itself.
       assert.match(file.name, /\.png$/iu);
       const png = Buffer.from(await file.arrayBuffer());

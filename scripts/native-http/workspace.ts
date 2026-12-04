@@ -208,6 +208,7 @@ export async function respondToWorkspace(
     joinedPublicRoom = false,
     exerciseQuickSwitch = false,
     systemLinks = false,
+    maxFileSize = "104857600",
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
     allowReactions = false,
@@ -222,6 +223,7 @@ export async function respondToWorkspace(
     joinedPublicRoom?: boolean;
     exerciseQuickSwitch?: boolean;
     systemLinks?: boolean;
+    maxFileSize?: string;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
     allowReactions?: boolean;
@@ -1256,8 +1258,7 @@ export async function respondToWorkspace(
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
             EnableMobileFileDownload: "true",
-            MaxFileSize:
-              browserToken === "fixture-browser-action" ? "8192" : "104857600",
+            MaxFileSize: maxFileSize,
             EnableFileSearch: "true",
             ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
           }

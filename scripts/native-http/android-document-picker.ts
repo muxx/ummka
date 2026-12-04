@@ -24,6 +24,64 @@ function nodeCenter(xml: string, matches: (node: string) => boolean) {
   return null;
 }
 
+const camera = /package="com.android.camera2"/u;
+const gallery = /package="[^"]*providers\.media[^"]*"/u;
+
+export function mediaControls(adb: Adb) {
+  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
+  async function waitUi(match: (xml: string) => boolean, label: string) {
+    const deadline = Date.now() + 16_000;
+    let last = "";
+    while (Date.now() < deadline) {
+      last = await ui();
+      if (match(last)) return last;
+      await delay(100);
+    }
+    const controls = [
+      ...new Set(
+        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
+      ),
+    ];
+    throw Error(
+      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
+    );
+  }
+  async function tapSystem(owner: RegExp, target: RegExp, label: string) {
+    const matches = (node: string) => owner.test(node) && target.test(node);
+    const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
+    const at = nodeCenter(xml, matches);
+    assert(at);
+    await adb("shell", "input", "tap", ...at);
+  }
+  async function chooseMedia(media: "gallery" | "camera", multiple: boolean) {
+    if (media === "gallery") {
+      await tapSystem(
+        gallery,
+        /:id\/(icon_thumbnail|image_thumbnail|thumbnail)"|content-desc="Photo taken/iu,
+        "seeded gallery photo",
+      );
+      if (multiple)
+        await tapSystem(
+          gallery,
+          /text="(?:add|select|done)(?:[^"]*)?"|:id\/(?:button_add|button_positive|action_add)"/iu,
+          "confirm gallery selection",
+        );
+      return;
+    }
+    await tapSystem(
+      camera,
+      /:id\/shutter_button"|content-desc="(?:shutter|take photo|capture)"/iu,
+      "camera shutter",
+    );
+    await tapSystem(
+      camera,
+      /:id\/(review_done|done_button|btn_done)"|content-desc="(?:done|confirm|accept)"/iu,
+      "accept full-size photo",
+    );
+  }
+  return { waitUi, chooseMedia };
+}
+
 export async function checkDocumentPicker(
   adb: Adb,
   component: string,
@@ -39,7 +97,7 @@ export async function checkDocumentPicker(
       "-a",
       `ummka.fixture.DOCUMENTS_${action}`,
     );
-  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
+  const { waitUi, chooseMedia } = mediaControls(adb);
   async function waitStage(stage: string) {
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
@@ -61,23 +119,6 @@ export async function checkDocumentPicker(
       await delay(100);
     }
     throw Error(`Missing document chooser stage ${stage}`);
-  }
-  async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = Date.now() + 16_000;
-    let last = "";
-    while (Date.now() < deadline) {
-      last = await ui();
-      if (match(last)) return last;
-      await delay(100);
-    }
-    const controls = [
-      ...new Set(
-        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
-      ),
-    ];
-    throw Error(
-      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
-    );
   }
   async function tapNode(
     match: (node: string) => boolean,
@@ -106,15 +147,7 @@ export async function checkDocumentPicker(
     );
     await tapNode(title("Downloads"), "Downloads");
   }
-  const camera = /package="com.android.camera2"/u;
-  const gallery = /package="[^"]*providers\.media[^"]*"/u;
-  async function tapSystem(owner: RegExp, target: RegExp, label: string) {
-    const matches = (node: string) => owner.test(node) && target.test(node);
-    const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
-    const at = nodeCenter(xml, matches);
-    assert(at);
-    await adb("shell", "input", "tap", ...at);
-  }
+  await signal("SEED");
   await signal("START");
   try {
     await waitStage("one");
@@ -170,22 +203,9 @@ export async function checkDocumentPicker(
       await adb("shell", "input", "keyevent", "KEYCODE_BACK");
     }
     await waitStage("select-photo");
-    await tapSystem(
-      gallery,
-      /:id\/(icon_thumbnail|image_thumbnail|thumbnail)"|content-desc="Photo taken/iu,
-      "seeded gallery photo",
-    );
+    await chooseMedia("gallery", false);
     await waitStage("take-photo");
-    await tapSystem(
-      camera,
-      /:id\/shutter_button"|content-desc="(?:shutter|take photo|capture)"/iu,
-      "camera shutter",
-    );
-    await tapSystem(
-      camera,
-      /:id\/(review_done|done_button|btn_done)"|content-desc="(?:done|confirm|accept)"/iu,
-      "accept full-size photo",
-    );
+    await chooseMedia("camera", false);
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(

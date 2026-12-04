@@ -190,6 +190,54 @@ export async function checkSystemPaste(
   );
 }
 
+async function acceptAndroidMedia(
+  field: HTMLTextAreaElement,
+  port: string,
+  media: "gallery" | "camera",
+) {
+  const ui = editor(field);
+  const scope = field.closest(".draft-wrap");
+  const others = [
+    ...document.querySelectorAll(".draft-attachment__remove"),
+  ].filter((button) => !scope?.contains(button));
+  const before = field.value;
+  const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+  try {
+    ui.getByRole<HTMLButtonElement>("button", {
+      name: media === "gallery" ? "Open gallery" : "Take a photo",
+    }).focus();
+    const response = await control.fetchApi(
+      `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}`,
+    );
+    check(response.status === 204, "System media selection failed");
+    const ready = await ui.findByText(/Uploaded/, {}, { timeout: 10000 });
+    const row = ready.closest("li");
+    check(
+      row && before === field.value,
+      "Selected media did not reach its original draft",
+    );
+    const after = [
+      ...document.querySelectorAll(".draft-attachment__remove"),
+    ].filter((button) => !scope?.contains(button));
+    check(
+      after.length === others.length &&
+        others.every((button) => after.includes(button)),
+      "Media changed the neighboring draft",
+    );
+    within(row)
+      .getByRole("button", { name: /^Remove / })
+      .click();
+    await waitFor(() =>
+      check(
+        !row.isConnected && field.value === before,
+        "Removing media changed the draft",
+      ),
+    );
+  } finally {
+    await control.close();
+  }
+}
+
 export async function checkChannelFilePicker(
   field: HTMLTextAreaElement,
   server: string,
@@ -236,6 +284,7 @@ export async function checkChannelFilePicker(
         );
       }
     }
+    if (isAndroid) await acceptAndroidMedia(field, port, "gallery");
     await checkSystemPaste(field, true);
 
     await choose(ui, "composerPair");
@@ -341,6 +390,7 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
+  if (isAndroid) await acceptAndroidMedia(field, port, "camera");
   await checkSystemPaste(field);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });
