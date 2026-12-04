@@ -301,18 +301,19 @@ export function SidebarCommands({
           signal.throwIfAborted();
           // Preceding post marks have settled. Keep the selected channels and
           // their message totals, but include member receipts before this write.
-          const orders = { ...observed };
           const marks = visits.snapshot();
           const atSend = selected.map((room) => {
             const member = marks.get(room.id);
-            if (!member || BigInt(member.order) <= BigInt(orders[room.id] ?? 0))
+            if (
+              !member ||
+              BigInt(member.order) <= BigInt(observed[room.id] ?? 0)
+            )
               return room;
-            orders[room.id] = member.order;
             return { ...room, ...member.counts };
           });
-          const receipt = await connection.markChannelsRead(readIds, signal);
-          confirmed = Object.keys(receipt).length;
-          preview = previewRead(atSend, orders, receipt);
+          const receipt = await connection.recordChannelsRead(readIds, signal);
+          confirmed = Object.keys(receipt.times).length;
+          preview = previewRead(atSend, observed, receipt);
         }),
       async verify(signal, { catalog, report, language }) {
         if (

@@ -107,6 +107,7 @@
     "allow-store-conversation-visibility",
     "allow-select-sidebar-channel",
     "allow-replace-sidebar-selection",
+    "allow-reserve-channel-read-order",
     "allow-begin-channel-member-load",
     "allow-store-channel-member-counts",
     "allow-cancel-channel-member-load",

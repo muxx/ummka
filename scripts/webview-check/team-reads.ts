@@ -450,12 +450,13 @@ export async function checkTeamReads(
   await observed("stored-unread-anchor-release", "");
   if (restricted.kind !== "inaccessible" || !(await anchor))
     throw Error("A delayed signed post escaped the committed history cutoff");
-  const bulk = await prefixedAccount.markChannelsRead([channelId, other]);
+  const bulk = await prefixedAccount.recordChannelsRead([channelId, other]);
   if (
     single[channelId] !== 121 ||
     Object.keys(cleared).length !== 0 ||
-    bulk[channelId] !== 123 ||
-    bulk[other] !== 126
+    !/^[1-9]\d*$/.test(bulk.order) ||
+    bulk.times[channelId] !== 123 ||
+    bulk.times[other] !== 126
   )
     throw Error("generated channel read timestamps");
   if (open.items[0].header !== "Current systems")

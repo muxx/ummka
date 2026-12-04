@@ -77,8 +77,8 @@ function reachedReadBoundary(
 // delayed write must still appear unread.
 export function previewRead(
   channels: Channel[],
-  observedOrders?: TeamSidebar["memberOrders"],
-  receipt?: Record<string, number>,
+  observedOrders: NonNullable<TeamSidebar["memberOrders"]>,
+  receipt?: { order: string; times: Record<string, number> },
 ): Preview {
   const atClick = new Map(channels.map((room) => [room.id, room]));
   return (data, snapshot) => ({
@@ -87,12 +87,11 @@ export function previewRead(
       const before = atClick.get(row.id);
       if (
         !before ||
-        (observedOrders &&
-          BigInt(snapshot?.memberOrders?.[row.id] ?? 0) >
-            BigInt(observedOrders[row.id] ?? 0))
+        BigInt(snapshot?.memberOrders?.[row.id] ?? 0) >
+          BigInt(receipt?.order ?? observedOrders[row.id] ?? 0)
       )
         return row;
-      const at = receipt?.[row.id];
+      const at = receipt?.times[row.id];
       if (receipt && at === undefined) return row;
       const allRead = at === undefined || at >= (before.lastPostAt ?? 0);
       const rootsRead = at === undefined || at >= (before.lastRootPostAt ?? 0);

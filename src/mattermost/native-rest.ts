@@ -2276,6 +2276,16 @@ export async function openAccountRestConnection(
       );
     },
     ...channelReads,
+    recordChannelsRead(channelIds: readonly string[], signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        const order = await invoke<string>("reserve_channel_read_order", {
+          rid,
+        });
+        active.throwIfAborted();
+        const times = await channelReads.markChannelsRead(channelIds, active);
+        return { order, times };
+      }, signal);
+    },
     recordChannelUnread(
       teamId: string,
       channelId: string,

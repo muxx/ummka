@@ -1571,6 +1571,7 @@ test("opens a native account by installation and user ID", async () => {
     "reconcileChannelMembership",
     "recordChannelUnread",
     "recordChannelVisit",
+    "recordChannelsRead",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",

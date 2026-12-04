@@ -429,7 +429,7 @@ function mount(
         .fn<Connection["composerTyping"]["signal"]>()
         .mockResolvedValue(),
     },
-    markChannelsRead: vi.fn<Connection["markChannelsRead"]>(),
+    recordChannelsRead: vi.fn<Connection["recordChannelsRead"]>(),
     markTeamThreadsRead: vi
       .fn<Connection["markTeamThreadsRead"]>()
       .mockResolvedValue(),
@@ -15278,11 +15278,14 @@ test("a category reports partial receipts even if its first readback fails", asy
   const prompt = within(
     await screen.findByRole("dialog", { name: "Mark this category as read?" }),
   );
-  account.markChannelsRead.mockResolvedValueOnce({ [general]: 125 });
+  account.recordChannelsRead.mockResolvedValueOnce({
+    order: "41",
+    times: { [general]: 125 },
+  });
   const held = deferred<boolean>();
   account.refreshTeamSidebar.mockReturnValueOnce(held.promise);
   fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
-  expect(account.markChannelsRead).not.toHaveBeenCalled();
+  expect(account.recordChannelsRead).not.toHaveBeenCalled();
   await act(async () => earlier.resolve(memberMark("40")));
   await screen.findByText("Confirmed 1 of 2 channels.");
   const visibleDesign = screen.getAllByRole("button", {
@@ -15304,7 +15307,7 @@ test("a category reports partial receipts even if its first readback fails", asy
   ).toHaveLength(0);
   account.refreshReadSidebars.mockImplementationOnce(
     async (_team, _ids, _signal, publish) => {
-      publish([memberMark("41")]);
+      publish([memberMark("42")]);
     },
   );
   await act(() =>
@@ -15331,7 +15334,73 @@ test("a category reports partial receipts even if its first readback fails", asy
   await waitFor(() =>
     expect(account.refreshTeamSidebar.mock.calls.length).toBeGreaterThan(reads),
   );
-  expect(account.markChannelsRead).toHaveBeenCalledTimes(1);
+  expect(account.recordChannelsRead).toHaveBeenCalledTimes(1);
+});
+
+test("an earlier member GET published during a partial bulk write cannot override its signed receipt", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  const channel = saved.data.channels.find((row) => row.id === general);
+  if (!channel) throw Error("Missing General in the signed sidebar");
+  const memberMark = (order: string) =>
+    channelReadReceipt({ channel, memberOrder: order });
+  const memberRead = deferred<void>();
+  const started = deferred<void>();
+  account.refreshReadSidebars.mockImplementationOnce(
+    async (_team, _ids, _signal, publish) => {
+      started.resolve();
+      await memberRead.promise;
+      publish([memberMark("40")]);
+    },
+  );
+  const delivery = account.deliverAccountNotice({
+    kind: "ownReadChange",
+    scope: "channelUnread",
+    channelId: general,
+    postId: root.id,
+    lastViewedAt: 0,
+    msgCount: 0,
+    msgCountRoot: 0,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  });
+  await started.promise;
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  );
+  const response =
+    deferred<Awaited<ReturnType<Connection["recordChannelsRead"]>>>();
+  account.recordChannelsRead.mockReturnValueOnce(response.promise);
+  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  await waitFor(() =>
+    expect(account.recordChannelsRead).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    memberRead.resolve();
+    await delivery;
+  });
+  await act(async () =>
+    response.resolve({ order: "41", times: { [general]: 125 } }),
+  );
+  await screen.findByText("Confirmed 1 of 2 channels.");
+  expect(
+    screen.queryAllByRole("button", { name: "General Unread" }),
+  ).toHaveLength(0);
+  expect(
+    screen.getAllByRole("button", { name: "Design Unread" }).length,
+  ).toBeGreaterThan(0);
 });
 
 test("bulk category reading deduplicates members and keeps new mentions after a partial receipt", async () => {
@@ -15348,7 +15417,10 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
   );
   expect(prompt.getByText("Channels")).toBeTruthy();
   const saved = await account.readTeamSidebar();
-  account.markChannelsRead.mockResolvedValueOnce({ [general]: 125 });
+  account.recordChannelsRead.mockResolvedValueOnce({
+    order: "41",
+    times: { [general]: 125 },
+  });
   account.refreshTeamSidebar.mockImplementationOnce(async () => {
     account.readTeamSidebar.mockResolvedValue({
       ...saved,
@@ -15369,7 +15441,7 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
   });
   fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
   await screen.findByText("Confirmed 1 of 2 channels.");
-  expect(account.markChannelsRead).toHaveBeenCalledExactlyOnceWith(
+  expect(account.recordChannelsRead).toHaveBeenCalledExactlyOnceWith(
     [general, design],
     expect.any(AbortSignal),
   );
@@ -15385,7 +15457,7 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
     ).getByRole("button", { name: "Mark read" }),
   );
   await waitFor(() =>
-    expect(account.markChannelsRead).toHaveBeenLastCalledWith(
+    expect(account.recordChannelsRead).toHaveBeenLastCalledWith(
       [design],
       expect.any(AbortSignal),
     ),
@@ -15438,11 +15510,12 @@ test("a category confirmation keeps newly unread channels outside the original s
       }),
     );
     await returnToWindow(saved);
-    const held = deferred<Record<string, number>>();
-    account.markChannelsRead.mockReturnValueOnce(held.promise);
+    const held =
+      deferred<Awaited<ReturnType<Connection["recordChannelsRead"]>>>();
+    account.recordChannelsRead.mockReturnValueOnce(held.promise);
     fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
     await waitFor(() =>
-      expect(account.markChannelsRead).toHaveBeenCalledExactlyOnceWith(
+      expect(account.recordChannelsRead).toHaveBeenCalledExactlyOnceWith(
         [general],
         expect.any(AbortSignal),
       ),
@@ -15474,7 +15547,7 @@ test("a category confirmation keeps newly unread channels outside the original s
       await waitFor(() => expect(readChannel).toHaveBeenCalledWith(design));
       expect(readChannel).not.toHaveBeenCalledWith(general);
     } finally {
-      held.resolve({ [general]: 125 });
+      held.resolve({ order: "41", times: { [general]: 125 } });
       await act(async () => {
         await delivery;
       });
@@ -15498,7 +15571,7 @@ test("an empty category leaves its bulk command disabled", async () => {
   expect(
     screen.queryByRole("dialog", { name: "Mark this category as read?" }),
   ).toBeNull();
-  expect(account.markChannelsRead).not.toHaveBeenCalled();
+  expect(account.recordChannelsRead).not.toHaveBeenCalled();
 });
 
 test("a category with a lost write receipt checks the sidebar without repeating the write", async () => {
@@ -15510,7 +15583,7 @@ test("a category with a lost write receipt checks the sidebar without repeating 
   fireEvent.click(
     await screen.findByRole("button", { name: "Mark all as read" }),
   );
-  account.markChannelsRead.mockRejectedValueOnce(Error("Lost response"));
+  account.recordChannelsRead.mockRejectedValueOnce(Error("Lost response"));
   fireEvent.click(
     within(
       await screen.findByRole("dialog", {
@@ -15528,7 +15601,7 @@ test("a category with a lost write receipt checks the sidebar without repeating 
     ),
   );
   await waitFor(() => expect(account.refreshTeamSidebar).toHaveBeenCalled());
-  expect(account.markChannelsRead).toHaveBeenCalledTimes(1);
+  expect(account.recordChannelsRead).toHaveBeenCalledTimes(1);
 });
 
 test("separately grouped unreads are outside the ordinary category command", async () => {
@@ -15541,7 +15614,7 @@ test("separately grouped unreads are outside the ordinary category command", asy
   );
   const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
   expect(menu.queryByRole("button", { name: "Mark all as read" })).toBeNull();
-  expect(account.markChannelsRead).not.toHaveBeenCalled();
+  expect(account.recordChannelsRead).not.toHaveBeenCalled();
 });
 
 test.each(["offline", "other team"])(
@@ -15565,6 +15638,6 @@ test.each(["offline", "other team"])(
     expect(
       screen.queryByRole("dialog", { name: "Mark this category as read?" }),
     ).toBeNull();
-    expect(account.markChannelsRead).not.toHaveBeenCalled();
+    expect(account.recordChannelsRead).not.toHaveBeenCalled();
   },
 );
