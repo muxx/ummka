@@ -78,6 +78,85 @@ test("marking all threads confirms the server status; a separate totals read can
     totalUnreadMentions: 1,
   });
 });
+test("a later manual unread on a shared thread survives a pending team-wide read", async () => {
+  const { account, fetchApi } = fixture();
+  let unread = false;
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((done) => {
+    entered = done;
+  });
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  fetchApi.mockImplementation(async (url) => {
+    if (String(url).includes("/set_unread/")) {
+      unread = true;
+      return Response.json({ ...wire, unread_replies: 1 });
+    }
+    entered();
+    await held;
+    unread = false;
+    return Response.json({ status: "OK" });
+  });
+  const bulk = account.markTeamThreadsRead(team);
+  await started;
+  const manual = account.markThreadUnreadFromPost("b".repeat(26), {
+    id: reply,
+    rootId: thread,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  release();
+  await Promise.all([bulk, manual]);
+  expect(unread).toBe(true);
+});
+
+test("the team read waits for earlier independent threads and a canceled later action never sends", async () => {
+  const { account, fetchApi } = fixture();
+  const other = "s".repeat(26);
+  const started: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  fetchApi.mockImplementation(async (url) => {
+    const path = String(url);
+    if (path.includes("/set_unread/")) {
+      const id = path.includes(other) ? other : thread;
+      started.push(id);
+      await held;
+      return Response.json({ ...wire, id, unread_replies: 1 });
+    }
+    started.push("all");
+    return Response.json({ status: "OK" });
+  });
+  const a = account.markThreadUnreadFromPost(team, {
+    id: reply,
+    rootId: thread,
+  });
+  const b = account.markThreadUnreadFromPost(team, {
+    id: reply,
+    rootId: other,
+  });
+  const all = account.markTeamThreadsRead(team);
+  const controller = new AbortController();
+  const stopped = account.markThreadUnreadFromPost(
+    team,
+    { id: reply, rootId: thread },
+    controller.signal,
+  );
+  const canceled = expect(stopped).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  controller.abort();
+  try {
+    await vi.waitFor(() => expect(started).toEqual([thread, other]));
+  } finally {
+    release();
+  }
+  await Promise.all([a, b, all, canceled]);
+  expect(started).toEqual([thread, other, "all"]);
+});
+
 test("rejects absent or mismatched server confirmation for a thread without another write", async () => {
   for (const [body, status] of [
     [wire, 202],
