@@ -1419,6 +1419,14 @@ export function ChannelsWorkspace({
     language,
     {
       format: settings?.nameFormat,
+      roomName: (room) =>
+        conversationName(
+          room,
+          userId,
+          profiles,
+          settings?.nameFormat ?? "username",
+          language,
+        ),
       channel: (id) => {
         const room = resultRooms.get(id);
         if (room?.title)

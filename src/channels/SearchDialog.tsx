@@ -11,7 +11,10 @@ import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
-import { SearchFilterField } from "./SearchFilterField.tsx";
+import {
+  SearchFilterField,
+  type SearchRoomName,
+} from "./SearchFilterField.tsx";
 import type { SearchKind } from "./SearchResultsPanel.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { changeSearchScope } from "./search-conditions.ts";
@@ -121,7 +124,7 @@ function RecentTerms({
   return (
     <>
       {error && <p role="alert">{text.recentError}</p>}
-      {visible && removed && <span role="status">{text.removed(removed)}</span>}
+      {visible && <span role="status">{removed && text.removed(removed)}</span>}
       {visible && rows.length > 0 && (
         <section aria-label={text.recent} className="search-recent">
           <h3>
@@ -214,7 +217,7 @@ export function SearchDialog({
   anchor: RefObject<HTMLElement | null>;
   closeChoices: RefObject<(() => boolean) | null>;
   nameFormat: NameFormat;
-  roomName: (id: string) => string | undefined;
+  roomName: SearchRoomName;
   pending: boolean;
   issue: string | null;
 }) {

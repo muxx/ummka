@@ -127,6 +127,7 @@ function Window({
     },
     "ru",
     {
+      roomName: (room) => room.displayName,
       channel: () => "Релизы",
       author: () => "Анна",
       condition: (kind, value) =>
@@ -213,8 +214,7 @@ test("keeps an unsubmitted search with the account and originating team across w
   await changeScope(within(first.form), other.displayName);
   fireEvent.change(first.input, { target: { value: "draft from:anya" } });
   expect(fireEvent.keyDown(first.input, { key: "Escape" })).toBe(false);
-  expect(screen.getByRole("dialog")).toBe(first.form);
-  fireEvent.keyDown(first.input, { key: "Escape" });
+
   expect(screen.queryByRole("dialog")).toBeNull();
   view.rerender(
     <Window key="other-team" account={account} originTeam={other} />,
@@ -605,11 +605,14 @@ test("keyboard navigation removes the selected recent term and restores focus af
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(document.activeElement).toBe(second);
+  const announcement = within(form).getByRole("status");
+  expect(announcement.textContent).toBe("");
   fireEvent.keyDown(second, { key: "Backspace" });
   await waitFor(() => expect(document.activeElement).toBe(first));
   expect(
     await within(form).findByText("Убрали «ретро» из недавних."),
   ).toBeTruthy();
+  expect(within(form).getByRole("status")).toBe(announcement);
   fireEvent.keyDown(first, { key: "Delete" });
   await waitFor(() => expect(document.activeElement).toBe(input));
   expect(
@@ -1552,9 +1555,14 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   );
   fireEvent.keyDown(input, { key: "Enter", isComposing: true });
   expect(input.value).toBe("from:");
+  const selected = screen.getByRole("option", { name: /anya/ });
+  selected.scrollIntoView = vi.fn();
   fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "Tab" });
+  expect(selected.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("from:anya ");
+  expect(fireEvent.keyDown(input, { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
   expect(account.rememberTeamSearch).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: "-from:a" } });
   await screen.findByRole("option", { name: /anna/ });
@@ -1563,6 +1571,21 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   expect(screen.getByRole("dialog")).toBe(form);
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Escape closes the editor and aborts suggestions while the list is hidden", async () => {
+  const account = fixture();
+  const people =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  account.readSearchAuthors.mockReturnValue(people.promise);
+  render(<Window account={account} />);
+  const { input } = await open();
+  fireEvent.change(input, { target: { value: "from:a" } });
+  await waitFor(() => expect(account.readSearchAuthors).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(account.readSearchAuthors.mock.calls[0][2]?.aborted).toBe(true);
 });
 
 test("drops previous team replies, permits manual values after refusal and gives all teams calendar dates", async () => {

@@ -409,6 +409,7 @@ function mount(
       }),
     readRecentTeamSearches: vi.fn(async () => []),
     rememberTeamSearch: vi.fn(async () => true),
+    readSearchChannels: vi.fn<Connection["readSearchChannels"]>(),
     readSearchTimezone: vi.fn(async () => "UTC"),
     readPostSearchPage: vi.fn<Connection["readPostSearchPage"]>(async () => ({
       items: [
@@ -4431,6 +4432,37 @@ test.each(["denied", "refused"] as const)(
     expect(account.readMentionGroupCounts).not.toHaveBeenCalled();
   },
 );
+
+test("a direct search suggestion uses the known partner name before searching", async () => {
+  const partner = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera Visible",
+  });
+  const account = mount(true, true, {
+    directProfile: partner,
+    contents: { message: "Ask @vera" },
+  });
+  await screen.findByRole("button", { name: "@Vera Visible" });
+  const id = "d".repeat(26);
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id,
+      teamId: "",
+      kind: "D",
+      name: userId + "__" + partner.id,
+      displayName: "vera",
+      deleteAt: 0,
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const input = dialog.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(input, { target: { value: "in:v" } });
+  fireEvent.click(await dialog.findByRole("option", { name: "Vera Visible" }));
+  expect(input.value).toBe("in:" + id + " ");
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
 
 test("the search result keeps one action with the confirmed display name, and highlights the authored login", async () => {
   const vera = channelProfile({

@@ -26,11 +26,17 @@ import { searchCopy } from "./search-copy.ts";
 import { searchDays } from "./search-days.ts";
 import { nextSuggestionIndex } from "./suggestion-index.ts";
 
+type SearchRoom = Awaited<
+  ReturnType<SearchAccount["readSearchChannels"]>
+>[number];
+export type SearchRoomName = (room: SearchRoom) => string;
+
 type Choice = {
   id: string;
   value: string;
   label: string;
   detail: string;
+  room?: SearchRoom;
   icon?: ReactNode;
 };
 type Props = {
@@ -43,7 +49,7 @@ type Props = {
   pending: boolean;
   language: EntryLanguage;
   nameFormat: NameFormat;
-  roomName: (id: string) => string | undefined;
+  roomName: SearchRoomName;
   change: (terms: string) => void;
   close: () => void;
   recent: () => void;
@@ -71,6 +77,7 @@ export function SearchFilterField({
   const [dismissed, setDismissed] = useState(false);
   const [composing, setComposing] = useState(false);
   const [index, setIndex] = useState(0);
+  const completedWithEnter = useRef(false);
   const nextCaret = useRef<number | null>(null);
   const token = searchFilterAt(terms, caret);
   const key =
@@ -95,12 +102,6 @@ export function SearchFilterField({
     rows: Choice[];
     failed?: boolean;
   } | null>(null);
-  // Workspace display names may change when a profile arrives. Keep the network
-  // request tied to the active token, independently of workspace renders.
-  const roomLabel = useRef(roomName);
-  useLayoutEffect(() => {
-    roomLabel.current = roomName;
-  }, [roomName]);
   useEffect(() => {
     if (!request) {
       setReply(null);
@@ -143,10 +144,8 @@ export function SearchFilterField({
           return {
             id: room.id,
             value: searchChannelValue(room),
-            label:
-              (direct && roomLabel.current(room.id)) ||
-              room.displayName ||
-              room.name,
+            label: room.displayName || room.name,
+            room: direct ? room : undefined,
             detail: direct ? "" : "#" + room.name,
             icon: <DirectoryChannelIcon kind={mark} />,
           };
@@ -201,16 +200,17 @@ export function SearchFilterField({
             ? text.invalidDate
             : text.noSuggestions
           : "";
+  const hasChoices = rows.length > 0 || Boolean(note);
   useLayoutEffect(() => {
     closeChoices.current = () => {
-      if ((!request && !note) || exact || dismissed) return false;
+      if (!hasChoices) return false;
       setDismissed(true);
       return true;
     };
     return () => {
       closeChoices.current = null;
     };
-  }, [closeChoices, request, note, exact, dismissed]);
+  }, [closeChoices, hasChoices]);
   useLayoutEffect(() => {
     if (nextCaret.current === null) return;
     input.current?.setSelectionRange(nextCaret.current, nextCaret.current);
@@ -287,6 +287,13 @@ export function SearchFilterField({
                 if (e.key === "Enter") e.preventDefault();
                 return;
               }
+              if (e.key === "Enter") {
+                if (e.repeat && completedWithEnter.current) {
+                  e.preventDefault();
+                  return;
+                }
+                completedWithEnter.current = false;
+              }
               if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return;
               if (e.key === "Escape") {
                 e.preventDefault();
@@ -298,11 +305,15 @@ export function SearchFilterField({
               if (next !== null) {
                 e.preventDefault();
                 setIndex(next);
+                document
+                  .getElementById(id + "-" + next)
+                  ?.scrollIntoView?.({ block: "nearest" });
               } else if (
                 (e.key === "Enter" || e.key === "Tab") &&
                 rows[index]
               ) {
                 e.preventDefault();
+                completedWithEnter.current = e.key === "Enter";
                 apply(rows[index]);
               } else if (e.key === "ArrowDown" && !terms.trim()) {
                 e.preventDefault();
@@ -345,7 +356,7 @@ export function SearchFilterField({
             onClick={() => apply(row)}
           >
             {row.icon && <span className="search-option-mark">{row.icon}</span>}
-            <span>{row.label}</span>
+            <span>{(row.room && roomName(row.room)) || row.label}</span>
             <small>{row.detail}</small>
           </button>
         ))}

@@ -538,6 +538,14 @@
 .search-hints small {
   margin-inline-start: auto;
 }
+.channels-search-dialog header > .channels-icon-action {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  font-size: 1.15rem;
+  color: var(--muted);
+  margin-inline-start: auto;
+}
 @media (max-width: 740px) {
   dialog.channels-search-dialog {
     padding: var(--window-dialog-safe-top, 0px)
@@ -578,13 +586,4 @@
   .search-hints small {
     display: none;
   }
-}
-
-.channels-search-dialog header > .channels-icon-action {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  font-size: 1.15rem;
-  color: var(--muted);
-  margin-inline-start: auto;
 }

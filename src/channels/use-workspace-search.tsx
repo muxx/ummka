@@ -21,6 +21,7 @@ import type {
   SearchDraft,
   SearchInput,
 } from "./SearchDialog.tsx";
+import type { SearchRoomName } from "./SearchFilterField.tsx";
 import { SearchMark } from "./SearchMark.tsx";
 import type { SearchPanelFocus, SearchSession } from "./SearchResultsPanel.tsx";
 import {
@@ -111,6 +112,7 @@ export function useWorkspaceSearch(
   language: EntryLanguage,
   names: {
     format?: NameFormat;
+    roomName: SearchRoomName;
     channel: (id: string) => string | undefined;
     author: (id: string) => string | undefined;
     authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
@@ -581,7 +583,7 @@ export function useWorkspaceSearch(
           anchor={trigger}
           closeChoices={closeChoices}
           nameFormat={names.format ?? "username"}
-          roomName={names.channel}
+          roomName={names.roomName}
           initial={form.initial}
           allTeams={allTeams}
           teams={teams}
