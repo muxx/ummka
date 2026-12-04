@@ -801,6 +801,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    visits: channelVisitsFor(workspace.connection),
     reconcileMountedCatalog,
     deliverAccountNotice(
       notice: Parameters<Parameters<Connection["observeChannelEvents"]>[0]>[0],
@@ -15403,6 +15404,139 @@ test("an earlier member GET published during a partial bulk write cannot overrid
   ).toBeGreaterThan(0);
 });
 
+test("a stalled category write allows read-only checking while retaining its affected-channel barrier", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const confirm = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  ).getByRole("button", { name: "Mark read" });
+  const receipt =
+    deferred<Awaited<ReturnType<Connection["recordChannelsRead"]>>>();
+  account.recordChannelsRead.mockImplementationOnce((_ids, _signal, sent) => {
+    sent?.();
+    return receipt.promise;
+  });
+  vi.useFakeTimers();
+  try {
+    await act(async () => fireEvent.click(confirm));
+    expect(account.recordChannelsRead).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(31_000));
+  } finally {
+    vi.useRealTimers();
+  }
+  const later = vi.fn(async () => {});
+  const pending = account.visits.enqueue(later, general);
+  fireEvent.click(button);
+  const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+  const check = await menu.findByRole("button", { name: "Check the list" });
+  account.refreshTeamSidebar.mockClear();
+  fireEvent.click(check);
+  await waitFor(() => expect(account.refreshTeamSidebar).toHaveBeenCalled());
+  expect(later).not.toHaveBeenCalled();
+  await act(async () => {
+    receipt.resolve({ order: "43", times: { [general]: 125 } });
+    await pending;
+  });
+  expect(later).toHaveBeenCalledOnce();
+  expect(account.recordChannelsRead).toHaveBeenCalledOnce();
+});
+
+test("checking a category that timed out in the queue never dispatches that write later", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  const held = deferred<void>();
+  const earlier = account.visits.enqueue(() => held.promise, general);
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const confirm = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  ).getByRole("button", { name: "Mark read" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => fireEvent.click(confirm));
+    await act(async () => vi.advanceTimersByTimeAsync(31_000));
+  } finally {
+    vi.useRealTimers();
+  }
+  fireEvent.click(button);
+  const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+  account.refreshTeamSidebar.mockClear();
+  fireEvent.click(await menu.findByRole("button", { name: "Check the list" }));
+  await waitFor(() => expect(account.refreshTeamSidebar).toHaveBeenCalled());
+  await act(async () => {
+    held.resolve();
+    await earlier;
+  });
+  expect(account.recordChannelsRead).not.toHaveBeenCalled();
+});
+
+test("a category receipt supersedes a focus catalog started while the bulk POST is still open", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  const saved = await account.readTeamSidebar();
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  );
+  const receipt =
+    deferred<Awaited<ReturnType<Connection["recordChannelsRead"]>>>();
+  account.recordChannelsRead.mockReturnValueOnce(receipt.promise);
+  fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  await waitFor(() =>
+    expect(account.recordChannelsRead).toHaveBeenCalledOnce(),
+  );
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  try {
+    fireEvent(window, new Event("blur"));
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      account.readTeamSidebar.mockResolvedValue({
+        ...saved,
+        memberOrders: { ...saved.memberOrders, [general]: "42" },
+      });
+      return true;
+    });
+    focus.mockReturnValue(true);
+    await act(async () => fireEvent(window, new Event("focus")));
+    account.refreshTeamSidebar.mockResolvedValueOnce(false);
+    await act(async () =>
+      receipt.resolve({ order: "43", times: { [general]: 125 } }),
+    );
+    await screen.findByText("Confirmed 1 of 2 channels.");
+    expect(
+      screen.queryAllByRole("button", { name: "General Unread" }),
+    ).toHaveLength(0);
+    expect(
+      screen.getAllByRole("button", { name: "Design Unread" }).length,
+    ).toBeGreaterThan(0);
+  } finally {
+    focus.mockRestore();
+  }
+});
+
 test("bulk category reading deduplicates members and keeps new mentions after a partial receipt", async () => {
   const account = mount(true, true, { unreadCategory: true });
   const button = await screen.findByRole("button", {
@@ -15444,6 +15578,7 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
   expect(account.recordChannelsRead).toHaveBeenCalledExactlyOnceWith(
     [general, design],
     expect.any(AbortSignal),
+    expect.any(Function),
   );
   fireEvent.click(button);
   fireEvent.click(
@@ -15460,6 +15595,7 @@ test("bulk category reading deduplicates members and keeps new mentions after a 
     expect(account.recordChannelsRead).toHaveBeenLastCalledWith(
       [design],
       expect.any(AbortSignal),
+      expect.any(Function),
     ),
   );
 });
@@ -15518,6 +15654,7 @@ test("a category confirmation keeps newly unread channels outside the original s
       expect(account.recordChannelsRead).toHaveBeenCalledExactlyOnceWith(
         [general],
         expect.any(AbortSignal),
+        expect.any(Function),
       ),
     );
     account.refreshReadSidebars.mockClear();

@@ -25,7 +25,8 @@ type Action = {
   retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
   limit?: number;
-  write: (signal: AbortSignal) => Promise<unknown>;
+  receiptTimeout?: number;
+  write: (signal: AbortSignal, dispatch: () => void) => Promise<unknown>;
   verify?: (
     signal: AbortSignal,
     runtime: Runtime,
@@ -34,6 +35,7 @@ type Action = {
 };
 type Pending = Action & {
   phase: "writing" | "checking" | "retry";
+  waitingForReceipt?: "queued" | "sent";
   projected: boolean;
   controller: AbortController;
   signal: AbortSignal;
@@ -153,6 +155,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   async function check(op: Pending) {
     const { signal } = op;
     if (signal.aborted) return finish(op);
+    const waiting = op.waitingForReceipt;
     const runtime = active;
     if (!runtime || signal.aborted) {
       op.phase = "retry";
@@ -162,10 +165,32 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     op.phase = "checking";
     publish();
     const teamRead = op.target !== "preferences";
+    const reader = op.receiptTimeout ? new AbortController() : undefined;
+    const readSignal = reader
+      ? AbortSignal.any([signal, reader.signal])
+      : signal;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = op.verify
-        ? await op.verify(signal, runtime, publish)
-        : await runtime.catalog.refresh(signal);
+      const reading =
+        op.verify && !waiting
+          ? op.verify(readSignal, runtime, publish)
+          : runtime.catalog.refresh(readSignal);
+      const timeout = op.receiptTimeout;
+      const result =
+        timeout && reader
+          ? await Promise.race([
+              reading,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  const error = new Error("Channel read check timed out");
+                  reader.abort(error);
+                  reject(error);
+                }, timeout);
+              }),
+            ])
+          : await reading;
+      if (waiting !== op.waitingForReceipt) return;
+      readSignal.throwIfAborted();
       if (signal.aborted) return finish(op);
       if (!result) throw Error("Sidebar update was not verified");
       // A reopened workspace must publish the read through its own observer.
@@ -174,8 +199,12 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         return;
       }
       if (typeof result === "function") result();
-      finish(op);
+      if (waiting === "sent") {
+        op.phase = "retry";
+        publish();
+      } else finish(op);
     } catch (error) {
+      if (waiting !== op.waitingForReceipt) return;
       if (signal.aborted) return finish(op);
       const issue = runtime.catalog.failure(error, signal, teamRead);
       // Losing this team does not undo a write or invalidate an account-wide
@@ -193,13 +222,41 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       op.phase = "retry";
       op.projected = op.retainPreview?.() ?? op.departure?.confirmed() ?? false;
       publish();
+    } finally {
+      clearTimeout(timer);
+      reader?.abort();
     }
   }
   async function send(op: Pending) {
     const { signal } = op;
     const origin = active?.catalog;
+    const queued = new AbortController();
+    let dispatched = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function armDeadline() {
+      clearTimeout(timer);
+      if (op.receiptTimeout)
+        timer = setTimeout(() => {
+          if (signal.aborted) return;
+          if (!dispatched)
+            queued.abort(new Error("Channel read timed out before dispatch"));
+          op.waitingForReceipt = dispatched ? "sent" : "queued";
+          op.projected = false;
+          op.phase = "retry";
+          publish();
+        }, op.receiptTimeout);
+    }
+    function dispatch() {
+      queued.signal.throwIfAborted();
+      dispatched = true;
+      armDeadline();
+    }
+    armDeadline();
     try {
-      const written = await op.write(signal);
+      const written = await op.write(
+        op.receiptTimeout ? AbortSignal.any([signal, queued.signal]) : signal,
+        dispatch,
+      );
       if (signal.aborted) return finish(op);
       if (written === false) {
         if (active)
@@ -209,6 +266,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       }
     } catch (error) {
       if (signal.aborted) return finish(op);
+      if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
       if (active && issue !== "closed")
@@ -224,7 +282,11 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         finish(op);
         return;
       }
+    } finally {
+      clearTimeout(timer);
     }
+    op.waitingForReceipt = undefined;
+    op.projected ||= op.retainPreview?.() ?? false;
     await check(op);
   }
   return {

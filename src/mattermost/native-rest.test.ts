@@ -2551,6 +2551,46 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
+test("reserves the bulk channel order after the signed receipt", async () => {
+  const channel = "c".repeat(26);
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const post = vi
+    .spyOn(ChannelsApi.prototype, "markChannelsReadForUserRaw")
+    .mockImplementation(async () => {
+      await held;
+      return {
+        raw: new Response(),
+        value: async () => ({
+          status: "OK",
+          lastViewedAtTimes: { [channel]: 125 },
+        }),
+      };
+    });
+  try {
+    const written = account.recordChannelsRead([channel]);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(ipc).not.toHaveBeenCalledWith("reserve_channel_read_order", {
+      rid: 7,
+    });
+    ipc.mockResolvedValueOnce("43");
+    release();
+    expect(await written).toEqual({ order: "43", times: { [channel]: 125 } });
+    expect(ipc).toHaveBeenCalledWith("reserve_channel_read_order", { rid: 7 });
+  } finally {
+    release();
+    post.mockRestore();
+    await account.close();
+  }
+});
+
 test("stores the exact signed unread counters and skips the POST after losing the team", async () => {
   const userId = "u".repeat(26),
     teamId = "t".repeat(26),

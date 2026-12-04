@@ -7,6 +7,7 @@ import {
 } from "react";
 import { isAndroid } from "../build-platform.ts";
 import { PromptDialog } from "../controls/WindowDialog.tsx";
+import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
 import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import {
@@ -296,7 +297,8 @@ export function SidebarCommands({
       keys: readKeys,
       preview: (data, snapshot) => preview(data, snapshot),
       retainPreview: () => confirmed !== undefined && confirmed > 0,
-      write: (signal) =>
+      receiptTimeout: threadBulkWaitMs,
+      write: (signal, dispatch) =>
         visits.markChannels(readIds, async () => {
           signal.throwIfAborted();
           // Preceding post marks have settled. Keep the selected channels and
@@ -311,7 +313,11 @@ export function SidebarCommands({
               return room;
             return { ...room, ...member.counts };
           });
-          const receipt = await connection.recordChannelsRead(readIds, signal);
+          const receipt = await connection.recordChannelsRead(
+            readIds,
+            signal,
+            dispatch,
+          );
           confirmed = Object.keys(receipt.times).length;
           preview = previewRead(atSend, observed, receipt);
         }),

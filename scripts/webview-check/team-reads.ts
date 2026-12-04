@@ -450,8 +450,16 @@ export async function checkTeamReads(
   await observed("stored-unread-anchor-release", "");
   if (restricted.kind !== "inaccessible" || !(await anchor))
     throw Error("A delayed signed post escaped the committed history cutoff");
-  const bulk = await prefixedAccount.recordChannelsRead([channelId, other]);
+  let dispatches = 0;
+  const bulk = await prefixedAccount.recordChannelsRead(
+    [channelId, other],
+    undefined,
+    () => {
+      dispatches++;
+    },
+  );
   if (
+    dispatches !== 1 ||
     single[channelId] !== 121 ||
     Object.keys(cleared).length !== 0 ||
     !/^[1-9]\d*$/.test(bulk.order) ||

@@ -2276,13 +2276,22 @@ export async function openAccountRestConnection(
       );
     },
     ...channelReads,
-    recordChannelsRead(channelIds: readonly string[], signal?: AbortSignal) {
+    recordChannelsRead(
+      channelIds: readonly string[],
+      signal?: AbortSignal,
+      onNativeSend?: () => void,
+    ) {
       return withAccountLifetime(async (active) => {
+        const times = await channelReads.markChannelsRead(
+          channelIds,
+          active,
+          onNativeSend,
+        );
+        active.throwIfAborted();
+        // Catalogs started during the POST can still report pre-write counts.
         const order = await invoke<string>("reserve_channel_read_order", {
           rid,
         });
-        active.throwIfAborted();
-        const times = await channelReads.markChannelsRead(channelIds, active);
         return { order, times };
       }, signal);
     },

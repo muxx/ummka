@@ -9,6 +9,8 @@ import {
 import { channelHistoryPage } from "./channel-history-page.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
+import type { NativeRequestInit } from "./native-fetch.ts";
+
 async function readConfirmation<T>(response: ApiResponse<T>) {
   if (response.raw.status !== 200) {
     void response.raw.body?.cancel().catch(() => {});
@@ -136,7 +138,11 @@ export function accountChannelReadState(
         return confirmedViews(response, requested);
       }, signal);
     },
-    markChannelsRead(channelIds: readonly string[], signal?: AbortSignal) {
+    markChannelsRead(
+      channelIds: readonly string[],
+      signal?: AbortSignal,
+      onNativeSend?: () => void,
+    ) {
       return whileOpen(async () => {
         signal?.throwIfAborted();
         if (!Array.isArray(channelIds) || !channelIds.length)
@@ -147,12 +153,13 @@ export function accountChannelReadState(
             throw new TypeError("Invalid channel to mark as read.");
           requested.add(id);
         }
+        const options: NativeRequestInit = { signal, onNativeSend };
         const response = await channels.markChannelsReadForUserRaw(
           {
             userId: "me",
             requestBody: [...requested],
           },
-          { signal },
+          options,
         );
         return confirmedViews(response, requested);
       }, signal);

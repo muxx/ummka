@@ -1806,7 +1806,11 @@ test("a delayed mark as read closes the menu and leaves unrelated commands avail
     reopened.getByRole<HTMLButtonElement>("button", { name: "Move to…" })
       .disabled,
   ).toBe(false);
-  expect(mark).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(mark).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   await act(async () => held.release());
 });
 
@@ -2290,7 +2294,11 @@ test("marking a whole category read requests confirmation and muting a row addre
   }
   fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   fireEvent.click((await menu("Home")).getByRole("button", { name: "Mute" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mute).toHaveBeenCalledExactlyOnceWith(
@@ -2376,7 +2384,11 @@ test("retrying the list after marking a category read preserves later unreads", 
   await waitFor(() =>
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
   );
-  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
 });
 
@@ -2435,6 +2447,7 @@ test("switching teams checks a pending group read before allowing another write"
   expect(mark).toHaveBeenCalledExactlyOnceWith(
     [design],
     expect.any(AbortSignal),
+    expect.any(Function),
   );
   await waitFor(() =>
     expect(account.refreshTeamSidebar).toHaveBeenLastCalledWith(
