@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { AccountEventSource } from "./account-event-connections.ts";
 import { macNotifications } from "./mac-notifications.ts";
 
@@ -15,7 +16,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   } as unknown as ReturnType<typeof getCurrentWindow>);
   const show = vi.fn();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "delivered_mac_threads") return [] as never;
+    if (name === "delivered_mac_posts") return [] as never;
     if (name === "post_mac_notification") show(args);
     return true as never;
   });
@@ -106,14 +107,19 @@ test("a background server updates the Dock, clicks carry its account, and a reti
 test.each(["thread", "team"] as const)(
   "startup clears delivered replies only through the thread read time, and an in-flight reply obeys remote %s reads",
   async (scope) => {
-    const thread = { teamId: "t", channelId: "c", rootId: "r" };
+    const thread = {
+      postId: "reply",
+      teamId: "t",
+      channelId: "c",
+      rootId: "r",
+    };
     const clear = vi.fn(),
       post = vi.fn();
     vi.mocked(getCurrentWindow).mockReturnValue({
       setBadgeLabel: vi.fn(),
     } as unknown as ReturnType<typeof getCurrentWindow>);
     vi.mocked(invoke).mockImplementation(async (name, args) => {
-      if (name === "delivered_mac_threads") return [thread] as never;
+      if (name === "delivered_mac_posts") return [thread] as never;
       if (name === "clear_mac_notifications") clear(args);
       if (name === "post_mac_notification") post(args);
       return true as never;
@@ -136,6 +142,10 @@ test.each(["thread", "team"] as const)(
       lifetime: new AbortController().signal,
       subscribeDesktopReads: () => () => {},
       readDesktopUnread: vi.fn(async () => ({ mentions: 0, unread: false })),
+      readPostAnchor: vi.fn(async () => ({
+        post: {},
+        channelId: thread.channelId,
+      })),
       readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 100 })),
       prepareDesktopPost: vi.fn(async () => {
         await held;
@@ -220,7 +230,12 @@ test.each(["thread", "team"] as const)(
 test("a failed startup snapshot retries without another post and remote bulk reads reconcile delivered personal threads", async () => {
   vi.useFakeTimers();
   try {
-    const thread = { teamId: "first", channelId: "dm", rootId: "root" };
+    const thread = {
+      postId: "reply",
+      teamId: "first",
+      channelId: "dm",
+      rootId: "root",
+    };
     const clear = vi.fn(),
       show = vi.fn(),
       badge = vi.fn();
@@ -228,7 +243,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
       setBadgeLabel: badge,
     } as unknown as ReturnType<typeof getCurrentWindow>);
     vi.mocked(invoke).mockImplementation(async (name, args) => {
-      if (name === "delivered_mac_threads") return [thread] as never;
+      if (name === "delivered_mac_posts") return [thread] as never;
       if (name === "clear_mac_notifications") clear(args);
       if (name === "post_mac_notification") show(args);
       return true as never;
@@ -245,6 +260,10 @@ test("a failed startup snapshot retries without another post and remote bulk rea
           return { mentions: cached, unread: cached > 0 };
         })
         .mockRejectedValueOnce("network"),
+      readPostAnchor: vi.fn(async () => ({
+        post: {},
+        channelId: thread.channelId,
+      })),
       readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 50 })),
     };
     const login = {
@@ -347,7 +366,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
     setBadgeLabel: badge,
   } as unknown as ReturnType<typeof getCurrentWindow>);
   vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "delivered_mac_threads") return [] as never;
+    if (name === "delivered_mac_posts") return [] as never;
     if (name === "post_mac_notification") post(args);
     return true as never;
   });
@@ -420,7 +439,7 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
       setBadgeLabel: badge,
     } as unknown as ReturnType<typeof getCurrentWindow>);
     vi.mocked(invoke).mockImplementation(async (name, args) => {
-      if (name === "delivered_mac_threads") return [] as never;
+      if (name === "delivered_mac_posts") return [] as never;
       if (name === "post_mac_notification") show(args);
       return true as never;
     });
@@ -497,4 +516,75 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("reopening removes deleted cards and preserves unread replies without a thread membership", async () => {
+  const posts = ["gone-root", "unread", "gone-reply", "unfollowed"].map(
+    (postId, i) => ({
+      postId,
+      teamId: "t",
+      channelId: "c",
+      rootId: i < 2 ? "" : "root",
+    }),
+  );
+  const clear = vi.fn();
+  vi.mocked(getCurrentWindow).mockReturnValue({
+    setBadgeLabel: vi.fn(),
+  } as unknown as ReturnType<typeof getCurrentWindow>);
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return posts as never;
+    if (name === "clear_mac_notifications") clear(args);
+    return true as never;
+  });
+  const connection = {
+    rid: 2,
+    lifetime: new AbortController().signal,
+    subscribeDesktopReads: () => () => {},
+    readDesktopUnread: vi.fn(async () => ({ mentions: 1, unread: true })),
+    readPostAnchor: vi.fn(async (id: string) => {
+      if (id.startsWith("gone"))
+        throw new ResponseError(new Response(null, { status: 404 }));
+      return { post: {}, channelId: "c" };
+    }),
+    readFollowedThreadState: vi.fn(async () => {
+      throw new ResponseError(
+        Response.json(
+          { id: "app.user.get_thread_membership_for_user.not_found" },
+          { status: 404 },
+        ),
+      );
+    }),
+  };
+  const app = macNotifications("en");
+  const login = {
+    serverUrl: "https://winter.test",
+    userId: "u",
+    connection,
+  } as unknown as AccountEventSource;
+  app.listener.opened(login);
+  await vi.waitFor(() =>
+    expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  app.listener.notice(
+    login,
+    {
+      kind: "ownReadChange",
+      scope: "teamThreads",
+      teamId: "other",
+      timestamp: null,
+    },
+    connection.lifetime,
+  );
+  await vi.waitFor(() =>
+    expect(connection.readFollowedThreadState).toHaveBeenCalledTimes(2),
+  );
+  expect(connection.readPostAnchor).toHaveBeenCalledTimes(4);
+  expect(clear.mock.calls.map(([args]) => args.filter)).toEqual(
+    ["gone-root", "gone-reply"].map((post) => ({
+      server: login.serverUrl,
+      user: login.userId,
+      post,
+    })),
+  );
+  app.listener.closed(login.serverUrl, login.userId, false);
 });

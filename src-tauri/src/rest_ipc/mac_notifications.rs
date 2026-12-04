@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 
 type Reply = extern "C" fn(*mut c_void, bool);
 unsafe extern "C" {
-    fn ummka_delivered_threads(
+    fn ummka_delivered_posts(
         server: *const c_char,
         user: *const c_char,
         context: *mut c_void,
@@ -91,7 +91,7 @@ pub(crate) async fn authorize_mac_notifications() -> Result<bool, &'static str> 
 }
 
 #[tauri::command]
-pub(crate) async fn delivered_mac_threads<R: Runtime>(
+pub(crate) async fn delivered_mac_posts<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
 ) -> Result<Value, &'static str> {
@@ -103,7 +103,7 @@ pub(crate) async fn delivered_mac_threads<R: Runtime>(
     let server = CString::new(owner.installation()).map_err(|_| "invalid_account")?;
     let user = CString::new(owner.user_id()).map_err(|_| "invalid_account")?;
     let (send, receive) = oneshot::channel::<Result<Value, &'static str>>();
-    extern "C" fn complete_threads(context: *mut c_void, raw: *const c_char) {
+    extern "C" fn complete_posts(context: *mut c_void, raw: *const c_char) {
         // The native callback returns once, while its UTF-8 buffer is alive.
         let sender = unsafe {
             Box::from_raw(context.cast::<oneshot::Sender<Result<Value, &'static str>>>())
@@ -117,11 +117,11 @@ pub(crate) async fn delivered_mac_threads<R: Runtime>(
         let _ = sender.send(result);
     }
     unsafe {
-        ummka_delivered_threads(
+        ummka_delivered_posts(
             server.as_ptr(),
             user.as_ptr(),
             Box::into_raw(Box::new(send)).cast(),
-            complete_threads,
+            complete_posts,
         )
     };
     receive.await.map_err(|_| "notification_cancelled")?

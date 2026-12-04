@@ -14,6 +14,8 @@ import type {
 } from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
+import { missingThreadMembership } from "./thread-read-coordination.ts";
+
 type Created = Extract<ChannelPostChange, { kind: "created" }>;
 type Reading = (
   address: Omit<NotificationReadingAddress, "account">,
@@ -80,20 +82,29 @@ function observeAccount(
           (!card.force && card.createAt <= f.through)),
     );
   }
+  type Thread = Parameters<
+    typeof account.connection.readFollowedThreadState
+  >[0];
+  async function threadReadTime(address: Thread) {
+    try {
+      return (await account.connection.readFollowedThreadState(address, signal))
+        .lastViewedAt;
+    } catch (error) {
+      if (await missingThreadMembership(error)) return 0;
+      throw error;
+    }
+  }
   async function readAfterBulk(card: Card, batch: LivePost, checked: number) {
     if (!card.thread || card.force) return false;
     while (checked !== batch.bulkReads) {
       checked = batch.bulkReads;
-      const state = await account.connection.readFollowedThreadState(
-        {
-          rootId: card.thread,
-          teamId: card.deliveryTeamId,
-          channelId: card.channelId,
-        },
-        signal,
-      );
+      const through = await threadReadTime({
+        rootId: card.thread,
+        teamId: card.deliveryTeamId,
+        channelId: card.channelId,
+      });
       signal.throwIfAborted();
-      if (state.lastViewedAt >= card.createAt) return true;
+      if (through >= card.createAt) return true;
     }
     return false;
   }
@@ -101,32 +112,47 @@ function observeAccount(
     for (const post of evaluating) post.bulkReads++;
     pending.reconcileCards = true;
   }
-  async function reconcileThreads() {
-    type Thread = Parameters<
-      typeof account.connection.readFollowedThreadState
-    >[0];
-    const delivered = await invoke<Thread[]>("delivered_mac_threads", {
-      rid: account.connection.rid,
-    });
+  async function reconcileCards(checkPosts: boolean) {
+    const delivered = await invoke<(Thread & { postId: string })[]>(
+      "delivered_mac_posts",
+      {
+        rid: account.connection.rid,
+      },
+    );
+    const checkedThreads = new Set<string>();
+    let problem: { error: unknown } | undefined;
     for (const address of delivered) {
       signal.throwIfAborted();
-      const scope = { channel: address.channelId, thread: address.rootId };
+      let scope: ClearFilter = { post: address.postId };
       try {
-        const state = await account.connection.readFollowedThreadState(
-          address,
-          signal,
-        );
+        if (checkPosts) {
+          const anchor = await account.connection.readPostAnchor(
+            address.postId,
+            signal,
+          );
+          signal.throwIfAborted();
+          if (!anchor.post || anchor.channelId !== address.channelId) {
+            dismiss(scope);
+            continue;
+          }
+        }
+        if (!address.rootId || checkedThreads.has(address.rootId)) continue;
+        checkedThreads.add(address.rootId);
+        scope = { channel: address.channelId, thread: address.rootId };
+        const through = await threadReadTime(address);
         signal.throwIfAborted();
-        dismiss({ ...scope, through: state.lastViewedAt });
+        if (through > 0) dismiss({ ...scope, through });
       } catch (error) {
+        signal.throwIfAborted();
         if (
           error instanceof ResponseError &&
           [403, 404].includes(error.response.status)
         ) {
-          if (!signal.aborted) dismiss(scope);
-        } else throw error;
+          dismiss(scope);
+        } else problem = { error };
       }
     }
+    if (problem) throw problem.error;
   }
   let retry: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
@@ -218,7 +244,7 @@ function observeAccount(
           if (value.views) dismiss({ views: value.views });
           if (batch.full || batch.reconcileCards) {
             try {
-              await reconcileThreads();
+              await reconcileCards(batch.full);
               if (batch.full) {
                 clearTimeout(retry);
                 retry = undefined;
@@ -227,7 +253,7 @@ function observeAccount(
             } catch {
               if (!signal.aborted) {
                 retrySnapshot();
-                console.warn("Could not reconcile Mac thread notifications");
+                console.warn("Could not reconcile delivered Mac notifications");
               }
             }
           }
