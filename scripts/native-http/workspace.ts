@@ -21,6 +21,24 @@ import {
 } from "./emoji-catalog-fixture-data.ts";
 import { truncateStatusAcknowledgement } from "./own-status-write.ts";
 
+const releaseTeam = `browser-entry-users/me/teams/${"b".repeat(26)}`;
+export const releaseChannelsVisit = `${releaseTeam}/channels`;
+export const dockSnapshotVisits = [
+  releaseChannelsVisit,
+  `${releaseChannelsVisit}/members`,
+  `${releaseChannelsVisit}/categories`,
+  `${releaseTeam}/threads`,
+  "browser-entry-users/me/preferences",
+  "browser-entry-users/me/teams",
+  "browser-entry-users/me/teams/members",
+  "live-config/client",
+  "live-license/client",
+  "live-channels",
+  "live-members",
+  "live-categories",
+  "live-authors",
+];
+
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
 const townFile = "h".repeat(26);
@@ -1009,7 +1027,10 @@ export async function respondToWorkspace(
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
     assert.equal(url.search, "");
-    return json(exactRoom, "channel-identity");
+    return json(
+      exactRoom,
+      exactRoom.id === town ? "dock-town-channel" : "dock-other-channel",
+    );
   }
   const visited = [...joinedIds, ...directIds].find(
     (id) =>
@@ -1031,7 +1052,7 @@ export async function respondToWorkspace(
         mention_count_root: 0,
         urgent_mention_count: 0,
       },
-      "channel-visit-member",
+      path.endsWith("/me") ? "dock-other-member" : "channel-visit-member",
     );
   }
   const ownPresence = path === "users/status/ids";

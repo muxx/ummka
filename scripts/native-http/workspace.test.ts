@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { accountFollowedThreads } from "../../src/mattermost/account-followed-threads.ts";
 import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
+import { accountDesktopUnread } from "../../src/mattermost/desktop-unread.ts";
 import {
   readGroupLinkDestination,
   readNamedChannelDestination,
@@ -18,11 +19,7 @@ import {
 import { loadTeamDirectory } from "../../src/mattermost/navigation-data.ts";
 import { readPostDestination } from "../../src/mattermost/post-destination.ts";
 import { loadVisibleProfiles } from "../../src/mattermost/visible-profiles.ts";
-import {
-  Configuration,
-  PostsApi,
-  TeamsApi,
-} from "../../vendor/mattermost/index.js";
+import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 import {
   postLinks,
   systemReply as reply,
@@ -34,7 +31,7 @@ import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import { startFixture } from "./fixture.ts";
 import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
-import { respondToWorkspace } from "./workspace.ts";
+import { dockSnapshotVisits, respondToWorkspace } from "./workspace.ts";
 
 test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
@@ -338,14 +335,19 @@ test("the thread inbox serves exact signed channel and member reads for the Dock
 
 test("the Dock can read the other team advertised by the workspace Back fixture", async (t) => {
   const who = "f".repeat(26);
-  const server = createServer((req, res) => {
+  const visits: string[] = [];
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
-      assert(
+      const visit =
+        (await respondToWorkspace(req, res, url, who, false, {
+          visible: {},
+        })) ??
         respondToAccount(req, res, url, who, () => {}, {
           multipleBrowserTeams: true,
-        }),
-      );
+        });
+      assert(visit);
+      visits.push(visit);
     } catch (error) {
       res.writeHead(400).end(String(error));
     }
@@ -357,13 +359,11 @@ test("the Dock can read the other team advertised by the workspace Back fixture"
     basePath,
     accessToken: "fixture-browser-action",
   });
-  const teams = await new TeamsApi(api).getTeamsForUser({ userId: "me" });
-  const other = teams.find((team) => team.name === "release")?.id;
-  assert.ok(other);
-  assert.deepEqual((await loadTeamDirectory(api, who, other)).channels, []);
   const threads = accountFollowedThreads(api, (read) => read());
-  assert.equal(
-    (await threads.readFollowedThreadTotals(other, undefined, true)).total,
-    0,
+  const unread = accountDesktopUnread(api, who, threads);
+  await unread.read(null, new AbortController().signal);
+  assert.deepEqual(
+    visits.sort(),
+    [...dockSnapshotVisits, "background-thread-totals"].sort(),
   );
 });
