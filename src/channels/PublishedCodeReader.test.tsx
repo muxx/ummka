@@ -152,6 +152,33 @@ test("removing the source block withdraws the open reader and its copy action", 
   expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
 });
 
+test.each([
+  ["js", "updated()"],
+  ["ts", "original()"],
+])(
+  "editing a block in place retires its reader and pending copy (%s %s)",
+  async (language, text) => {
+    const block = (lang: string, value: string) =>
+      ["```" + lang, value, "```"].join("\n");
+    const original = block("js", "original()");
+    const { rerender } = render(<Workspace message={original} />);
+    const open = () =>
+      fireEvent.click(screen.getByRole("button", { name: /Open code/ }));
+    open();
+    policy(true);
+    rerender(<Workspace message={original + "\n\nAnother paragraph."} />);
+    const permission = deferred<boolean>();
+    environment.read.mockReturnValueOnce(permission.promise);
+    fireEvent.click(action());
+    rerender(<Workspace message={block(language, text)} />);
+    expect(screen.queryByRole("dialog", { name: "Code" })).toBeNull();
+    await act(async () => permission.resolve(true));
+    expect(write).not.toHaveBeenCalled();
+    open();
+    expect(code().querySelector("pre code")?.textContent).toBe(text);
+  },
+);
+
 test("Android keeps tabs, empty lines, Unicode and HTML and updates focus and policy", async () => {
   render(<Workspace message={`${first}\n\n${second}`} />);
   const long = screen.getByRole("button", { name: "Open code: 6 lines" });

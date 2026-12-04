@@ -72,7 +72,11 @@ export function CodePreview({
   if (!reader) throw Error("Mobile code requires its workspace");
   const blockId = useId();
   const dismiss = useRef<() => void>(undefined);
-  useLayoutEffect(() => () => dismiss.current?.(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The reader belongs to the text and language snapshot opened from this block.
+  useLayoutEffect(
+    () => () => dismiss.current?.(),
+    [source.text, source.language],
+  );
   const lines = source.text.split("\n");
   const preview = lines.slice(0, previewLimit);
   return (
