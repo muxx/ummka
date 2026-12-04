@@ -31,37 +31,66 @@ export type AccountEventListener = {
   closed: (serverUrl: string, userId: string, removed: boolean) => void;
 };
 
+// A failed SQLite eviction belongs to the login, even while Channels is detached.
+function pendingHistoryEvictions(
+  discard: Connection["discardChannelHistory"],
+  lifetime: AbortSignal,
+) {
+  const channels = new Set<string>();
+  let running: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  lifetime.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  function flush() {
+    if (running || !channels.size || lifetime.aborted) return running;
+    clearTimeout(timer);
+    timer = undefined;
+    async function write() {
+      for (const channel of channels) {
+        lifetime.throwIfAborted();
+        channels.delete(channel);
+        try {
+          await discard(channel);
+        } catch (error) {
+          channels.add(channel);
+          if (!lifetime.aborted) {
+            timer = setTimeout(() => {
+              void flush()?.catch(() => {});
+            }, delay);
+            delay = Math.min(delay * 2, 60_000);
+          }
+          throw error;
+        }
+      }
+      delay = 1000;
+    }
+    running = write().finally(() => {
+      running = undefined;
+    });
+    return running;
+  }
+  return {
+    add(channel: string) {
+      channels.add(channel);
+    },
+    start() {
+      if (timer === undefined) void flush()?.catch(() => {});
+    },
+    flush,
+  };
+}
+
 // A slow Channels read must never hold the account's native receipt cursor.
 function channelViewDelivery(
   apply: Listener[0],
   stop: AbortSignal,
   fail: (error: unknown) => void,
   viewChannel: Listener[5],
-  discardHistory: Connection["discardChannelHistory"],
+  evictions: ReturnType<typeof pendingHistoryEvictions>,
 ) {
   const backlog: Notice[] = [];
   const recoveryLimit = 128;
   let recoverUnreadChannel: string | undefined;
-  const invalid = new Set<string>();
-  let discarding: Promise<void> | undefined;
-  function discardOverflow() {
-    if (discarding || !invalid.size) return discarding;
-    async function discard() {
-      for (const channel of invalid) {
-        invalid.delete(channel);
-        try {
-          await discardHistory(channel);
-        } catch (error) {
-          invalid.add(channel);
-          throw error;
-        }
-      }
-    }
-    discarding = discard().finally(() => {
-      discarding = undefined;
-    });
-    return discarding;
-  }
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
   const changed = new Map<string, Post>();
@@ -86,9 +115,8 @@ function channelViewDelivery(
       }
       if (changed.size + posted.size > recoveryLimit) {
         recoverUnreadChannel = change.channelId;
-        for (const row of changed.values()) invalid.add(row.channelId);
-        // Retry failed evictions on the view’s own backoff.
-        void discardOverflow()?.catch(() => {});
+        for (const row of changed.values()) evictions.add(row.channelId);
+        evictions.start();
         // Keep both ends of the live interval. The unread and latest pages
         // supply confirmed timestamps and authors for the jump after recovery.
         const first = posted.values().next().value;
@@ -127,8 +155,9 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        if (invalid.size || discarding) {
-          await discardOverflow();
+        const eviction = evictions.flush();
+        if (eviction) {
+          await eviction;
           continue;
         }
         if (changed.size) {
@@ -203,6 +232,10 @@ function shareAccountEvents(
     connection: { ...connection, observeChannelEvents: watch },
   };
   const signal = AbortSignal.any([lifetime, connection.lifetime]);
+  const evictions = pendingHistoryEvictions(
+    connection.discardChannelHistory,
+    signal,
+  );
   let view: Listener | undefined;
   let deliveryToView: ReturnType<typeof channelViewDelivery> | undefined;
   let policy:
@@ -298,7 +331,7 @@ function shareAccountEvents(
         stop,
         rejectView,
         args[5],
-        connection.discardChannelHistory,
+        evictions,
       );
       void deliveryToView.start();
       await finished;

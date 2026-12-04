@@ -11011,6 +11011,15 @@ test("reaction notices schedule exact visible rows across both panes and leave t
   const opened = live.account.refreshLivePostReactions.mock.lastCall?.[0];
   expect(opened).toContainEqual(hiddenAddress);
   expect(opened).not.toContainEqual(otherChannel);
+  live.account.refreshLivePostReactions.mockClear();
+  live.account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  await act(async () => target.apply({ kind: "reconcile" }, target.signal));
+  await waitFor(() =>
+    expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
+      expect.arrayContaining([rootAddress, replyAddress]),
+      target.signal,
+    ),
+  );
 });
 
 test("changing the open root inside one channel cancels the previous focused event read", async () => {

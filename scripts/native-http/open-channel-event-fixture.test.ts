@@ -70,6 +70,13 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
 
   assert.equal((await read("config/client?format=old")).status, 503);
   assert.equal((await read("license/client?format=old")).status, 503);
+  const unreadAccount = await fetch(
+    `http://127.0.0.1:${port}/team/chat/secondary/unread/api/v4/users/me/teams`,
+    {
+      headers: { Authorization: "Bearer fixture-second-session" },
+    },
+  );
+  assert.equal(unreadAccount.status, 503);
   await step("flat");
   await step("first");
   const history = read(`channels/${"c".repeat(26)}/posts`);
