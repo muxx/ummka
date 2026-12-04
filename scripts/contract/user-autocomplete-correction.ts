@@ -36,7 +36,7 @@ export function correctUserAutocomplete(source: Fields, newer: Fields) {
   return {
     ...source,
     description:
-      "Autocomplete users in a channel and users elsewhere in its selected workspace team. Requires an active session, view_team and read_channel.",
+      "Autocomplete users in the selected team. With a channel, return separate in-channel and out-of-channel groups.",
     parameters: [
       {
         name: "in_team",
@@ -47,7 +47,7 @@ export function correctUserAutocomplete(source: Fields, newer: Fields) {
       {
         name: "in_channel",
         in: "query",
-        required: true,
+        required: false,
         schema: { type: "string" },
       },
       { name: "name", in: "query", required: true, schema: { type: "string" } },
