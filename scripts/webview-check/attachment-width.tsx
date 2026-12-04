@@ -151,6 +151,25 @@ export async function checkAttachmentWidth() {
       name: "Metrics.csv",
     });
     const table = await within(csv).findByRole("table");
+    const sheet = table.closest(".media-paper");
+    const corner = table.querySelector("th");
+    if (!sheet || !corner?.nextElementSibling)
+      throw Error("CSV fixture is missing its sheet or header cells");
+    // A one-CSS-pixel stroke snaps to physical pixels at fractional device scales.
+    const outer = Number.parseFloat(getComputedStyle(sheet).borderTopWidth);
+    const divider = getComputedStyle(
+      corner.nextElementSibling,
+    ).borderInlineStartWidth;
+    const edge = getComputedStyle(corner);
+    if (
+      !(outer > 0 && outer <= 1) ||
+      outer !== Number.parseFloat(divider) ||
+      edge.borderTopWidth !== "0px" ||
+      edge.borderInlineStartWidth !== "0px"
+    )
+      throw Error(
+        `CSV perimeter: outer ${outer}, divider ${divider}, corner ${edge.borderTopWidth} / ${edge.borderInlineStartWidth}`,
+      );
     const width = csv.clientWidth;
     if (table.getBoundingClientRect().width < width - 70)
       throw Error("CSV did not use the available width");

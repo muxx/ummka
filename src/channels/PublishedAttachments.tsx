@@ -24,6 +24,7 @@ import {
   ImageStage,
   MediaDownloads,
   MediaHeader,
+  MediaMark,
   MediaSave,
 } from "./MediaViewer.tsx";
 import {
@@ -576,9 +577,12 @@ export function AttachmentPreview({
     });
     return () => pending.abort();
   }, [canSave, downloadOnly, downloadAttempt]);
+  const jumpLabel = language === "ru" ? "К сообщению" : "Go to message";
   const jump = state.kind === "ready" && state.postId && showMessage && (
     <button
-      className="media-source-message"
+      className="media-action"
+      aria-label={jumpLabel}
+      data-tooltip={jumpLabel}
       type="button"
       onClick={() => {
         if (!state.postId) return;
@@ -587,7 +591,7 @@ export function AttachmentPreview({
         showMessage(state.postId, selection.button);
       }}
     >
-      {language === "ru" ? "К сообщению" : "Go to message"}
+      <MediaMark icon="message" />
     </button>
   );
   const refreshFailure =
@@ -693,6 +697,7 @@ export function AttachmentPreview({
       {picture ? (
         <>
           <MediaHeader
+            actions={jump}
             name={name}
             heading={heading}
             language={language}
@@ -700,7 +705,6 @@ export function AttachmentPreview({
             closeRef={focusNewClose}
             save={save}
           >
-            {jump}
             {step && (
               <small className="media-counter" aria-live="polite">
                 {step.index + 1} / {step.count}
@@ -727,6 +731,7 @@ export function AttachmentPreview({
       ) : format && readDocument ? (
         <>
           <MediaHeader
+            actions={refreshFailure ?? jump}
             hasModes
             heading={heading}
             name={name}
@@ -735,7 +740,6 @@ export function AttachmentPreview({
             closeRef={focusNewClose}
             save={save}
           >
-            {refreshFailure ?? jump}
             <div className="media-modes">
               <button
                 type="button"

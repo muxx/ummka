@@ -93,7 +93,6 @@ export function useVisibleCardImages(
   const order = useMemo(() => orderedImagePlaces(cards), [cards]);
   const { channelId, id, updateAt } = target ?? {};
   const revision = JSON.stringify([channelId, id, updateAt, order]);
-  const [visible, setVisible] = useState(false);
   const [bound, bind] = useState<{
     revision: string;
     connection: Connection;
@@ -101,39 +100,44 @@ export function useVisibleCardImages(
     read: ReadFrame;
   }>();
 
-  useLayoutEffect(() => {
-    const element = root.current;
-    if (!element || !enabled) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry) setVisible(entry.isIntersecting);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [enabled, root]);
-
   const connection = account?.connection;
   useLayoutEffect(() => {
-    if (!enabled || !visible || !connection || !channelId || !id || !updateAt)
+    const element = root.current;
+    if (!element || !enabled || !connection || !channelId || !id || !updateAt)
       return;
     const owner = new AbortController();
-    bind({
-      revision,
-      connection,
-      signal: owner.signal,
-      read: openObservation(
-        connection,
-        { channelId, id, updateAt },
-        owner.signal,
-      ),
-    });
-    return () => owner.abort();
-  }, [enabled, visible, connection, revision, channelId, id, updateAt]);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          owner.signal.aborted ||
+          !entries.some((entry) => entry.isIntersecting)
+        )
+          return;
+        observer.disconnect();
+        bind({
+          revision,
+          connection,
+          signal: owner.signal,
+          read: openObservation(
+            connection,
+            { channelId, id, updateAt },
+            owner.signal,
+          ),
+        });
+      },
+      { root: element.closest(".timeline-scroll"), rootMargin: "240px 0px" },
+    );
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      owner.abort();
+    };
+  }, [enabled, root, connection, revision, channelId, id, updateAt]);
 
   return enabled
     ? {
         revision,
         read:
-          visible &&
           bound?.revision === revision &&
           bound.connection === connection &&
           !bound.signal.aborted

@@ -20,23 +20,6 @@
 .pdf-reader::backdrop {
   background: rgb(5 13 24 / 50%);
 }
-.pdf-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--divider);
-}
-.pdf-title-row h2 {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: inherit;
-  font-weight: 650;
-}
 .pdf-meta {
   margin: 0;
   padding: 6px 18px 7px;
@@ -48,7 +31,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pdf-reader button {
+.pdf-content button {
   min-height: 32px;
   padding: 4px 6px;
   border: 0;
@@ -59,23 +42,13 @@
   cursor: pointer;
 }
 @media (hover: hover) {
-  .pdf-reader button:not([aria-disabled="true"]):hover {
+  .pdf-content button:not([aria-disabled="true"]):hover {
     background: var(--canvas);
   }
 }
-.pdf-reader button[aria-disabled="true"] {
+.pdf-content button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;
-}
-.pdf-title-row .pdf-close {
-  display: grid;
-  width: 36px;
-  place-items: center;
-}
-.pdf-title-row .pdf-platform-action {
-  display: grid;
-  width: 36px;
-  place-items: center;
 }
 .pdf-content,
 .pdf-reading {
@@ -235,13 +208,9 @@
     border: 0;
     border-radius: 0;
   }
-  .pdf-reader button {
+  .pdf-content button {
     min-width: 44px;
     min-height: 44px;
-  }
-  .pdf-title-row {
-    gap: 4px;
-    padding: 6px 12px 6px 18px;
   }
   .pdf-toolbar {
     order: 1;
