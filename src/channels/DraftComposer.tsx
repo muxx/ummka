@@ -41,6 +41,7 @@ import {
   isFileTransferring,
 } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
+import { parseComposerSubmission } from "./composer-submission.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
@@ -353,18 +354,7 @@ function DraftField({
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
     if (editor.getSnapshot().changingFiles) return;
-    const message = amended ?? state.message;
     const publishRecalled = tools.recalled() === state.message;
-    if (
-      (textRevision !== undefined ||
-        publishRecalled ||
-        !message.startsWith("/")) &&
-      message.length > limit
-    ) {
-      if (amended !== undefined && amended !== state.message)
-        changeMessage(amended, state.message);
-      return;
-    }
     suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
@@ -436,6 +426,17 @@ function DraftField({
   const command =
     state.message.startsWith("/") && tools.recalled() !== state.message;
   const tooLong = state.message.length > limit;
+  const postCandidate =
+    parseComposerSubmission({
+      message: state.message,
+      hasAttachments: visibleFiles.length > 0,
+      scheduled: false,
+    }).kind === "post";
+  const postTooLong =
+    tooLong &&
+    (postCandidate ||
+      tools.recalled() === state.message ||
+      sending.oversized === state.message);
   const labelSend = command ? copy.command : copy.send;
   const attachEnabled = Boolean(
     attachments &&
@@ -985,7 +986,9 @@ function DraftField({
           />
         )}
         <ComposerLengthNotice
-          count={command && textRevision === null ? 0 : state.message.length}
+          count={
+            postTooLong || textRevision !== null ? state.message.length : 0
+          }
           limit={limit}
           language={language}
           id={lengthId}
@@ -1038,7 +1041,7 @@ function DraftField({
             data-tooltip={labelSend}
             disabled={
               !holdId &&
-              ((tooLong && !command) ||
+              (postTooLong ||
                 !online ||
                 sending.busy ||
                 state.changingFiles ||

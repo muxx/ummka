@@ -16,10 +16,10 @@ function clipboard(text: string, html = "", files = []) {
 test("a pasted URL replaces a label while pasting inside the URL slot remains ordinary text", () => {
   const data = clipboard("https://example.org/a(b)");
   expect(composerPasteText(data, "See [x] now", 4, 7)).toBe(
-    "[\\[x\\]](https://example.org/a%28b%29)",
+    "[\\[x\\]](https://example.org/a\\(b\\))",
   );
   expect(composerPasteText(data, "[label](https://)", 8, 16)).toBe(
-    "https://example.org/a%28b%29",
+    "https://example.org/a\\(b\\)",
   );
   expect(composerPasteText(data, "label", 2, 2)).toBeUndefined();
   expect(
@@ -177,9 +177,10 @@ test("link delimiters stay inside a replaced destination and table links survive
   const url = "https://example.org/a)b";
   const draft = '[Docs](old "Reference")';
   const insert = composerPasteText(clipboard(url), draft, 7, 10);
-  expect(lexPostMarkdown(draft.replace("old", insert!))[0]).toMatchObject({
+  if (!insert) throw Error("No replacement URL");
+  expect(lexPostMarkdown(draft.replace("old", insert))[0]).toMatchObject({
     tokens: [
-      { type: "link", title: "Reference", href: "https://example.org/a%29b" },
+      { type: "link", title: "Reference", href: "https://example.org/a)b" },
     ],
   });
   const table = composerPasteText(
@@ -191,13 +192,38 @@ test("link delimiters stay inside a replaced destination and table links survive
     0,
     0,
   );
-  expect(lexPostMarkdown(table!)[0]).toMatchObject({
+  if (!table) throw Error("No Markdown table");
+  expect(lexPostMarkdown(table)[0]).toMatchObject({
     type: "table",
     rows: [
       [
         {
           tokens: [
             { type: "link", text: "Quarterly", href: "https://example.org/1" },
+          ],
+        },
+      ],
+    ],
+  });
+});
+
+test("an explicit header span stops at tbody and email links use the published target rules", () => {
+  const html =
+    '<table><thead><tr><th rowspan="9">Forecast</th><th>Q1</th></tr></thead><tbody><tr><td>April</td><td><a href="mailto:sales@example.org">Contact sales</a></td></tr></tbody></table>';
+  const grid = composerPasteText(clipboard("", html), "", 0, 0);
+  if (!grid) throw Error("No table");
+  expect(lexPostMarkdown(grid)[0]).toMatchObject({
+    type: "table",
+    rows: [
+      [
+        { text: "April" },
+        {
+          tokens: [
+            {
+              type: "link",
+              text: "Contact sales",
+              href: "mailto:sales@example.org",
+            },
           ],
         },
       ],

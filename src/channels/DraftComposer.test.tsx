@@ -2258,12 +2258,12 @@ test("selection link, history browsing and the length warning preserve the draft
   input.focus();
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("второе");
-  const lengthRegion = document.getElementById(
-    input
-      .getAttribute("aria-describedby")!
-      .split(" ")
-      .find((id) => id.endsWith("-length"))!,
-  );
+  const lengthId = input
+    .getAttribute("aria-describedby")
+    ?.split(" ")
+    .find((id) => id.endsWith("-length"));
+  if (!lengthId) throw Error("The focused field has no length description");
+  const lengthRegion = document.getElementById(lengthId);
   expect(lengthRegion?.textContent).toBe("");
   rememberComposerText(connection.lifetime, "из другого треда", "id2");
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
@@ -2318,4 +2318,37 @@ test("an over-limit slash command can run, while a recalled slash post keeps its
   fireEvent.click(screen.getByRole("button", { name: "Отправить сообщение" }));
   await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
   expect(props.sendContext.performOther).toHaveBeenCalledOnce();
+});
+
+test("quick reactions get classified before the post limit", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  props.sendContext.route
+    .mockResolvedValueOnce({
+      kind: "reaction",
+      action: "add",
+      emoji: "thumbsup",
+    })
+    .mockResolvedValueOnce({ kind: "post" });
+  props.sendContext.performOther.mockResolvedValue({
+    kind: "reaction",
+    answer: { kind: "unavailable" },
+    emoji: "thumbsup",
+  });
+  render(<DraftComposer {...props} online maxPostSize={5} />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "+:thumbsup:" } });
+  const send = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Отправить сообщение",
+  });
+  expect(send.disabled).toBe(false);
+  fireEvent.click(send);
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+  );
+  fireEvent.change(input, { target: { value: "+:unknown:" } });
+  fireEvent.click(send);
+  await screen.findByText(/Сообщение слишком длинное/);
+  expect(send.disabled).toBe(true);
+  expect(connection.submitDraft).not.toHaveBeenCalled();
 });

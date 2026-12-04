@@ -19,7 +19,7 @@ type Candidate =
   | PostRoute
   | { kind: "candidate"; action: "add" | "remove"; emoji: string };
 
-function parseSubmission({
+export function parseComposerSubmission({
   message,
   hasAttachments,
   scheduled,
@@ -55,7 +55,7 @@ function resolveCandidate(
 export function composerSubmissionRoute(
   input: DraftInput & { isKnownEmoji: (name: string) => boolean },
 ): PostRoute | ReactionRoute {
-  const route = parseSubmission(input);
+  const route = parseComposerSubmission(input);
   return route.kind === "candidate"
     ? resolveCandidate(route, input.isKnownEmoji(route.emoji))
     : route;
@@ -75,7 +75,7 @@ export async function resolveComposerSubmission(
   PostRoute | ReactionRoute | { kind: "blockedReaction"; reason: "nameTooLong" }
 > {
   signal?.throwIfAborted();
-  const route = parseSubmission(input);
+  const route = parseComposerSubmission(input);
   if (route.kind !== "candidate") return route;
   const { findStandardEmoji } = await import("../mattermost/standard-emoji.ts");
   signal?.throwIfAborted();

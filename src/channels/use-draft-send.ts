@@ -66,6 +66,7 @@ export function useDraftSend(
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
+  const [oversized, setOversized] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runningCommand, setRunningCommand] = useState(false);
   const [confirmation, setConfirmation] = useState<MentionConfirmation | null>(
@@ -177,8 +178,10 @@ export function useDraftSend(
         }
         return;
       }
-      if (maxPostSize !== undefined && prepared.message.length > maxPostSize)
+      if (maxPostSize !== undefined && prepared.message.length > maxPostSize) {
+        setOversized(prepared.message);
         return;
+      }
       const decision = await prepareVisiblePost(
         context.post,
         prepared.message,
@@ -287,7 +290,11 @@ export function useDraftSend(
     begin,
     resolveAttempt,
     feedback,
-    clearFeedback: () => setFeedback(null),
+    oversized,
+    clearFeedback: () => {
+      setFeedback(null);
+      setOversized(null);
+    },
     confirm,
     confirmation,
     busy,

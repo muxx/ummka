@@ -1,4 +1,5 @@
 import { marked } from "marked";
+import { publishedLinkTarget } from "./published-link-target.ts";
 
 /** Plain text and binary paste stay with the native editor. */
 export function composerPasteText(
@@ -10,7 +11,11 @@ export function composerPasteText(
   if (data.files.length) return;
   const plain = data.getData("text/plain");
   const url = plain.trim();
-  if (start !== end && /^https?:\/\/[^\s]+$/iu.test(url) && isWebAddress(url)) {
+  if (
+    start !== end &&
+    /^https?:\/\/[^\s]+$/iu.test(url) &&
+    publishedLinkTarget(url)?.kind === "web"
+  ) {
     const destination = markdownDestination(url);
     const opener = /\]\(\s*(<?)$/u.exec(message.slice(0, start));
     if (opener) {
@@ -56,10 +61,10 @@ export function composerPasteText(
     let x = 0;
     for (const cell of row.cells) {
       while (rows[y][x] !== undefined) x++;
-      const height =
-        cell.rowSpan ||
+      const leftInGroup =
         (row.parentElement as HTMLTableSectionElement).rows.length -
-          row.sectionRowIndex;
+        row.sectionRowIndex;
+      const height = Math.min(cell.rowSpan || leftInGroup, leftInGroup);
       for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
         for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
       }
@@ -93,14 +98,6 @@ export function composerPasteText(
   );
 }
 
-function isWebAddress(value: string) {
-  try {
-    return Boolean(new URL(value).hostname);
-  } catch {
-    return false;
-  }
-}
-
 function markdownLabel(label: string) {
   return label.replace(/([\\[\]])/gu, "\\$1");
 }
@@ -111,15 +108,13 @@ function cellMarkdown(node: Node): string {
   const content = Array.from(node.childNodes, cellMarkdown).join("");
   if (node instanceof HTMLAnchorElement) {
     const href = node.getAttribute("href")?.trim();
-    if (href && /^https?:\/\//iu.test(href) && isWebAddress(href))
-      return `[${content.replace(/([[\]])/gu, "\\$1")}](${markdownDestination(href)})`;
+    if (href && publishedLinkTarget(href))
+      return `[${content.replace(/([[\]])/gu, "\\$1")}](${markdownDestination(href).replaceAll("|", "\\|")})`;
   }
   return content;
 }
 
 function markdownDestination(url: string) {
-  return url
-    .replaceAll("(", "%28")
-    .replaceAll(")", "%29")
-    .replace(/[\\<>|\s]/gu, encodeURIComponent);
+  // Backslashes quote Markdown delimiters without changing the address a server receives.
+  return url.replace(/[()\\<>]/gu, "\\$&").replace(/\s/gu, encodeURIComponent);
 }
