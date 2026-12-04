@@ -780,16 +780,42 @@ test.each([true, false])(
   },
 );
 
-test("reconnect retains a painted cached preview after the server authorizes it", async () => {
+test("reconnect keeps the offline image until the authorized exact preview arrives", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.callback([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const read = vi.fn(async () => ({ file, postId: null }));
   const address = {
     url: "ummka-image://localhost/cache",
     result: async () => null,
   };
+  const larger = { ...address, url: "ummka-image://localhost/full" };
+  let release!: () => void;
+  const full = new Promise<typeof larger>((resolve) => {
+    release = () => resolve(larger);
+  });
   const imageSources = {
-    peek: vi.fn(() => address),
-    acquire: vi.fn(async () => address),
+    peek: vi.fn((source) =>
+      source.request?.access === "obtain" ? undefined : address,
+    ),
+    acquire: vi.fn(async (source) =>
+      source.request?.access === "obtain" ? full : address,
+    ),
   };
   const connection = {
     lifetime: new AbortController().signal,
@@ -812,7 +838,8 @@ test("reconnect retains a painted cached preview after the server authorizes it"
   );
   expect(read).toHaveBeenCalledOnce();
   expect(dialog.getByAltText("")).toBe(image);
-  expect(imageSources.acquire).not.toHaveBeenCalledWith(
+  expect(image.getAttribute("src")).toBe(address.url);
+  expect(imageSources.acquire).toHaveBeenCalledWith(
     expect.objectContaining({
       request: expect.objectContaining({
         access: "obtain",
@@ -821,6 +848,9 @@ test("reconnect retains a painted cached preview after the server authorizes it"
     }),
     expect.any(AbortSignal),
   );
+  await act(async () => release());
+  expect(dialog.getByAltText("")).toBe(image);
+  expect(image.getAttribute("src")).toBe(larger.url);
 });
 
 type FilePanelProps = React.ComponentProps<typeof ChannelFilesPanel>;

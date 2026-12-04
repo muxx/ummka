@@ -130,6 +130,7 @@
   white-space: nowrap;
 }
 @media (pointer: coarse) {
+  .media-source-message,
   .media-action,
   .pdf-reader.media-viewer .pdf-title-row button {
     min-width: 44px;

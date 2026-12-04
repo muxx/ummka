@@ -68,7 +68,7 @@ type TableViewport = {
 
 export const PublishedReaderWindow = createContext<{
   limit: number;
-  open: (opening: Request) => void;
+  open: (opening: Request) => () => void;
   table?: TableViewport;
 } | null>(null);
 
@@ -116,7 +116,9 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
     () => ({
       limit,
       open(selection: Request) {
-        select({ ...selection, scope });
+        const next = { ...selection, scope };
+        select(next);
+        return () => select((current) => (current === next ? null : current));
       },
       table,
     }),

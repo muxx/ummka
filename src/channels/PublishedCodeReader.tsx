@@ -1,4 +1,11 @@
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { readClipboardAllowed } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CopyMark } from "./CopyMark.tsx";
@@ -64,6 +71,8 @@ export function CodePreview({
   const reader = useContext(PublishedReaderWindow);
   if (!reader) throw Error("Mobile code requires its workspace");
   const blockId = useId();
+  const dismiss = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => dismiss.current?.(), []);
   const lines = source.text.split("\n");
   const preview = lines.slice(0, previewLimit);
   return (
@@ -71,16 +80,16 @@ export function CodePreview({
       className="post-code-preview"
       type="button"
       aria-label={`${copy[locale].open}: ${lineCount(locale, lines.length)}`}
-      onClick={(event) =>
-        reader.open({
+      onClick={(event) => {
+        dismiss.current = reader.open({
           kind: "code",
           source,
           blockId,
           locale,
           button: event.currentTarget,
           ...origin,
-        })
-      }
+        });
+      }}
     >
       <span className="post-code-preview-box">
         <code style={{ minBlockSize: `${preview.length}lh` }}>

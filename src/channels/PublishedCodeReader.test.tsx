@@ -142,6 +142,16 @@ test.each([
   expect(code().querySelector("pre code")?.textContent).toBe(source);
 });
 
+test("removing the source block withdraws the open reader and its copy action", () => {
+  const { rerender } = render(<Workspace message={first} />);
+  fireEvent.click(screen.getByRole("button", { name: /Open code/ }));
+  policy(true);
+  expect(action()).toBeTruthy();
+  rerender(<Workspace message="" />);
+  expect(screen.queryByRole("dialog", { name: "Code" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
+});
+
 test("Android keeps tabs, empty lines, Unicode and HTML and updates focus and policy", async () => {
   render(<Workspace message={`${first}\n\n${second}`} />);
   const long = screen.getByRole("button", { name: "Open code: 6 lines" });

@@ -212,8 +212,7 @@ function FileImage({
   const window = useContext(AttachmentWindow);
   const online = Boolean(window?.online && authorized);
   const [retry, setRetry] = useState(0);
-  const [cachedPreview, setCachedPreview] = useState<string>();
-  const obtain = online && cachedPreview !== file.id;
+  const [paintedCacheUrl, setPaintedCacheUrl] = useState<string>();
   const maxEdge =
     inlinePhoto === "grid"
       ? 768
@@ -226,11 +225,11 @@ function FileImage({
     () => ({
       fileId: file.id,
       variant: inlinePhoto ? ("preview" as const) : variant,
-      access: obtain ? ("obtain" as const) : ("cache" as const),
+      access: online ? ("obtain" as const) : ("cache" as const),
       maxWidth: maxEdge,
       maxHeight: maxEdge,
     }),
-    [file.id, variant, obtain, inlinePhoto, maxEdge],
+    [file.id, variant, online, inlinePhoto, maxEdge],
   );
   const source = useMemo(
     () =>
@@ -252,6 +251,9 @@ function FileImage({
   );
   const [failed, setFailed] = useState<typeof source>();
   const failedPreview = unavailable || failed === source;
+  // Keep the decoded image on screen while the native cache obtains the exact
+  // preview. Only a thumbnail may have been available before reconnecting.
+  const imageUrl = address?.url ?? (online ? paintedCacheUrl : undefined);
   const text = attachmentCopy[language];
   const knownSize = Boolean(file.width && file.height);
   const width = (knownSize && file.width) || 310;
@@ -267,15 +269,16 @@ function FileImage({
           : undefined
       }
     >
-      {address && !failedPreview && (
+      {imageUrl && !failedPreview && (
         <img
-          key={address.url}
           draggable={false}
           alt=""
-          src={address.url}
+          src={imageUrl}
           onLoad={() => {
-            if (variant === "preview" && request.access === "cache")
-              setCachedPreview(file.id);
+            if (variant === "preview" && workspace === undefined)
+              setPaintedCacheUrl(
+                request.access === "cache" ? imageUrl : undefined,
+              );
           }}
           onError={() => setFailed(source)}
         />
@@ -290,7 +293,7 @@ function FileImage({
             <button
               type="button"
               onClick={() => {
-                setCachedPreview(undefined);
+                setPaintedCacheUrl(undefined);
                 setRetry((count) => count + 1);
               }}
             >
@@ -632,6 +635,7 @@ export function AttachmentPreview({
             close={() => window.close(selection.row)}
           >
             <FileImage
+              key={displayed.id}
               file={displayed}
               variant="preview"
               language={language}
