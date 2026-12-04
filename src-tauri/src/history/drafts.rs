@@ -185,6 +185,26 @@ impl DraftMembership {
     }
 }
 
+pub(crate) fn adopted_file_ids(
+    tx: &Transaction<'_>,
+    channel: &str,
+    root: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let adopted = tx
+        .prepare_cached(
+            "SELECT adopted_content FROM composer_draft WHERE channel_id=?1 AND root_id=?2",
+        )?
+        .query_row([channel, root], |row| {
+            read_json::<AdoptedDraftContent>(row, 0)
+        })
+        .optional()?
+        .flatten();
+    Ok(adopted
+        .into_iter()
+        .flat_map(|draft| draft.files.into_iter().map(|file| file.id))
+        .collect())
+}
+
 pub(crate) fn draft_membership(
     tx: &Transaction<'_>,
     channel: &str,

@@ -5603,37 +5603,41 @@ test("the signed account observer publishes closed-channel revocations and confi
   }
 });
 
-test("a full native draft refuses pasted images before reading their bytes", async () => {
-  ipc
-    .mockResolvedValueOnce(27)
-    .mockResolvedValueOnce(42)
-    .mockResolvedValueOnce({
-      files: Array(10).fill({ id: "local" }),
-      channelDenial: null,
-    });
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "u".repeat(26),
-  );
-  try {
-    const workspace = await account.openDraftFileWorkspace();
-    const file = new File(["image bytes"], "copy.png", { type: "image/png" });
-    const read = vi.fn();
-    Object.defineProperty(file, "arrayBuffer", { value: read });
-    const result = await workspace.choose(
-      { channelId: "c".repeat(26) },
-      { kind: "allowed", maxFileBytes: "10000" },
-      { images: [file, file] },
+test.each([0, 10])(
+  "a full native draft with %i local selections refuses pasted images before reading their bytes",
+  async (local) => {
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce({
+        files: Array(local).fill({ id: "local" }),
+        channelDenial: null,
+        availableSlots: 0,
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
     );
-    expect(result.map((item) => item.kind)).toEqual([
-      "limitReached",
-      "limitReached",
-    ]);
-    expect(read).not.toHaveBeenCalled();
-    expect(ipc.mock.calls.map(([command]) => command)).not.toContain(
-      "paste_draft_image",
-    );
-  } finally {
-    await account.close();
-  }
-});
+    try {
+      const workspace = await account.openDraftFileWorkspace();
+      const file = new File(["image bytes"], "copy.png", { type: "image/png" });
+      const read = vi.fn();
+      Object.defineProperty(file, "arrayBuffer", { value: read });
+      const result = await workspace.choose(
+        { channelId: "c".repeat(26) },
+        { kind: "allowed", maxFileBytes: "10000" },
+        { images: [file, file] },
+      );
+      expect(result.map((item) => item.kind)).toEqual([
+        "limitReached",
+        "limitReached",
+      ]);
+      expect(read).not.toHaveBeenCalled();
+      expect(ipc.mock.calls.map(([command]) => command)).not.toContain(
+        "paste_draft_image",
+      );
+    } finally {
+      await account.close();
+    }
+  },
+);

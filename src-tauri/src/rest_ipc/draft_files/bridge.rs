@@ -249,6 +249,7 @@ struct Denial {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
+    available_slots: usize,
     files: Vec<FileSnapshot>,
     channel_denial: Option<Denial>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -325,7 +326,7 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         workspace,
         draft,
         policy,
-        async |lifetime, max_size| {
+        async |lifetime, max_size, _| {
             let documents = match dropped {
                 Some(documents) => documents,
                 None => picker::pick_for_draft_files(&window, lifetime)
@@ -393,12 +394,15 @@ pub(crate) async fn paste_draft_image<R: Runtime>(
         paste.workspace,
         paste.draft,
         paste.policy,
-        async |lifetime, max_size| {
+        async |lifetime, max_size, slots| {
             if bytes.len() as u64 > max_size {
                 return Ok(vec![Err(AddResult::TooLarge(info))]);
             }
             if bytes.is_empty() {
                 return Ok(vec![Err(AddResult::Empty(info))]);
+            }
+            if slots == 0 {
+                return Ok(vec![Err(AddResult::LimitReached(info))]);
             }
             let source =
                 crate::device_document::SelectedDocument::from_pasted_image(info, bytes.to_vec());
@@ -417,6 +421,7 @@ async fn select_files<R: Runtime>(
     prepare: impl AsyncFnOnce(
         &tokio_util::sync::CancellationToken,
         u64,
+        usize,
     ) -> Result<Vec<super::PreparedFile>, SelectionError>,
 ) -> Result<Vec<Selection>, SelectionError> {
     let webview = window.as_ref();
@@ -428,34 +433,34 @@ async fn select_files<R: Runtime>(
         UploadPolicy::Denied => return Err(DraftFilesError::PermissionDenied.into()),
         UploadPolicy::Unknown => return Err(DraftFilesError::PolicyUnavailable.into()),
     };
-    let (lifetime, before) = with_current_draft(
+    let (lifetime, before, slots) = with_current_draft(
         &account,
         &sessions,
         workspace,
         draft.clone(),
-        |owner, state, draft, membership| {
+        |owner, state, draft, membership, slots| {
             if membership == DraftMembership::Departed {
                 return Err(DraftFilesError::Cancelled);
             }
             if state.channel_denials.contains_key(&draft.channel_id) {
                 return Err(DraftFilesError::PermissionDenied);
             }
-            Ok((owner.file_lifetime(state, draft)?, membership))
+            Ok((owner.file_lifetime(state, draft)?, membership, slots))
         },
     )
     .await?;
-    let prepared = prepare(&lifetime, max_file_bytes).await?;
+    let prepared = prepare(&lifetime, max_file_bytes, slots).await?;
     let owner_lifetime = lifetime.clone();
     let result = with_current_draft(
         &account,
         &sessions,
         workspace,
         draft,
-        move |_, state, draft, membership| match membership {
+        move |_, state, draft, membership, slots| match membership {
             DraftMembership::Active(revision)
                 if before == DraftMembership::Active(revision.clone()) =>
             {
-                publish_files(state, draft, &owner_lifetime, revision, prepared)
+                publish_files(state, draft, &owner_lifetime, revision, slots, prepared)
             }
             _ => Err(DraftFilesError::Cancelled),
         },
@@ -481,8 +486,9 @@ pub(crate) async fn read_draft_files<R: Runtime>(
         &webview.state::<AccountSessions>(),
         workspace,
         draft,
-        |_, state, draft, _| {
+        |_, state, draft, _, slots| {
             Ok(Snapshot {
+                available_slots: slots,
                 files: state
                     .files(draft)
                     .into_iter()

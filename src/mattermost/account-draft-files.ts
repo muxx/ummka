@@ -230,11 +230,10 @@ export async function openDraftFileWorkspace(
       if (typeof source === "object") {
         if (policy.kind !== "allowed") throw "permission_denied";
         const snapshot = await request<
-          Snapshot & Partial<Pick<EditSnapshot, "retainedFileIds">>
+          Pick<Snapshot, "channelDenial"> & { availableSlots: number }
         >("read_draft_files", { draft });
         if (snapshot.channelDenial) throw "permission_denied";
-        let slots =
-          10 - snapshot.files.length - (snapshot.retainedFileIds?.length ?? 0);
+        let slots = snapshot.availableSlots;
         const selected: Selection[] = [];
         for (const file of source.images) {
           const name = file.name || "image." + file.type.slice(6).split("+")[0];

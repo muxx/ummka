@@ -2,7 +2,7 @@
 use super::{Session, exchange::ExchangeError, session};
 use crate::{
     device_document::{DocumentInfo, DocumentUnavailable, SelectedDocument},
-    history::{DraftMembership, draft_membership},
+    history::{DraftMembership, adopted_file_ids, draft_membership},
     rest::{TransportError, is_mattermost_id},
     sessions::AccountSessions,
 };
@@ -227,6 +227,20 @@ impl WorkspaceState {
             .transpose()
     }
 
+    fn remaining_slots(&self, draft: &DraftAddress, retained: &[String]) -> usize {
+        let selected = self.drafts.get(draft).into_iter().flat_map(|selection| &selection.entries)
+            .filter(|entry| !matches!(&entry.state, EntryState::Ready(file) if retained.contains(&file.id))).count();
+        MAX_FILES.saturating_sub(retained.len() + selected)
+    }
+
+    fn edit_or_empty_slots(&self, draft: &DraftAddress) -> Result<usize, DraftFilesError> {
+        Ok(self.remaining_slots(
+            draft,
+            self.edit(draft)?
+                .map_or(&[], |edit| edit.retained.as_slice()),
+        ))
+    }
+
     fn files(&self, draft: &DraftAddress) -> Vec<DraftFile> {
         self.drafts
             .get(draft)
@@ -362,17 +376,21 @@ async fn with_current_draft<T: Send + 'static>(
         &mut WorkspaceState,
         &DraftAddress,
         DraftMembership,
+        usize,
     ) -> Result<T, DraftFilesError>
     + Send
     + 'static,
 ) -> Result<T, DraftFilesError> {
     if draft.edit.is_some() {
         return with_workspace(account, workspace, |owner| {
+            let mut state = owner.state.lock().unwrap();
+            let slots = state.edit_or_empty_slots(&draft)?;
             operation(
                 owner,
-                &mut owner.state.lock().unwrap(),
+                &mut state,
                 &draft,
                 DraftMembership::Active(None),
+                slots,
             )
         })?;
     }
@@ -381,9 +399,17 @@ async fn with_current_draft<T: Send + 'static>(
         .with_history(sessions, move |history| {
             match with_workspace(&connection, workspace, |owner| {
                 let mut state = owner.state.lock().unwrap();
-                let membership = history.read(|tx| draft_membership(tx, &draft.channel_id))?;
-                state.discard_stale_selection(&draft, &membership);
-                Ok(operation(owner, &mut state, &draft, membership))
+                history.read(|tx| {
+                    let membership = draft_membership(tx, &draft.channel_id)?;
+                    state.discard_stale_selection(&draft, &membership);
+                    let retained = adopted_file_ids(
+                        tx,
+                        &draft.channel_id,
+                        draft.root_id.as_deref().unwrap_or(""),
+                    )?;
+                    let slots = state.remaining_slots(&draft, &retained);
+                    Ok(operation(owner, &mut state, &draft, membership, slots))
+                })
             }) {
                 Ok(result) => result,
                 Err(error) => Ok(Err(error)),
@@ -493,13 +519,9 @@ async fn add_to_workspace(
     })??;
     let prepared = prepare_files(&lifetime, max_size, documents).await?;
     let result = with_workspace(account, workspace, |owner| {
-        publish_files(
-            &mut owner.state.lock().unwrap(),
-            draft,
-            &lifetime,
-            None,
-            prepared,
-        )
+        let mut state = owner.state.lock().unwrap();
+        let slots = state.edit_or_empty_slots(draft)?;
+        publish_files(&mut state, draft, &lifetime, None, slots, prepared)
     });
     if lifetime.is_cancelled() {
         return Err(DraftFilesError::Cancelled);
@@ -550,13 +572,12 @@ fn publish_files(
     draft: &DraftAddress,
     lifetime: &CancellationToken,
     membership_revision: Option<String>,
+    mut slots: usize,
     prepared: Vec<PreparedFile>,
 ) -> Result<Vec<AddResult>, DraftFilesError> {
     if lifetime.is_cancelled() {
         return Err(DraftFilesError::Cancelled);
     }
-    let retained = state.edit(draft)?.map_or(0, |edit| edit.retained.len());
-    let limit = MAX_FILES.saturating_sub(retained);
     let edited_at = edit_time();
     Ok(prepared
         .into_iter()
@@ -565,14 +586,10 @@ fn publish_files(
                 Ok(source) => source,
                 Err(result) => return result,
             };
-            if state
-                .drafts
-                .get(draft)
-                .map_or(0, |selection| selection.entries.len())
-                >= limit
-            {
+            if slots == 0 {
                 return AddResult::LimitReached(source.info().clone());
             }
+            slots -= 1;
             let selection = state.drafts.entry(draft.clone()).or_default();
             let entry = Entry {
                 lifetime: lifetime.child_token(),
