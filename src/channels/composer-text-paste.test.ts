@@ -1,6 +1,6 @@
-import { usesMacOSOverlay } from "../build-platform.ts";
 import type { Tokens } from "marked";
 import { expect, test } from "vitest";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import {
   composerTextHistory,
   rememberComposerText,

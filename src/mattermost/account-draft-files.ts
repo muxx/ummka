@@ -229,6 +229,12 @@ export async function openDraftFileWorkspace(
     ) {
       if (typeof source === "object") {
         if (policy.kind !== "allowed") throw "permission_denied";
+        const snapshot = await request<
+          Snapshot & Partial<Pick<EditSnapshot, "retainedFileIds">>
+        >("read_draft_files", { draft });
+        if (snapshot.channelDenial) throw "permission_denied";
+        let slots =
+          10 - snapshot.files.length - (snapshot.retainedFileIds?.length ?? 0);
         const selected: Selection[] = [];
         for (const file of source.images) {
           const name = file.name || "image." + file.type.slice(6).split("+")[0];
@@ -245,6 +251,10 @@ export async function openDraftFileWorkspace(
             selected.push({ kind: "empty", document });
             continue;
           }
+          if (slots <= 0) {
+            selected.push({ kind: "limitReached", document });
+            continue;
+          }
           try {
             const metadata = {
               rid,
@@ -255,17 +265,16 @@ export async function openDraftFileWorkspace(
               mimeType: file.type,
             };
             const body = await file.arrayBuffer();
-            selected.push(
-              ...(await whileOpen(() =>
-                invoke<Selection[]>("paste_draft_image", body, {
-                  headers: {
-                    "x-ummka-image": encodeURIComponent(
-                      JSON.stringify(metadata),
-                    ),
-                  },
-                }),
-              )),
+            const result = await whileOpen(() =>
+              invoke<Selection[]>("paste_draft_image", body, {
+                headers: {
+                  "x-ummka-image": encodeURIComponent(JSON.stringify(metadata)),
+                },
+              }),
             );
+            selected.push(...result);
+            if (result.some((item) => item.kind === "limitReached")) slots = 0;
+            else slots -= result.filter((item) => item.kind === "added").length;
           } catch (error) {
             if (error === "permission_denied" || error === "cancelled")
               throw error;

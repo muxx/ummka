@@ -1,6 +1,6 @@
-import { usesMacOSOverlay } from "../build-platform.ts";
 import { marked } from "marked";
 import TurndownService from "turndown";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 

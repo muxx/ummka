@@ -361,6 +361,7 @@ function DraftField({
     if (editor.getSnapshot().changingFiles) return;
     const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
+    setPasteError("");
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
     if (block) {
@@ -391,6 +392,7 @@ function DraftField({
       )
         return false;
     }
+    setPasteError("");
     setSendError("");
     sending.clearFeedback();
     editor.edit(message, recalled);
@@ -453,6 +455,16 @@ function DraftField({
       !files?.busy &&
       !holdId,
   );
+  const pasteBlock = attachEnabled
+    ? ""
+    : files?.denied || upload?.kind === "denied"
+      ? fileCopy.denied
+      : !online
+        ? copy.offline
+        : upload?.kind !== "allowed"
+          ? fileCopy.policy
+          : fileCopy.unavailable;
+  if (pasteError && pasteError !== pasteBlock) setPasteError("");
   function chooseFiles(source?: ComposerFileSource) {
     if (
       !attachEnabled ||
@@ -460,16 +472,7 @@ function DraftField({
       upload?.kind !== "allowed" ||
       editor.getSnapshot().changingFiles
     ) {
-      if (typeof source === "object")
-        setPasteError(
-          files?.denied || upload?.kind === "denied"
-            ? fileCopy.denied
-            : !online
-              ? copy.offline
-              : upload?.kind !== "allowed"
-                ? fileCopy.policy
-                : fileCopy.unavailable,
-        );
+      if (typeof source === "object") setPasteError(pasteBlock);
       return;
     }
     setPasteError("");

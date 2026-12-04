@@ -198,6 +198,25 @@ export function OwnPostInlineEditor({
   const retained = fileView?.retainedFileIds ?? postFileIds(form.post);
   const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
   const hidden = form.kind === "delete";
+  const canPasteImage = !!(
+    files &&
+    upload.kind === "allowed" &&
+    actions.online &&
+    !locking &&
+    !hidden &&
+    !fileView?.busy &&
+    !fileView?.syncFailed &&
+    !fileView?.denied
+  );
+  const pasteBlock = canPasteImage
+    ? ""
+    : fileView?.denied || upload.kind === "denied"
+      ? fileText.denied
+      : upload.kind === "unknown"
+        ? fileText.policy
+        : fileText.unavailable;
+  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+
   const { focus, post } = form;
   const { takeEditFocus } = actions;
   const mentions = composerPostMentions(message);
@@ -407,26 +426,10 @@ export function OwnPostInlineEditor({
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
         onPaste={(event) =>
           tools.paste(event, (images) => {
-            if (
-              files &&
-              upload.kind === "allowed" &&
-              actions.online &&
-              !locking &&
-              !hidden &&
-              !fileView?.busy &&
-              !fileView?.syncFailed &&
-              !fileView?.denied
-            ) {
+            if (files && upload.kind === "allowed" && canPasteImage) {
               setPasteError("");
               void files.choose(upload, { images });
-            } else
-              setPasteError(
-                fileView?.denied || upload.kind === "denied"
-                  ? fileText.denied
-                  : upload.kind === "unknown"
-                    ? fileText.policy
-                    : fileText.unavailable,
-              );
+            } else setPasteError(pasteBlock);
           })
         }
         onKeyUp={tools.endPlainPaste}
