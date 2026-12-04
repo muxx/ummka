@@ -75,6 +75,27 @@ test("bulk verification follows the signed refresh that replaces its held page",
   retired.resolve(page);
 });
 
+test("an individual signed receipt replaces the bulk check without an uncertain result", async () => {
+  const { account, view } = setup();
+  const post = row("a");
+  const page = { items: [post], nextBefore: null };
+  account.readFollowedThreads.mockResolvedValue(page);
+  await view.show("followed");
+  const old = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(old.promise);
+  const check = view.checkReadState(new AbortController().signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  await view.confirmRead({
+    ...post,
+    unreadReplies: 0,
+    lastViewedAt: post.lastReplyAt,
+  });
+  expect(await check).toBe(true);
+  old.resolve(page);
+});
+
 test("two deleted roots keep their own positions in Followed and Unread after both lists reopen", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockImplementation(async ({ unread }) =>

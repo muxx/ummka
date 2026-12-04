@@ -15254,10 +15254,20 @@ test("a category reports partial receipts even if its first readback fails", asy
   account.refreshTeamSidebar.mockReturnValueOnce(held.promise);
   fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
   await screen.findByText("Confirmed 1 of 2 channels.");
-  expect(
-    screen.getAllByRole("button", { name: "Design Unread" }).length,
-  ).toBeGreaterThan(0);
-  await act(async () => held.resolve(false));
+  const visibleDesign = screen.getAllByRole("button", {
+    name: "Design Unread",
+  })[0];
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  account.recordChannelVisit.mockClear();
+  try {
+    fireEvent.click(visibleDesign);
+    await waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, design),
+    );
+  } finally {
+    focused.mockRestore();
+    await act(async () => held.resolve(false));
+  }
   fireEvent.click(button);
   const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
   const reads = account.refreshTeamSidebar.mock.calls.length;

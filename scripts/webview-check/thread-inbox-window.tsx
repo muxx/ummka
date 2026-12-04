@@ -357,6 +357,7 @@ export async function checkThreadInboxWindow(url: string) {
     await waitFor(() => {
       if (
         all.getAttribute("aria-disabled") !== "true" ||
+        !ui.queryByText("Discussions you follow", { exact: true }) ||
         host.querySelector("[data-inbox-id][data-unread]")
       )
         throw Error("Waiting for signed bulk readback");

@@ -895,6 +895,8 @@ export function openThreadInbox(
       if (closed || signal.aborted) return Promise.resolve(false);
       void refreshReadState();
       return new Promise<boolean>((resolve) => {
+        // A signed receipt can retire one read and schedule its replacement in the same turn.
+        const afterPublish = () => queueMicrotask(check);
         function check() {
           if (
             !closed &&
@@ -902,7 +904,7 @@ export function openThreadInbox(
             (pending.has("totals") || (showing && pending.has(tab)))
           )
             return;
-          listeners.delete(check);
+          listeners.delete(afterPublish);
           signal.removeEventListener("abort", check);
           resolve(
             !closed &&
@@ -911,7 +913,7 @@ export function openThreadInbox(
               (!showing || current.page.status === "ready"),
           );
         }
-        listeners.add(check);
+        listeners.add(afterPublish);
         signal.addEventListener("abort", check, { once: true });
         check();
       });

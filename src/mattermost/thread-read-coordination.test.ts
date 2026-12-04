@@ -369,6 +369,42 @@ test("waiting for a team write does not consume the next manual confirmation dea
   expect(proof.writes.map((write) => write.method)).toEqual(["PUT", "POST"]);
 });
 
+test("an uncertain manual write keeps its place ahead of an already requested bulk read", async () => {
+  const proof = fixture();
+  const visit = createThreadReadCoordination(20)
+    .bind(server, user, proof.connection)
+    .visit(target);
+  const entered = deferred<void>(),
+    held = deferred<Response>();
+  proof.fetchApi.mockImplementationOnce(
+    async (_url, init?: NativeRequestInit) => {
+      init?.onNativeSend?.();
+      entered.resolve();
+      return new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(init.signal?.reason),
+          { once: true },
+        );
+        held.promise.then(resolve);
+      });
+    },
+  );
+  const first = visit.manual(unreadCommand());
+  await entered.promise;
+  proof.request.mockResolvedValueOnce(Response.json({ status: "OK" }));
+  const later = proof.connection.markTeamThreadsRead(otherTeam);
+  expect(await first).toMatchObject({ kind: "unknown" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(proof.fetchApi).toHaveBeenCalledTimes(1);
+  } finally {
+    held.resolve(proof.applyRead(20));
+    await later;
+  }
+  expect(proof.fetchApi).toHaveBeenCalledTimes(2);
+});
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);

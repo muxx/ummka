@@ -225,13 +225,12 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             if (command.kind === "auto") runningAuto = operation;
             let deadline: ReturnType<typeof setTimeout> | undefined;
             function startDeadline() {
-              deadline = setTimeout(
-                () =>
-                  controller.abort(
-                    new Error("Thread read confirmation timed out"),
-                  ),
-                deadlineMs,
-              );
+              deadline = setTimeout(() => {
+                const error = new Error("Thread read confirmation timed out");
+                // After dispatch the account still orders the transport against later writes.
+                if (operation.sent) rejectAbort(error);
+                else controller.abort(error);
+              }, deadlineMs);
             }
             const ownerClosed = operation.cancel;
             const stopObserving = () => {

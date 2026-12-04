@@ -306,7 +306,7 @@ export function SidebarCommands({
           report(bulkReadCopy[language].partial(confirmed, readIds.length));
           confirmed = undefined;
         }
-        return channelVisitsFor(connection).enqueue(() => {
+        return channelVisitsFor(connection).afterPending(() => {
           signal.throwIfAborted();
           return catalog.refresh(signal);
         });
