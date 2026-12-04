@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  appendSearchFilter,
   changeSearchScope,
   insertSearchValue,
   removeSearchConditions,
@@ -61,6 +62,18 @@ test("completes a spaced value from the colon and preserves the next condition",
   const token = searchFilterAt(terms, 5);
   if (!token) throw Error("Missing incomplete author");
   expect(insertSearchValue(terms, token, "bob").terms).toBe("from:bob in:town");
+});
+
+test("refining replaces only the unfinished suffix", () => {
+  expect(appendSearchFilter('release "from:"   -from:"" in:  ', "on:")).toBe(
+    'release "from:"   on:',
+  );
+  expect(appendSearchFilter('release from: "anna"  ', "in:")).toBe(
+    'release from: "anna"  in:',
+  );
+  expect(appendSearchFilter('release "literal from:"', "in:")).toBe(
+    'release "literal from:" in:',
+  );
 });
 
 test("date choices use the calendar even for months without loaded messages", () => {

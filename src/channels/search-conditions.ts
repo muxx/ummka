@@ -106,6 +106,15 @@ export function searchFilterAt(terms: string, caret: number) {
   return null;
 }
 
+export function appendSearchFilter(terms: string, filter: string) {
+  let prefix = terms;
+  for (const condition of searchConditions(terms, true).reverse()) {
+    if (condition.value || condition.end !== prefix.trimEnd().length) break;
+    prefix = prefix.slice(0, condition.start);
+  }
+  return prefix + (prefix && !/\s$/u.test(prefix) ? " " : "") + filter;
+}
+
 export function insertSearchValue(
   terms: string,
   token: NonNullable<ReturnType<typeof searchFilterAt>>,

@@ -18,6 +18,7 @@ import { initials } from "./profile-initials.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { SearchMark } from "./SearchMark.tsx";
 import {
+  appendSearchFilter,
   insertSearchValue,
   searchChannelValue,
   searchFilterAt,
@@ -252,7 +253,7 @@ export function SearchFilterField({
     replace(updated.terms, updated.caret);
   }
   function addFilter(filter: string) {
-    const value = terms + (terms && !/\s$/u.test(terms) ? " " : "") + filter;
+    const value = appendSearchFilter(terms, filter);
     replace(value, value.length);
   }
   const filters = [

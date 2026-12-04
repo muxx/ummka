@@ -1602,6 +1602,32 @@ test("one backdrop click closes the editor with visible choices and restores its
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);
 });
+test("choosing a second filter replaces the unfinished chip before submission", async () => {
+  const account = fixture();
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id: channel,
+      teamId: team.id,
+      name: "general",
+      displayName: "General",
+      kind: "O",
+      deleteAt: 0,
+    },
+  ]);
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  fireEvent.click(ui.getByRole("button", { name: "from:" }));
+  fireEvent.click(ui.getByRole("button", { name: "in:" }));
+  fireEvent.click(await ui.findByRole("option", { name: /General/ }));
+  expect(input.value).toBe("in:general ");
+  fireEvent.click(ui.getByRole("button", { name: "Найти" }));
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe("in:general");
+});
+
 test("a refine chip preserves the selected text and announces an empty async response", async () => {
   const account = fixture();
   const read =
