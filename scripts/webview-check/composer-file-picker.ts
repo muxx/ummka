@@ -82,6 +82,7 @@ export async function checkSystemPaste(
   const form = field.closest<HTMLElement>(".own-post-editor, .draft-wrap");
   check(form, "No active composer for system paste");
   const ui = within(form);
+  const previousFiles = [...form.querySelectorAll(".draft-attachments li")];
   const old = field.value;
   field.focus();
   field.setSelectionRange(0, old.length);
@@ -94,7 +95,12 @@ export async function checkSystemPaste(
       "System Paste lost the clipboard text",
     ),
   );
-  check(!ui.queryByText(/Uploaded/), "Mixed paste attached an image");
+  const afterMixed = [...form.querySelectorAll(".draft-attachments li")];
+  check(
+    afterMixed.length === previousFiles.length &&
+      previousFiles.every((row, index) => row === afterMixed[index]),
+    "Mixed paste attached an image",
+  );
   flushSync(() => fireEvent.input(field, { target: { value: old } }));
   field.setSelectionRange(Math.min(2, old.length), Math.min(6, old.length));
   const [start, end] = [field.selectionStart, field.selectionEnd];

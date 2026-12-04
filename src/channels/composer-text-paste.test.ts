@@ -405,5 +405,3 @@ test("files accompanied by a URL keep the target platform's normal paste path", 
     usesMacOSOverlay ? "[label](https://example.org)" : undefined,
   );
 });
-
-
