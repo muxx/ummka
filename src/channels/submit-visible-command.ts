@@ -12,12 +12,18 @@ export type OpenCommandSearch = (
   terms: string,
   origin: AbortSignal,
   onOpened: () => void,
+  opener: HTMLElement | null,
 ) => Promise<boolean>;
 
 export async function submitVisibleCommand(
   account: Pick<WorkspaceConnection, "submitDraftCommand" | "saveDraft">,
   location: DraftLocation & { teamId: string },
-  draft: { message: string; revision: string; isCurrent: () => boolean },
+  draft: {
+    message: string;
+    revision: string;
+    isCurrent: () => boolean;
+    opener: HTMLElement | null;
+  },
   signal: AbortSignal,
   unauthorized: () => void,
   openSearch: OpenCommandSearch,
@@ -28,16 +34,21 @@ export async function submitVisibleCommand(
   const trigger = name.toLowerCase();
   if (trigger === "/search") {
     let cleared: ReturnType<typeof account.saveDraft> | undefined;
-    await openSearch(draft.message.slice(name.length + 1), signal, () => {
-      // Replacing the detail pane unmounts the originating thread editor.
-      if (!signal.aborted && draft.isCurrent())
-        cleared = account.saveDraft({
-          channelId: location.channelId,
-          rootId: location.rootId,
-          expectedRevision: draft.revision,
-          message: "",
-        });
-    });
+    await openSearch(
+      draft.message.slice(name.length + 1),
+      signal,
+      () => {
+        // Replacing the detail pane unmounts the originating thread editor.
+        if (!signal.aborted && draft.isCurrent())
+          cleared = account.saveDraft({
+            channelId: location.channelId,
+            rootId: location.rootId,
+            expectedRevision: draft.revision,
+            message: "",
+          });
+      },
+      draft.opener,
+    );
     await cleared;
     return { kind: "search" } as const;
   }

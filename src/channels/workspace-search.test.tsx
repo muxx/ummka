@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
@@ -86,19 +87,23 @@ function Window({
   account,
   online = true,
   restricted = false,
-  command = false,
+  command,
+  originTeam = team,
+  drawerControls = false,
   membership = [team, other],
 }: {
   account: SearchAccount;
+  originTeam?: typeof team;
+  drawerControls?: boolean;
   membership?: readonly (typeof team)[];
   online?: boolean;
   restricted?: boolean;
-  command?: boolean;
+  command?: string;
 }) {
   const search = useWorkspaceSearch(
     {
       connection: account,
-      team,
+      team: originTeam,
       teamChoice: { teams: membership, select: vi.fn() },
       online,
       sessionIssue: vi.fn(),
@@ -132,14 +137,30 @@ function Window({
   return (
     <>
       {search.trigger}
-      {command && (
+      {drawerControls && search.panel && (
         <button
           type="button"
           onClick={() =>
+            search.collapse({ id: post, index: 0, scroll: 63, reveal: false })
+          }
+        >
+          Свернуть
+        </button>
+      )}
+      {drawerControls && search.resume && (
+        <button type="button" onClick={search.resume}>
+          К результатам
+        </button>
+      )}
+      {command !== undefined && (
+        <button
+          type="button"
+          onClick={(event) =>
             void search.fromCommand(
-              "выпуск",
+              command,
               new AbortController().signal,
               () => {},
+              event.currentTarget,
             )
           }
         >
@@ -177,6 +198,214 @@ async function submitSearch(terms: string) {
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
 }
+
+test("keeps an unsubmitted search with the account and originating team across workspace remounts", async () => {
+  const account = fixture();
+  const anotherAccount = fixture();
+  const view = render(<Window key="original" account={account} />);
+  const first = await open();
+  await changeScope(within(first.form), other.displayName);
+  fireEvent.change(first.input, { target: { value: "draft from:anya" } });
+  expect(fireEvent.keyDown(first.input, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(
+    <Window key="other-team" account={account} originTeam={other} />,
+  );
+  expect((await open()).input.value).toBe("");
+  view.rerender(<Window key="other-account" account={anotherAccount} />);
+  expect((await open()).input.value).toBe("");
+  view.rerender(<Window key="original-again" account={account} />);
+  const restored = await open();
+  expect(restored.input.value).toBe("draft from:anya");
+  await within(restored.form).findByRole("button", {
+    name: /Где искать.*Юг/,
+  });
+  fireEvent.change(restored.input, { target: { value: "" } });
+  fireEvent.click(
+    within(restored.form).getByRole("button", { name: "Закрыть поиск" }),
+  );
+  expect((await open()).input.value).toBe("");
+  expect(account.rememberTeamSearch).not.toHaveBeenCalled();
+  expect(account.readSearchTimezone).not.toHaveBeenCalled();
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
+test("resumes the same page and row without running the search again", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск");
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+  expect(screen.queryByRole("button", { name: "Готово к выпуску" })).toBeNull();
+  const editor = await open();
+  fireEvent.change(editor.input, { target: { value: "новый черновик" } });
+  fireEvent.click(
+    within(editor.form).getByRole("button", { name: "Закрыть поиск" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  const row = await screen.findByRole("button", { name: "Готово к выпуску" });
+  expect(document.activeElement).toBe(row);
+  expect(row.closest(".search-result-list")?.scrollTop).toBe(63);
+  expect(account.rememberTeamSearch).toHaveBeenCalledOnce();
+  expect(account.readSearchTimezone).toHaveBeenCalledOnce();
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Закрыть поиск" }));
+  expect(screen.queryByRole("button", { name: "К результатам" })).toBeNull();
+  expect((await open()).input.value).toBe("");
+});
+
+test("editing a result filter preserves the unsubmitted team draft", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  await submitSearch("from:anya выпуск");
+  const editor = await open();
+  await changeScope(within(editor.form), other.displayName);
+  fireEvent.click(within(editor.form).getByRole("button", { name: "Файлы" }));
+  fireEvent.change(editor.input, { target: { value: "отдельный черновик" } });
+  fireEvent.keyDown(editor.input, { key: "Escape" });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Убрать фильтр от Анна" }),
+  );
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledTimes(2),
+  );
+  const restored = await open();
+  expect(restored.input.value).toBe("отдельный черновик");
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
+});
+
+test("cancelling the result editor restores focus to its opener", async () => {
+  render(<Window account={fixture()} />);
+  await submitSearch("выпуск");
+  const opener = screen.getByRole("button", { name: /, выпуск$/ });
+  opener.focus();
+  fireEvent.click(opener);
+  const input = within(await screen.findByRole("dialog")).getByRole(
+    "searchbox",
+  );
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("result edits use the displayed query and preserve the independent header draft", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  await submitSearch("выпуск");
+  const header = await open();
+  await changeScope(within(header.form), other.displayName);
+  fireEvent.click(within(header.form).getByRole("button", { name: "Файлы" }));
+  fireEvent.change(header.input, { target: { value: "отдельный черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  const resultEdit = screen.getByRole("button", { name: /, выпуск$/ });
+  fireEvent.click(resultEdit);
+  const result = within(await screen.findByRole("dialog"));
+  const input = result.getByRole<HTMLInputElement>("searchbox");
+  expect(input.value).toBe("выпуск");
+  expect(
+    result.getByRole("button", { name: "Сообщения", pressed: true }),
+  ).toBeTruthy();
+  await result.findByRole("button", { name: /Где искать.*Север/ });
+  fireEvent.change(input, { target: { value: "уточнение" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  fireEvent.click(resultEdit);
+  const reopened = within(await screen.findByRole("dialog"));
+  expect(reopened.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "уточнение",
+  );
+  fireEvent.click(reopened.getByRole("button", { name: "Найти" }));
+  await screen.findByRole("button", { name: /, уточнение$/ });
+  const restored = await open();
+  expect(restored.input.value).toBe("отдельный черновик");
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
+});
+
+test("a bare slash search opens the same retained team query as the header", async () => {
+  const account = fixture();
+  render(<Window account={account} command="" />);
+  const header = await open();
+  await changeScope(within(header.form), other.displayName);
+  fireEvent.change(header.input, { target: { value: "черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const editor = within(await screen.findByRole("dialog"));
+  const input = editor.getByRole<HTMLInputElement>("searchbox");
+  expect(input.value).toBe("черновик");
+  await editor.findByRole("button", { name: /Где искать.*Юг/ });
+  fireEvent.click(editor.getByRole("button", { name: "Файлы" }));
+  fireEvent.keyDown(input, { key: "Escape" });
+  const retained = await open();
+  expect(retained.input.value).toBe("черновик");
+  expect(
+    within(retained.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  expect(account.readSearchTimezone).not.toHaveBeenCalled();
+});
+
+test("a pending slash command locks the submitted kind and preserves the header draft", async () => {
+  const account = fixture();
+  const zone = deferred<string>();
+  account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+  render(<Window account={account} command="выпуск" />);
+  const header = await open();
+  fireEvent.change(header.input, { target: { value: "черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const files = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Файлы",
+  });
+  expect(files.disabled).toBe(true);
+  fireEvent.click(files);
+  await act(async () => zone.resolve("UTC"));
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  expect(account.readFileSearchPage).not.toHaveBeenCalled();
+  expect((await open()).input.value).toBe("черновик");
+});
+
+test("a successful slash search opens subsequent edits on the selected result tab", async () => {
+  const account = fixture();
+  const zone = deferred<string>();
+  account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+  render(<Window account={account} command="выпуск" />);
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const form = await screen.findByRole("dialog");
+  expect(within(form).getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "выпуск",
+  );
+  await act(async () => zone.resolve("UTC"));
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+  await screen.findByText(tooltipText("release.pdf"));
+  const restored = await open();
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+});
+
+test("a pending page can revoke rows while the results are collapsed", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск");
+  const pending =
+    deferred<Awaited<ReturnType<typeof account.readPostSearchPage>>>();
+  account.readPostSearchPage.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+  await act(async () =>
+    pending.reject(new ResponseError(new Response(null, { status: 403 }))),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  await screen.findByText("Эти результаты больше недоступны.");
+  expect(screen.queryByRole("button", { name: "Готово к выпуску" })).toBeNull();
+  expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+  expect(account.rememberTeamSearch).toHaveBeenCalledOnce();
+});
 
 test("marks only the displayed result's words and exposes thread context without rendering server markup", async () => {
   const account = fixture();
@@ -649,7 +878,7 @@ test("opening and closing the query editor preserves a results error", async () 
   expect(panel().getByRole("button", { name: "Повторить" })).toBeTruthy();
 });
 
-test("keyboard retry keeps focus through failure and returns it to the query after success", async () => {
+test("retrying the same results query keeps focus and the unsubmitted refinement", async () => {
   const account = fixture();
   const user = userEvent.setup();
   render(<Window account={account} />);
@@ -659,6 +888,13 @@ test("keyboard retry keeps focus through failure and returns it to the query aft
     screen.getByRole("button", { name: "Убрать фильтр от Анна" }),
   );
   const retry = await screen.findByRole("button", { name: "Повторить" });
+  const edit = screen.getByRole("button", { name: "Изменить запрос, выпуск" });
+  fireEvent.click(edit);
+  const refinement = within(await screen.findByRole("dialog")).getByRole(
+    "searchbox",
+  );
+  fireEvent.change(refinement, { target: { value: "уточнить выпуск" } });
+  fireEvent.keyDown(refinement, { key: "Escape" });
   const repeated = deferred<string>();
   account.readSearchTimezone.mockReturnValueOnce(repeated.promise);
   retry.focus();
@@ -669,8 +905,11 @@ test("keyboard retry keeps focus through failure and returns it to the query aft
   expect(document.activeElement).toBe(retry);
   await user.keyboard("{Enter}");
   await screen.findByRole("button", { name: "Готово к выпуску" });
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Изменить запрос, выпуск" }),
+  expect(document.activeElement).toBe(edit);
+  await user.keyboard("{Enter}");
+  const restored = within(await screen.findByRole("dialog"));
+  expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "уточнить выпуск",
   );
 });
 
@@ -679,7 +918,7 @@ test("a slow directory response supplies the scope selector after command result
   const directory =
     deferred<Awaited<ReturnType<typeof account.readJoinedTeams>>>();
   account.readJoinedTeams.mockReturnValueOnce(directory.promise);
-  render(<Window account={account} command />);
+  render(<Window account={account} command="выпуск" />);
   fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
   expect(screen.queryByRole("button", { name: scopeName })).toBeNull();

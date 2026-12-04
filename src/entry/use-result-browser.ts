@@ -7,7 +7,7 @@ import {
 } from "react";
 import type { openPostCollection } from "../channels/post-collection.ts";
 import { openResultTraversal } from "../channels/result-traversal.ts";
-import type { SearchInput } from "../channels/SearchDialog.tsx";
+import type { SearchDraft, SearchInput } from "../channels/SearchDialog.tsx";
 import {
   type openSearchResults,
   searchRowsDenied,
@@ -26,6 +26,7 @@ export type ResultSource =
       kind: "search";
       model: Search;
       query: SearchInput;
+      draft: { current: SearchDraft | null };
       tab: SearchInput["kind"];
       policy: string;
       reading: TimelinePlace | null;

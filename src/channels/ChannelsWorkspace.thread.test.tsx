@@ -1164,6 +1164,78 @@ test("search results keep the underlying thread selected until the user returns 
   expect(await within(restored).findByText(reply.message)).toBeTruthy();
 });
 
+test.each(["/search", "/search fixture"])(
+  "%s keeps its originating reply field and query through delayed draft preparation",
+  async (command) => {
+    const account = mount(true, true, { fileActions: {} });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const reply = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    const write = deferred<void>();
+    const zone = deferred<string>();
+    const save = account.saveDraft.getMockImplementation();
+    expect.assert(save !== undefined);
+    account.saveDraft.mockImplementationOnce(async (request) => {
+      await write.promise;
+      return save(request);
+    });
+    account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+    reply.focus();
+    fireEvent.change(reply, { target: { value: command } });
+    fireEvent.click(pane.getByRole("button", { name: "Run command" }));
+    await waitFor(() =>
+      expect(account.saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ message: command, rootId: root.id }),
+      ),
+    );
+    const header = screen.getByRole("button", { name: "Search" });
+    header.focus();
+    if (command === "/search") {
+      await act(async () => write.resolve());
+      const editor = within(await screen.findByRole("dialog"));
+      fireEvent.keyDown(editor.getByRole("searchbox"), { key: "Escape" });
+      expect(document.activeElement).toBe(reply);
+      return;
+    }
+    fireEvent.click(header);
+    const previous = within(await screen.findByRole("dialog"));
+    fireEvent.click(previous.getByRole("button", { name: "Files" }));
+    fireEvent.change(previous.getByRole("searchbox"), {
+      target: { value: "separate header draft" },
+    });
+    await act(async () => write.resolve());
+    await waitFor(() =>
+      expect(account.readSearchTimezone).toHaveBeenCalledOnce(),
+    );
+    const pending = within(screen.getByRole("dialog"));
+    expect(pending.getByRole<HTMLInputElement>("searchbox").value).toBe(
+      "fixture",
+    );
+    expect(
+      pending.getByRole<HTMLButtonElement>("button", {
+        name: "Messages",
+        pressed: true,
+      }).disabled,
+    ).toBe(true);
+    await act(async () => zone.resolve("UTC"));
+    await screen.findByText("Found in search");
+    fireEvent.click(header);
+    const restored = within(await screen.findByRole("dialog"));
+    expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+      "separate header draft",
+    );
+    expect(
+      restored.getByRole("button", { name: "Files", pressed: true }),
+    ).toBeTruthy();
+  },
+);
+
 test("a search accepted from a reply clears only that draft when the results replace its editor", async () => {
   // Let React commit the results before the caller awaiting the search resumes.
   let finishSearch!: () => void;
@@ -3054,7 +3126,10 @@ test("one return at a time preserves search, thread and channel, including each 
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(panel.isConnected).toBe(true);
   const step = () => (activeBack ? act(() => activeBack()) : handleEscape());
-  fireEvent.click(within(panel).getByRole("button", { name: /Edit.*winter/i }));
+  const editQuery = within(panel).getByRole("button", {
+    name: /Edit.*winter/i,
+  });
+  fireEvent.click(editQuery);
   const form = within(await screen.findByRole("dialog"));
   fireEvent.change(form.getByRole("searchbox"), {
     target: { value: "unsubmitted" },
@@ -3066,7 +3141,7 @@ test("one return at a time preserves search, thread and channel, including each 
     panel,
   );
   expect(readSearchTimezone).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(editQuery);
   step();
   const restored = await screen.findByRole("complementary", { name: "Thread" });
   expect(
