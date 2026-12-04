@@ -327,3 +327,63 @@ test("a restored draft resolves the signed type of an extensionless document", a
   );
   expect(connection.saveMessageFile).not.toHaveBeenCalled();
 });
+
+test("an open restored draft keeps its confirmed document offline and withdraws it after a denied recheck", async () => {
+  const file = { id: "f".repeat(26), name: "manual.md", size: 25 };
+  let deny!: (error: Error) => void;
+  const recheck = new Promise<string>((_, reject) => {
+    deny = reject;
+  });
+  const readMessageDocument = vi
+    .fn()
+    .mockResolvedValueOnce("# Private instructions")
+    .mockImplementation((_post, _file, online) =>
+      online ? recheck : Promise.reject(Error("No local grant")),
+    );
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi
+      .fn()
+      .mockResolvedValue({
+        postId: null,
+        file: { ...file, mimeType: "text/markdown" },
+      }),
+    readMessageDocument,
+  };
+  const fixture = (online: boolean) => (
+    <DraftPreviewFixture connection={connection} file={file} online={online} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: file.name }),
+  );
+  const modal = within(
+    await within(document.body).findByRole("dialog", { name: file.name }),
+  );
+  const heading = await modal.findByRole("heading", {
+    name: "Private instructions",
+  });
+  const reader = modal.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 137;
+  view.rerender(fixture(false));
+  expect(modal.queryByRole("heading", { name: "Private instructions" })).toBe(
+    heading,
+  );
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  view.rerender(fixture(true));
+  expect(readMessageDocument).toHaveBeenCalledTimes(2);
+  expect(modal.queryByRole("heading", { name: "Private instructions" })).toBe(
+    heading,
+  );
+  expect(reader.scrollTop).toBe(137);
+  await act(async () => deny(Error("Access denied")));
+  await modal.findByRole("alert");
+  view.rerender(fixture(false));
+  expect(
+    modal.queryByRole("heading", { name: "Private instructions" }),
+  ).toBeNull();
+  expect(readMessageDocument).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
