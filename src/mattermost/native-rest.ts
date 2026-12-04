@@ -1664,6 +1664,7 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
+      _viewChannel?: () => string | null,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -3147,6 +3148,12 @@ export async function openAccountRestConnection(
           ),
         signal,
       );
+    },
+    async discardChannelHistory(channelId: string) {
+      await readWhileOpen(() =>
+        invoke<void>("discard_channel_history", { rid, channelId }),
+      );
+      historyChanges.notify(channelId);
     },
     subscribeToChannelHistory: historyChanges.subscribe,
     notifyChannelHistoryChanged(channelId: string) {

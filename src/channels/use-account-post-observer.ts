@@ -48,6 +48,7 @@ function changedChannels(notice: WorkspaceNotice) {
 
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
+  channelId?: string | null;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
@@ -263,6 +264,7 @@ export function useAccountPostObserver(
             }
           },
           connectionChanged,
+          () => active.current?.channelId ?? null,
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

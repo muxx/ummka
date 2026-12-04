@@ -32,8 +32,27 @@ function channelViewDelivery(
   apply: Listener[0],
   stop: AbortSignal,
   fail: (error: unknown) => void,
+  viewChannel: Listener[5],
+  discardHistory: Connection["discardChannelHistory"],
 ) {
   const backlog: Notice[] = [];
+  const recoveryLimit = 128;
+  let recoverUnreadChannel: string | undefined;
+  const invalid = new Set<string>();
+  let discarding: Promise<void> | undefined;
+  function discardOverflow() {
+    if (!invalid.size || discarding) return discarding;
+    async function discard() {
+      for (const channel of invalid) {
+        await discardHistory(channel);
+        invalid.delete(channel);
+      }
+    }
+    discarding = discard().finally(() => {
+      discarding = undefined;
+    });
+    return discarding;
+  }
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
   const changed = new Map<string, Post>();
@@ -49,11 +68,24 @@ function channelViewDelivery(
   function preservePosts(notice: Notice | undefined) {
     if (notice?.kind !== "posts") return;
     for (const change of notice.changes) {
+      if (viewChannel && change.channelId !== viewChannel()) continue;
       if (changed.get(change.postId)?.kind === "deleted") continue;
       if (change.kind === "created") posted.set(change.postId, change);
       else {
         if (change.kind === "deleted") posted.delete(change.postId);
         changed.set(change.postId, change);
+      }
+      if (changed.size + posted.size > recoveryLimit) {
+        recoverUnreadChannel = change.channelId;
+        for (const row of changed.values()) invalid.add(row.channelId);
+        // Keep both ends of the live interval. The unread and latest pages
+        // supply confirmed timestamps and authors for the jump after recovery.
+        const first = posted.values().next().value;
+        const last = change.kind === "created" ? change : undefined;
+        changed.clear();
+        posted.clear();
+        if (first) posted.set(first.postId, first);
+        if (last) posted.set(last.postId, last);
       }
     }
   }
@@ -84,10 +116,16 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
+        if (invalid.size) {
+          await discardOverflow();
+          continue;
+        }
         if (changed.size) {
           notice = takeBatch(changed);
         } else if (snapshot) {
-          notice = { kind: "reconcile" };
+          notice = recoverUnreadChannel
+            ? { kind: "reconcile", recoverUnreadChannel }
+            : { kind: "reconcile" };
           snapshot = false;
         } else if (posted.size) {
           notice = takeBatch(posted);
@@ -97,6 +135,12 @@ function channelViewDelivery(
           return;
         }
         await apply(notice, stop);
+        if (
+          notice.kind === "reconcile" &&
+          !snapshot &&
+          notice.recoverUnreadChannel === recoverUnreadChannel
+        )
+          recoverUnreadChannel = undefined;
       }
     } catch (error) {
       if (stop.aborted) return;
@@ -105,6 +149,8 @@ function channelViewDelivery(
         return;
       }
       compact(notice);
+      // Compaction can also follow a failed view read after its receipt was acknowledged.
+      void discardOverflow()?.catch(() => {});
       timer = setTimeout(() => {
         timer = undefined;
         void drain();
@@ -118,10 +164,20 @@ function channelViewDelivery(
     start: drain,
     receive(notice: Notice) {
       if (stop.aborted) return;
+      if (notice.kind === "posts" && viewChannel) {
+        const channel = viewChannel();
+        const changes = notice.changes.filter(
+          (change) => change.channelId === channel,
+        );
+        if (!changes.length) return;
+        notice = { kind: "posts", changes };
+      }
       if (backlog.length >= 64) compact();
       if (snapshot) preservePosts(notice);
       else backlog.push(notice);
+      const local = discardOverflow();
       void drain();
+      return local;
     },
   };
 }
@@ -167,7 +223,7 @@ function shareAccountEvents(
         async (notice, delivery) => {
           if (signal.aborted || delivery.aborted) return;
           listener.notice(account, notice, delivery);
-          deliveryToView?.receive(notice);
+          await deliveryToView?.receive(notice);
         },
         signal,
         (value) => {
@@ -229,7 +285,13 @@ function shareAccountEvents(
       args[2]?.(socket);
       args[4]?.(reader);
       if (policy) args[3]?.(policy);
-      deliveryToView = channelViewDelivery(args[0], stop, rejectView);
+      deliveryToView = channelViewDelivery(
+        args[0],
+        stop,
+        rejectView,
+        args[5],
+        connection.discardChannelHistory,
+      );
       void deliveryToView.start();
       await finished;
     } finally {

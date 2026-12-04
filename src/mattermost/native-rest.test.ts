@@ -1453,6 +1453,7 @@ test("opens a native account by installation and user ID", async () => {
     "deleteOwnPost",
     "deleteScheduledPost",
     "deleteSyncedDraft",
+    "discardChannelHistory",
     "dismissPendingPost",
     "editOwnPostMessage",
     "executeServerCommand",

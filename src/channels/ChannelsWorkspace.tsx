@@ -3747,6 +3747,7 @@ export function ChannelsWorkspace({
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target: OpenEventTarget = {
+      channelId: eventChannel,
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3800,7 +3801,14 @@ export function ChannelsWorkspace({
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
+  }, [
+    eventSlot,
+    eventLocation,
+    eventChannel,
+    retryEvents,
+    connection,
+    timeline.viewport,
+  ]);
 
   const readingBackVisible =
     page === "conversation" &&
