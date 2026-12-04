@@ -46,4 +46,5 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 ## Docs
 
 - Write repository documentation in English. Workspace documents follow their directory's rules.
+- Follow the [release guide](docs/releasing.md) when publishing a new version.
 - Keep the README to the introduction, advantages, unsupported features, and installation. Emoji are welcome. Follow Maxim Ilyakhov's *Write, Cut* and use lists or diagrams when they help.
