@@ -442,6 +442,12 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     const search = within(header)
       .getByRole("button", { name: "Search in this conversation" })
       .getBoundingClientRect();
+    checkPixels("Conversation search width", search.width, isAndroid ? 44 : 32);
+    checkPixels(
+      "Conversation search height",
+      search.height,
+      isAndroid ? 44 : 32,
+    );
     checkPixels(
       "Gap between Members and Search",
       search.left - headerMembers.getBoundingClientRect().right,

@@ -1469,7 +1469,7 @@ export function ChannelsWorkspace({
       showResults: () => {
         if (drawerOpener) setPage("conversation");
       },
-      beforeOpen: () => {
+      beforeSearch: () => {
         setInfoChannel(null);
         collections.close(false);
         setChannelMenuOpen(null);
@@ -4043,7 +4043,10 @@ export function ChannelsWorkspace({
   const displayedRoom = inbox.visible ? inboxRoom : channel;
   const searchableRoom = inbox.visible
     ? (inboxRoom ?? null)
-    : channelVisible && !directoryDenied && !historyDenied && !draftRoomHidden
+    : (channelVisible || collectionDestination) &&
+        !directoryDenied &&
+        !historyDenied &&
+        !draftRoomHidden
       ? channel
       : null;
   const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -5199,7 +5202,7 @@ export function ChannelsWorkspace({
                 {searchableRoom && (
                   <button
                     type="button"
-                    className="channels-icon-action pane-header-action"
+                    className="channels-icon-action pane-header-action conversation-search-action"
                     aria-haspopup="dialog"
                     aria-label={searchCopy[language].conversation}
                     data-tooltip={searchCopy[language].conversation}

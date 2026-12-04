@@ -1729,6 +1729,39 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
   expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
 });
 
+test("the header and shortcut scope a conversation reached from Saved messages", async () => {
+  fixture();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Saved root preview/ }),
+  );
+  await screen.findByRole("button", { name: "Back to saved messages" });
+  const opener = await screen.findByRole("button", {
+    name: "Search in this conversation",
+  });
+  for (const action of ["header", "shortcut"]) {
+    if (action === "header") fireEvent.click(opener);
+    else
+      fireEvent.keyDown(opener, {
+        key: "F",
+        code: "KeyF",
+        shiftKey: true,
+        metaKey: buildPlatform.usesMacOSOverlay,
+        ctrlKey: !buildPlatform.usesMacOSOverlay,
+      });
+    const field = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(field.value).toBe("in:Design ");
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(
+      screen.getByRole("button", { name: "Back to saved messages" }),
+    ).toBeTruthy();
+  }
+});
+
 test.each([root, reply])(
   "opens a saved root or collapsed reply by ID, then returns to its scroll position and channel draft $id",
   async (target) => {

@@ -132,7 +132,7 @@ export function useWorkspaceSearch(
     cancelOpening: () => void;
     stop: () => void;
     clear: () => void;
-    beforeOpen?: () => void;
+    beforeSearch?: () => void;
     showResults?: () => void;
   },
 ) {
@@ -360,8 +360,7 @@ export function useWorkspaceSearch(
     opener: HTMLElement | null,
     initial = slot.current ?? currentQuery(),
   ) {
-    navigation.beforeOpen?.();
-    abandonDestination();
+    navigation.cancelOpening();
     openForm(initial, slot, opener);
   }
   async function run(query: SearchInput, options: SearchRun) {
@@ -376,6 +375,7 @@ export function useWorkspaceSearch(
         !isAvailableScope(knownTeams, query.scope?.id ?? null))
     )
       return false;
+    navigation.beforeSearch?.();
     abandonDestination();
     const focus = options.owner === "results" ? options.focus : undefined;
     const interrupted = !panel && request.current?.owner === "results";
@@ -553,7 +553,6 @@ export function useWorkspaceSearch(
         onOpened();
         return true;
       }
-      navigation.beforeOpen?.();
       const query = { ...currentQuery(), terms: argument };
       openForm(query, { current: null }, opener);
       return run(query, { owner: "dialog", origin, onOpened });

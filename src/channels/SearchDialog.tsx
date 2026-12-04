@@ -257,7 +257,6 @@ export function SearchDialog({
   useLayoutEffect(() => {
     const modal = dialog.current;
     modal?.showModal();
-    input.current?.focus();
     const trigger = anchor.current;
     function place() {
       if (!modal) return;
@@ -280,6 +279,7 @@ export function SearchDialog({
       modal.style.width = width + "px";
     }
     place();
+    input.current?.focus();
     window.addEventListener("resize", place);
     const observer = new ResizeObserver(place);
     if (trigger) observer.observe(trigger);
