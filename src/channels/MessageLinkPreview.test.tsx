@@ -102,6 +102,43 @@ function renderQuote(
   );
 }
 
+test("reprojecting the same permalink keeps its card mounted and does not issue another read", async () => {
+  const account = {
+    connection: {
+      readPermalinkPost: vi.fn().mockResolvedValue(source),
+      readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
+      readVisibleProfiles: vi.fn().mockResolvedValue([]),
+      subscribeToChannelHistory: vi.fn(() => () => {}),
+    },
+    online: true,
+    nameFormat: "username" as const,
+    team: "sever",
+  };
+  const nav = { serverUrl: "https://chat.test", open: vi.fn() };
+  const row = () => (
+    <PublishedLinkNavigation value={nav}>
+      <PermalinkAccount value={account}>
+        <MessageLinkPreview
+          card={{ fields: [], linkPreview: { ...reference } }}
+          images={null}
+          language="en"
+          post={post}
+        />
+      </PermalinkAccount>
+    </PublishedLinkNavigation>
+  );
+  const view = render(row());
+  const body = await screen.findByText("Private release");
+  const calls = account.connection.readPermalinkPost.mock.calls.length;
+  account.connection.readPermalinkPost.mockImplementation(
+    () => new Promise(() => {}),
+  );
+  view.rerender(row());
+  expect(screen.queryByText("Private release")).toBe(body);
+  expect(account.connection.readPermalinkPost).toHaveBeenCalledTimes(calls);
+  expect(account.connection.subscribeToChannelHistory).toHaveBeenCalledTimes(1);
+});
+
 test("a confirmed source denial removes the quote, including when a previous profile read finishes later", async () => {
   const read = vi.fn().mockResolvedValueOnce(source).mockResolvedValue(null);
   let onHistory: (() => void) | undefined;
