@@ -2161,7 +2161,9 @@ test.each([
       // A card below the reading line can temporarily make that line unreachable.
       for (const [shrunkenEnd, move, restoredTop] of [
         [120, 0, 160],
+        [120, 80, 40],
         [120, 30, 90],
+        [120, 9, 111],
         [120, 1, 697],
         [120, 0.5, 697],
         [159, 0, 160],
@@ -7889,6 +7891,131 @@ test.each(["channel", "thread"] as const)(
   },
 );
 
+test.each([
+  { name: "passive clamp", pixels: null },
+  ...(isAndroid
+    ? [
+        { name: "Android at 60 physical pixels", pixels: 60 },
+        { name: "Android at 61 physical pixels", pixels: 61 },
+      ]
+    : []),
+])(
+  "a signed reply preserves the reader's append decision after $name",
+  async ({ pixels }) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const row = (await thread.findByText(reply.message)).closest("article");
+    if (!row) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id: liveReply.postId,
+      userId: foreign,
+      createAt: 300,
+      updateAt: 300,
+      message: "Appended signed reply",
+    };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [reply, peer],
+    });
+    const zoom = pixels === null ? 1 : 4;
+    vi.stubGlobal("devicePixelRatio", 2.625);
+    let extent = 800;
+    const height = () =>
+      extent + (pane.querySelector(`[data-post-id="${peer.id}"]`) ? 240 : 0);
+    const start = pixels === null ? 160 : 600 - pixels / (2.625 * zoom);
+    let offset = start;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 200 * zoom),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, (start + 20 - offset) * zoom, 390, 80 * zoom),
+    );
+    fireEvent.scroll(pane);
+    if (pixels === null) {
+      extent = 320;
+      pane.scrollTop = start;
+      fireEvent.scroll(pane);
+      expect(offset).toBe(120);
+      extent = 800;
+    }
+    await deliver(liveReply);
+    await thread.findByText(peer.message);
+    expect(offset).toBeCloseTo(pixels === 60 ? 840 : start, 4);
+  },
+);
+
+test.each([
+  { id: "z".repeat(26), at: 200, top: 840 },
+  { id: "a".repeat(26), at: 200, top: 591 },
+  { id: "a".repeat(26), at: 201, top: 840 },
+])(
+  "reconciliation replaces a missing reply tail and respects thread order ($id, $at)",
+  async ({ id, at, top }) => {
+    const { account, openThread, target } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const previous = (await thread.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!previous) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id,
+      userId: foreign,
+      message: "Replacement reply",
+      createAt: at,
+      updateAt: at,
+    };
+    account.readThreadPage.mockResolvedValue({ ...page, replies: [peer] });
+    const height = () =>
+      pane.querySelector(`[data-post-id="${id}"]`) ? 1040 : 800;
+    let offset = 591;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(previous, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 595 - offset, 390, 80),
+    );
+    fireEvent.scroll(pane);
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    await thread.findByText(peer.message);
+    expect(thread.queryByText(reply.message)).toBeNull();
+    expect(offset).toBe(top);
+  },
+);
+
 test("a reopened inbox thread follows only its mounted end after resuming", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");
@@ -8056,7 +8183,11 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     await reopened.findByText(restored.message);
     expect(feed.scrollTop).toBe(600);
     expect(row.getBoundingClientRect().top).toBe(30);
-    feed.scrollTop = feed.scrollHeight;
+    // A later pending row remains last while the new signed reply is inserted before it.
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    feed.scrollTop = feed.scrollHeight - feed.clientHeight - 9;
     fireEvent.scroll(feed);
     received = [...received, following];
     await deliver({
@@ -8149,7 +8280,8 @@ test("a tall latest channel retains its signed tail during and after minimizatio
       scrollHeight: {
         get: () =>
           840 +
-          24 *
+          // Two hidden arrivals leave the reader outside the mobile follow distance.
+          40 *
             [...newcomers, afterRestore].filter(({ id }) =>
               pane.querySelector(`[data-post-id="${id}"]`),
             ).length,
