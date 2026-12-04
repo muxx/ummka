@@ -258,7 +258,7 @@ test("the mounted view receives posts after a recoverable reader restart", async
     await vi.advanceTimersByTimeAsync(1000);
     const event = { kind: "posts", changes: [] } as const;
     await send({ ...event, changes: [] }, mounted.signal);
-    expect(view).toHaveBeenLastCalledWith(event, mounted.signal);
+    expect(view).toHaveBeenLastCalledWith(event, expect.any(AbortSignal));
     mounted.abort();
     await watching;
     await lease.close();
@@ -328,7 +328,8 @@ test("a partially replayed batch backs off across short-lived readers", async ()
     const watching = lease.observeChannelEvents(view, mounted.signal);
     async function replay() {
       await receive({ kind: "reconcile" }, mounted.signal);
-      await receive({ kind: "posts", changes: [] }, mounted.signal).catch(fail);
+      await receive({ kind: "posts", changes: [] }, mounted.signal);
+      fail("network");
       await vi.advanceTimersByTimeAsync(0);
     }
     await replay();
@@ -353,7 +354,7 @@ test("a partially replayed batch backs off across short-lived readers", async ()
 });
 
 test.each([false, true])(
-  "a healthy reader holds its first receipt while the mounted view retries its snapshot (detach: %s)",
+  "view snapshot recovery acknowledges consecutive account receipts (detach: %s)",
   async (detach) => {
     vi.useFakeTimers();
     try {
@@ -370,28 +371,48 @@ test.each([false, true])(
         close: vi.fn(async () => {}),
         observeChannelEvents,
       } as unknown as Account);
-      const pool = accountEventConnections({
-        opened: vi.fn(),
-        closed: vi.fn(),
-        notice: vi.fn(),
-      });
+      const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+      const pool = accountEventConnections(listener);
       const lease = await pool.acquire("north", "u");
       const mounted = new AbortController();
-      const apply = vi.fn(async () => {}).mockRejectedValueOnce("network");
+      const snapshot = deferred<void>();
+      const apply = vi
+        .fn(async () => {})
+        .mockRejectedValueOnce("network")
+        .mockImplementationOnce(() => snapshot.promise);
       const watching = lease.observeChannelEvents(apply, mounted.signal);
-      const post = { kind: "posts", changes: [] } as const;
-      const delivery = receive(
-        { ...post, changes: [] },
-        new AbortController().signal,
-      );
       await vi.advanceTimersByTimeAsync(0);
+      const receipt = (id: string) =>
+        receive(
+          {
+            kind: "posts",
+            changes: [
+              { kind: "deleted", channelId: "c", postId: id, rootId: null },
+            ],
+          },
+          mounted.signal,
+        );
+      await receipt("first");
+      await receipt("second");
+      expect(listener.notice).toHaveBeenCalledTimes(2);
+      expect(apply).toHaveBeenCalledTimes(1);
       if (detach) mounted.abort();
       await vi.advanceTimersByTimeAsync(1000);
-      await delivery;
+      if (!detach) {
+        await receipt("during-snapshot");
+        expect(apply).toHaveBeenCalledTimes(2);
+      }
+      snapshot.resolve();
+      await vi.advanceTimersByTimeAsync(0);
       if (detach) expect(apply).toHaveBeenCalledOnce();
       else {
         expect(apply).toHaveBeenCalledTimes(3);
-        expect(apply).toHaveBeenLastCalledWith(post, expect.any(AbortSignal));
+        expect(apply).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            changes: [expect.objectContaining({ postId: "during-snapshot" })],
+          }),
+          expect.any(AbortSignal),
+        );
       }
       expect(observeChannelEvents).toHaveBeenCalledOnce();
       mounted.abort();
@@ -403,3 +424,33 @@ test.each([false, true])(
     }
   },
 );
+
+test("every retired reader and discovery removes its online callback explicitly", async () => {
+  const adds = vi.spyOn(window, "addEventListener");
+  const removes = vi.spyOn(window, "removeEventListener");
+  try {
+    vi.mocked(getCurrentAccountId).mockResolvedValue(null);
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime: new AbortController().signal,
+      close: vi.fn(async () => {}),
+      observeChannelEvents: () => new Promise<void>(() => {}),
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    pool.reconcile(["north", "south"], "north", true);
+    pool.reconcile(["north", "south"], "north", true);
+    pool.close();
+    await lease.close();
+    const online = adds.mock.calls.filter(([name]) => name === "online");
+    expect(online).toHaveLength(3);
+    for (const [, callback] of online)
+      expect(removes).toHaveBeenCalledWith("online", callback);
+  } finally {
+    adds.mockRestore();
+    removes.mockRestore();
+  }
+});

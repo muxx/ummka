@@ -25,6 +25,70 @@ export type AccountEventListener = {
   closed: (serverUrl: string, userId: string) => void;
 };
 
+// A slow Channels read must never hold the account's native receipt cursor.
+function channelViewDelivery(
+  apply: Listener[0],
+  stop: AbortSignal,
+  fail: (error: unknown) => void,
+) {
+  const backlog: Notice[] = [];
+  let snapshot = true;
+  let active = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  stop.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timer);
+      backlog.length = 0;
+    },
+    { once: true },
+  );
+
+  async function drain() {
+    if (active || stop.aborted || timer !== undefined) return;
+    active = true;
+    try {
+      while (!stop.aborted) {
+        const notice = snapshot
+          ? ({ kind: "reconcile" } as const)
+          : backlog.shift();
+        if (!notice) return;
+        snapshot = false;
+        await apply(notice, stop);
+        delay = 1000;
+      }
+    } catch (error) {
+      if (stop.aborted) return;
+      if (typeof directoryProblem(error) === "string") {
+        fail(error);
+        return;
+      }
+      snapshot = true;
+      backlog.length = 0;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void drain();
+      }, delay);
+      delay = Math.min(delay * 2, 60_000);
+    } finally {
+      active = false;
+    }
+  }
+  return {
+    start: drain,
+    receive(notice: Notice) {
+      if (stop.aborted || snapshot) return;
+      // Replace an overrun view backlog with a fresh server snapshot.
+      if (backlog.length >= 64) {
+        backlog.length = 0;
+        snapshot = true;
+      } else backlog.push(notice);
+      void drain();
+    },
+  };
+}
+
 // A server keeps one native event reader while its Channels view comes and goes.
 function shareAccountEvents(
   connection: Connection,
@@ -39,7 +103,7 @@ function shareAccountEvents(
   };
   const signal = AbortSignal.any([lifetime, connection.lifetime]);
   let view: Listener | undefined;
-  let attached: Promise<void> = Promise.resolve();
+  let deliveryToView: ReturnType<typeof channelViewDelivery> | undefined;
   let policy:
     | Extract<
         Parameters<NonNullable<Listener[3]>>[0],
@@ -63,19 +127,9 @@ function shareAccountEvents(
     running = connection
       .observeChannelEvents(
         async (notice, delivery) => {
-          const target = view;
-          if (!signal.aborted && !delivery.aborted)
-            listener.notice(account, notice, delivery);
-          try {
-            if (target && !target[1].aborted) {
-              await attached;
-              if (view === target && !target[1].aborted && !delivery.aborted)
-                await target[0](notice, delivery);
-            }
-          } catch (error) {
-            // Leaving a view cannot cancel the account's native receipt.
-            if (!target?.[1].aborted) throw error;
-          }
+          if (signal.aborted || delivery.aborted) return;
+          listener.notice(account, notice, delivery);
+          deliveryToView?.receive(notice);
         },
         signal,
         (value) => {
@@ -110,31 +164,9 @@ function shareAccountEvents(
       });
   }
 
-  async function reconcileView(apply: Listener[0], stop: AbortSignal) {
-    let delay = 1000;
-    while (!stop.aborted) {
-      try {
-        await apply({ kind: "reconcile" }, stop);
-        return;
-      } catch (error) {
-        if (stop.aborted || typeof directoryProblem(error) === "string")
-          throw error;
-      }
-      await new Promise<void>((resolve) => {
-        const snapshotTimer = setTimeout(finish, delay);
-        function finish() {
-          clearTimeout(snapshotTimer);
-          stop.removeEventListener("abort", finish);
-          resolve();
-        }
-        stop.addEventListener("abort", finish, { once: true });
-      });
-      delay = Math.min(delay * 2, 60_000);
-    }
-  }
-
   async function watch(...args: Listener): Promise<void> {
-    const stop = AbortSignal.any([args[1], signal]);
+    const scope = new AbortController();
+    const stop = AbortSignal.any([args[1], signal, scope.signal]);
     if (stop.aborted) {
       if (!args[1].aborted && failure) throw failure.error;
       return;
@@ -143,8 +175,10 @@ function shareAccountEvents(
       throw new Error("Account view already attached");
     view = args;
     let detach!: () => void;
+    let rejectView!: (error: unknown) => void;
     const finished = new Promise<void>((resolve, reject) => {
       detach = resolve;
+      rejectView = reject;
       failView = reject;
       stop.addEventListener("abort", detach, { once: true });
     });
@@ -153,19 +187,25 @@ function shareAccountEvents(
       args[2]?.(socket);
       args[4]?.(reader);
       if (policy) args[3]?.(policy);
-      // The view may retire while its first snapshot is in flight.
-      attached = Promise.race([finished, reconcileView(args[0], stop)]);
-      await attached;
+      deliveryToView = channelViewDelivery(args[0], stop, rejectView);
+      void deliveryToView.start();
       await finished;
     } finally {
+      scope.abort();
       stop.removeEventListener("abort", detach);
       if (view === args) {
         view = undefined;
+        deliveryToView = undefined;
         failView = undefined;
       }
     }
   }
-  window.addEventListener("online", start, { signal });
+  window.addEventListener("online", start);
+  signal.addEventListener(
+    "abort",
+    () => window.removeEventListener("online", start),
+    { once: true },
+  );
   listener.opened(account);
   start();
   return account.connection;
@@ -309,10 +349,17 @@ export function accountEventConnections(listener: AccountEventListener) {
             });
         }
         background.set(server, { retry, lookup });
-        window.addEventListener("online", retry, { signal });
-        signal.addEventListener("abort", () => clearTimeout(timer), {
-          once: true,
-        });
+        window.addEventListener("online", retry);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            window.removeEventListener("online", retry);
+          },
+          {
+            once: true,
+          },
+        );
         retry();
       }
     },
