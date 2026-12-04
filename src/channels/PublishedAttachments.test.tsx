@@ -852,6 +852,49 @@ test("Channel Files keeps an open signed document with a source post absent from
   );
 });
 
+test("Channel Files checks the signed descriptor before reusing a locally authorized cached document", async () => {
+  const file = { id: a, name: "guide.md", mimeType: "text/markdown" };
+  let deny!: (error: Error) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ file, postId: b })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+  const readMessageDocument = vi.fn().mockResolvedValue("# Cached manual");
+  const connection = {
+    readMessageDocument,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel online={online} connection={connection} read={read} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const heading = await screen.findByRole("heading", { name: "Cached manual" });
+  const reader = screen.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 111;
+  view.rerender(fixture(false));
+  view.rerender(fixture(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: "Cached manual" })).toBe(heading);
+  expect(reader.scrollTop).toBe(111);
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+});
+
 test("retrying a failed signed read keeps the same gallery open", async () => {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const read = vi

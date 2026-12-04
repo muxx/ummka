@@ -376,8 +376,13 @@ export function AttachmentPreview({
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const { online, activeScope } = window;
   const known = postId !== undefined && hasDetails(file);
-  const [cachedPhoto, setCachedPhoto] = useState(() =>
-    !online && !known && file.hasPreviewImage && !file.archived ? file : null,
+  const [cachedDescriptor, setCachedDescriptor] = useState<{
+    file: PublishedFile;
+    postId: string | null;
+  } | null>(() =>
+    !online && !known && file.hasPreviewImage && !file.archived
+      ? { file, postId: null }
+      : null,
   );
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
   const load = useEffectEvent(read);
@@ -385,12 +390,17 @@ export function AttachmentPreview({
     window.sessionIssue(issue),
   );
   if (!online && attempt) setAttempt(0);
-  if (!online && !known && state.kind === "ready" && isPicture(state.file)) {
-    setCachedPhoto(state.file);
+  if (
+    !online &&
+    !known &&
+    state.kind === "ready" &&
+    (isPicture(state.file) || textFormat(state.file))
+  ) {
+    setCachedDescriptor(state);
     setState({ kind: "loading" });
   }
   useEffect(() => {
-    if (known || (!attempt && !cachedPhoto) || !online) return;
+    if (known || (!attempt && !cachedDescriptor) || !online) return;
     const request = new AbortController();
     setState({ kind: "loading" });
     void load(request.signal).then(
@@ -426,23 +436,19 @@ export function AttachmentPreview({
       },
     );
     return () => request.abort();
-  }, [known, attempt, online, cachedPhoto]);
-  const cachedImage =
-    cachedPhoto &&
+  }, [known, attempt, online, cachedDescriptor]);
+  const heldDescriptor =
     !cachedAccessRevoked &&
-    (state.kind === "loading" || state.kind === "failure");
-  const displayed = known
-    ? file
-    : cachedImage
-      ? cachedPhoto
-      : state.kind === "ready"
-        ? state.file
-        : null;
+    (state.kind === "loading" || state.kind === "failure")
+      ? cachedDescriptor
+      : null;
+  const descriptor = state.kind === "ready" ? state : heldDescriptor;
+  const displayed = known ? file : descriptor?.file;
   const name = displayed?.name?.trim() || fallback;
   const inThread = Boolean(selection.button.closest(".thread-feed"));
   const status = !online
     ? "offline"
-    : !attempt && !cachedPhoto
+    : !attempt && !cachedDescriptor
       ? state.kind === "idle"
         ? "idle"
         : "ready"
@@ -453,9 +459,9 @@ export function AttachmentPreview({
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
-  const resolvedPost = postId ?? (state.kind === "ready" ? state.postId : null);
+  const resolvedPost = postId ?? descriptor?.postId ?? null;
   const save =
-    displayed && !displayed.archived && saveFile
+    displayed && !displayed.archived && !(online && heldDescriptor) && saveFile
       ? (signal: AbortSignal) =>
           window.saveOriginal(resolvedPost, displayed, name, signal, workspace)
       : undefined;
@@ -583,6 +589,15 @@ export function AttachmentPreview({
       {language === "ru" ? "К сообщению" : "Go to message"}
     </button>
   );
+  const refreshFailure =
+    online && heldDescriptor && state.kind === "failure" ? (
+      <span className="attachment-status">
+        <span role="status">{text.failure}</span>
+        <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+          {text.retry}
+        </button>
+      </span>
+    ) : null;
   if (!preview)
     return (
       <div ref={inlineStatus} className="attachment-status" role="status">
@@ -696,21 +711,14 @@ export function AttachmentPreview({
             language={language}
             close={() => window.close(selection.row)}
           >
-            {online && cachedImage && state.kind === "failure" ? (
-              <span className="attachment-status">
-                <span role="status">{text.failure}</span>
-                <button type="button" onClick={() => setAttempt((n) => n + 1)}>
-                  {text.retry}
-                </button>
-              </span>
-            ) : (
+            {refreshFailure ?? (
               <FileImage
                 key={displayed.id}
                 file={displayed}
                 variant="preview"
                 language={language}
                 workspace={workspace}
-                authorized={!cachedImage}
+                authorized={!heldDescriptor}
               />
             )}
           </ImageStage>
@@ -750,13 +758,14 @@ export function AttachmentPreview({
               </button>
             </div>
           </MediaHeader>
+          {refreshFailure}
           <MediaDocument
             signedDescriptor={!known}
             workspace={workspace}
             read={readDocument}
             postId={resolvedPost}
             fileId={file.id}
-            online={online}
+            online={online && !heldDescriptor}
             language={language}
             raw={raw}
             format={format}

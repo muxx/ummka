@@ -1,4 +1,10 @@
-import { act, fireEvent, render, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type {
   ImageAddress,
@@ -371,7 +377,7 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
   );
   expect(readMessageDocument).toHaveBeenCalledTimes(1);
   view.rerender(fixture(true));
-  expect(readMessageDocument).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(readMessageDocument).toHaveBeenCalledTimes(2));
   expect(modal.queryByRole("heading", { name: "Private instructions" })).toBe(
     heading,
   );
