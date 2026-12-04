@@ -57,6 +57,7 @@ import { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ParkedThreadWindow, ThreadReadingPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
+  compareReplies,
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
@@ -73,13 +74,14 @@ import {
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
+  appendedMessagePosition,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   observeTimelineContent,
+  recordTimelineScroll,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
-  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
@@ -1295,12 +1297,17 @@ class ThreadFeed extends Component<FeedProps> {
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: FeedPlace;
-  private lastViewport?: ReturnType<typeof timelineScrollSample>;
+  private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
-    this.lastViewport = timelineScrollSample(pane);
+    this.lastViewport = recordTimelineScroll(
+      pane,
+      this.lastCorrection?.clamped && this.lastCorrection.top === pane.scrollTop
+        ? this.lastViewport?.withinFollowDistance
+        : undefined,
+    );
     if (this.lastCorrection?.top === pane.scrollTop) return;
     this.lastCorrection = undefined;
     this.readingPlace = this.capturePlace() ?? undefined;
@@ -1515,9 +1522,21 @@ class ThreadFeed extends Component<FeedProps> {
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
-    return place
-      ? { place, edge: edge === "up" || edge === "down" ? edge : undefined }
-      : null;
+    if (!place || !pane) return null;
+    const append =
+      previous.state.down.status === "end" &&
+      this.props.state.down.status === "end"
+        ? appendedMessagePosition(
+            pane,
+            previous.messages,
+            this.props.messages,
+            compareReplies,
+          )
+        : undefined;
+    return {
+      place: append ? { ...place, atEnd: append === "end" } : place,
+      edge: edge === "up" || edge === "down" ? edge : undefined,
+    };
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
@@ -1637,7 +1656,11 @@ class ThreadFeed extends Component<FeedProps> {
       pane.scrollTop = place.top;
       // The root can occupy the entire viewport. Keep its requested offset
       // while a smaller range prevents the browser from applying it.
-      this.lastCorrection = { top: pane.scrollTop, remainder: 0 };
+      this.lastCorrection = {
+        top: pane.scrollTop,
+        remainder: 0,
+        clamped: pane.scrollTop !== place.top,
+      };
       const visible = pane.scrollTop === place.top ? this.capturePlace() : null;
       this.readingPlace =
         visible && (visible.id || visible.fragment)
@@ -1752,7 +1775,10 @@ class ThreadFeed extends Component<FeedProps> {
             const pane = this.pane.current;
             if (!pane) return;
             if (isTimelineRangeClamp(pane, this.lastViewport)) {
-              this.lastViewport = timelineScrollSample(pane);
+              this.lastViewport = recordTimelineScroll(
+                pane,
+                this.lastViewport?.withinFollowDistance,
+              );
               return;
             }
             if (this.lastViewport?.top !== pane.scrollTop) {

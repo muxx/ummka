@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
@@ -25,24 +26,36 @@ function scrollRangeRounding(pane: HTMLElement) {
   return 1 + 1 / scale;
 }
 
-export function timelineScrollSample(pane: HTMLElement) {
+// SQLite projection and the rendered list use the same pre-layout reading position.
+const observedScroll = new WeakMap<
+  HTMLElement,
+  ReturnType<typeof recordTimelineScroll>
+>();
+
+export function recordTimelineScroll(
+  pane: HTMLElement,
+  withinFollowDistance = isWithinFollowDistance(pane),
+) {
   const top = pane.scrollTop;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  return {
+  const sample = {
     top,
     maxTop,
+    withinFollowDistance,
     extent:
       top >= maxTop - scrollRangeRounding(pane)
         ? timelineExtent(pane)
         : undefined,
   };
+  observedScroll.set(pane, sample);
+  return sample;
 }
 
 // WebKit can deliver a fractional scroll offset before notifying ResizeObserver.
 // Only a smaller scroll range can clamp an offset that the reader already chose.
 export function isTimelineRangeClamp(
   pane: HTMLElement,
-  previous?: ReturnType<typeof timelineScrollSample>,
+  previous?: ReturnType<typeof recordTimelineScroll>,
 ) {
   if (!previous) return false;
   const top = pane.scrollTop;
@@ -64,7 +77,7 @@ export function isTimelineRangeClamp(
 
 export function isTimelineScrollPosition(
   pane: HTMLElement,
-  previous: ReturnType<typeof timelineScrollSample>,
+  previous: ReturnType<typeof recordTimelineScroll>,
 ) {
   return (
     pane.scrollTop === previous.top || isTimelineRangeClamp(pane, previous)
@@ -106,6 +119,93 @@ export function isReadingVisible(pane: HTMLElement) {
 
 export function isTimelineAtEnd(pane: HTMLElement) {
   return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+}
+
+// The native inverted list compares its offset in Android pixels or iOS points.
+export function isWithinFollowDistance(pane: HTMLElement) {
+  const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  const density = isAndroid ? window.devicePixelRatio : 1;
+  const scale = density * (pane.currentCSSZoom ?? 1);
+  const limit = isMobile ? 60 / scale : 10;
+  if (Math.abs(distance - limit) > scrollRangeRounding(pane))
+    return distance <= limit;
+  // Only the cutoff needs the engine's exact maximum. The real pane stays put.
+  const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
+  const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
+  if (isAndroid) return Math.round(exact * scale) <= 60;
+  // CSSOM can expose two float32 offsets whose subtraction crosses the inclusive
+  // cutoff. Allow their rounding error, bounded below one physical scroll step.
+  const rounding = Math.min(
+    (Math.abs(pane.scrollTop) + Math.abs(maximum ?? pane.scrollTop)) * 2 ** -24,
+    0.5 / (window.devicePixelRatio * (pane.currentCSSZoom ?? 1)),
+  );
+  return exact <= limit + rounding;
+}
+
+function followsLiveEnd(pane: HTMLElement) {
+  if (!isReadingVisible(pane)) return false;
+  const saved = observedScroll.get(pane);
+  return saved && isTimelineScrollPosition(pane, saved)
+    ? saved.withinFollowDistance
+    : isWithinFollowDistance(pane);
+}
+
+type RowIdentity = {
+  id: string;
+  localId?: string;
+  outgoing?: unknown;
+  createAt: number;
+};
+
+function sameRow(a: RowIdentity, b: RowIdentity) {
+  return (
+    a.id === b.id ||
+    a.id === b.localId ||
+    a.localId === b.id ||
+    (a.localId !== undefined && a.localId === b.localId)
+  );
+}
+
+/** An ordinary layout update keeps its existing anchor. Only an append chooses a new position. */
+export function appendedMessagePosition(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+  compareMissingTail = (a: RowIdentity, b: RowIdentity) =>
+    a.createAt - b.createAt,
+) {
+  const prior = previous.at(-1),
+    tail = next.at(-1);
+  if (
+    !tail ||
+    previous === next ||
+    !isReadingVisible(pane) ||
+    (prior && !prior.outgoing && !tail.outgoing && sameRow(prior, tail))
+  )
+    return;
+  // Published replies may arrive immediately before a pending local message.
+  // Match confirmations to the pending row even if several arrive in one commit.
+  let published = prior;
+  for (let i = previous.length - 2; published?.outgoing; i--)
+    published = previous[i];
+  const boundary = published
+    ? next.findIndex((row) => sameRow(row, published))
+    : -1;
+  const known = new Set(
+    previous.flatMap((row) => (row.localId ? [row.id, row.localId] : [row.id])),
+  );
+  const added = next
+    .slice(boundary + 1)
+    .some(
+      (row) =>
+        (boundary >= 0 ||
+          !published ||
+          compareMissingTail(row, published) > 0) &&
+        !known.has(row.id) &&
+        !(row.localId && known.has(row.localId)),
+    );
+  if (!added) return;
+  return followsLiveEnd(pane) ? "end" : "anchor";
 }
 
 export function measureTimeline(
@@ -182,9 +282,12 @@ export type ReadingPosition = "latest" | readonly string[];
 export function readingPosition(
   pane: HTMLElement,
   latest: boolean,
+  purpose: "bookmark" | "commit" = "bookmark",
 ): ReadingPosition {
-  const place = measureTimeline(pane, latest);
-  if (place.atBottom && latest) return "latest";
+  if (purpose === "commit" && latest && followsLiveEnd(pane)) return "latest";
+  const bookmarkEnd = purpose === "bookmark" && latest;
+  const place = measureTimeline(pane, bookmarkEnd);
+  if (place.atBottom && bookmarkEnd) return "latest";
   const published = place.anchors
     .filter((anchor) => anchor.published)
     .map((anchor) => anchor.id);

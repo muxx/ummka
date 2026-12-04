@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isAndroid } from "../../src/build-platform.ts";
 import { clampedTimelineOffset } from "../../src/channels/timeline-scroll-range.ts";
+import { isWithinFollowDistance } from "../../src/channels/timeline-viewport.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -50,6 +51,21 @@ function checkTimelineScrollRange() {
         pane.scrollTop = pane.scrollHeight;
         const end = pane.scrollTop;
         if (!end) throw Error("Expected an overflowing test timeline");
+        const scale = window.devicePixelRatio * (pane.currentCSSZoom ?? 1);
+        for (const distance of isAndroid ? [59, 60, 61] : [9, 10, 11]) {
+          pane.scrollTop = end - distance / (isAndroid ? scale : 1);
+          const before = pane.scrollTop;
+          // Read the position the current engine can actually represent.
+          const gap = end - before;
+          const shouldFollow = isAndroid
+            ? Math.round(gap * scale) <= 60
+            : Number(gap.toFixed(4)) <= 10;
+          if (
+            isWithinFollowDistance(pane) !== shouldFollow ||
+            pane.scrollTop !== before
+          )
+            throw Error(`Follow distance at zoom ${zoom}, ${gap} CSS pixels`);
+        }
         for (const target of [end - 1, end + 2]) {
           pane.scrollTop = target;
           const expected = pane.scrollTop;
