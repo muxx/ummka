@@ -215,6 +215,13 @@ export async function checkComposerMentionPicker(
       ).disabled
     )
       throw Error("Quick actions changed existing input");
+    flushSync(() => fireEvent.input(field, { target: { value: "alice@" } }));
+    field.setSelectionRange(6, 6);
+    repeated.click();
+    await waitFor(() => {
+      if (field.value !== "alice@ @" || document.activeElement !== field)
+        throw Error("Mention action reused an email boundary");
+    });
   }
   field.focus();
   flushSync(() =>

@@ -76,7 +76,7 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
                     y: f64,
                 );
             }
-            let url = document("composer-reply")?.0;
+            let PickedDocument::System(url) = document("composer-reply")?;
             window
                 .with_webview(move |webview| {
                     // with_webview supplies the live WKWebView on the main thread.

@@ -47,11 +47,7 @@ internal class DocumentPicker(private val activity: Activity) {
         pending = id
         try {
             val intent = when (kind) {
-                "gallery" -> {
-                    val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                    if (limit == 1) ActivityResultContracts.PickVisualMedia().createIntent(activity, request)
-                    else ActivityResultContracts.PickMultipleVisualMedia(limit).createIntent(activity, request)
-                }
+                "gallery" -> galleryIntent(activity, limit)
                 "camera" -> {
                     val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", File(path))
                     output = uri
@@ -123,6 +119,24 @@ internal class DocumentPicker(private val activity: Activity) {
     }
 
     companion object {
+        fun galleryIntent(context: android.content.Context, limit: Int): Intent {
+            val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            // DocumentsUI ignores the maximum in multi-select mode. Ask it for one item per visit.
+            return if (limit == 1 || !ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context))
+                ActivityResultContracts.PickVisualMedia().createIntent(context, request)
+            else ActivityResultContracts.PickMultipleVisualMedia(limit).createIntent(context, request)
+        }
+
+        private var sessionStarted = false
+        fun startSession(cache: File) {
+            if (sessionStarted) return
+            sessionStarted = true
+            // A new process has no live draft handles. Rotation within the same process keeps them.
+            File(cache, "composer-camera").listFiles()?.forEach { file ->
+                if (!file.delete()) android.util.Log.w("UmmkaCamera", "Could not remove a retired capture")
+            }
+        }
+
         private const val OUTPUT = "ummka.document-picker.capture"
         private const val GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         private const val STATE = "ummka.document-picker.request"

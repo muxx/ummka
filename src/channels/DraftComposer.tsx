@@ -41,6 +41,7 @@ import {
   type ComposerDraftFiles,
   isFileTransferring,
 } from "./composer-file-workspace.ts";
+import { composerMentionTerm } from "./composer-mention-choices.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { parseComposerSubmission } from "./composer-submission.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
@@ -512,7 +513,8 @@ function DraftField({
     if (
       token === "@" &&
       start === input.selectionEnd &&
-      input.value[start - 1] === "@"
+      input.value[start - 1] === "@" &&
+      composerMentionTerm(input.value, start)
     ) {
       suggestions.type(input);
       return;

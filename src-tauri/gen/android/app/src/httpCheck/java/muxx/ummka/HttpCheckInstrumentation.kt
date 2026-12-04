@@ -46,6 +46,15 @@ class HttpCheckInstrumentation : Instrumentation() {
                 return
             }
             val app = targetContext
+            if (arguments.getString("checkpoint") == "legacy-gallery") {
+                check(!androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(app))
+                val intent = DocumentPicker.galleryIntent(app, 2)
+                check(intent.action == android.content.Intent.ACTION_OPEN_DOCUMENT)
+                check(!intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false))
+                result.putString("legacyGallery", "single")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             arguments.getString("cardRasterBase")?.let { base ->
                 val password = requireNotNull(arguments.getString("cardRasterPassword"))
                 val pem = String(Base64.decode(requireNotNull(arguments.getString("cardRasterCa")), Base64.DEFAULT))
@@ -81,6 +90,9 @@ class HttpCheckInstrumentation : Instrumentation() {
                 checkVault(phase)
                 check(keys.getKey(alias, null)?.let { it.encoded == null } == true)
                 if (phase == "confirm") {
+                    val dir = java.io.File(app.cacheDir, "composer-camera")
+                    dir.mkdirs()
+                    java.io.File(dir, "IMG_orphan.jpg").writeBytes(byteArrayOf(1, 2, 3))
                     keys.deleteEntry(alias)
                     checkVault("missing_key")
                     check(!keys.containsAlias(alias))

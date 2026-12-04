@@ -15,6 +15,7 @@ class DocumentPickerSignal : BroadcastReceiver() {
         when (intent.action) {
             START -> {
                 if (android.os.Build.VERSION.SDK_INT < 29) error("This fixture requires MediaStore Downloads")
+                check(!File(context.cacheDir, "composer-camera/IMG_orphan.jpg").exists())
                 val canary = File(context.cacheDir, "picker-private-canary.txt")
                 canary.writeText("fixture")
                 val ownUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", canary)

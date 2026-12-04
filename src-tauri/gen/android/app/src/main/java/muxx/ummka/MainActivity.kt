@@ -116,6 +116,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    DocumentPicker.startSession(cacheDir)
     val browserLink = browserOnlyLink(intent)
     if (browserLink != null) setIntent(Intent(Intent.ACTION_MAIN))
     enableEdgeToEdge()
