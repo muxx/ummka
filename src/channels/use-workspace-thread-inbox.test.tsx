@@ -790,3 +790,30 @@ test("Back seeks a hidden anchor again if a signed refresh pushes it onto the ne
     vi.unstubAllGlobals();
   }
 });
+
+test("an available viewport anchor restores immediately when the opener is absent", async () => {
+  const absent = { ...root, id: "z".repeat(26), message: "Other thread" };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [row], nextBefore: row.id })
+    .mockRejectedValue(new ResponseError(new Response(null, { status: 503 })));
+  const view = renderReturnScreen(read, absent);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    const list = await screen.findByRole("tabpanel");
+    await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        list.querySelector(`[data-inbox-id="${root.id}"]`),
+      ),
+    );
+    expect(list.scrollTop).toBe(90);
+  } finally {
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

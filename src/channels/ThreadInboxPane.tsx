@@ -329,13 +329,24 @@ export function ThreadInboxPane({
     if (returnViewport === "waiting") return;
     if (returnViewport === "ready") {
       restoreList(list, place.position);
-      if (selected || threadOpen) didRestoreViewport(place);
+      didRestoreViewport(place);
     }
     if (selected || threadOpen) return;
     if (!restore.current && list.ownerDocument.activeElement === list) {
-      const row =
-        rows.find((row) => row.id === place.id) ??
-        rows[Math.min(place.index, rows.length - 1)];
+      const opener = rows.find((row) => row.id === place.id);
+      if (
+        !opener &&
+        rows.length <= place.index &&
+        page.nextBefore &&
+        (page.rows?.length ?? 0) < place.restoreRowLimit &&
+        (page.status === "ready" || page.status === "loading")
+      ) {
+        // Back still owns the keyboard. Fetch the former row's position when
+        // it was farther down, independently of the already restored viewport.
+        if (page.status === "ready") void model.loadMore();
+        return;
+      }
+      const row = opener ?? rows[Math.min(place.index, rows.length - 1)];
       const target = row
         ? list.querySelector<HTMLElement>(`[data-inbox-id="${row.id}"]`)
         : list.ownerDocument.getElementById(`${prefix}-${tab}`);
@@ -343,6 +354,8 @@ export function ThreadInboxPane({
     }
     finishListReturn(place);
   }, [
+    model,
+    page,
     place,
     visible,
     tab,

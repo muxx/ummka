@@ -325,9 +325,7 @@ export function useWorkspaceThreadInbox(
       page?.status === "ready" &&
       page.nextBefore &&
       (page.rows?.length ?? 0) < place.restoreRowLimit &&
-      (!page.rows?.some((row) => row.id === place.id) ||
-        (place.position.id &&
-          !page.rows?.some((row) => row.id === place.position.id))),
+      !page.rows?.some((row) => row.id === (place.position.id ?? place.id)),
   );
   useEffect(() => {
     if (!place || !inbox || !state) return;
