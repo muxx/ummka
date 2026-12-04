@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
-import { formatComposerSelection } from "./composer-format.ts";
 import {
   composerTextHistory,
   rememberComposerText,
-} from "./composer-text-history.ts";
+} from "../mattermost/composer-text-history.ts";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import { formatComposerSelection } from "./composer-format.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 
 function clipboard(text: string, html = "", files = []) {
@@ -30,7 +30,7 @@ test("HTML tables preserve data rows, escape cell delimiters and fit between sur
     "<style>ignored</style><table><tr><td>a|b</td><td>c</td></tr><tr><td>d</td></tr></table>",
   );
   expect(composerPasteText(data, "ab", 1, 1)).toBe(
-    "\n\n|  |  |\n| --- | --- |\n| a\\|b | c |\n| d |  |\n",
+    "\n\n|  |  |\n| --- | --- |\n| a\\|b | c |\n| d |  |\n\n",
   );
   for (const prefix of ["Intro", "Intro\n", "Intro\n\n"]) {
     const inserted = composerPasteText(
@@ -86,4 +86,28 @@ test("sent text history belongs to one account and is limited to 100 confirmed m
   expect(composerTextHistory(account)).toHaveLength(100);
   expect(composerTextHistory(account)?.[0]).toBe("3");
   expect(composerTextHistory({})).toBeUndefined();
+});
+
+test("pasted merged cells keep their coordinates and a following table starts separately", () => {
+  const html =
+    "<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan='2' colspan='2'>AB</td><td>C1</td></tr><tr><td>C2</td></tr></table>";
+  const suffix = "| Later | Table |\n| --- | --- |\n| X | Y |";
+  const result = composerPasteText(clipboard("", html), suffix, 0, 0);
+  expect(result).toContain("| AB |  | C1 |\n|  |  | C2 |");
+  expect(
+    lexPostMarkdown(result + suffix).filter((t) => t.type === "table"),
+  ).toHaveLength(2);
+});
+test("applying and removing a heading preserves a partial selection", () => {
+  const marked = formatComposerSelection(
+    "heading",
+    "Release on Friday",
+    [0, 7, "backward"],
+    "",
+  );
+  expect(marked.selection).toEqual([4, 11, "backward"]);
+  expect(
+    formatComposerSelection("heading", marked.text, marked.selection, "")
+      .selection,
+  ).toEqual([0, 7, "backward"]);
 });

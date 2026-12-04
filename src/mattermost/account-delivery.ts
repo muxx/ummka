@@ -62,6 +62,7 @@ export function accountDelivery(
   userId: string,
   activity: ReturnType<typeof createPostActivity>,
   draftChanged: () => void,
+  acceptedText: (message: string) => void,
 ) {
   const local = {
     readDraft({ channelId, rootId }: DraftLocation) {
@@ -196,9 +197,11 @@ export function accountDelivery(
   };
   function send(post: PendingPost) {
     const finished = activity.start(post);
-    return whileOpen(() =>
-      deliverAccountPost(posts, userId, post, local),
-    ).finally(finished);
+    return whileOpen(async () => {
+      const result = await deliverAccountPost(posts, userId, post, local);
+      if (result.kind === "accepted") acceptedText(post.message);
+      return result;
+    }).finally(finished);
   }
   async function submitStagedDraft(stage: () => Promise<StagePost>) {
     if (navigator.onLine === false)

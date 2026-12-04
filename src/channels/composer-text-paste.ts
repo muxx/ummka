@@ -23,14 +23,26 @@ export function composerPasteText(
   const tables = template.content.querySelectorAll("table");
   if (tables.length !== 1) return;
   const table = tables[0];
-  const rows = Array.from(table.rows, (row) =>
-    Array.from(row.cells, (cell) =>
-      (cell.textContent ?? "")
+  const rows: string[][] = Array.from(table.rows, () => []);
+  // HTML spans reserve slots on subsequent rows. Markdown has one cell per slot.
+  for (const [y, row] of Array.from(table.rows).entries()) {
+    let x = 0;
+    for (const cell of row.cells) {
+      while (rows[y][x] !== undefined) x++;
+      const height =
+        cell.rowSpan ||
+        (row.parentElement as HTMLTableSectionElement).rows.length -
+          row.sectionRowIndex;
+      for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
+        for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
+      }
+      rows[y][x] = (cell.textContent ?? "")
         .trim()
         .replace(/\s+/gu, " ")
-        .replace(/([\\|])/gu, "\\$1"),
-    ),
-  );
+        .replace(/([\\|])/gu, "\\$1");
+      x += cell.colSpan;
+    }
+  }
   if (!rows.length) return;
   const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
   if (!columns) return;
@@ -53,7 +65,9 @@ export function composerPasteText(
       ? "\n".repeat(2 - (before.match(/\n{0,2}$/u)?.[0].length ?? 0))
       : "") +
     lines.join("\n") +
-    (after && !after.startsWith("\n") ? "\n" : "")
+    (after.trim()
+      ? "\n".repeat(2 - (after.match(/^\n{0,2}/u)?.[0].length ?? 0))
+      : "")
   );
 }
 

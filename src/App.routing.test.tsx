@@ -853,7 +853,7 @@ test("opens a hidden known conversation offline and returns to its draft selecti
     name: "Message #General…",
   });
   generalDraft.focus();
-  generalDraft.setSelectionRange(2, 6, "backward");
+  generalDraft.setSelectionRange(2, 2);
   const shortcut = { code: "KeyK", key: "л", ...workspaceCommandModifier() };
   fireEvent.keyDown(generalDraft, shortcut);
   const firstField = await screen.findByRole("combobox");
@@ -865,7 +865,8 @@ test("opens a hidden known conversation offline and returns to its draft selecti
   fireEvent.keyDown(firstField, shortcut);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(generalDraft);
-  fireEvent.keyDown(generalDraft, shortcut);
+  generalDraft.setSelectionRange(2, 6, "backward");
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
   const swift = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );

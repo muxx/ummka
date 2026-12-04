@@ -56,9 +56,24 @@ export function formatComposerSelection(
             : linePrefixes[action] + line,
       )
       .join("\n");
-    const caret = removeHeading
-      ? Math.max(first, start - linePrefixes.heading.length)
-      : start + linePrefixes[action].length;
+    if (action === "heading") {
+      const prefix = linePrefixes.heading.length;
+      const map = (offset: number) => {
+        let delta = 0;
+        let line = first;
+        for (const value of lines) {
+          if (offset < line) break;
+          delta += removeHeading ? -Math.min(prefix, offset - line) : prefix;
+          line += value.length + 1;
+        }
+        return offset + delta;
+      };
+      return {
+        text: text.slice(0, first) + marked + text.slice(last),
+        selection: [map(start), map(end), direction],
+      };
+    }
+    const caret = start + linePrefixes[action].length;
     return {
       text: text.slice(0, first) + marked + text.slice(last),
       selection:

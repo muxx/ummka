@@ -10,6 +10,7 @@ import {
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { rememberComposerText } from "../mattermost/composer-text-history.ts";
 import type {
   ComposerDraft,
   DraftLocation,
@@ -23,7 +24,6 @@ import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
 } from "./composer-formatting-preferences.ts";
-import { rememberComposerText } from "./composer-text-history.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
@@ -2249,14 +2249,14 @@ test("the channel composer completes @ from its signed scope without sending", a
 test("selection link, history browsing and the length warning preserve the draft", async () => {
   const { connection } = storage();
   const props = inputs(connection);
-  rememberComposerText(connection, "первое");
-  rememberComposerText(connection, "второе");
+  rememberComposerText(connection.lifetime, "первое");
+  rememberComposerText(connection.lifetime, "второе");
   render(<DraftComposer {...props} maxPostSize={12} />);
   const input = await field();
   input.focus();
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("второе");
-  rememberComposerText(connection, "из другого треда");
+  rememberComposerText(connection.lifetime, "из другого треда");
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("первое");
   fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });

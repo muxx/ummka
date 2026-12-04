@@ -139,6 +139,7 @@ import {
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
+import { rememberComposerText } from "./composer-text-history.ts";
 import { composerTyping } from "./composer-typing.ts";
 import {
   type KnownChannelName,
@@ -952,6 +953,7 @@ export async function openAccountRestConnection(
     userId,
     activity,
     notifyDraftChanges,
+    (message) => rememberComposerText(accountLifetime.signal, message),
   );
   const hasCachedOriginal = (fileId: string) =>
     readWhileOpen(() =>

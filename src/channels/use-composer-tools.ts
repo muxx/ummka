@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import { composerTextHistory } from "../mattermost/composer-text-history.ts";
 import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
 import {
   type ComposerFormat,
@@ -23,7 +24,6 @@ import {
   formattingNeedsRead,
   unknownFormatting,
 } from "./composer-formatting-preferences.ts";
-import { composerTextHistory } from "./composer-text-history.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 
 const noFormattingSubscription = () => () => {};
@@ -43,7 +43,7 @@ export function useComposerTools({
   online,
   disabled,
   readyFiles,
-  historyEnabled = false,
+  historyAccount,
   linkLabel,
   submit,
 }: {
@@ -55,7 +55,7 @@ export function useComposerTools({
   online: boolean;
   disabled: boolean;
   readyFiles: boolean;
-  historyEnabled?: boolean;
+  historyAccount?: AbortSignal;
   linkLabel: string;
   submit: () => void;
 }) {
@@ -266,7 +266,7 @@ export function useComposerTools({
         format("link");
         return;
       }
-      if (historyEnabled && (key === "arrowup" || key === "arrowdown")) {
+      if (historyAccount && (key === "arrowup" || key === "arrowdown")) {
         const previous = history.current;
 
         const browsing =
@@ -275,7 +275,7 @@ export function useComposerTools({
           previous.rows[previous.index] === input.value;
         const rows = browsing
           ? previous.rows
-          : composerTextHistory(emojiAccount);
+          : composerTextHistory(historyAccount);
         if (rows?.length && (input.value === "" || browsing)) {
           const index = Math.max(
             0,

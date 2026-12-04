@@ -41,7 +41,6 @@ import {
   isFileTransferring,
 } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
-import { rememberComposerText } from "./composer-text-history.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
@@ -287,7 +286,6 @@ function DraftField({
       else setSendError(copy.sendFailed);
     },
     setAnnouncement,
-    (text) => rememberComposerText(emojiAccount, text),
   );
   const feedback = feedbackForDraft(
     sending.feedback,
@@ -421,7 +419,7 @@ function DraftField({
     message: state.message,
     change: changeMessage,
     emojiAccount,
-    historyEnabled: true,
+    historyAccount: emojiAccount.lifetime,
     formattingKey,
     online,
     disabled: toolsDisabled,
