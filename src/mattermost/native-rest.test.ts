@@ -2868,6 +2868,103 @@ test("a late passive SQLite reservation cannot displace navigation", async () =>
   }
 });
 
+test.each(["navigation", "reconnect", "two navigations"] as const)(
+  "prioritizes explicit roster reads across team transitions (%s)",
+  async (first) => {
+    const open = "t".repeat(26),
+      background = "b".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const owner = new AbortController();
+    let pending = 0;
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "read_state_teams") return { [open]: [], [background]: [] };
+      if (op === "begin_team_directory_load") return ++pending;
+      if (op === "store_team_directory")
+        return (args as { load: number }).load === pending;
+      if (op === "begin_sidebar_load") return 7;
+    });
+    const deny = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const data = {
+      teams: [],
+      preferences: [],
+      formattingBarHidden: { post: false, comment: false, edit: false },
+      emojiTone: "default" as const,
+      recentSchedule: null,
+    };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const roster = vi
+      .spyOn(directory, "loadAccountDirectory")
+      .mockImplementationOnce(async () => {
+        await held;
+        return data;
+      })
+      .mockResolvedValue(data);
+    const requests: Promise<unknown>[] = [];
+    function track<T>(request: Promise<T>) {
+      requests.push(request);
+      return request;
+    }
+    const recover = () =>
+      track(
+        account.refreshReadSidebars(
+          open,
+          null,
+          owner.signal,
+          vi.fn(),
+          checkScope,
+        ),
+      );
+    const navigate = () => track(account.refreshJoinedTeams(owner.signal));
+    try {
+      if (first === "navigation") {
+        const nav = navigate();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        const recovery = recover();
+        await vi.waitFor(() => expect(deny).toHaveBeenCalledOnce());
+        expect(pending).toBe(1);
+        release();
+        await expect(nav).resolves.toBe(true);
+        await recovery;
+        expect(roster).toHaveBeenCalledTimes(2);
+      } else if (first === "two navigations") {
+        const firstRead = navigate();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        await expect(navigate()).resolves.toBe(true);
+        release();
+        await expect(firstRead).resolves.toBe(false);
+        expect(roster).toHaveBeenCalledTimes(2);
+      } else {
+        const recovery = recover();
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
+        const signal = roster.mock.calls[0][2];
+        await expect(navigate()).resolves.toBe(true);
+        expect(signal?.aborted).toBe(true);
+        release();
+        await recovery;
+        expect(roster).toHaveBeenCalledTimes(3);
+      }
+    } finally {
+      release();
+      owner.abort();
+      await Promise.allSettled(requests);
+      deny.mockRestore();
+      roster.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test("reconnect waits for navigation in the origin team without delaying other teams", async () => {
   ipc.mockResolvedValueOnce(7);
   const open = "t".repeat(26),

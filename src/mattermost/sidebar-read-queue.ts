@@ -4,7 +4,7 @@ import { waitForActiveRead } from "./read-reconciliation.ts";
 
 // A signed action owns its readback through publication. A passive check waits
 // for existing actions and yields its SQLite reservation when a new one starts.
-function createSidebarReadQueue() {
+export function createDirectoryReadQueue(foreground: "ordered" | "concurrent") {
   let actions = Promise.resolve();
   let reservations = Promise.resolve();
   let checks = Promise.resolve();
@@ -19,11 +19,21 @@ function createSidebarReadQueue() {
     signal: AbortSignal,
     read: (active: AbortSignal) => Promise<T>,
   ) {
-    const result = actions.then(() => {
+    const previous = actions;
+    const start = foreground === "ordered" ? previous : Promise.resolve();
+    const result = start.then(() => {
       signal.throwIfAborted();
       return read(signal);
     });
-    actions = release(result);
+    // Independent roster reads keep their original completion order. Passive
+    // work waits until all foreground readers have finished or left.
+    actions =
+      foreground === "ordered"
+        ? release(result)
+        : Promise.all([
+            previous,
+            release(waitForActiveRead(signal, result)),
+          ]).then(() => {});
     idle.abort();
     idle = new AbortController();
     return result;
@@ -68,7 +78,7 @@ function createSidebarReadQueue() {
 
 const accounts = new WeakMap<
   AbortSignal,
-  Map<string, ReturnType<typeof createSidebarReadQueue>>
+  Map<string, ReturnType<typeof createDirectoryReadQueue>>
 >();
 
 export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
@@ -79,7 +89,7 @@ export function sidebarReadsFor(lifetime: AbortSignal, team: string) {
   }
   let reads = teams.get(team);
   if (!reads) {
-    reads = createSidebarReadQueue();
+    reads = createDirectoryReadQueue("ordered");
     teams.set(team, reads);
   }
   return reads;

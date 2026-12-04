@@ -261,7 +261,10 @@ import {
   type SidebarDisplaySetting,
   updateSidebarDisplaySetting,
 } from "./sidebar-display-settings.ts";
-import { sidebarReadsFor } from "./sidebar-read-queue.ts";
+import {
+  createDirectoryReadQueue,
+  sidebarReadsFor,
+} from "./sidebar-read-queue.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
 import { storedCommandCatalog } from "./stored-command-catalog.ts";
 import { storedConversationVisibility } from "./stored-conversation-visibility.ts";
@@ -1431,6 +1434,92 @@ export async function openAccountRestConnection(
     commands,
     withAccountLifetime,
   );
+  const rosterReads = createDirectoryReadQueue("concurrent");
+  async function refreshJoinedTeams(active: AbortSignal) {
+    const finishImagePreferenceRead = observeImageDefault(
+      disclosureScope(canonicalServerUrl(serverUrl), userId),
+    );
+    let ticket: number | undefined;
+    let sourceTeams = new Set<string>();
+    let membership: SavedPostMembership | undefined;
+    try {
+      const accepted = await readWhileOpen(() =>
+        refreshWithRecentScheduleRecovery(
+          active,
+          (reserve, observe) =>
+            refreshNavigation(
+              active,
+              () =>
+                atDirectoryStep("begin", () =>
+                  rosterReads.reserve(active, () =>
+                    invoke<number>("begin_team_directory_load", { rid }),
+                  ),
+                ),
+              async () => {
+                const recoveryCheck = await reserve();
+                ticket = savedPosts.beginRead();
+                const directory = await loadAccountDirectory(
+                  config,
+                  userId,
+                  active,
+                  atDirectoryStep,
+                );
+                observe(directory.recentSchedule);
+                membership = projectSavedPostMembership(
+                  userId,
+                  directory.preferences,
+                );
+                const teams = projectJoinedTeams(directory);
+                sourceTeams = new Set(teams.map((team) => team.name));
+                return {
+                  teams,
+                  ...(recoveryCheck !== undefined && { recoveryCheck }),
+                  preferences: {
+                    ...(await atDirectoryStep("sidebar", () =>
+                      signedSidebarPreferences(userId, directory.preferences),
+                    )),
+                    composerPreferences: {
+                      formattingBarHidden: directory.formattingBarHidden,
+                      emojiTone: directory.emojiTone,
+                      recentSchedule: directory.recentSchedule,
+                    },
+                  },
+                };
+              },
+              (load, data) =>
+                atDirectoryStep("publish", () =>
+                  invoke<boolean>("store_team_directory", {
+                    rid,
+                    load,
+                    ...data,
+                  }),
+                ),
+              (load) =>
+                invoke<void>("cancel_team_directory_load", { rid, load }),
+            ),
+          (published) => published,
+        ),
+      );
+      if (accepted) {
+        historyChanges.reconcileSources({
+          kind: "roster",
+          teams: sourceTeams,
+        });
+        if (ticket !== undefined && membership && !active.aborted)
+          savedPosts.publish(ticket, membership);
+        finishImagePreferenceRead();
+        // The account can retain a committed update after its route is left.
+        for (const listener of workspacePreferenceListeners) listener();
+      }
+      return accepted;
+    } catch (error) {
+      if (ticket !== undefined && !active.aborted)
+        savedPosts.finishRead(ticket, error);
+      throw error;
+    } finally {
+      if (ticket !== undefined) savedPosts.finishRead(ticket);
+    }
+  }
   const api = {
     ...connection,
     imageSources,
@@ -2431,89 +2520,8 @@ export async function openAccountRestConnection(
         invoke<boolean>("select_joined_team", { rid, teamId }),
       );
     },
-    async refreshJoinedTeams(signal?: AbortSignal) {
-      const finishImagePreferenceRead = observeImageDefault(
-        disclosureScope(canonicalServerUrl(serverUrl), userId),
-      );
-      let ticket: number | undefined;
-      let sourceTeams = new Set<string>();
-      let membership: SavedPostMembership | undefined;
-      try {
-        const active = accountSignal(signal);
-        const accepted = await readWhileOpen(() =>
-          refreshWithRecentScheduleRecovery(
-            active,
-            (reserve, observe) =>
-              refreshNavigation(
-                active,
-                () =>
-                  atDirectoryStep("begin", () =>
-                    invoke<number>("begin_team_directory_load", { rid }),
-                  ),
-                async () => {
-                  const recoveryCheck = await reserve();
-                  ticket = savedPosts.beginRead();
-                  const directory = await loadAccountDirectory(
-                    config,
-                    userId,
-                    active,
-                    atDirectoryStep,
-                  );
-                  observe(directory.recentSchedule);
-                  membership = projectSavedPostMembership(
-                    userId,
-                    directory.preferences,
-                  );
-                  const teams = projectJoinedTeams(directory);
-                  sourceTeams = new Set(teams.map((team) => team.name));
-                  return {
-                    teams,
-                    ...(recoveryCheck !== undefined && { recoveryCheck }),
-                    preferences: {
-                      ...(await atDirectoryStep("sidebar", () =>
-                        signedSidebarPreferences(userId, directory.preferences),
-                      )),
-                      composerPreferences: {
-                        formattingBarHidden: directory.formattingBarHidden,
-                        emojiTone: directory.emojiTone,
-                        recentSchedule: directory.recentSchedule,
-                      },
-                    },
-                  };
-                },
-                (load, data) =>
-                  atDirectoryStep("publish", () =>
-                    invoke<boolean>("store_team_directory", {
-                      rid,
-                      load,
-                      ...data,
-                    }),
-                  ),
-                (load) =>
-                  invoke<void>("cancel_team_directory_load", { rid, load }),
-              ),
-            (published) => published,
-          ),
-        );
-        if (accepted) {
-          historyChanges.reconcileSources({
-            kind: "roster",
-            teams: sourceTeams,
-          });
-          if (ticket !== undefined && membership && !signal?.aborted)
-            savedPosts.publish(ticket, membership);
-          finishImagePreferenceRead();
-          // The account can retain a committed update after its route is left.
-          for (const listener of workspacePreferenceListeners) listener();
-        }
-        return accepted;
-      } catch (error) {
-        if (ticket !== undefined && !signal?.aborted)
-          savedPosts.finishRead(ticket, error);
-        throw error;
-      } finally {
-        if (ticket !== undefined) savedPosts.finishRead(ticket);
-      }
+    refreshJoinedTeams(signal?: AbortSignal) {
+      return rosterReads.action(accountSignal(signal), refreshJoinedTeams);
     },
     ...delivery,
     subscribeToDraftChanges(listener: () => void) {
@@ -2833,7 +2841,7 @@ export async function openAccountRestConnection(
             // of one of the catalog's component requests.
             await check(
               "teamDirectory",
-              (current) => api.refreshJoinedTeams(current),
+              (current) => rosterReads.passive(current, refreshJoinedTeams),
               signal,
             );
           }
