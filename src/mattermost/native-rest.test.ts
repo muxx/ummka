@@ -3303,7 +3303,9 @@ test.each([
           joined = false;
           return null;
         }
-        committed.push(loads.get(load)!);
+        const storedTeam = loads.get(load);
+        if (!storedTeam) throw new Error("Missing membership reservation");
+        committed.push(storedTeam);
         return {
           memberOrder: "42",
           totalOrder: "43",
