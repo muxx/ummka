@@ -635,54 +635,6 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
 }
 
 #[test]
-fn signed_page_containing_the_gap_anchor_joins_a_same_time_post_without_losing_outer_edges()
--> Result<(), HistoryError> {
-    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
-    let owner = account(URL, ALICE);
-    let mut view = AccountHistory::open(dir.path(), &owner)?;
-    apply(
-        &mut view,
-        &page(WindowSource::Latest, &[(A, 101), (B, 100)]),
-    )?;
-    let mut lower = page(focus(D), &[(D, 90)]);
-    lower.prev_post_id = Some(E.into());
-    apply(&mut view, &lower)?;
-    let visited = [A.into(), B.into(), D.into()];
-    let before = view
-        .read_visited_window(CHANNEL, false, A, 0, 60, &visited)?
-        .unwrap();
-    assert_eq!(before.gaps_before, [B]);
-    let mut bridge = page(focus(B), &[(F, 100), (B, 100), (C, 100), (D, 90)]);
-    bridge.prev_post_id = None;
-    bridge.next_post_id = None;
-    apply(&mut view, &bridge)?;
-    let joined = view.read_latest_window(CHANNEL, false, 60)?.unwrap();
-    assert_eq!(ids(&joined), [A, F, B, C, D]);
-    assert!(joined.gaps_before.is_empty());
-    assert_eq!(joined.older, WindowEdge::More(E.into()));
-    Ok(())
-}
-
-#[test]
-fn gap_response_that_extends_the_lower_block_keeps_the_next_older_cursor()
--> Result<(), HistoryError> {
-    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
-    let owner = account(URL, ALICE);
-    let mut view = AccountHistory::open(dir.path(), &owner)?;
-    apply(&mut view, &page(WindowSource::Latest, &[(A, 100)]))?;
-    apply(&mut view, &page(focus(B), &[(B, 90)]))?;
-    let mut bridge = page(focus(A), &[(A, 100), (B, 90), (C, 80)]);
-    bridge.next_post_id = None;
-    bridge.prev_post_id = Some(D.into());
-    apply(&mut view, &bridge)?;
-    let joined = view.read_latest_window(CHANNEL, false, 60)?.unwrap();
-    assert_eq!(ids(&joined), [A, B, C]);
-    assert!(joined.gaps_before.is_empty());
-    assert_eq!(joined.older, WindowEdge::More(D.into()));
-    Ok(())
-}
-
-#[test]
 fn visited_projection_preserves_the_outer_cursor_after_a_separate_block_arrives()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;

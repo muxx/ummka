@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
-import type { ChannelRefreshRequest } from "../mattermost/channel-history-refresh.ts";
 import type {
   ChannelWindowQuery,
   LocalChannelWindow,
@@ -605,7 +604,7 @@ test("the live projection retains surviving blocks across recent-window replacem
     signal,
   );
   expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "gap", postId: id(241) }),
+    expect.objectContaining({ kind: "before", postId: id(241) }),
     signal,
   );
   if (loaded.status !== "ready") throw Error("Unfilled gap");
@@ -619,18 +618,22 @@ test("the live projection retains surviving blocks across recent-window replacem
   expect(remaining?.older).toEqual({ kind: "more", postId: id(80) });
 });
 
-test("fills a split timestamp from a strictly newer cursor, and does not recheck an event already mounted below the gap", async () => {
+test("uses ordinary before paging at a gap and does not recheck an already mounted event", async () => {
   const prior = page([51, 50, 30]);
-  prior.posts[0].createAt = 101;
+  prior.posts.forEach((post, i) => {
+    post.createAt = 150 - i * 20;
+  });
   prior.posts[2].type = "system_join_channel";
   prior.gapsBefore = [id(50)];
   const joined = page([51, 50, 40, 30]);
   joined.posts[0] = prior.posts[0];
+  joined.posts[1] = prior.posts[1];
+  joined.posts[2].createAt = 120;
   joined.posts[3] = prior.posts[2];
   const upper = { ...prior, posts: prior.posts.slice(0, 2), gapsBefore: [] };
   let stored: LocalChannelWindow = upper;
-  const refresh = vi.fn(async (q: { kind: string; before?: string }) => {
-    if (q.kind === "gap" && q.before === id(51)) stored = joined;
+  const refresh = vi.fn(async (q: { kind: string; postId?: string }) => {
+    if (q.kind === "before" && q.postId === id(50)) stored = joined;
     return { kind: "applied" as const };
   });
   const account = {
@@ -656,7 +659,7 @@ test("fills a split timestamp from a strictly newer cursor, and does not recheck
     page: { posts: joined.posts },
   });
   expect(refresh).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "gap", postId: id(50), before: id(51) }),
+    expect.objectContaining({ kind: "before", postId: id(50), perPage: 60 }),
     signal,
   );
   refresh.mockClear();
@@ -666,65 +669,6 @@ test("fills a split timestamp from a strictly newer cursor, and does not recheck
   });
   expect(refresh).not.toHaveBeenCalled();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
-});
-
-test("gap progress uses the connected SQLite block after the former anchor moves 199 positions", async () => {
-  const ties = Array.from({ length: 200 }, (_, i) => i + 1);
-  const former = ties[199],
-    lower = 220,
-    missing = 219,
-    extra = 221,
-    cursor = 222;
-  const previous = {
-    ...page([...ties, lower], cursor),
-    gapsBefore: [id(former)],
-  };
-  let stored = false;
-  const refreshed = [former, ...ties.slice(0, -1), missing, lower, extra];
-  const native = {
-    subscribeToChannelHistory: vi.fn(() => () => {}),
-    readPostAnchor: vi.fn(),
-    readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
-      const rows = stored ? refreshed : ties;
-      if (q.kind === "aroundFirst") return candidateExtent(rows, q);
-      if (q.kind !== "around") throw Error("Unexpected query");
-      const at = rows.indexOf(Number(q.postId));
-      if (at < 0) return null;
-      const start = Math.max(0, at - q.newer),
-        end = at + q.older + 1;
-      const slice = page(
-        rows.slice(start, end),
-        rows[end] ?? (stored ? cursor : null),
-      );
-      if (start) slice.newer = { kind: "more", postId: id(rows[start - 1]) };
-      return slice;
-    }),
-    refreshChannelHistory: vi.fn(async (q: ChannelRefreshRequest) => {
-      expect(q).toMatchObject({
-        kind: "gap",
-        postId: id(former),
-        upperTies: [...ties].reverse().map(id),
-      });
-      stored = true;
-      return { kind: "applied" as const };
-    }),
-  };
-  const result = await readTimelineEdge(
-    native,
-    id(20),
-    true,
-    previous,
-    "older",
-    id(former),
-    true,
-    new AbortController().signal,
-  );
-  if (result.status !== "ready")
-    throw Error("The confirmed gap is unavailable");
-  expect(result.page.posts.map((p) => Number(p.id))).toEqual(
-    refreshed.slice(0, -1),
-  );
-  expect(result.page.older).toEqual({ kind: "more", postId: id(extra) });
 });
 
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {
