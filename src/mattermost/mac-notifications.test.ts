@@ -306,3 +306,70 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     vi.useRealTimers();
   }
 });
+
+test("a server policy change refreshes the Dock and the delivery context before an unfollowed reply", async () => {
+  const post = vi.fn(),
+    badge = vi.fn();
+  vi.mocked(getCurrentWindow).mockReturnValue({
+    setBadgeLabel: badge,
+  } as unknown as ReturnType<typeof getCurrentWindow>);
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_threads") return [] as never;
+    if (name === "post_mac_notification") post(args);
+    return true as never;
+  });
+  let serverCollapsed = true;
+  let snapshotCollapsed = true;
+  const connection = {
+    rid: 7,
+    lifetime: new AbortController().signal,
+    subscribeDesktopReads: () => () => {},
+    readDesktopUnread: vi.fn(async (changes: unknown) => {
+      if (changes === null) snapshotCollapsed = serverCollapsed;
+      return { mentions: snapshotCollapsed ? 1 : 2, unread: true };
+    }),
+    prepareDesktopPost: vi.fn(async () =>
+      snapshotCollapsed
+        ? undefined
+        : {
+            postId: "p",
+            channelId: "c",
+            thread: "",
+            deliveryTeamId: "t",
+            createAt: 20,
+            title: "Winter",
+            force: false,
+          },
+    ),
+  };
+  const login = {
+    serverUrl: "https://winter.test",
+    userId: "u",
+    connection,
+  } as unknown as AccountEventSource;
+  const a = macNotifications("en");
+  a.listener.opened(login);
+  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
+  serverCollapsed = false;
+  a.listener.audience?.(login, { kind: "policyChanged", policyGeneration: 2 });
+  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("2"));
+  a.listener.notice(
+    login,
+    {
+      kind: "posts",
+      changes: [
+        {
+          kind: "created",
+          postId: "p",
+          channelId: "c",
+          rootId: "r",
+          audience: { mentioned: false, following: false },
+          notification: {},
+        },
+      ],
+    },
+    connection.lifetime,
+  );
+  await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+  a.listener.closed(login.serverUrl, login.userId, false);
+});

@@ -410,7 +410,10 @@ export function macNotifications(locale: EntryLanguage) {
     audience(account, change) {
       const session = accounts.get(account.serverUrl);
       if (change.kind === "activeMembersChanged") session?.refreshPeers();
-      if (change.kind === "teamDeparture" && change.own)
+      if (
+        change.kind === "policyChanged" ||
+        (change.kind === "teamDeparture" && change.own)
+      )
         session?.notice({ kind: "reconcile" });
     },
     closed(server, user, removed) {
