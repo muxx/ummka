@@ -3495,6 +3495,8 @@ export function ChannelsWorkspace({
       let channelBaseline = channelBefore;
       const threadBefore = activeReader?.getSnapshot();
       const reconcile = notice.kind === "reconcile";
+      const recovered =
+        reconcile && notice.recoverUnreadChannel === eventChannel;
       const addresses = notice.kind === "posts" ? notice.changes : [];
       const channelChanges = addresses.filter(
         (row) =>
@@ -3545,7 +3547,12 @@ export function ChannelsWorkspace({
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
-                reconcile ? { kind: "signed-page", removed } : threadChanges,
+                reconcile
+                  ? {
+                      kind: recovered ? "recovered-page" : "signed-page",
+                      removed,
+                    }
+                  : threadChanges,
                 received,
                 before,
                 userId,
@@ -3567,12 +3574,12 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBaseline && channelChanges.length)
+      if (!outcome && channelBaseline && (channelChanges.length || recovered))
         channelUnread.record(
-          channelChanges,
-          [...committed.values()].sort(
-            (first, second) => first.createAt - second.createAt,
-          ),
+          recovered ? { kind: "recovered-page" } : channelChanges,
+          [...committed.values()]
+            .filter((row) => !settings.collapsedThreads || !row.rootId)
+            .sort((first, second) => first.createAt - second.createAt),
           channelBaseline.posts,
           userId,
           unreadViewportPosition(timeline.viewport.current, "channel"),

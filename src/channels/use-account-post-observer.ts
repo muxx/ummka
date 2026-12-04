@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
@@ -139,6 +140,7 @@ export function useAccountPostObserver(
         })
         .finally(() => {
           if (!signal.aborted && unfinished === run) unfinished = undefined;
+          controller.abort();
         });
     }
     function connectionChanged(available: boolean) {
@@ -184,23 +186,19 @@ export function useAccountPostObserver(
         notice.kind !== "reactions"
       )
         return;
-      const signal = AbortSignal.any([owner.signal, delivery]);
-
-      if (notice.kind === "reconcile") {
-        startCatalogs(delivery);
+      const ids = changedChannels(notice);
+      if (notice.kind !== "reconcile" && !ids)
+        return applyWorkspace(notice, delivery);
+      if (notice.kind === "reconcile") startCatalogs(delivery);
+      await withAbortSignals([owner.signal, delivery], async (signal) => {
         await reconcileReadScopes(signal, [
           applyWorkspace(notice, delivery),
-          reconcileVisibleAvatars(current, signal, sessionIssue),
+          ids
+            ? readCatalogs(ids, signal)
+            : reconcileVisibleAvatars(current, signal, sessionIssue),
         ]);
-      } else {
-        const ids = changedChannels(notice);
-        if (!ids) return applyWorkspace(notice, delivery);
-        await reconcileReadScopes(signal, [
-          readCatalogs(ids, signal),
-          applyWorkspace(notice, delivery),
-        ]);
-      }
-      signal.throwIfAborted();
+        signal.throwIfAborted();
+      });
     }
     async function applyWorkspace(
       notice: WorkspaceNotice,
@@ -209,10 +207,14 @@ export function useAccountPostObserver(
       while (active.current) {
         delivery.throwIfAborted();
         const target = active.current;
-        const signal = AbortSignal.any([owner.signal, delivery, target.signal]);
         try {
-          await target.apply(notice, signal);
-          signal.throwIfAborted();
+          await withAbortSignals(
+            [owner.signal, delivery, target.signal],
+            async (signal) => {
+              await target.apply(notice, signal);
+              signal.throwIfAborted();
+            },
+          );
           return;
         } catch (error) {
           owner.signal.throwIfAborted();

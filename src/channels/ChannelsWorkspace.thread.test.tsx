@@ -8403,69 +8403,116 @@ test("the open channel reserves reconciled posts until their own signed addresse
   expect(jump()).toBeNull();
 });
 
-test("the unread jump survives a post received while the account view retries its snapshot", async () => {
-  const { account, target, pane, peer } = await unreadWorkspace();
-  type Account = Awaited<
-    ReturnType<typeof accountRest.openAccountRestConnection>
-  >;
-  let receive!: Parameters<Account["observeChannelEvents"]>[0];
-  const stop = new AbortController();
-  const open = vi
-    .spyOn(accountRest, "openAccountRestConnection")
-    .mockResolvedValue({
-      ...account,
-      lifetime: stop.signal,
-      refreshWorkspaceServerPolicy: async () => true,
-      observeChannelEvents: (apply: typeof receive) => {
-        receive = apply;
-        return new Promise<void>(() => {});
-      },
-      close: async () => {},
-    } as unknown as Account);
-  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
-  const pool = accountEventConnections(listener);
-  try {
-    const lease = await pool.acquire("https://winter.test", foreign);
-    let fail = true;
-    const watching = lease.observeChannelEvents(async (notice, signal) => {
-      if (fail) {
-        fail = false;
-        throw Error("offline");
-      }
-      if (notice.kind === "posts" || notice.kind === "reconcile")
-        await target().apply(notice, signal);
-    }, stop.signal);
-    await act(async () => {
-      await receive(
-        { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
-        stop.signal,
+test.each([false, true])(
+  "the unread jump survives snapshot recovery (overflow: %s)",
+  async (overflow) => {
+    const { account, target, pane, peer } = await unreadWorkspace();
+    type Account = Awaited<
+      ReturnType<typeof accountRest.openAccountRestConnection>
+    >;
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const stop = new AbortController();
+    const open = vi
+      .spyOn(accountRest, "openAccountRestConnection")
+      .mockResolvedValue({
+        ...account,
+        lifetime: stop.signal,
+        discardChannelHistory: vi.fn(async () => {}),
+        refreshWorkspaceServerPolicy: async () => true,
+        observeChannelEvents: (apply: typeof receive) => {
+          receive = apply;
+          return new Promise<void>(() => {});
+        },
+        close: async () => {},
+      } as unknown as Account);
+    const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+    const pool = accountEventConnections(listener);
+    try {
+      const lease = await pool.acquire("https://winter.test", foreign);
+      let fail = true;
+      const watching = lease.observeChannelEvents(async (notice, signal) => {
+        if (fail) {
+          fail = false;
+          throw Error("offline");
+        }
+        if (notice.kind === "posts" || notice.kind === "reconcile")
+          await target().apply(notice, signal);
+      }, stop.signal);
+      await act(async () => {
+        if (overflow) {
+          for (let i = 0; i < 125; i++)
+            await receive(
+              {
+                kind: "posts",
+                changes: [
+                  {
+                    kind: "edited",
+                    postId: String(i),
+                    channelId: general,
+                    rootId: null,
+                  },
+                ],
+              },
+              stop.signal,
+            );
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                { ...liveRoot, postId: "own-before", authorId: userId },
+              ],
+            },
+            stop.signal,
+          );
+        }
+        await receive(
+          { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+          stop.signal,
+        );
+        if (overflow) {
+          await receive({ kind: "posts", changes: [liveReply] }, stop.signal);
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "edited",
+                  postId: "last-edit",
+                  channelId: general,
+                  rootId: null,
+                },
+              ],
+            },
+            stop.signal,
+          );
+        }
+      });
+      expect(listener.notice).toHaveBeenCalledTimes(overflow ? 129 : 1);
+      expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+      const jump = await screen.findByRole(
+        "button",
+        { name: "New messages" },
+        { timeout: 4000 },
       );
-    });
-    expect(listener.notice).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
-    const jump = await screen.findByRole(
-      "button",
-      { name: "New messages" },
-      { timeout: 4000 },
-    );
-    const row = screen.getByText(peer.message).closest("article");
-    expect(
-      screen
-        .getByRole("separator", { name: "Unread messages" })
-        .closest("[data-live-unread]")?.nextElementSibling,
-    ).toBe(row);
-    expect(pane.scrollTop).toBe(42);
-    fireEvent.click(jump);
-    expect(document.activeElement).toBe(row);
-    stop.abort();
-    await watching;
-    await lease.close();
-  } finally {
-    stop.abort();
-    pool.close();
-    open.mockRestore();
-  }
-});
+      const row = screen.getByText(peer.message).closest("article");
+      expect(
+        screen
+          .getByRole("separator", { name: "Unread messages" })
+          .closest("[data-live-unread]")?.nextElementSibling,
+      ).toBe(row);
+      expect(pane.scrollTop).toBe(42);
+      fireEvent.click(jump);
+      expect(document.activeElement).toBe(row);
+      stop.abort();
+      await watching;
+      await lease.close();
+    } finally {
+      stop.abort();
+      pool.close();
+      open.mockRestore();
+    }
+  },
+);
 
 test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {
   const { account, deliver, pane, peer } = await unreadWorkspace({

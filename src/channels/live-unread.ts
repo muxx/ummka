@@ -20,7 +20,10 @@ const empty: Snapshot = { boundary: new Map(), fresh: new Map() };
 
 export type LiveUnread = ReturnType<typeof createLiveUnread>;
 type ReadingPosition = "away" | "following" | "inactive";
-type SignedPage = { kind: "signed-page"; removed?: readonly string[] };
+type SignedPage = {
+  kind: "signed-page" | "recovered-page";
+  removed?: readonly string[];
+};
 
 export function unreadViewportPosition(
   pane: HTMLElement | null | undefined,
@@ -265,6 +268,10 @@ export function createLiveUnread() {
           .filter((row) => row.kind === "created")
           .map((row) => [row.postId, row.rootId]),
       );
+      // After bounded history recovery the server's signed page stands in for
+      // lost creation addresses. The author, known tail and removals still gate the jump.
+      if (signed && source.kind === "recovered-page")
+        for (const row of received) created.set(row.id, row.rootId);
       if (latest) rememberLatest(before);
       else for (const { id, createAt } of before) remember(id, createAt);
       if (removed.size)
