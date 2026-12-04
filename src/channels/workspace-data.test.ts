@@ -7,6 +7,8 @@ import type {
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
+import * as scrollRange from "./timeline-scroll-range.ts";
+import { readingPosition } from "./timeline-viewport.ts";
 import {
   observeWorkspaceRead,
   openingChannel,
@@ -84,6 +86,27 @@ function page(
       older === null ? { kind: "end" } : { kind: "more", postId: id(older) },
     firstInaccessiblePostTime: 0,
   };
+}
+
+async function readStoredWindow(rows: number[], q: ChannelWindowQuery) {
+  let a = 0,
+    b = 0;
+  if (q.kind === "latest") b = q.limit;
+  else if (q.kind === "around" || q.kind === "aroundFirst") {
+    const row =
+      q.kind === "around"
+        ? Number(q.postId)
+        : (q.newestFirst ? rows : [...rows].reverse()).find((n) =>
+            q.candidates.includes(id(n)),
+          );
+    if (row === undefined) return null;
+    const at = rows.indexOf(row);
+    a = Math.max(0, at - q.newer);
+    b = at + 1 + q.older;
+  } else throw Error("Unexpected query");
+  const result = page(rows.slice(a, b), rows[b] ?? null);
+  if (a) result.newer = { kind: "more", postId: id(rows[a - 1]) };
+  return result;
 }
 
 test("restores the selected joined conversation before Town Square and ordered channels", () => {
@@ -379,26 +402,8 @@ test.each(["latest", "anchored"] as const)(
       40,
     ];
     const scope = { channelId: id(20), collapsedThreads: true };
-    const readChannelWindow = async (q: ChannelWindowQuery) => {
-      let a = 0,
-        b = 0;
-      if (q.kind === "latest") b = q.limit;
-      else if (q.kind === "around" || q.kind === "aroundFirst") {
-        const row =
-          q.kind === "around"
-            ? Number(q.postId)
-            : (q.newestFirst ? rows : [...rows].reverse()).find((n) =>
-                q.candidates.includes(id(n)),
-              );
-        if (row === undefined) return null;
-        const at = rows.indexOf(row);
-        a = Math.max(0, at - q.newer);
-        b = at + 1 + q.older;
-      } else throw Error("Unexpected query");
-      const result = page(rows.slice(a, b), rows[b] ?? null);
-      if (a) result.newer = { kind: "more", postId: id(rows[a - 1]) };
-      return result;
-    };
+    const readChannelWindow = (q: ChannelWindowQuery) =>
+      readStoredWindow(rows, q);
     const result = await readCommittedTimeline(
       { readChannelWindow },
       scope,
@@ -412,6 +417,41 @@ test.each(["latest", "anchored"] as const)(
     expect(result.page?.older).toEqual({ kind: "more", postId: id(40) });
   },
 );
+
+test("a live projection includes the arrival when a tall newest post fills a 200-post window", async () => {
+  const values = Array.from({ length: 201 }, (_, i) => 201 - i);
+  const prior = page(values.slice(1));
+  const pane = document.createElement("section"),
+    row = document.createElement("article");
+  row.dataset.postId = id(200);
+  pane.append(row);
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 1300 },
+    clientHeight: { value: 300 },
+  });
+  pane.scrollTop = 991;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 390, 300);
+  row.getBoundingClientRect = () => new DOMRect(0, -400, 390, 709);
+  const clamp = vi
+    .spyOn(scrollRange, "clampedTimelineOffset")
+    .mockReturnValue(1000);
+  try {
+    expect(readingPosition(pane, true)).toEqual([id(200)]);
+    const readChannelWindow = (q: ChannelWindowQuery) =>
+      readStoredWindow(values, q);
+    const result = await readCommittedTimeline(
+      { readChannelWindow },
+      { channelId: id(20), collapsedThreads: true },
+      readingPosition(pane, true, "commit"),
+      new AbortController().signal,
+      prior,
+    );
+    expect(result.page?.posts[0].id).toBe(id(201));
+    expect(result.page?.newer.kind).toBe("end");
+  } finally {
+    clamp.mockRestore();
+  }
+});
 
 test("paging from a disconnected visit keeps both blocks and moves the gap after a deletion", async () => {
   const scope = { channelId: id(20), collapsedThreads: true };

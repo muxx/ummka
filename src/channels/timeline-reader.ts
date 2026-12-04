@@ -243,7 +243,10 @@ export function createTimelineReader(
   let changed = false;
   let retryChange = false;
 
-  function position(visible: HTMLElement): ReadingPosition {
+  function position(
+    visible: HTMLElement,
+    purpose: "bookmark" | "commit" = "bookmark",
+  ): ReadingPosition {
     const page = state.page;
     const latest = !page || page.newer.kind === "end";
     if (
@@ -252,7 +255,7 @@ export function createTimelineReader(
       (latest || confirmedCutoff || unavailable.size)
     )
       return "latest";
-    return readingPosition(visible, latest);
+    return readingPosition(visible, latest, purpose);
   }
 
   function canShowEdge(page: LocalChannelWindow, before?: TimelinePlace) {
@@ -301,7 +304,7 @@ export function createTimelineReader(
     changed = false;
     const operation = new AbortController();
     projection = operation;
-    const before = position(pane);
+    const before = position(pane, "commit");
     const wasLatestEnd =
       before !== "latest" &&
       !target &&
@@ -354,7 +357,7 @@ export function createTimelineReader(
         result.positionLost &&
         wasLatestEnd &&
         isTimelineAtEnd(pane) &&
-        sameReading(before, position(pane))
+        sameReading(before, position(pane, "commit"))
       ) {
         // A minimized reader keeps its visible anchors while they exist. If
         // they all disappear at the end, the same saved latest window remains usable.
@@ -370,7 +373,7 @@ export function createTimelineReader(
       }
       if (
         !pane?.clientHeight ||
-        !sameReading(before, position(pane)) ||
+        !sameReading(before, position(pane, "commit")) ||
         (read !== before && !isTimelineAtEnd(pane))
       ) {
         changed = true;

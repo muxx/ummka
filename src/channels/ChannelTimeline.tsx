@@ -58,12 +58,12 @@ import {
   measureTimeline,
   observeTimelineContent,
   observeTimelineOffset,
+  recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
-  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -344,7 +344,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
   private readingPlace?: ReadingSnapshot &
-    ReturnType<typeof timelineScrollSample>;
+    ReturnType<typeof recordTimelineScroll>;
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -445,7 +445,7 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const place = this.place(pane, historical);
     return {
-      ...timelineScrollSample(pane),
+      ...recordTimelineScroll(pane),
       place,
       fragment: this.readingFragment(pane, place),
     };
@@ -460,7 +460,7 @@ class TimelineScroller extends Component<ScrollProps> {
     ) {
       Object.assign(
         this.readingPlace,
-        timelineScrollSample(pane, this.readingPlace.withinFollowDistance),
+        recordTimelineScroll(pane, this.readingPlace.withinFollowDistance),
       );
       return;
     }
@@ -543,12 +543,7 @@ class TimelineScroller extends Component<ScrollProps> {
       !historical &&
       previous.page?.newer.kind === "end" &&
       this.props.page?.newer.kind === "end"
-        ? appendedMessagePosition(
-            pane,
-            previous.messages,
-            this.props.messages,
-            this.readingPlace,
-          )
+        ? appendedMessagePosition(pane, previous.messages, this.props.messages)
         : undefined;
     let reading: ReadingSnapshot;
     if (append === "end") reading = { place: null };
@@ -616,7 +611,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (reading) {
       this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { ...reading, ...timelineScrollSample(pane) };
+        this.readingPlace = { ...reading, ...recordTimelineScroll(pane) };
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -863,7 +858,7 @@ class TimelineScroller extends Component<ScrollProps> {
             ) {
               Object.assign(
                 this.readingPlace,
-                timelineScrollSample(
+                recordTimelineScroll(
                   pane,
                   this.readingPlace.withinFollowDistance,
                 ),

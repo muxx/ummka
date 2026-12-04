@@ -78,9 +78,9 @@ import {
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   observeTimelineContent,
+  recordTimelineScroll,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
-  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
@@ -1296,12 +1296,12 @@ class ThreadFeed extends Component<FeedProps> {
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: FeedPlace;
-  private lastViewport?: ReturnType<typeof timelineScrollSample>;
+  private lastViewport?: ReturnType<typeof recordTimelineScroll>;
 
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
-    this.lastViewport = timelineScrollSample(
+    this.lastViewport = recordTimelineScroll(
       pane,
       this.lastCorrection?.clamped && this.lastCorrection.top === pane.scrollTop
         ? this.lastViewport?.withinFollowDistance
@@ -1525,12 +1525,7 @@ class ThreadFeed extends Component<FeedProps> {
     const append =
       previous.state.down.status === "end" &&
       this.props.state.down.status === "end"
-        ? appendedMessagePosition(
-            pane,
-            previous.messages,
-            this.props.messages,
-            this.lastViewport,
-          )
+        ? appendedMessagePosition(pane, previous.messages, this.props.messages)
         : undefined;
     return {
       place: append ? { ...place, atEnd: append === "end" } : place,
@@ -1774,7 +1769,7 @@ class ThreadFeed extends Component<FeedProps> {
             const pane = this.pane.current;
             if (!pane) return;
             if (isTimelineRangeClamp(pane, this.lastViewport)) {
-              this.lastViewport = timelineScrollSample(
+              this.lastViewport = recordTimelineScroll(
                 pane,
                 this.lastViewport?.withinFollowDistance,
               );

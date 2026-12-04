@@ -8075,7 +8075,11 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     await reopened.findByText(restored.message);
     expect(feed.scrollTop).toBe(600);
     expect(row.getBoundingClientRect().top).toBe(30);
-    feed.scrollTop = feed.scrollHeight;
+    // A later pending row remains last while the new signed reply is inserted before it.
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    feed.scrollTop = feed.scrollHeight - feed.clientHeight - 9;
     fireEvent.scroll(feed);
     received = [...received, following];
     await deliver({

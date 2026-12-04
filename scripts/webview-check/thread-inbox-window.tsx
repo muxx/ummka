@@ -59,7 +59,7 @@ function checkTimelineScrollRange() {
           const gap = end - before;
           const shouldFollow = isAndroid
             ? Math.round(gap * scale) <= 60
-            : gap <= 10;
+            : Number(gap.toFixed(4)) <= 10;
           if (
             isWithinFollowDistance(pane) !== shouldFollow ||
             pane.scrollTop !== before

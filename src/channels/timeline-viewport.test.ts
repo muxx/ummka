@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { unreadViewportPosition } from "./live-unread.ts";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import {
   appendedMessagePosition,
   isWithinFollowDistance,
@@ -12,6 +13,7 @@ afterEach(() => {
   platform.isMobile = false;
   platform.isAndroid = false;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function viewport(distance: number, zoom = 1) {
@@ -67,21 +69,44 @@ test("iOS compares points independently of the Retina scale", () => {
 
 test("only an appended tail can use the visual tolerance", () => {
   const pane = viewport(9);
-  const a = { id: "a" },
-    b = { id: "b" },
-    c = { id: "c" };
-  expect(appendedMessagePosition(pane, [a], [a, b], undefined)).toBe("end");
-  expect(appendedMessagePosition(viewport(80), [a], [a, b], undefined)).toBe(
-    "anchor",
+  const a = { id: "a", createAt: 1 },
+    b = { id: "b", createAt: 2 },
+    c = { id: "c", createAt: 1 };
+  expect(appendedMessagePosition(pane, [a], [a, b])).toBe("end");
+  expect(appendedMessagePosition(viewport(80), [a], [a, b])).toBe("anchor");
+  const pending = { id: "local", outgoing: {}, createAt: 3 };
+  expect(appendedMessagePosition(pane, [a, pending], [a, b, pending])).toBe(
+    "end",
+  );
+  const confirmed = { id: "server", localId: "local", createAt: 3 };
+  expect(
+    appendedMessagePosition(pane, [a, pending], [a, confirmed]),
+  ).toBeUndefined();
+  expect(appendedMessagePosition(pane, [a, pending], [a, b, confirmed])).toBe(
+    "end",
   );
   for (const [before, after] of [
     [[a], [a]],
     [[a, b], [a]],
     [[b], [a, b]],
     [[a], [c]],
-    [[a], [{ id: "b", localId: "a" }]],
+    [[a], [{ id: "b", localId: "a", createAt: 1 }]],
   ])
-    expect(
-      appendedMessagePosition(pane, before, after, undefined),
-    ).toBeUndefined();
+    expect(appendedMessagePosition(pane, before, after)).toBeUndefined();
+});
+
+test("desktop includes exactly fifteen physical pixels at 150% display scale", () => {
+  vi.stubGlobal("devicePixelRatio", 1.5);
+  const pane = document.createElement("section");
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 583 },
+    clientHeight: { value: 70 },
+  });
+  vi.spyOn(scrollRange, "clampedTimelineOffset").mockReturnValue(
+    512.6666870117188,
+  );
+  pane.scrollTop = 502.6666564941406;
+  expect(isWithinFollowDistance(pane)).toBe(true);
+  pane.scrollTop = 502;
+  expect(isWithinFollowDistance(pane)).toBe(false);
 });
