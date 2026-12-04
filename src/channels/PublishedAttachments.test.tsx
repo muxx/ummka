@@ -849,8 +849,16 @@ test("reconnect keeps the offline image until the authorized exact preview arriv
     expect.any(AbortSignal),
   );
   await act(async () => release());
-  expect(dialog.getByAltText("")).toBe(image);
-  expect(image.getAttribute("src")).toBe(larger.url);
+  const candidate = dialog
+    .getAllByAltText("")
+    .find((element) => element !== image);
+  expect(candidate?.getAttribute("src")).toBe(larger.url);
+  expect(candidate?.hasAttribute("hidden")).toBe(true);
+  expect(image.isConnected && !image.hasAttribute("hidden")).toBe(true);
+  if (!candidate) throw Error("Missing replacement image");
+  fireEvent.load(candidate);
+  expect(dialog.getByAltText("")).toBe(candidate);
+  expect(candidate.hasAttribute("hidden")).toBe(false);
 });
 
 type FilePanelProps = React.ComponentProps<typeof ChannelFilesPanel>;

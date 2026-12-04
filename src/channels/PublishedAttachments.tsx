@@ -253,7 +253,10 @@ function FileImage({
   const failedPreview = unavailable || failed === source;
   // Keep the decoded image on screen while the native cache obtains the exact
   // preview. Only a thumbnail may have been available before reconnecting.
-  const imageUrl = address?.url ?? (online ? paintedCacheUrl : undefined);
+  const previous = online ? paintedCacheUrl : undefined;
+  const incoming = address?.url;
+  const imageUrls =
+    previous && previous !== incoming ? [previous, incoming] : [incoming];
   const text = attachmentCopy[language];
   const knownSize = Boolean(file.width && file.height);
   const width = (knownSize && file.width) || 310;
@@ -269,20 +272,33 @@ function FileImage({
           : undefined
       }
     >
-      {imageUrl && !failedPreview && (
-        <img
-          draggable={false}
-          alt=""
-          src={imageUrl}
-          onLoad={() => {
-            if (variant === "preview" && workspace === undefined)
-              setPaintedCacheUrl(
-                request.access === "cache" ? imageUrl : undefined,
-              );
-          }}
-          onError={() => setFailed(source)}
-        />
-      )}
+      {!failedPreview &&
+        imageUrls.map(
+          (url) =>
+            url && (
+              <img
+                key={url}
+                draggable={false}
+                alt=""
+                hidden={Boolean(previous && previous !== url)}
+                src={url}
+                onLoad={() => {
+                  if (
+                    variant === "preview" &&
+                    workspace === undefined &&
+                    url === incoming
+                  )
+                    setPaintedCacheUrl(
+                      request.access === "cache" ? url : undefined,
+                    );
+                }}
+                onError={() => {
+                  setPaintedCacheUrl(undefined);
+                  setFailed(source);
+                }}
+              />
+            ),
+        )}
       {inlinePhoto && failedPreview && <span role="status">{file.name}</span>}
       {variant === "preview" && failedPreview && (
         <span className="attachment-status">
