@@ -1,3 +1,4 @@
+import { usesMacOSOverlay } from "../build-platform.ts";
 import { marked } from "marked";
 import TurndownService from "turndown";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
@@ -57,6 +58,7 @@ export function composerPasteText(
 ): string | undefined {
   const plain = data.getData("text/plain");
   const url = plain.trim();
+  if (data.files.length && (!usesMacOSOverlay || !url)) return;
   if (data.files.length && !url) return;
   if (
     start !== end &&

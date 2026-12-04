@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
 
+import { checkSystemPaste } from "./composer-file-picker.ts";
 import { systemRoot } from "./link-examples.ts";
 
 const earlierReply = "Earlier reply by the same author.";
@@ -76,6 +77,8 @@ export async function checkOwnPublishedReply(
       throw Error(
         "The inline edit did not open the selected Markdown with focus",
       );
+    if (message === earlierReply)
+      await checkSystemPaste(input, input.closest("form")!);
     flushSync(() => fireEvent.input(input, { target: { value: text } }));
     const form = input.closest("form");
     if (!form) throw Error("Missing inline edit form");

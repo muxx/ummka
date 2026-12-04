@@ -73,6 +73,59 @@ async function sent(
   }
 }
 
+/** The shared macOS login session may contain personal clipboard data. Only a disposable Mac runs this test. */
+export async function checkSystemPaste(
+  field: HTMLTextAreaElement,
+  form: HTMLElement,
+) {
+  if (!import.meta.env.UMMKA_SYSTEM_PASTE) return;
+  const ui = within(form);
+  const old = field.value;
+  field.focus();
+  field.setSelectionRange(0, old.length);
+  await invoke("prepare_draft_picker_fixture", {
+    choice: { composerPaste: { mixed: true } },
+  });
+  await waitFor(() =>
+    check(
+      field.value === "clipboard mixed text",
+      "System Paste lost the clipboard text",
+    ),
+  );
+  check(!ui.queryByText(/Uploaded/), "Mixed paste attached an image");
+  flushSync(() => fireEvent.input(field, { target: { value: old } }));
+  field.setSelectionRange(Math.min(2, old.length), Math.min(6, old.length));
+  const [start, end] = [field.selectionStart, field.selectionEnd];
+  const outside = () =>
+    [...document.querySelectorAll(".draft-attachment__remove")].filter(
+      (button) => !form.contains(button),
+    );
+  const neighbors = outside();
+  await invoke("prepare_draft_picker_fixture", {
+    choice: { composerPaste: { mixed: false } },
+  });
+  const ready = await ui.findByText(/Uploaded/);
+  const row = ready.closest("li");
+  check(row, "System Paste produced no attachment in the focused editor");
+  check(
+    field.value === old &&
+      field.selectionStart === start &&
+      field.selectionEnd === end,
+    "System image paste replaced the selection",
+  );
+  check(
+    outside().length === neighbors.length &&
+      neighbors.every((button) => button.isConnected),
+    "System paste changed the neighboring draft",
+  );
+  within(row)
+    .getByRole("button", { name: /^Remove / })
+    .click();
+  await waitFor(() =>
+    check(!row.isConnected, "Pasted attachment survived removal"),
+  );
+}
+
 export async function checkChannelFilePicker(
   field: HTMLTextAreaElement,
   server: string,
@@ -90,44 +143,8 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
-    if (usesMacOSOverlay) {
-      field.focus();
-      field.setSelectionRange(2, 6);
-      const clipboard = new DataTransfer();
-      const png = Uint8Array.from(
-        atob(
-          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC",
-        ),
-        (c) => c.charCodeAt(0),
-      );
-      clipboard.items.add(
-        new File([png], "composer-ready.png", { type: "image/png" }),
-      );
-      const paste = new Event("paste", { bubbles: true, cancelable: true });
-      Object.defineProperty(paste, "clipboardData", { value: clipboard });
-      field.dispatchEvent(paste);
-      check(
-        paste.defaultPrevented,
-        "Pasted image was not claimed by the editor",
-      );
-      const list = within(
-        await ui.findByRole("list", { name: "Message files" }),
-      );
-      await list.findByText(/Uploaded/);
-      check(
-        field.value === sentText &&
-          field.selectionStart === 2 &&
-          field.selectionEnd === 6,
-        "Pasting the image changed the selected draft text",
-      );
-      list.getByRole("button", { name: "Remove composer-ready.png" }).click();
-      await waitFor(() =>
-        check(
-          !ui.queryByRole("list"),
-          "Removed clipboard image still attached",
-        ),
-      );
-    }
+    await checkSystemPaste(field, field.closest(".draft-wrap")!);
+
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
@@ -231,6 +248,7 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
+  await checkSystemPaste(field, field.closest(".draft-wrap")!);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });
     field.scrollIntoView({ block: "nearest" });

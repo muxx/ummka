@@ -13,7 +13,7 @@ import {
   systemRequestChannel,
   systemRoot,
 } from "../webview-check/link-examples.ts";
-import type { KeyDriver } from "../webview-check/macos.ts";
+import { isGitHubHostedMac, type KeyDriver } from "../webview-check/macos.ts";
 import {
   type FullscreenPointer,
   fullscreenPointerSteps,
@@ -5221,6 +5221,21 @@ export function webviewServers(
         ...Array<string>(exits).fill("channel-visit-clear"),
         ...Array<string>(memberReads).fill("channel-visit-member"),
       );
+      if (
+        platform === "macos" &&
+        isGitHubHostedMac(process.platform, process.env)
+      ) {
+        expected.push(
+          "composer-paste-1",
+          "composer-paste-2",
+          "composer-paste-3",
+        );
+        const thumbs = count(visits, "composer-paste-thumbnail");
+        assert(thumbs <= 3);
+        expected.push(
+          ...Array<string>(thumbs).fill("composer-paste-thumbnail"),
+        );
+      }
       assert.deepEqual(visits.sort(), expected.sort());
       console.log(
         `Signed recipient partial page, ordering, refusal, cancellation and isolation verified in the ${platform} WebView.`,

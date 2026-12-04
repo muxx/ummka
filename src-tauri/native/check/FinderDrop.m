@@ -26,3 +26,15 @@ void ummka_fixture_drop(NSView *view, NSURL *url, double x, double y) {
         [board releaseGlobally];
     }
 }
+
+// This entry point exists only in the isolated webview-check bundle.
+void ummka_fixture_paste(NSView *view, bool mixed) {
+    NSData *png = [[NSData alloc] initWithBase64EncodedString:@"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC" options:0];
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    [item setData:png forType:NSPasteboardTypePNG];
+    if (mixed) [item setString:@"clipboard mixed text" forType:NSPasteboardTypeString];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    [board writeObjects:@[item]];
+    [NSApp sendAction:@selector(paste:) to:view from:nil];
+}
