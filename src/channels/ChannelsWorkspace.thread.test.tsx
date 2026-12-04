@@ -2571,43 +2571,54 @@ test("the selected platform owns Back only while its thread is open", async () =
   expect(document.activeElement).toBe(opener);
 });
 
-test("a private command answer follows the bottom of a full live thread", async () => {
-  const personal = privateSystem.privateMessages();
-  const store = vi
-    .spyOn(privateSystem, "privateMessages")
-    .mockReturnValue(personal);
-  onTestFinished(() => store.mockRestore());
-  mount(true);
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
-  );
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await thread.findByText(reply.message);
-  const pane = thread.getByRole("region", { name: "Replies" });
-  let top = 500;
-  const height = () =>
-    1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
-  Object.defineProperties(pane, {
-    clientHeight: { value: 500 },
-    scrollHeight: { get: height },
-    scrollTop: {
-      get: () => top,
-      set: (value: number) => {
-        top = Math.min(value, height() - 500);
+test.each([100, 500])(
+  "a private answer remains visible at thread scroll offset %i",
+  async (offset) => {
+    const personal = privateSystem.privateMessages();
+    const store = vi
+      .spyOn(privateSystem, "privateMessages")
+      .mockReturnValue(personal);
+    onTestFinished(() => store.mockRestore());
+    mount(true);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText(reply.message);
+    const pane = thread.getByRole("region", { name: "Replies" });
+    let top = offset;
+    const height = () =>
+      1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, height() - 500);
+        },
       },
-    },
-  });
-  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, 0, 390, 500),
-  );
-  act(() =>
-    personal.add({ channelId: general, rootId: root.id }, "Images expanded"),
-  );
-  expect(thread.getByText("Images expanded")).toBeTruthy();
-  expect(pane.scrollTop).toBe(600);
-});
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 500),
+    );
+    act(() =>
+      personal.add({ channelId: general, rootId: root.id }, "Images expanded"),
+    );
+    expect(within(pane).getByText("Images expanded")).toBeTruthy();
+    expect(pane.scrollTop).toBe(offset === 500 ? 600 : offset);
+    expect(thread.getAllByText("Images expanded")).toHaveLength(
+      offset === 500 ? 1 : 2,
+    );
+    if (offset === 100) {
+      pane.scrollTop = 600;
+      fireEvent.scroll(pane);
+      expect(thread.getAllByText("Images expanded")).toHaveLength(1);
+    }
+  },
+);
 
 test("the composer preview batches names that occur only in a local draft", async () => {
   const people = ["draft-first", "draft-second"].map((username, index) =>

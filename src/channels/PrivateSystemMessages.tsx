@@ -1,6 +1,9 @@
 import {
   createContext,
+  type RefObject,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -8,6 +11,8 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { useTimelinePostFormat } from "./TimelinePost.tsx";
+
+import { isTimelineAtEnd } from "./timeline-viewport.ts";
 
 export type PrivateNotice = { id: number; at: number; text: string };
 const empty: readonly PrivateNotice[] = [];
@@ -53,15 +58,34 @@ export function HistoricalPrivateMessage({
   place,
   locale,
   timeZone,
+  liveFeed,
 }: {
+  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>;
   place: DraftLocation;
   locale: EntryLanguage;
   timeZone?: string;
 }) {
   const messages = usePrivateMessages(place);
-  const [initialId] = useState(() => messages.at(-1)?.id ?? 0);
   const latest = messages.at(-1);
-  return latest && latest.id > initialId ? (
+  const seen = useRef(latest?.id ?? 0);
+  const [shown, setShown] = useState<number>();
+  useLayoutEffect(() => {
+    if (!latest || latest.id <= seen.current) return;
+    const pane = liveFeed?.current?.getScrollPane();
+    const update = () => {
+      if (pane && isTimelineAtEnd(pane)) {
+        seen.current = latest.id;
+        setShown(undefined);
+        pane.removeEventListener("scroll", update);
+      } else {
+        setShown(latest.id);
+      }
+    };
+    pane?.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => pane?.removeEventListener("scroll", update);
+  }, [latest, liveFeed]);
+  return latest && latest.id === shown ? (
     <div className="historical-private-message">
       <PrivateSystemMessage
         notice={latest}

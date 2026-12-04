@@ -196,6 +196,9 @@ function chainsToChannel(
 
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
+  getScrollPane() {
+    return this.pane.current;
+  }
   private lastScrollEdge?: { direction: TimelineDirection; postId: string };
   private touchPoint?: { x: number; y: number; scrolling: boolean };
 
@@ -1197,14 +1200,13 @@ export function ChannelTimeline({
         )}
         {boundary("newer")}
       </TimelineScroller>
-      {page?.newer.kind !== "end" && (
-        <HistoricalPrivateMessage
-          key={channelId}
-          place={{ channelId }}
-          locale={locale}
-          timeZone={timeZone}
-        />
-      )}
+      <HistoricalPrivateMessage
+        liveFeed={page?.newer.kind === "end" ? scroller : undefined}
+        key={channelId}
+        place={{ channelId }}
+        locale={locale}
+        timeZone={timeZone}
+      />
     </div>
   );
 }

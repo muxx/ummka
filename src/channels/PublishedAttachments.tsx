@@ -373,8 +373,8 @@ export function AttachmentPreview({
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const { online, activeScope } = window;
   const known = postId !== undefined && hasDetails(file);
-  const [openedFromCache] = useState(
-    () => !online && !known && file.hasPreviewImage && !file.archived,
+  const [cachedPhoto, setCachedPhoto] = useState(() =>
+    !online && !known && file.hasPreviewImage && !file.archived ? file : null,
   );
   const [cachedAccessRevoked, setCachedAccessRevoked] = useState(false);
   const load = useEffectEvent(read);
@@ -382,8 +382,12 @@ export function AttachmentPreview({
     window.sessionIssue(issue),
   );
   if (!online && attempt) setAttempt(0);
+  if (!online && !known && state.kind === "ready" && isPicture(state.file)) {
+    setCachedPhoto(state.file);
+    setState({ kind: "loading" });
+  }
   useEffect(() => {
-    if (known || (!attempt && !openedFromCache) || !online) return;
+    if (known || (!attempt && !cachedPhoto) || !online) return;
     const request = new AbortController();
     setState({ kind: "loading" });
     void load(request.signal).then(
@@ -419,18 +423,23 @@ export function AttachmentPreview({
       },
     );
     return () => request.abort();
-  }, [known, attempt, online, openedFromCache]);
+  }, [known, attempt, online, cachedPhoto]);
   const cachedImage =
-    openedFromCache &&
+    cachedPhoto &&
     !cachedAccessRevoked &&
     (state.kind === "loading" || state.kind === "failure");
-  const displayed =
-    known || cachedImage ? file : state.kind === "ready" ? state.file : null;
+  const displayed = known
+    ? file
+    : cachedImage
+      ? cachedPhoto
+      : state.kind === "ready"
+        ? state.file
+        : null;
   const name = displayed?.name?.trim() || fallback;
   const inThread = Boolean(selection.button.closest(".thread-feed"));
   const status = !online
     ? "offline"
-    : !attempt && !openedFromCache
+    : !attempt && !cachedPhoto
       ? state.kind === "idle"
         ? "idle"
         : "ready"

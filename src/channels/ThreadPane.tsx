@@ -1088,8 +1088,9 @@ function ThreadContent({
               <p className="timeline-empty">{text.empty}</p>
             )}
         </ThreadFeed>
-        {!inaccessible && !deletedRoot && state.down.status !== "end" && (
+        {!inaccessible && !deletedRoot && (
           <HistoricalPrivateMessage
+            liveFeed={state.down.status === "end" ? feedRef : undefined}
             key={reader.rootId}
             place={{ channelId: post.channelId, rootId: reader.rootId }}
             locale={locale}
@@ -1293,6 +1294,9 @@ class ThreadFeed extends Component<FeedProps> {
   private readonly postTouch = createTimelinePostTouch();
   private resize?: ResizeObserver;
   private readonly pane = createRef<HTMLElement>();
+  getScrollPane() {
+    return this.pane.current;
+  }
   private clearArrival?: () => void;
   private lastArrival?: number;
   private lastCorrection?: TimelineScrollCorrection;

@@ -739,6 +739,62 @@ test("an open Files preview stays cache-only on reconnect until its access is co
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("a Files gallery opened online rechecks its signed descriptor after disconnect", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  let deny!: (error: Error) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ file, postId: a })
+    .mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+  const address = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    imageSources: {
+      peek: vi.fn(() => address),
+      acquire: vi.fn(async () => address),
+    },
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel connection={connection} read={read} online={online} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "sky.png" });
+  const image = within(dialog).getByAltText("");
+  fireEvent.load(image);
+  view.rerender(fixture(false));
+  connection.imageSources.peek.mockClear();
+  view.rerender(fixture(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(within(dialog).getByAltText("")).toBe(image);
+  expect(connection.imageSources.peek).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({
+        access: "obtain",
+        variant: "preview",
+      }),
+    }),
+  );
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+});
+
 test("retrying a failed signed read keeps the same gallery open", async () => {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const read = vi

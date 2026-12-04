@@ -13,6 +13,7 @@ import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { createLiveUnread } from "./live-unread.ts";
+import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
@@ -55,6 +56,27 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
+test("a private response stays beside the channel composer until the reader returns to the end", () => {
+  const personal = privateMessages();
+  render(
+    <PrivateMessages value={personal}>
+      <ChannelTimeline {...base} page={page(post("visible", 1))} />
+    </PrivateMessages>,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 1000 },
+    clientHeight: { value: 500 },
+  });
+  pane.scrollTop = 100;
+  fireEvent.scroll(pane);
+  act(() => personal.add({ channelId: base.channelId }, "Images collapsed"));
+  expect(screen.getAllByText("Images collapsed")).toHaveLength(2);
+  expect(pane.scrollTop).toBe(100);
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  expect(screen.getByText("Images collapsed").closest("section")).toBe(pane);
+});
 test("opens a known discussion without inventing a count for cached replies", () => {
   const event = { ...post("rename", 1), type: "system_displayname_change" };
   const open = vi.fn();
