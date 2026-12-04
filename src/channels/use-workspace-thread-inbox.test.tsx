@@ -266,3 +266,70 @@ test("returning to the section reopens the selected reading and retires it on re
   await waitFor(() => expect(result.current.state?.page.status).toBe("ready"));
   expect(result.current.selectedId).toBeUndefined();
 });
+
+test.each(["same cursor", "moved cursor", "visible opener"])(
+  "a signed refresh restarts a canceled Back-to-link page seek with the %s",
+  async (change) => {
+    const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+    const refreshed =
+      change === "moved cursor" ? { ...first, id: "b".repeat(26) } : first;
+    const selected =
+      change === "visible opener" ? { ...root, id: first.id } : root;
+    const cursors: (string | undefined)[] = [];
+    let abandoned: AbortSignal | undefined;
+    const read: WorkspaceConnection["readFollowedThreads"] = async (
+      query,
+      signal,
+    ) => {
+      cursors.push(query.before);
+      if (cursors.length === 2) {
+        abandoned = signal;
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      }
+      if (query.before) return { items: [row], nextBefore: null };
+      const item = cursors.length === 1 ? first : refreshed;
+      return { items: [item], nextBefore: item.id };
+    };
+    const account = {
+      publishFollowedThreads,
+      readFollowedThreads: read,
+      readFollowedThreadTotals: async () => ({
+        total: 2,
+        totalUnreadThreads: 2,
+        totalUnreadMentions: 0,
+        totalUnreadUrgentMentions: 0,
+      }),
+      subscribeToChannelHistory: () => () => {},
+    } as unknown as WorkspaceConnection;
+    const sessionIssue = vi.fn();
+    const { result } = renderHook(() =>
+      useWorkspaceThreadInbox(account, team, true, true, sessionIssue),
+    );
+    await waitFor(() => expect(result.current.model).not.toBeNull());
+    act(() => {
+      result.current.resume(selected, {
+        tab: "followed",
+        id: selected.id,
+        index: 1,
+        restoreRowLimit: 3,
+        position: { top: 90, id: root.id, offset: -3 },
+      });
+    });
+    await waitFor(() => expect(cursors).toEqual([undefined, first.id]));
+    expect(result.current.restoring).toBe(true);
+    await act(async () => {
+      await result.current.model?.refreshReadState();
+    });
+    await waitFor(() =>
+      expect(cursors).toEqual([undefined, first.id, undefined, refreshed.id]),
+    );
+    expect(abandoned?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.restoring).toBe(false));
+    expect(result.current.state?.page.rows?.map(({ id }) => id)).toEqual([
+      refreshed.id,
+      root.id,
+    ]);
+  },
+);

@@ -68,7 +68,6 @@ export function useWorkspaceThreadInbox(
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState(false);
   const [restoring, setRestoring] = useState<ThreadInboxPlace>();
-  const previousRestoreRowCount = useRef(0);
   const [selection, setSelection] = useState<Selection | null>(null);
   const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
@@ -276,7 +275,6 @@ export function useWorkspaceThreadInbox(
       opening.current = null;
     }
     if (!visible || selection?.id !== post.id) {
-      previousRestoreRowCount.current = 0;
       setRestoring(place);
       inbox.select(post.id);
       setVisible(true);
@@ -307,10 +305,12 @@ export function useWorkspaceThreadInbox(
         page.status === "ready" &&
         page.nextBefore &&
         rowCount < restoring.restoreRowLimit &&
-        rowCount > previousRestoreRowCount.current &&
-        !page.rows?.some((row) => row.id === restoring.id)
+        (!page.rows?.some((row) => row.id === restoring.id) ||
+          (restoring.position.id &&
+            !page.rows?.some((row) => row.id === restoring.position.id)))
       ) {
-        previousRestoreRowCount.current = rowCount;
+        // The model validates advancing server cursors. A signed refresh can
+        // replace an unfinished page without changing the visible row count.
         void inbox.loadMore();
         return;
       }
