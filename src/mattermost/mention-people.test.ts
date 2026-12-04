@@ -424,6 +424,29 @@ test("searches members of the selected team and its joined conversations through
   }
 });
 
+test.each(["readSearchAuthors", "readSearchChannels"] as const)(
+  "%s releases a refused native exchange before returning the status",
+  async (method) => {
+    fixture(() => ({ status: 403, body: { message: "Forbidden" } }));
+    const account = await openAccountRestConnection(base, viewer);
+    try {
+      await expect(account[method](team, "refused")).rejects.toMatchObject({
+        response: { status: 403 },
+      });
+      const sent = ipc.mock.calls.find(
+        ([operation]) => operation === "send_rest_request",
+      );
+      expect(sent).toBeDefined();
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange: (sent?.[1] as { exchange: number }).exchange,
+      });
+    } finally {
+      await account.close();
+    }
+  },
+);
+
 test("checks empty, malformed and refused channel search responses through the signed account", async () => {
   const names: (string | null)[] = [];
   fixture((url) => {

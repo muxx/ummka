@@ -34,7 +34,10 @@ import {
   type PublicationFields,
   type StoredPostFile,
 } from "./account-delivery.ts";
-import { atDirectoryStep } from "./account-directory-error.ts";
+import {
+  atDirectoryStep,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
 import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
@@ -359,6 +362,13 @@ export type AccountSignOut =
   | { status: "unconfirmed" }
   | { status: "superseded" }
   | { status: "server_confirmed_local_removal_failed"; cause: string };
+
+// Suggestion callers handle HTTP status only. The mention API also serves
+// callers that read an error payload, so release bodies at the search boundary.
+async function rethrowSuggestionError(error: unknown): Promise<never> {
+  if (error instanceof ResponseError) await releaseErrorBody(error);
+  throw error;
+}
 
 export async function openAccountRestConnection(
   serverUrl: string,
@@ -2362,7 +2372,7 @@ export async function openAccountRestConnection(
           undefined,
           prefix,
           active,
-        );
+        ).catch(rethrowSuggestionError);
         return result.users;
       }, signal);
     },
@@ -2370,10 +2380,12 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (active) => {
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid Mattermost search team.");
-        const response = await channels.autocompleteChannelsForTeamForSearchRaw(
-          { teamId, name: prefix },
-          { signal: active },
-        );
+        const response = await channels
+          .autocompleteChannelsForTeamForSearchRaw(
+            { teamId, name: prefix },
+            { signal: active },
+          )
+          .catch(rethrowSuggestionError);
         if (response.raw.status !== 200) {
           await response.raw.body?.cancel();
           throw new TypeError("Incomplete Mattermost channel suggestions.");
