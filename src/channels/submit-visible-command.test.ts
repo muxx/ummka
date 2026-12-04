@@ -5,6 +5,7 @@ const location = { channelId: "c".repeat(26), teamId: "t".repeat(26) };
 const draft = {
   message: "/forecast Reykjavik",
   revision: "reserved",
+  opener: null,
   isCurrent: () => true,
 };
 test("local WebApp commands keep their arguments in the client", async () => {

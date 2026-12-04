@@ -40,7 +40,10 @@ export type DraftSendContext = {
   ) => Promise<Route>;
   performOther: (
     route: OtherRoute,
-    prepared: PreparedDraft & { revision: string },
+    prepared: PreparedDraft & {
+      revision: string;
+      opener: HTMLTextAreaElement | null;
+    },
     signal: AbortSignal,
   ) => Promise<ActionFeedback>;
 };
@@ -133,6 +136,7 @@ export function useDraftSend(
   ) {
     if (!context || active.current || !online || context.signal?.aborted)
       return;
+    const opener = field.current;
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
     setFeedback(null);
@@ -162,7 +166,7 @@ export function useDraftSend(
         setRunningCommand(route.kind === "command");
         const answer = await context.performOther(
           route,
-          { ...prepared, revision: prepared.revision },
+          { ...prepared, revision: prepared.revision, opener },
           signal,
         );
         if (!signal.aborted) {

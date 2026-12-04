@@ -101,7 +101,9 @@ class ThreadInboxPosition extends Component<
     if (previous.rows === rows && previous.countsVisible === countsVisible)
       return null;
     const active = list.ownerDocument.activeElement;
-    const snapshot: PositionSnapshot = { place: listPlace(list) };
+    const snapshot: PositionSnapshot = {
+      place: list.scrollTop <= 0 ? { top: 0, offset: 0 } : listPlace(list),
+    };
     if (previous.rows !== rows && active && list.contains(active)) {
       const buttons = Array.from(
         list.querySelectorAll<HTMLButtonElement>("[data-inbox-id]"),

@@ -462,11 +462,10 @@ export async function verifyWorkspaceBack(
     await results.findByRole("button", {
       name: "Search found this fixture post",
     });
-    flushSync(() =>
-      fireEvent.click(
-        results.getByRole("button", { name: /Edit.*window fixture/i }),
-      ),
-    );
+    const editQuery = results.getByRole("button", {
+      name: /Edit.*window fixture/i,
+    });
+    flushSync(() => fireEvent.click(editQuery));
     const editedDialog = await ui.findByRole<HTMLDialogElement>("dialog", {
       name: "What are you looking for?",
     });
@@ -497,7 +496,7 @@ export async function verifyWorkspaceBack(
       if (
         ui.queryByRole("dialog") ||
         !resultsNode.getClientRects().length ||
-        document.activeElement !== search ||
+        document.activeElement !== editQuery ||
         !results.getByText("window fixture")
       )
         throw Error(

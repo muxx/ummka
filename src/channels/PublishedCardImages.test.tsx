@@ -13,6 +13,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
+import * as scrollRange from "./timeline-scroll-range.ts";
 
 const observers = new Set<(visible: boolean) => void>();
 const layoutObservers = new Map<Element, ResizeObserverCallback>();
@@ -368,6 +369,9 @@ test.each([
       name: "Channel messages",
     });
     const height = () => (clamped ? 2141 : 2700) - shrinkage();
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_pane, previous) => Math.min(previous, height() - 400),
+    );
     let scroll = start;
     Object.defineProperties(pane, {
       clientHeight: { value: 400 },
