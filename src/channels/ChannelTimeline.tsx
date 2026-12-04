@@ -43,6 +43,7 @@ import type {
 import {
   isReadingVisible,
   isTimelineRangeClamp,
+  isTimelineScrollPosition,
   measureTimeline,
   observeTimelineContent,
   observeTimelineOffset,
@@ -360,7 +361,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       !reading ||
       !pane.clientHeight ||
-      pane.scrollTop !== Math.min(reading.top, end)
+      !isTimelineScrollPosition(pane, reading.top)
     )
       return;
     // Measure after restoring the last rendered position. A card or message

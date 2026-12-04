@@ -365,6 +365,7 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()
       .mockResolvedValue(undefined),
@@ -1871,20 +1872,24 @@ test.each([
       );
       expect(row.getBoundingClientRect().top).toBe(60);
 
-      // WebKit can deliver a scroll-range clamp before the card resize.
-      pane.scrollTop = pane.scrollHeight - pane.clientHeight - 20;
-      replyOffset = pane.scrollTop + 20;
-      fireEvent.scroll(pane);
-      quoteHeight -= 137;
-      replyOffset -= 137;
-      pane.scrollTop = pane.scrollHeight - pane.clientHeight;
-      fireEvent.scroll(pane);
-      act(() =>
-        resizeRow([
-          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
-        ]),
-      );
-      expect(row.getBoundingClientRect().top).toBe(20);
+      // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
+      for (const scrollFirst of [true, false]) {
+        quoteHeight = 137;
+        pane.scrollTop = pane.scrollHeight - pane.clientHeight - 20;
+        replyOffset = pane.scrollTop + 20;
+        fireEvent.scroll(pane);
+        quoteHeight -= 137;
+        replyOffset -= 137.5;
+        pane.scrollTop = pane.scrollHeight - pane.clientHeight - 0.5;
+        if (scrollFirst) fireEvent.scroll(pane);
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        if (!scrollFirst) fireEvent.scroll(pane);
+        expect(row.getBoundingClientRect().top).toBe(20);
+      }
     }
     const visibility = vi
       .spyOn(document, "visibilityState", "get")
@@ -1902,6 +1907,87 @@ test.each([
     }
   },
 );
+
+test("removing a published image above the last thread reply keeps the clamped end", async () => {
+  const account = mount(true);
+  const bytes = deferred<null>();
+  const show = new Set<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        show.add(() =>
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const readImage = vi.fn(() => bytes.promise);
+  account.openCardImageView.mockResolvedValue({
+    readImage,
+    readFrame: vi.fn(),
+    close: vi.fn(),
+  });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    replies: [
+      {
+        ...reply,
+        cardRevision: { updateAt: reply.updateAt, dispatch: 1 },
+        cards: [
+          {
+            title: "Image under review",
+            footer: "Image footer",
+            image: { url: "https://example.invalid/thread.png" },
+            fields: [],
+          },
+        ],
+      },
+    ],
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await thread.findByText("Image footer");
+  const pane = thread.getByRole("region", { name: "Replies" });
+  const picture = pane.querySelector<HTMLElement>(".published-card-image");
+  if (!picture) throw Error("Missing image placeholder");
+  vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, -340, 640, 320),
+  );
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 680, 400),
+  );
+  let top = 1100;
+  const height = () => (picture.isConnected ? 1500 : 1172);
+  Object.defineProperties(pane, {
+    clientHeight: { value: 400 },
+    scrollHeight: { get: height },
+    scrollTop: {
+      get: () => (top = Math.min(top, height() - 400)),
+      set: (n: number) => {
+        top = Math.max(0, Math.min(n, height() - 400));
+      },
+    },
+  });
+  fireEvent.scroll(pane);
+  act(() => {
+    for (const observer of show) observer();
+  });
+  await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
+  await act(async () => bytes.resolve(null));
+  expect(picture.isConnected).toBe(false);
+  expect(pane.scrollTop).toBe(772);
+});
 
 test.each(["receipt", "outbox"] as const)(
   "brings an accepted reply into view when the %s arrives first",

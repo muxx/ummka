@@ -39,6 +39,11 @@ import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
+import {
+  restoreDisclosurePosition,
+  type TimelineLayoutScroll,
+  TimelineLayoutScrollOwner,
+} from "./reading-disclosure.ts";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
 import { ThreadReadAction } from "./ThreadReadAction.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
@@ -65,6 +70,7 @@ import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
   isReadingVisible,
   isTimelineRangeClamp,
+  isTimelineScrollPosition,
   observeTimelineContent,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
@@ -1298,10 +1304,9 @@ class ThreadFeed extends Component<FeedProps> {
   private restoreLayout = (size?: DOMRectReadOnly) => {
     const pane = this.pane.current;
     if (!pane) return;
-    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
     const saved = this.readingPlace;
     const place =
-      saved && pane.scrollTop === Math.min(saved.top, end)
+      saved && isTimelineScrollPosition(pane, saved.top)
         ? saved
         : this.capturePlace();
     if (size?.width && size.height) {
@@ -1327,6 +1332,14 @@ class ThreadFeed extends Component<FeedProps> {
       // Replies received while away remain below the last visible reply.
       this.readingPlace = { ...this.readingPlace, atEnd: false };
     }
+  };
+  private readonly layoutScroll: TimelineLayoutScroll = {
+    disclosure: (place) => {
+      if (place.pane !== this.pane.current) return;
+      restoreDisclosurePosition(place);
+      this.lastCorrection = undefined;
+      this.rememberPlace();
+    },
   };
   private readonly pane = createRef<HTMLElement>();
   private clearArrival?: () => void;
@@ -1661,7 +1674,9 @@ class ThreadFeed extends Component<FeedProps> {
           {...this.postTouch}
           aria-label={this.props.label}
         >
-          {this.props.children}
+          <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            {this.props.children}
+          </TimelineLayoutScrollOwner>
         </section>
       </div>
     );
