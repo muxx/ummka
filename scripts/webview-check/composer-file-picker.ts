@@ -74,11 +74,10 @@ async function sent(
 }
 
 /** The shared macOS login session may contain personal clipboard data. Only a disposable Mac runs this test. */
-export async function checkSystemPaste(
-  field: HTMLTextAreaElement,
-  form: HTMLElement,
-) {
+export async function checkSystemPaste(field: HTMLTextAreaElement) {
   if (!import.meta.env.UMMKA_SYSTEM_PASTE) return;
+  const form = field.closest<HTMLElement>(".own-post-editor, .draft-wrap");
+  check(form, "No active composer for system paste");
   const ui = within(form);
   const old = field.value;
   field.focus();
@@ -143,7 +142,7 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
-    await checkSystemPaste(field, field.closest(".draft-wrap")!);
+    await checkSystemPaste(field);
 
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
@@ -248,7 +247,7 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
-  await checkSystemPaste(field, field.closest(".draft-wrap")!);
+  await checkSystemPaste(field);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });
     field.scrollIntoView({ block: "nearest" });

@@ -9,6 +9,30 @@ const earlierReply = "Earlier reply by the same author.";
 const verified = "Reply revised after a lost response";
 const confirmed = "Reply revised by its author";
 
+/** macOS follows the desktop thread journey, where this edit is cancelled after pasting. */
+export async function checkDesktopEditPaste(pane: HTMLElement) {
+  if (!import.meta.env.UMMKA_SYSTEM_PASTE) return;
+  const row = (await within(pane).findByText(earlierReply)).closest("article");
+  if (!row) throw Error("No authored reply to edit");
+  within(row)
+    .getByRole("button", { name: /^Message actions/ })
+    .click();
+  const menu = await within(document.body).findByRole("dialog", {
+    name: "Message actions",
+  });
+  within(menu).getByRole("button", { name: "Edit" }).click();
+  const field = await within(pane).findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  await checkSystemPaste(field);
+  const form = field.closest("form");
+  if (!form) throw Error("Missing inline edit form");
+  within(form).getByRole("button", { name: "Cancel" }).click();
+  await waitFor(() => {
+    if (field.isConnected) throw Error("Inline edit remained open");
+  });
+}
+
 export async function checkOwnPublishedReply(
   pane: HTMLElement,
   draft: HTMLTextAreaElement,
@@ -77,8 +101,7 @@ export async function checkOwnPublishedReply(
       throw Error(
         "The inline edit did not open the selected Markdown with focus",
       );
-    if (message === earlierReply)
-      await checkSystemPaste(input, input.closest("form")!);
+    if (message === earlierReply) await checkSystemPaste(input);
     flushSync(() => fireEvent.input(input, { target: { value: text } }));
     const form = input.closest("form");
     if (!form) throw Error("Missing inline edit form");
