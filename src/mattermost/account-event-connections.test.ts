@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import { accountEventConnections } from "./account-event-connections.ts";
 import {
   getCurrentAccountId,
@@ -479,5 +480,98 @@ test("every retired reader and discovery removes its online callback explicitly"
   } finally {
     adds.mockRestore();
     removes.mockRestore();
+  }
+});
+
+test("a successful snapshot does not reset backoff for a persistently failing signed post", async () => {
+  vi.useFakeTimers();
+  try {
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const lifetime = new AbortController().signal;
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime,
+      close: async () => {},
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const mounted = new AbortController();
+    const post = vi.fn().mockRejectedValue("network");
+    const watching = lease.observeChannelEvents(async (n) => {
+      if (n.kind === "posts") await post();
+    }, mounted.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    await receive(
+      {
+        kind: "posts",
+        changes: [
+          {
+            kind: "created",
+            postId: "p",
+            channelId: "c",
+            rootId: null,
+            audience: { mentioned: true, following: false },
+            notification: {},
+          },
+        ],
+      },
+      lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(post).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(post).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(post).toHaveBeenCalledTimes(3);
+    mounted.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test("background route retries release per-attempt listeners on the older WebView", async () => {
+  vi.useFakeTimers();
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const lifetime = new AbortController().signal;
+  const add = vi.spyOn(lifetime, "addEventListener"),
+    remove = vi.spyOn(lifetime, "removeEventListener");
+  const pool = accountEventConnections({
+    opened: vi.fn(),
+    closed: vi.fn(),
+    notice: vi.fn(),
+  });
+  try {
+    const policy = vi.fn().mockRejectedValue("network");
+    vi.mocked(getCurrentAccountId).mockResolvedValue("u");
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime,
+      refreshWorkspaceServerPolicy: policy,
+      observeChannelEvents: () => new Promise<void>(() => {}),
+      close: async () => {},
+    } as unknown as Account);
+    pool.reconcile(["north", "south"], "north", true);
+    await vi.advanceTimersByTimeAsync(0);
+    const baseline = add.mock.calls.length - remove.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(policy).toHaveBeenCalledTimes(5);
+    expect(add.mock.calls.length - remove.mock.calls.length).toBe(baseline);
+  } finally {
+    pool.close();
+    add.mockRestore();
+    remove.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    vi.useRealTimers();
   }
 });

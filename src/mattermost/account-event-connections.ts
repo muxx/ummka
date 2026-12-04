@@ -1,3 +1,4 @@
+import { withAbortSignals } from "../device/abort-signal.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import {
   getCurrentAccountId,
@@ -72,10 +73,12 @@ function channelViewDelivery(
           notice = { kind: "posts", changes: [...posted.values()] };
           posted.clear();
         } else notice = backlog.shift();
-        if (!notice) return;
+        if (!notice) {
+          delay = 1000;
+          return;
+        }
         snapshot = false;
         await apply(notice, stop);
-        delay = 1000;
       }
     } catch (error) {
       if (stop.aborted) return;
@@ -365,14 +368,12 @@ export function accountEventConnections(listener: AccountEventListener) {
               if (userId) {
                 const entry = ensure(server, userId);
                 const connection = await entry.ready;
-                const current = AbortSignal.any([
-                  signal,
-                  entry.owner.signal,
-                  connection.lifetime,
-                ]);
-                current.throwIfAborted();
                 // Channels confirms its selected route. This discovery owns the other servers.
-                if (!(await connection.refreshWorkspaceServerPolicy(current)))
+                const confirmed = await withAbortSignals(
+                  [signal, entry.owner.signal, connection.lifetime],
+                  (current) => connection.refreshWorkspaceServerPolicy(current),
+                );
+                if (!confirmed)
                   throw Error("Workspace event policy superseded");
               } else if (previous) remove(server, previous);
               delay = 1000;
