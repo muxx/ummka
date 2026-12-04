@@ -7,6 +7,7 @@ import {
 } from "react";
 import { isAndroid } from "../build-platform.ts";
 import { PromptDialog } from "../controls/WindowDialog.tsx";
+import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
 import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import {
@@ -19,6 +20,8 @@ import {
   managedSidebarChannelIds,
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
+import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
+import { channelVisitsFor } from "./channel-visit.ts";
 import { copyToClipboard } from "./post-action-scope.ts";
 import {
   SidebarActionIcon,
@@ -47,6 +50,7 @@ export type SidebarCommandContext = {
   online: boolean;
   catalogReady: boolean;
   collapsedThreads: boolean;
+  separateUnreads: boolean;
   actions: SidebarActions;
   categoryNameTaken: (name: string, exceptId?: string) => boolean;
   snapshot: TeamSidebar | null;
@@ -81,9 +85,13 @@ export function SidebarCommands({
 }) {
   const { connection, team, online, limit, report } = context;
   const text = sidebarCategoryCopy[menu.language];
-  const [page, setPage] = useState<Page>();
+  const [selection, setPage] = useState<
+    Exclude<Page, "readAll"> | { kind: "readAll"; channelIds: string[] }
+  >();
+  const page = typeof selection === "object" ? selection.kind : selection;
   const [focus, setFocus] = useState<string>();
   const [name, setName] = useState(category?.displayName ?? "");
+  if (!online && page === "readAll") setPage(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const confirming = page === "leave" || page === "readAll";
   const safeAction = useRef<HTMLButtonElement>(null);
@@ -255,7 +263,11 @@ export function SidebarCommands({
           .map((room) => room.id)
       : [];
   const rooms = context.snapshot?.data.channels ?? [];
-  const readIds = channel ? [channel.id] : categoryUnreads;
+  const readIds = channel
+    ? [channel.id]
+    : typeof selection === "object"
+      ? selection.channelIds
+      : categoryUnreads;
   const readKeys = [
     ...readIds.map((id) => "read:" + id),
     ...(category ? ["read-category:" + category.id] : []),
@@ -274,11 +286,63 @@ export function SidebarCommands({
   const readTarget = sharedRead ? "conversation" : "team";
   const readBlocked = !context.catalogReady || !online;
   function markRead() {
+    const visits = channelVisitsFor(connection);
+    const selected = rooms.filter((row) => readIds.includes(row.id));
+    const observed = context.snapshot?.memberOrders ?? {};
+    let preview = previewRead(selected, observed);
+    let confirmed: number | undefined;
+    let partialReported = false;
     save({
       target: readTarget,
       keys: readKeys,
-      preview: previewRead(rooms.filter((row) => readIds.includes(row.id))),
-      write: (signal) => connection.markChannelsRead(readIds, signal),
+      preview: (data, snapshot) => preview(data, snapshot),
+      retainPreview: () => confirmed !== undefined && confirmed > 0,
+      receiptTimeout: threadBulkWaitMs,
+      write: (signal, dispatch) =>
+        visits.markChannels(
+          readIds,
+          async (keepReservation) => {
+            signal.throwIfAborted();
+            // Preceding post marks have settled. Keep the selected channels and
+            // their message totals, but include member receipts before this write.
+            const marks = visits.snapshot();
+            const atSend = selected.map((room) => {
+              const member = marks.get(room.id);
+              if (
+                !member ||
+                BigInt(member.order) <= BigInt(observed[room.id] ?? 0)
+              )
+                return room;
+              return { ...room, ...member.counts };
+            });
+            const receipt = await connection.recordChannelsRead(
+              readIds,
+              signal,
+              () => {
+                dispatch();
+                keepReservation();
+              },
+            );
+            confirmed = Object.keys(receipt.times).length;
+            preview = previewRead(atSend, observed, receipt);
+          },
+          signal,
+        ),
+      async verify(signal, { catalog, report, language }) {
+        if (
+          category &&
+          !partialReported &&
+          confirmed !== undefined &&
+          confirmed < readIds.length
+        ) {
+          report(bulkReadCopy[language].partial(confirmed, readIds.length));
+          partialReported = true;
+        }
+        return visits.afterPending(() => {
+          signal.throwIfAborted();
+          return catalog.refresh(signal);
+        }, readIds);
+      },
     });
   }
   const blocked = !online;
@@ -307,7 +371,13 @@ export function SidebarCommands({
         label={titles[target]}
         detail={detail}
         disabled={disabled || blocked}
-        onClick={() => setPage(target)}
+        onClick={() =>
+          setPage(
+            target === "readAll"
+              ? { kind: target, channelIds: categoryUnreads }
+              : target,
+          )
+        }
       />
     );
   }
@@ -475,6 +545,7 @@ export function SidebarCommands({
     actions = (
       <>
         {!direct &&
+          (!context.separateUnreads || pendingRead?.phase === "retry") &&
           (pendingRead?.phase === "retry" ? (
             <SidebarMenuItem
               icon="check"

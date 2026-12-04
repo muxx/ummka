@@ -348,6 +348,227 @@ test("a definite permission refusal drops the waiting manual write", async () =>
   expect(proof.writes).toHaveLength(1);
 });
 
+test("waiting for a team write does not consume the next manual confirmation deadline", async () => {
+  const proof = fixture();
+  const visit = createThreadReadCoordination(5)
+    .bind(server, user, proof.connection)
+    .visit(target);
+  const held = deferred<Response>();
+  proof.request.mockReturnValueOnce(held.promise);
+  const all = proof.connection.markTeamThreadsRead(otherTeam);
+  await sent(proof, 1);
+  const manual = visit.manual(unreadCommand());
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(proof.writes).toHaveLength(1);
+  held.resolve(Response.json({ status: "OK" }));
+  await all;
+  expect(await manual).toMatchObject({
+    kind: "confirmed",
+    mark: { unreadReplies: 1 },
+  });
+  expect(proof.writes.map((write) => write.method)).toEqual(["PUT", "POST"]);
+});
+
+test("an uncertain manual write keeps its place ahead of an already requested bulk read", async () => {
+  const proof = fixture();
+  const visit = createThreadReadCoordination(20)
+    .bind(server, user, proof.connection)
+    .visit(target);
+  const entered = deferred<void>(),
+    held = deferred<Response>();
+  proof.fetchApi.mockImplementationOnce(
+    async (_url, init?: NativeRequestInit) => {
+      init?.onNativeSend?.();
+      entered.resolve();
+      return new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(init.signal?.reason),
+          { once: true },
+        );
+        held.promise.then(resolve);
+      });
+    },
+  );
+  const first = visit.manual(unreadCommand());
+  await entered.promise;
+  proof.request.mockResolvedValueOnce(Response.json({ status: "OK" }));
+  const later = proof.connection.markTeamThreadsRead(otherTeam);
+  expect(await first).toMatchObject({ kind: "unknown" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(proof.fetchApi).toHaveBeenCalledTimes(1);
+  } finally {
+    held.resolve(proof.applyRead(20));
+    await later;
+  }
+  expect(proof.fetchApi).toHaveBeenCalledTimes(2);
+});
+
+test("a later write to the same personal thread waits across team changes", async () => {
+  const proof = fixture(),
+    held = deferred<Response>(),
+    entered = deferred<void>();
+  proof.request.mockImplementationOnce(async () => {
+    entered.resolve();
+    return held.promise;
+  });
+  const first = proof.connection.markThreadUnreadFromPost(team, {
+    id: reply,
+    rootId: root,
+  });
+  await entered.promise;
+  const next = proof.connection.markFollowedThreadRead(otherTeam, root, 180);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(proof.writes).toHaveLength(1);
+  } finally {
+    held.resolve(proof.applyRead(20));
+    await Promise.all([first, next]);
+  }
+  expect(proof.writes.map((write) => write.method)).toEqual(["POST", "PUT"]);
+});
+
+test("a stalled team exchange offers recovery and a queued write never sends after its wait expires", async () => {
+  vi.useFakeTimers();
+  try {
+    const proof = fixture(),
+      held = deferred<Response>(),
+      entered = deferred<void>();
+    proof.request.mockImplementationOnce(async () => {
+      entered.resolve();
+      return held.promise;
+    });
+    const bulk = proof.connection.markTeamThreadsRead(team);
+    const outcome = bulk.then(
+      () => "confirmed",
+      () => "unknown",
+    );
+    await entered.promise;
+    const queued = proof.connection.markThreadUnreadFromPost(otherTeam, {
+      id: reply,
+      rootId: root,
+    });
+    const result = queued.then(
+      () => "sent",
+      () => "blocked",
+    );
+    await vi.advanceTimersByTimeAsync(31_000);
+    let status = "";
+    void Promise.all([outcome, result]).then((values) => {
+      status = values.join("/");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    try {
+      expect(status).toBe("unknown/blocked");
+    } finally {
+      held.resolve(Response.json({ status: "OK" }));
+      await Promise.all([outcome, result]);
+    }
+    expect(proof.writes).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a queued bulk read gets the full receipt deadline after its turn starts", async () => {
+  vi.useFakeTimers();
+  try {
+    const proof = fixture(),
+      first = deferred<Response>(),
+      second = deferred<Response>();
+    proof.request
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const earlier = proof.connection.markThreadUnreadFromPost(otherTeam, {
+      id: reply,
+      rootId: root,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const bulk = proof.connection.markTeamThreadsRead(team);
+    let status = "pending";
+    void bulk.then(
+      () => {
+        status = "confirmed";
+      },
+      () => {
+        status = "unknown";
+      },
+    );
+    await vi.advanceTimersByTimeAsync(29_000);
+    first.resolve(proof.applyRead(20));
+    await earlier;
+    await vi.advanceTimersByTimeAsync(2_000);
+    try {
+      expect(status).toBe("pending");
+      expect(proof.writes).toHaveLength(2);
+    } finally {
+      second.resolve(Response.json({ status: "OK" }));
+      await bulk;
+    }
+    expect(status).toBe("confirmed");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a queued live thread read chooses its boundary when the preceding bulk write settles", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1000);
+    const proof = fixture(),
+      held = deferred<Response>();
+    proof.request.mockReturnValueOnce(held.promise);
+    const bulk = proof.connection.markTeamThreadsRead(otherTeam);
+    await vi.advanceTimersByTimeAsync(0);
+    const single = proof.visit.manual(read);
+    vi.setSystemTime(2000);
+    held.resolve(Response.json({ status: "OK" }));
+    await bulk;
+    expect(await single).toMatchObject({
+      kind: "confirmed",
+      mark: { lastViewedAt: 2000 },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["bulk", "manual"] as const)(
+  "a %s write that times out during native preparation never sends",
+  async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const proof = fixture(),
+        gate = deferred<void>();
+      proof.holdPreparation(gate.promise);
+      const request =
+        kind === "bulk"
+          ? proof.connection.markTeamThreadsRead(team)
+          : proof.visit.manual(unreadCommand());
+      const outcome = request.then(
+        (value) => value?.kind ?? "confirmed",
+        () => "unknown",
+      );
+      let status = "";
+      void outcome.then((value) => {
+        status = value;
+      });
+      await vi.advanceTimersByTimeAsync(31_000);
+      try {
+        expect(status).toBe(kind === "bulk" ? "unknown" : "not-sent");
+      } finally {
+        gate.resolve();
+        await outcome;
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(proof.writes).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);
@@ -438,10 +659,11 @@ test("late cleanup for the old bound connection keeps a new DM visit and its con
   const newReply = deferred<Response>();
   proof.request.mockReturnValueOnce(newReply.promise);
   const manual = next.manual(unreadCommand(), next.getUncertainty());
+  // Both bindings use the same transport, so its earlier DM write settles first.
+  oldReply.resolve(proof.applyRead(timestamp(proof)));
   await sent(proof, 2);
   proof.account.close();
   proof.visit.detach();
-  oldReply.resolve(proof.applyRead(timestamp(proof)));
   newReply.resolve(proof.applyRead(20));
   expect(await manual).toMatchObject({ kind: "confirmed" });
   expect(next.getUncertainty()).toBeUndefined();

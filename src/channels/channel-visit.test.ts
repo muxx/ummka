@@ -198,6 +198,127 @@ test("a signed visit updates only its visible row until an equally recent catalo
   }
 });
 
+test("a category write waits with selected channels but leaves other visits available", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queue = channelVisitQueue({
+    async recordChannelVisit(_team, id) {
+      calls.push(id ?? "leave");
+      return null;
+    },
+  });
+  const preparation = new AbortController();
+  const bulk = queue.markChannels(
+    ["A"],
+    async (dispatched) => {
+      dispatched();
+      calls.push("bulk");
+      await held;
+    },
+    preparation.signal,
+  );
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() => expect(calls).toEqual(["bulk", "B"]));
+    preparation.abort();
+    queue.select("team", "A", true, vi.fn());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual(["bulk", "B"]);
+  } finally {
+    release();
+    await bulk;
+  }
+  await vi.waitFor(() => expect(calls).toEqual(["bulk", "B", "A"]));
+});
+
+test("selecting a different channel withdraws a visit still waiting for its category", async () => {
+  const view = vi.fn().mockResolvedValue(null);
+  const queue = channelVisitQueue({ recordChannelVisit: view });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = queue.markChannels(["A"], () => held);
+  queue.select("team", "A", true, vi.fn());
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() =>
+      expect(view).toHaveBeenCalledExactlyOnceWith("team", "B"),
+    );
+  } finally {
+    release();
+    await bulk;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(view).toHaveBeenCalledTimes(1);
+});
+
+test("a manual unread queued behind its category leaves a different channel visit free", async () => {
+  const view = vi.fn().mockResolvedValue(null);
+  const queue = channelVisitQueue({ recordChannelVisit: view });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = queue.markChannels(["A"], () => held);
+  const write = vi.fn().mockResolvedValue(undefined);
+  const manual = queue.enqueue(write, "A");
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() =>
+      expect(view).toHaveBeenCalledExactlyOnceWith("team", "B"),
+    );
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.all([bulk, manual]);
+  }
+  expect(write).toHaveBeenCalledOnce();
+});
+
+test("the confirmed unread on a post survives leaving its channel while the category is writing", async () => {
+  const account = {
+    recordChannelVisit: vi.fn().mockResolvedValue(null),
+    recordChannelUnread: vi.fn().mockResolvedValue(null),
+    readTeamSidebar: vi.fn(),
+    checkChannelMember: vi.fn(),
+  };
+  const hook = renderHook(
+    ({ channel }) =>
+      useChannelVisit(account, "team", channel, true, true, vi.fn()),
+    { initialProps: { channel: "A" } },
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = channelVisitsFor(account).markChannels(["A"], () => held);
+  let manual: ReturnType<typeof hook.result.current.markUnread> | undefined;
+  act(() => {
+    manual = hook.result.current.markUnread(
+      { id: "post", createAt: 100 },
+      true,
+    );
+  });
+  hook.rerender({ channel: "B" });
+  expect(account.recordChannelUnread).not.toHaveBeenCalled();
+  await act(async () => {
+    release();
+    await Promise.all([bulk, manual]);
+  });
+  expect(account.recordChannelUnread).toHaveBeenCalledExactlyOnceWith(
+    "team",
+    "A",
+    "post",
+    true,
+  );
+  expect(hook.result.current.manual).toBeFalsy();
+  hook.unmount();
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;

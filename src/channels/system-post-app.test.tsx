@@ -4879,7 +4879,7 @@ test.each([
       totalUnreadUrgentMentions: 0,
     }));
     account.markFollowedThreadRead.mockImplementation(
-      async (_team, id, lastViewedAt) => {
+      async (_team, id, lastViewedAt = Date.now()) => {
         read = true;
         return { id, lastViewedAt, unreadReplies: 0, unreadMentions: 0 };
       },

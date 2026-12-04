@@ -199,7 +199,7 @@ test("account-wide suppression stays accessible; muted settings can be edited ah
   await act(async () => {});
   expect(write.mock.calls[0][1]).toEqual({ push: "none" });
 });
-test("sound plays only on a user choice, closes on unmount, and saving another setting does not play", async () => {
+function previewAudio() {
   const play = vi.fn().mockResolvedValue(undefined),
     pause = vi.fn(),
     load = vi.fn();
@@ -211,6 +211,11 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
     removeAttribute = vi.fn();
   }
   vi.stubGlobal("Audio", AudioFixture);
+  return { play, pause };
+}
+
+test("sound plays only on a user choice, closes on unmount, and saving another setting does not play", async () => {
+  const { play, pause } = previewAudio();
   const { write, view } = setup();
   const sound = await screen.findByRole("button", {
     name: "Sound Bing (default)",
@@ -325,6 +330,41 @@ test("a saved custom sound equal to the account's stays custom until reset", asy
   expect(updateChannelNotifications).toHaveBeenCalledExactlyOnceWith(
     props.channelId,
     { desktopSound: "default", desktopNotificationSound: "default" },
+    expect.any(AbortSignal),
+  );
+});
+
+test("empty sound fields inherit and only choosing a sound writes an override", async () => {
+  const { play } = previewAudio();
+  const read = vi
+    .fn<Props["account"]["readChannelNotifications"]>()
+    .mockResolvedValue({
+      account: { desktopSound: "true", desktopNotificationSound: "Hello" },
+      channel: { desktopSound: "", desktopNotificationSound: "" },
+    });
+  const updateChannelNotifications = vi
+    .fn<Props["account"]["updateChannelNotifications"]>()
+    .mockResolvedValue(undefined);
+  const { props } = setup({
+    account: { readChannelNotifications: read, updateChannelNotifications },
+  });
+  const sound = await screen.findByRole("button", {
+    name: "Sound Hello (default)",
+  });
+  expect(sound.closest(".notify-sound")?.querySelector("b")?.textContent).toBe(
+    "default",
+  );
+  expect(updateChannelNotifications).not.toHaveBeenCalled();
+  expect(play).not.toHaveBeenCalled();
+  fireEvent.click(sound);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  expect(play).toHaveBeenCalledOnce();
+  expect(updateChannelNotifications).not.toHaveBeenCalled();
+  fireEvent.click(button("Save"));
+  await act(async () => {});
+  expect(updateChannelNotifications).toHaveBeenCalledExactlyOnceWith(
+    props.channelId,
+    { desktopSound: "on", desktopNotificationSound: "Ripple" },
     expect.any(AbortSignal),
   );
 });

@@ -105,8 +105,12 @@ function start({
     },
   });
   Object.assign(account, {
-    markChannelsRead: vi.fn(async (ids: string[]) => {
+    recordChannelsRead: vi.fn(async (ids: string[]) => {
       if (ids.includes(home)) unreadHome = false;
+      return {
+        order: "1",
+        times: Object.fromEntries(ids.map((id) => [id, 100])),
+      };
     }),
   });
   const first = category(studio, "Studio", [home]);
@@ -1785,8 +1789,9 @@ test("a delayed mark as read closes the menu and leaves unrelated commands avail
   const held = deferred();
   const mark = vi.fn(async () => {
     await held.promise;
+    return { order: "1", times: { [home]: 100 } };
   });
-  Object.assign(account, { markChannelsRead: mark });
+  Object.assign(account, { recordChannelsRead: mark });
   await draft();
   fireEvent.click(
     (await menu("Home")).getByRole("button", { name: "Mark as read" }),
@@ -1801,7 +1806,11 @@ test("a delayed mark as read closes the menu and leaves unrelated commands avail
     reopened.getByRole<HTMLButtonElement>("button", { name: "Move to…" })
       .disabled,
   ).toBe(false);
-  expect(mark).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(mark).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   await act(async () => held.release());
 });
 
@@ -2203,7 +2212,10 @@ test("a refreshed read boundary preserves mentions received during mark-read", a
     };
   });
   Object.assign(account, {
-    markChannelsRead: vi.fn(() => held.promise),
+    recordChannelsRead: vi.fn(async () => {
+      await held.promise;
+      return { order: "1", times: { [home]: 100 } };
+    }),
     updateChannelNotifications: vi.fn(async () => {
       advanced = true;
     }),
@@ -2259,10 +2271,12 @@ test("rejecting an optimistic rename preserves a pending mute and the latest cat
 
 test("marking a whole category read requests confirmation and muting a row addresses only that channel", async () => {
   const { account } = start({ unreadHome: true });
-  const read = vi.fn().mockResolvedValue({});
+  const read = vi
+    .fn()
+    .mockResolvedValue({ order: "1", times: { [home]: 100 } });
   const mute = vi.fn().mockResolvedValue(undefined);
   Object.assign(account, {
-    markChannelsRead: read,
+    recordChannelsRead: read,
     updateChannelNotifications: mute,
   });
   await draft();
@@ -2280,7 +2294,11 @@ test("marking a whole category read requests confirmation and muting a row addre
   }
   fireEvent.click(confirm);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   fireEvent.click((await menu("Home")).getByRole("button", { name: "Mute" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mute).toHaveBeenCalledExactlyOnceWith(
@@ -2319,7 +2337,7 @@ test.each([true, false])(
     const { account } = start({ unreadHome: true, separateUnreads: true });
     const held = deferred();
     Object.assign(account, {
-      markChannelsRead: vi.fn(async () => {
+      recordChannelsRead: vi.fn(async () => {
         await held.promise;
         throw new ResponseError(new Response(null, { status: 403 }));
       }),
@@ -2345,8 +2363,10 @@ test.each([true, false])(
 
 test("retrying the list after marking a category read preserves later unreads", async () => {
   const { account } = start({ unreadHome: true });
-  const read = vi.fn().mockResolvedValue(undefined);
-  Object.assign(account, { markChannelsRead: read });
+  const read = vi
+    .fn()
+    .mockResolvedValue({ order: "1", times: { [home]: 100 } });
+  Object.assign(account, { recordChannelsRead: read });
   await draft();
   fireEvent.click(
     (await menu("Studio")).getByRole("button", { name: "Mark all as read" }),
@@ -2364,7 +2384,11 @@ test("retrying the list after marking a category read preserves later unreads", 
   await waitFor(() =>
     expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2),
   );
-  expect(read).toHaveBeenCalledExactlyOnceWith([home], expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    [home],
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(2);
 });
 
@@ -2388,8 +2412,10 @@ test("switching teams checks a pending group read before allowing another write"
       },
     };
   });
-  const mark = vi.fn().mockResolvedValue(undefined);
-  Object.assign(account, { markChannelsRead: mark });
+  const mark = vi
+    .fn()
+    .mockResolvedValue({ order: "1", times: { [design]: 100 } });
+  Object.assign(account, { recordChannelsRead: mark });
   await draft();
   const openRow = async () => {
     const trigger = await waitFor(() => {
@@ -2421,6 +2447,7 @@ test("switching teams checks a pending group read before allowing another write"
   expect(mark).toHaveBeenCalledExactlyOnceWith(
     [design],
     expect.any(AbortSignal),
+    expect.any(Function),
   );
   await waitFor(() =>
     expect(account.refreshTeamSidebar).toHaveBeenLastCalledWith(

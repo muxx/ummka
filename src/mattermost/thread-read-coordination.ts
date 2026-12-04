@@ -223,13 +223,15 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             root.active = operation;
             if (command.kind !== "auto") notifyActions(rootId);
             if (command.kind === "auto") runningAuto = operation;
-            const deadline = setTimeout(
-              () =>
-                controller.abort(
-                  new Error("Thread read confirmation timed out"),
-                ),
-              deadlineMs,
-            );
+            let deadline: ReturnType<typeof setTimeout> | undefined;
+            function startDeadline() {
+              deadline = setTimeout(() => {
+                const error = new Error("Thread read confirmation timed out");
+                // After dispatch the account still orders the transport against later writes.
+                if (operation.sent) rejectAbort(error);
+                else controller.abort(error);
+              }, deadlineMs);
+            }
             const ownerClosed = operation.cancel;
             const stopObserving = () => {
               if (!operation.sent) operation.cancel();
@@ -239,6 +241,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             });
             observer?.addEventListener("abort", stopObserving, { once: true });
             const onSend = () => {
+              if (!operation.sent) startDeadline();
               operation.sent = true;
             };
             let rejectAbort: (reason: unknown) => void;
@@ -250,7 +253,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             let markedPost: ThreadMarkPost | undefined;
             async function request() {
               if (command.kind === "unread") {
+                startDeadline();
                 const post = await command.lastPost(signal);
+                clearTimeout(deadline);
                 signal.throwIfAborted();
                 if (post === null) return null;
                 if ((post.rootId ?? post.id) !== rootId)
@@ -272,7 +277,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               return connection.markFollowedThreadRead(
                 teamId,
                 rootId,
-                Date.now(),
+                undefined,
                 signal,
                 onSend,
               );
