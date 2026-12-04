@@ -885,3 +885,25 @@ test("an acknowledged catalog survives typing permit rotation and resumes unfini
     held.resolve();
   }
 });
+
+test("a buffered reconciliation after retirement waits for the resumed connection", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  render(view(vi.fn()));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const [receive, delivery, socket, , reader] =
+    db.observeChannelEvents.mock.calls[0];
+  await act(async () => {
+    reader?.(true);
+    socket?.("first");
+    reader?.(false);
+    socket?.(null);
+    await receive({ kind: "reconcile" }, delivery);
+  });
+  expect(db.refreshReadSidebars).not.toHaveBeenCalled();
+  await act(async () => {
+    socket?.("resumed");
+    reader?.(true);
+  });
+  expect(db.refreshReadSidebars).toHaveBeenCalledTimes(1);
+  expect(db.refreshReadSidebars.mock.calls[0][2].aborted).toBe(false);
+});

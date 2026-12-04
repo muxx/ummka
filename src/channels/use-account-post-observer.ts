@@ -78,6 +78,7 @@ export function useAccountPostObserver(
     const visits = channelVisitsFor(current);
     let policyQueued = false;
     let policyGeneration = 0;
+    let transport = new AbortController();
     let unfinished:
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
@@ -112,10 +113,12 @@ export function useAccountPostObserver(
       const signal = AbortSignal.any([
         owner.signal,
         delivery,
+        transport.signal,
         controller.signal,
       ]);
       const run = { controller, signal };
       unfinished = run;
+      if (signal.aborted) return;
       void Promise.resolve(readCatalogs(null, signal))
         .catch((error) => {
           if (!signal.aborted) readSettings()?.report(error);
@@ -125,8 +128,12 @@ export function useAccountPostObserver(
         });
     }
     function connectionChanged(available: boolean) {
-      if (!available) unfinished?.controller.abort();
-      else if (unfinished?.signal.aborted && !owner.signal.aborted)
+      if (!available) {
+        transport.abort();
+        return;
+      }
+      if (transport.signal.aborted) transport = new AbortController();
+      if (unfinished?.signal.aborted && !owner.signal.aborted)
         startCatalogs(owner.signal);
     }
 
