@@ -153,6 +153,7 @@ type ReadingSnapshot = {
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
   focusedEventId?: string;
+  focusedEventProfile?: string;
   edge?: TimelineDirection;
 };
 
@@ -552,6 +553,7 @@ class TimelineScroller extends Component<ScrollProps> {
         edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
           ? focused
           : undefined,
+      focusedEventProfile: focused?.dataset.eventProfile,
       focusedEventId: focused?.closest<HTMLElement>(
         "article[data-system-event]",
       )?.dataset.postId,
@@ -610,13 +612,20 @@ class TimelineScroller extends Component<ScrollProps> {
       snapshot.focusedEventId &&
       document.activeElement === document.body
     ) {
-      // A newly formed group can replace the focused row with a member anchor.
-      pane
-        .querySelector(
-          `[data-post-id="${CSS.escape(snapshot.focusedEventId)}"]`,
-        )
-        ?.closest<HTMLElement>("article")
-        ?.focus({ preventScroll: true });
+      const profile = snapshot.focusedEventProfile;
+      const person =
+        profile &&
+        pane.querySelector<HTMLElement>(
+          `[data-event-profile="${CSS.escape(profile)}"]`,
+        );
+      const target =
+        person ||
+        pane
+          .querySelector(
+            `[data-post-id="${CSS.escape(snapshot.focusedEventId)}"]`,
+          )
+          ?.closest<HTMLElement>("article");
+      target?.focus({ preventScroll: true });
     }
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);

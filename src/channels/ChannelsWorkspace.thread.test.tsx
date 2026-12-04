@@ -1376,6 +1376,57 @@ test("a system event shares the inline profile control and keeps its time in the
   );
 });
 
+test("a reply splitting a join pair keeps keyboard focus on the second person", async () => {
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  const people = ["amy", "bob"].map((username, index) =>
+    channelProfile({ id: String(index + 1).repeat(26), username }),
+  );
+  const [first, second]: LocalPost[] = people.map((profile, index) => ({
+    ...root,
+    id: String(index + 4).repeat(26),
+    rootId: null,
+    userId: profile.id,
+    createAt: 300 + index,
+    type: "system_join_channel",
+    messageSource: null,
+    channelEvent: {
+      kind: "member",
+      memberId: profile.id,
+      memberName: profile.username,
+      actorName: profile.username,
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+  }));
+  const account = mount(true, true, {
+    additionalProfiles: people,
+    additionalPosts: [second, first],
+  });
+  const button = await screen.findByRole("button", { name: "@bob" });
+  expect(button.closest("article")?.dataset.postId).toBe(first.id);
+  await act(async () => button.focus());
+  account.readChannelWindow.mockResolvedValue({
+    posts: [
+      second,
+      {
+        ...first,
+        threadSummary: {
+          replyCount: 1,
+          lastReplyAt: 500,
+          participantIds: null,
+        },
+      },
+    ],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  await act(async () => account.notifyChannelHistoryChanged(general));
+  await vi.waitFor(() => expect(button.isConnected).toBe(false));
+  const person = screen.getByRole("button", { name: "@bob" });
+  expect(person.closest("article")?.dataset.postId).toBe(second.id);
+  expect(document.activeElement).toBe(person);
+});
+
 test.each(["third addition", "pin", "group split"] as const)(
   "an event profile and keyboard focus survive a %s in the live history",
   async (change) => {
