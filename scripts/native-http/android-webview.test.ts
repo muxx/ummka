@@ -590,8 +590,7 @@ test("Android injects the exact hardware key requested by the running document",
   let keyboardVisible = true;
   let ready!: SendAndroidKey;
   async function adb(...args: string[]) {
-    if (args[1] === "dumpsys") {
-      assert.equal(args[2], "input_method");
+    if (args[1]?.includes("dumpsys input_method |")) {
       events.push(keyboardVisible ? "IME shown" : "IME hidden");
       const state = `mInputShown=${keyboardVisible}`;
       keyboardVisible = false;
@@ -680,8 +679,9 @@ for (const scenario of [
       if (args[1] === "pidof") return "125";
       if (args[1] === "dumpsys" && args[2] === "activity")
         return "ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ImeCallback=ImeOnBackInvokedCallback@42";
-      if (args[1] === "dumpsys") {
-        assert.deepEqual(args, ["shell", "dumpsys", "input_method"]);
+      if (args[1]?.includes("dumpsys input_method |")) {
+        assert.equal(args.length, 2);
+        assert.match(args[1], /^set -o pipefail; dumpsys input_method \| /u);
         const state = states.shift();
         assert.notEqual(state, undefined);
         events.push(`IME ${state}`);
@@ -748,7 +748,7 @@ test("channel edit can wait for the docked keyboard without tapping the focused 
       taps++;
       return "";
     }
-    if (args[2] === "input_method") return "mInputShown=true";
+    if (args[1]?.includes("dumpsys input_method |")) return "mInputShown=true";
     if (args[2] === "window") {
       assert.deepEqual(args, ["shell", "dumpsys", "window", "displays"]);
       const frame =
@@ -784,7 +784,8 @@ test("one keyboard Back waits for the IME to own the visible editor", async () =
   const adb = async (...args: string[]) => {
     if (args[1] === "am") return "Status: ok";
     if (args[1] === "pidof") return "125";
-    if (args[2] === "input_method") return `mInputShown=${shown}`;
+    if (args[1]?.includes("dumpsys input_method |"))
+      return `mInputShown=${shown}`;
     if (args[2] === "activity") {
       assert.deepEqual(args, ["shell", "dumpsys", "activity", "top"]);
       return `ACTIVITY app/.MainActivity 123 pid=125\n  Top Callback: ${owners.shift() ?? assert.fail("The IME already owned Back")}`;
@@ -833,7 +834,7 @@ async function checkBackHandoff(
     if (args[1] === "am") return "Status: ok";
     if (args[1] === "pidof") return "125";
     if (args[1] === "log") return "";
-    if (args[1] === "dumpsys" && args[2] === "input_method") {
+    if (args[1]?.includes("dumpsys input_method |")) {
       input.push(`mInputShown=${imeVisible}`);
       return input.at(-1) ?? "";
     }

@@ -78,7 +78,11 @@ export async function launchWebview(
   async function waitForIme(shown: boolean, phase: string) {
     const deadline = Date.now() + 5_000;
     for (;;) {
-      const input = await adb("shell", "dumpsys", "input_method");
+      // Read the same native state without streaming the entire IME service dump through ADB.
+      const input = await adb(
+        "shell",
+        "set -o pipefail; dumpsys input_method | sed -nE '/^[[:space:]]*mInputShown=(true|false)[[:space:]]*$/p'",
+      );
       const state = /\bmInputShown=(true|false)\b/u.exec(input)?.[1];
       if (state === String(shown)) return;
       if (Date.now() >= deadline) {
