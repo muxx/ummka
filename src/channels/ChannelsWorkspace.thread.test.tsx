@@ -15573,10 +15573,206 @@ test("checking a lost reply mark reads membership without another thread or chan
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });
 
+test("a successful discussion mark preserves the visible error for another row", async () => {
+  const account = mount(true, true);
+  const a = inboxRow(account);
+  const b = { ...a, id: "y".repeat(26), message: "Other discussion" };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [a, b].map((post) => ({ ...inboxItem(post), unreadReplies: 0 })),
+    nextBefore: null,
+  });
+  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
+    ...page,
+    root: {
+      ...(rootId === a.id ? a : b),
+      rootId: "",
+      messageSource: undefined,
+    },
+    replies: [
+      {
+        ...reply,
+        id: rootId === a.id ? reply.id : "q".repeat(26),
+        rootId,
+        channelId: a.channelId,
+      },
+    ],
+  }));
+  const failed = deferred<void>(),
+    succeeded = deferred<void>();
+  account.markThreadUnreadFromPost.mockImplementation(
+    async (_team, post, _signal, send) => {
+      send?.();
+      if (post.rootId === a.id) {
+        await failed.promise;
+        throw Error("Lost receipt");
+      }
+      await succeeded.promise;
+      return {
+        id: b.id,
+        lastViewedAt: 199,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      };
+    },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  for (const name of [/Review this build/, /Other discussion/]) {
+    const entry = await screen.findByRole("button", { name });
+    const row = entry.closest("li");
+    if (!row) throw Error("Missing discussion");
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Discussion actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark as unread" }),
+    );
+  }
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2),
+  );
+  await act(async () => failed.resolve());
+  const error = await screen.findByText("The server did not confirm the mark.");
+  const notice = error.closest(".workspace-feedback");
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+  await act(async () => succeeded.resolve());
+  expect(
+    (await screen.findByText("Marked as unread.")).closest(
+      ".post-action-announcement",
+    ),
+  ).toBeTruthy();
+  expect(error.isConnected).toBe(true);
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+});
+
+test.each(["empty", "lost", "lost after leaving Threads"])(
+  "a %s last-reply result restores the confirmed list marker without replacing the preview",
+  async (outcome) => {
+    const account = mount(true, true);
+    const other = inboxRow(account, false, "Other discussion");
+    const post = { ...other, id: "y".repeat(26), message: "Review this build" };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [post, other].map((p) => ({ ...inboxItem(p), unreadReplies: 0 })),
+      nextBefore: null,
+    });
+    const latest = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ rootId }) => {
+      if (rootId === other.id)
+        return {
+          ...page,
+          root: { ...other, rootId: "", messageSource: undefined },
+          replies: [
+            {
+              ...reply,
+              rootId,
+              channelId: other.channelId,
+              message: "Reply in the other discussion",
+            },
+          ],
+        };
+      await latest.promise;
+      return {
+        ...page,
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies:
+          outcome === "empty"
+            ? []
+            : [{ ...reply, rootId: post.id, channelId: post.channelId }],
+      };
+    });
+    const receipt = deferred<void>();
+    account.markThreadUnreadFromPost.mockImplementationOnce(
+      async (_team, _post, _signal, send) => {
+        send?.();
+        await receipt.promise;
+        throw new Error("Lost receipt");
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const entry = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    const row = entry.closest("li");
+    if (!row) throw Error("Missing discussion");
+    const excerpt = row.querySelector(".inbox-excerpt");
+    expect(excerpt).toBeTruthy();
+    const opener = within(row).getByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark as unread" }),
+    );
+    expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+    await act(async () => latest.resolve());
+    if (outcome !== "empty") {
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+      if (outcome === "lost") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: /Other discussion/ }),
+        );
+        await within(
+          await screen.findByRole("complementary", { name: "Thread" }),
+        ).findByText("Reply in the other discussion");
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "General" }));
+      }
+      await act(async () => receipt.resolve());
+      if (outcome !== "lost") {
+        expect(
+          screen.queryByText("The server did not confirm the mark."),
+        ).toBeNull();
+        fireEvent.click(
+          await screen.findByRole("button", { name: /^Threads/ }),
+        );
+        await screen.findByRole("button", { name: /Review this build/ });
+        expect(
+          screen.queryByText("The server did not confirm the mark."),
+        ).toBeNull();
+        return;
+      }
+    }
+    expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+    expect(row.querySelector(".inbox-unread-dot")).toBeNull();
+    if (outcome === "empty") expect(document.activeElement).toBe(opener);
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(
+      outcome === "empty" ? 0 : 1,
+    );
+    if (outcome === "lost") {
+      const notice = await screen.findByText(
+        "The server did not confirm the mark.",
+      );
+      expect(row.contains(notice)).toBe(false);
+      fireEvent.click(opener);
+      account.readFollowedThreadState.mockResolvedValueOnce({
+        id: post.id,
+        lastViewedAt: 200,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        following: true,
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Check read status" }),
+      );
+      expect(await screen.findByText("Read status checked.")).toBeTruthy();
+      expect(
+        account.readFollowedThreadState.mock.calls.filter(
+          ([target]) => target.rootId === post.id,
+        ),
+      ).toHaveLength(1);
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+      expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+    }
+  },
+);
+
 test("marking B in the thread list leaves A open at its reading position with its draft", async () => {
   const account = mount(true, true);
   const a = inboxRow(account);
-  const b = { ...a, id: "y".repeat(26), message: "Second discussion" };
+  const b = {
+    ...a,
+    id: "y".repeat(26),
+    message: "Second discussion with a long **formatted** preview",
+  };
   const last = {
     ...reply,
     rootId: b.id,
@@ -15591,18 +15787,22 @@ test("marking B in the thread list leaves A open at its reading position with it
     })),
     nextBefore: null,
   }));
-  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
-    ...page,
-    root: {
-      ...(rootId === a.id ? a : b),
-      rootId: "",
-      messageSource: undefined,
-    },
-    replies:
-      rootId === a.id
-        ? [{ ...reply, rootId: a.id, channelId: a.channelId }]
-        : [last],
-  }));
+  const latest = deferred<void>();
+  account.readThreadPage.mockImplementation(async ({ rootId }) => {
+    if (rootId === b.id) await latest.promise;
+    return {
+      ...page,
+      root: {
+        ...(rootId === a.id ? a : b),
+        rootId: "",
+        messageSource: undefined,
+      },
+      replies:
+        rootId === a.id
+          ? [{ ...reply, rootId: a.id, channelId: a.channelId }]
+          : [last],
+    };
+  });
   const held =
     deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
   account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
@@ -15642,12 +15842,19 @@ test("marking B in the thread list leaves A open at its reading position with it
   const trigger = within(row).getByRole("button", {
     name: "Discussion actions",
   });
+  const excerpt = within(row).getByText("formatted").closest(".inbox-excerpt");
+  expect(excerpt).toBeTruthy();
   fireEvent.click(trigger);
   fireEvent.click(
     within(
       await screen.findByRole("dialog", { name: "Discussion actions" }),
     ).getByRole("button", { name: "Mark as unread" }),
   );
+  expect(entry.dataset.unread).toBe("true");
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+  expect(account.markThreadUnreadFromPost).not.toHaveBeenCalled();
+  await act(async () => latest.resolve());
   await waitFor(() =>
     expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
   );
@@ -15656,6 +15863,7 @@ test("marking B in the thread list leaves A open at its reading position with it
     { id: last.id, rootId: b.id, createAt: last.createAt },
   ]);
   expect(within(row).queryByText("1 new reply")).toBeNull();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   marked = true;
   await act(async () =>
     held.resolve({
@@ -15666,6 +15874,7 @@ test("marking B in the thread list leaves A open at its reading position with it
     }),
   );
   expect(await within(row).findByText("1 new reply")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   expect(screen.getByRole("complementary", { name: "Thread" })).toBe(panel);
   expect(within(panel).queryByText(last.message)).toBeNull();
   expect(editor.value).toBe("Draft for A");
@@ -15689,7 +15898,8 @@ test("marking B in the thread list leaves A open at its reading position with it
       await screen.findByRole("dialog", { name: "Discussion actions" }),
     ).getByRole("button", { name: "Mark as read" }),
   );
-  expect(await within(row).findByText("Marked as read.")).toBeTruthy();
+  expect(await screen.findByText("Marked as read.")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   expect(account.markFollowedThreadRead.mock.lastCall?.slice(0, 2)).toEqual([
     team.id,
     b.id,

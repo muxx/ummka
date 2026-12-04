@@ -21,6 +21,8 @@ People spend hours reading Channels. Make a conversation easy to scan, comfortab
 
 ## Shared panel components
 
+When operations finish concurrently, announce a success for screen readers independently of any visible error. Keep the error on screen for its normal display interval.
+
 Use BEM names for shared components: `block`, `block__element` and `block--modifier`. Migrate the parts a change touches and keep existing component names elsewhere. The component stylesheet owns its variants and its hover, focus and disabled treatments. Use the theme's surface and focus roles.
 
 Give headings, tab and navigation labels, body text, and supporting text semantic type roles. Use system type for controls and their labels. Use a persistent fill for the current navigation item and an underline for the selected tab. Keep the label weight steady as a person moves between items.
