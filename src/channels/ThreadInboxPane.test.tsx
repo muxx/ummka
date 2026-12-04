@@ -437,6 +437,54 @@ test.each(["follow", "read during pagination"] as const)(
   },
 );
 
+test.each(["retry", "another row", "tab"] as const)(
+  "a remote refresh replacing the pagination retry respects focus on %s",
+  async (destination) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "Original discussion"), lastReplyAt: 40 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+      .mockRejectedValueOnce(Error("offline"))
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [first], nextBefore: first.id };
+      })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    await act(() => model.show("followed"));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    let refreshed!: Promise<void>;
+    await act(async () => {
+      refreshed = model.refreshReadState();
+    });
+    const selected =
+      destination === "another row"
+        ? screen.getByRole("button", { name: /Original discussion/ })
+        : screen.getByRole("tab", { name: "Followed threads" });
+    if (destination !== "retry") selected.focus();
+    await act(async () => {
+      release();
+      await refreshed;
+    });
+    const older = screen.getByRole("button", { name: /Earlier discussion/ });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        destination === "retry" ? older : selected,
+      ),
+    );
+  },
+);
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },

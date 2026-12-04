@@ -440,6 +440,22 @@ export function ThreadInboxPane({
     visible,
     awaitingEarlier,
   ]);
+  useEffect(() => {
+    if (!visible || !awaitingEarlier) return;
+    function leaveFooter(event: FocusEvent) {
+      const saved = restore.current;
+      const target = event.target;
+      if (
+        saved &&
+        target instanceof Node &&
+        target !== saved.control &&
+        !edge.current?.contains(target)
+      )
+        restore.current = null;
+    }
+    document.addEventListener("focusin", leaveFooter);
+    return () => document.removeEventListener("focusin", leaveFooter);
+  }, [visible, awaitingEarlier]);
   useLayoutEffect(() => {
     const saved = restore.current;
     if (!visible) {
@@ -453,18 +469,25 @@ export function ThreadInboxPane({
       (!error && awaitingEarlier)
     )
       return;
-    restore.current = null;
     const panel = scroller.current;
+    const active = document.activeElement;
     if (
       !panel ||
-      (!panel.contains(document.activeElement) &&
-        document.activeElement !== document.body)
-    )
-      return;
-    if (error) {
-      edge.current?.querySelector("button")?.focus();
+      (active !== document.body &&
+        active !== saved.control &&
+        !edge.current?.contains(active))
+    ) {
+      restore.current = null;
       return;
     }
+    if (error) {
+      const retry = edge.current?.querySelector("button");
+      if (awaitingEarlier && retry) saved.control = retry;
+      else restore.current = null;
+      retry?.focus();
+      return;
+    }
+    restore.current = null;
     if (saved.refreshing && page.earlierThan === undefined) {
       panel.focus({ preventScroll: true });
       return;
