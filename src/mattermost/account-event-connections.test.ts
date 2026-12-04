@@ -296,7 +296,7 @@ test("foreground acquisition supersedes an earlier identity lookup on that serve
   pool.close();
 });
 
-test("replaying a failed receipt backs off until the view successfully applies one", async () => {
+test("a partially replayed batch backs off across short-lived readers", async () => {
   vi.useFakeTimers();
   try {
     let fail!: (cause: unknown) => void;
@@ -327,6 +327,7 @@ test("replaying a failed receipt backs off until the view successfully applies o
     });
     const watching = lease.observeChannelEvents(view, mounted.signal);
     async function replay() {
+      await receive({ kind: "reconcile" }, mounted.signal);
       await receive({ kind: "posts", changes: [] }, mounted.signal).catch(fail);
       await vi.advanceTimersByTimeAsync(0);
     }
@@ -338,7 +339,7 @@ test("replaying a failed receipt backs off until the view successfully applies o
     expect(observeChannelEvents).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1000);
     expect(observeChannelEvents).toHaveBeenCalledTimes(3);
-    await receive({ kind: "reconcile" }, mounted.signal);
+    await vi.advanceTimersByTimeAsync(60_000);
     await replay();
     await vi.advanceTimersByTimeAsync(1000);
     expect(observeChannelEvents).toHaveBeenCalledTimes(4);
