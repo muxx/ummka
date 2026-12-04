@@ -216,35 +216,37 @@ function observeAccount(
       );
       signal.throwIfAborted();
       if (!content) return;
-      const checked = post.bulkReads;
-      if (
-        (checked && (await readAfterBulk(content, post, 0))) ||
-        cleared(content, post.cleared)
-      )
-        return;
-      signal.throwIfAborted();
-      const delivered = await updateCenter(async () => {
-        if (
-          signal.aborted ||
-          cleared(content, post.cleared) ||
-          reading(content)
-        )
-          return false;
-        const accepted = await invoke<boolean>("post_mac_notification", {
-          rid: account.connection.rid,
-          notice: {
-            ...content,
-            title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
-          },
-        });
-        if (accepted && signal.aborted) {
-          await clear(account.serverUrl, account.userId, {
-            post: change.postId,
-          });
-          return false;
+      let checked = 0;
+      let delivered: boolean | "verify-read";
+      do {
+        if (checked !== post.bulkReads) {
+          const previous = checked;
+          checked = post.bulkReads;
+          if (await readAfterBulk(content, post, previous)) return;
         }
-        return accepted;
-      });
+        signal.throwIfAborted();
+        delivered = await updateCenter(async () => {
+          if (signal.aborted || cleared(content, post.cleared)) return false;
+          // Release the native write queue before consulting the server.
+          if (content.thread && !content.force && checked !== post.bulkReads)
+            return "verify-read" as const;
+          if (reading(content)) return false;
+          const accepted = await invoke<boolean>("post_mac_notification", {
+            rid: account.connection.rid,
+            notice: {
+              ...content,
+              title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
+            },
+          });
+          if (accepted && signal.aborted) {
+            await clear(account.serverUrl, account.userId, {
+              post: change.postId,
+            });
+            return false;
+          }
+          return accepted;
+        });
+      } while (delivered === "verify-read");
       if (
         delivered &&
         !signal.aborted &&

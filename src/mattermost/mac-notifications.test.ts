@@ -611,85 +611,115 @@ test("reopening removes deleted cards and preserves unread replies without a thr
   app.listener.closed(login.serverUrl, login.userId, false);
 });
 
-test("signing back into the same user delivers new cards after retirement cleanup", async () => {
-  let release!: () => void;
-  const cleanup = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let began = false;
-  const cards = new Set<string>();
-  vi.mocked(getCurrentWindow).mockReturnValue({
-    setBadgeLabel: vi.fn(),
-  } as unknown as ReturnType<typeof getCurrentWindow>);
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "delivered_mac_posts") return [] as never;
-    if (name === "post_mac_notification")
-      cards.add((args as { notice: { postId: string } }).notice.postId);
-    if (name === "clear_mac_notifications") {
-      began = true;
-      await cleanup;
-      cards.clear();
+test.each([false, true])(
+  "same-user retirement preserves fresh cards and honors a queued bulk read (%s)",
+  async (readWhileQueued) => {
+    let release!: () => void;
+    const cleanup = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let began = false;
+    const cards = new Set<string>();
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      setBadgeLabel: vi.fn(),
+    } as unknown as ReturnType<typeof getCurrentWindow>);
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_posts") return [] as never;
+      if (name === "post_mac_notification")
+        cards.add((args as { notice: { postId: string } }).notice.postId);
+      if (name === "clear_mac_notifications") {
+        began = true;
+        await cleanup;
+        cards.clear();
+      }
+      return true as never;
+    });
+    const a = macNotifications("en");
+    const session = (rid: number) => {
+      const connection = {
+        rid,
+        lifetime: new AbortController().signal,
+        subscribeDesktopReads: () => () => {},
+        readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 200 })),
+        readDesktopUnread: async () => ({ mentions: 0, unread: false }),
+        prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => ({
+          postId,
+          channelId: "c",
+          thread: "root",
+          rootId: "root",
+          deliveryTeamId: "t",
+          title: "Test",
+          force: false,
+          createAt: 190,
+        })),
+      };
+      const login = {
+        serverUrl: "https://winter.test",
+        userId: "u",
+        connection,
+      } as unknown as AccountEventSource;
+      a.listener.opened(login);
+      return {
+        login,
+        connection,
+        receive(postId: string) {
+          a.listener.notice(
+            login,
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "created",
+                  channelId: "c",
+                  postId,
+                  rootId: "root",
+                  audience: { mentioned: true, following: false },
+                  notification: {},
+                },
+              ],
+            },
+            connection.lifetime,
+          );
+        },
+      };
+    };
+    const old = session(1);
+    old.receive("old");
+    await vi.waitFor(() => expect(cards.has("old")).toBe(true));
+    a.listener.closed(old.login.serverUrl, old.login.userId, true);
+    await vi.waitFor(() => expect(began).toBe(true));
+    const next = session(2);
+    next.receive("new");
+    await vi.waitFor(() =>
+      expect(next.connection.prepareDesktopPost).toHaveBeenCalledOnce(),
+    );
+    expect([...cards]).toEqual(["old"]);
+    if (readWhileQueued) {
+      a.listener.notice(
+        next.login,
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: "t",
+          timestamp: null,
+        },
+        next.connection.lifetime,
+      );
     }
-    return true as never;
-  });
-  const a = macNotifications("en");
-  const session = (rid: number) => {
-    const connection = {
-      rid,
-      lifetime: new AbortController().signal,
-      subscribeDesktopReads: () => () => {},
-      readDesktopUnread: async () => ({ mentions: 0, unread: false }),
-      prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => ({
-        postId,
-        channelId: "c",
-        thread: "",
-        title: "Test",
-        force: false,
-        createAt: 1,
-      })),
-    };
-    const login = {
-      serverUrl: "https://winter.test",
-      userId: "u",
-      connection,
-    } as unknown as AccountEventSource;
-    a.listener.opened(login);
-    return {
-      login,
-      connection,
-      receive(postId: string) {
-        a.listener.notice(
-          login,
-          {
-            kind: "posts",
-            changes: [
-              {
-                kind: "created",
-                channelId: "c",
-                postId,
-                rootId: null,
-                audience: { mentioned: true, following: false },
-                notification: {},
-              },
-            ],
-          },
-          connection.lifetime,
-        );
-      },
-    };
-  };
-  const old = session(1);
-  old.receive("old");
-  await vi.waitFor(() => expect(cards.has("old")).toBe(true));
-  a.listener.closed(old.login.serverUrl, old.login.userId, true);
-  await vi.waitFor(() => expect(began).toBe(true));
-  const next = session(2);
-  next.receive("new");
-  await vi.waitFor(() =>
-    expect(next.connection.prepareDesktopPost).toHaveBeenCalledOnce(),
-  );
-  expect([...cards]).toEqual(["old"]);
-  release();
-  await vi.waitFor(() => expect([...cards]).toEqual(["new"]));
-  a.listener.closed(next.login.serverUrl, next.login.userId, false);
-});
+    release();
+    if (readWhileQueued) {
+      await vi.waitFor(() =>
+        expect(next.connection.readFollowedThreadState).toHaveBeenCalledOnce(),
+      );
+      expect([...cards]).toEqual([]);
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([name]) => name === "post_mac_notification"),
+      ).toHaveLength(1);
+    } else {
+      await vi.waitFor(() => expect([...cards]).toEqual(["new"]));
+    }
+    a.listener.closed(next.login.serverUrl, next.login.userId, false);
+  },
+);
