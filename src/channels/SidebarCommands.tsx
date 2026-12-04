@@ -285,6 +285,7 @@ export function SidebarCommands({
   const readTarget = sharedRead ? "conversation" : "team";
   const readBlocked = !context.catalogReady || !online;
   function markRead() {
+    const visits = channelVisitsFor(connection);
     const selected = rooms.filter((row) => readIds.includes(row.id));
     const observed = context.snapshot?.memberOrders ?? {};
     let preview = previewRead(selected, observed);
@@ -296,11 +297,22 @@ export function SidebarCommands({
       preview: (data, snapshot) => preview(data, snapshot),
       retainPreview: () => confirmed !== undefined && confirmed > 0,
       write: (signal) =>
-        channelVisitsFor(connection).markChannels(readIds, async () => {
+        visits.markChannels(readIds, async () => {
           signal.throwIfAborted();
+          // Preceding post marks have settled. Keep the selected channels and
+          // their message totals, but include member receipts before this write.
+          const orders = { ...observed };
+          const marks = visits.snapshot();
+          const atSend = selected.map((room) => {
+            const member = marks.get(room.id);
+            if (!member || BigInt(member.order) <= BigInt(orders[room.id] ?? 0))
+              return room;
+            orders[room.id] = member.order;
+            return { ...room, ...member.counts };
+          });
           const receipt = await connection.markChannelsRead(readIds, signal);
           confirmed = Object.keys(receipt).length;
-          preview = previewRead(selected, observed, receipt);
+          preview = previewRead(atSend, orders, receipt);
         }),
       async verify(signal, { catalog, report, language }) {
         if (
@@ -312,7 +324,7 @@ export function SidebarCommands({
           report(bulkReadCopy[language].partial(confirmed, readIds.length));
           partialReported = true;
         }
-        return channelVisitsFor(connection).afterPending(() => {
+        return visits.afterPending(() => {
           signal.throwIfAborted();
           return catalog.refresh(signal);
         }, readIds);

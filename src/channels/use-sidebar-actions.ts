@@ -88,8 +88,8 @@ export function previewRead(
       if (
         !before ||
         (observedOrders &&
-          (snapshot?.memberOrders?.[row.id] ?? "0") !==
-            (observedOrders[row.id] ?? "0"))
+          BigInt(snapshot?.memberOrders?.[row.id] ?? 0) >
+            BigInt(observedOrders[row.id] ?? 0))
       )
         return row;
       const at = receipt?.[row.id];

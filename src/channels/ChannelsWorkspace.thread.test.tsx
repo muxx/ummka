@@ -15258,30 +15258,19 @@ test("a category reports partial receipts even if its first readback fails", asy
     name: "Actions for Channels",
   });
   const saved: TeamSidebar = await account.readTeamSidebar();
-  async function signedMember(order: string) {
-    account.refreshReadSidebars.mockImplementationOnce(
-      async (_team, _ids, _signal, publish) => {
-        const channel = saved.data.channels.find((row) => row.id === general);
-        if (!channel) throw Error("Missing General in the signed sidebar");
-        publish([channelReadReceipt({ channel, memberOrder: order })]);
-      },
-    );
-    await act(() =>
-      account.deliverAccountNotice({
-        kind: "ownReadChange",
-        scope: "channelUnread",
-        channelId: general,
-        postId: root.id,
-        lastViewedAt: 0,
-        msgCount: 0,
-        msgCountRoot: 0,
-        mentionCount: 0,
-        mentionCountRoot: 0,
-        urgentMentionCount: 0,
-      }),
-    );
-  }
-  await signedMember("40");
+  const channel = saved.data.channels.find((row) => row.id === general);
+  if (!channel) throw Error("Missing General in the signed sidebar");
+  const memberMark = (order: string) =>
+    channelReadReceipt({ channel, memberOrder: order });
+  const earlier = deferred<ReturnType<typeof memberMark>>();
+  account.recordChannelUnread.mockReturnValueOnce(earlier.promise);
+  fireEvent.click(await rowActions(root.message));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() =>
+    expect(account.recordChannelUnread).toHaveBeenCalledOnce(),
+  );
   fireEvent.click(button);
   fireEvent.click(
     await screen.findByRole("button", { name: "Mark all as read" }),
@@ -15293,6 +15282,8 @@ test("a category reports partial receipts even if its first readback fails", asy
   const held = deferred<boolean>();
   account.refreshTeamSidebar.mockReturnValueOnce(held.promise);
   fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  expect(account.markChannelsRead).not.toHaveBeenCalled();
+  await act(async () => earlier.resolve(memberMark("40")));
   await screen.findByText("Confirmed 1 of 2 channels.");
   const visibleDesign = screen.getAllByRole("button", {
     name: "Design Unread",
@@ -15311,7 +15302,25 @@ test("a category reports partial receipts even if its first readback fails", asy
   expect(
     screen.queryAllByRole("button", { name: "General Unread" }),
   ).toHaveLength(0);
-  await signedMember("41");
+  account.refreshReadSidebars.mockImplementationOnce(
+    async (_team, _ids, _signal, publish) => {
+      publish([memberMark("41")]);
+    },
+  );
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "ownReadChange",
+      scope: "channelUnread",
+      channelId: general,
+      postId: root.id,
+      lastViewedAt: 0,
+      msgCount: 0,
+      msgCountRoot: 0,
+      mentionCount: 0,
+      mentionCountRoot: 0,
+      urgentMentionCount: 0,
+    }),
+  );
   expect(
     screen.getAllByRole("button", { name: "General Unread" }).length,
   ).toBeGreaterThan(0);
