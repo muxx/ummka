@@ -52,6 +52,7 @@ import {
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
+  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import "./timeline.css";
@@ -304,7 +305,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: ReadingSnapshot & { top: number };
+  private readingPlace?: ReadingSnapshot & { top: number; maxTop: number };
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -361,7 +362,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       !reading ||
       !pane.clientHeight ||
-      !isTimelineScrollPosition(pane, reading.top)
+      !isTimelineScrollPosition(pane, reading)
     )
       return;
     // Measure after restoring the last rendered position. A card or message
@@ -461,7 +462,7 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const place = this.place(pane, historical);
     return {
-      top: pane.scrollTop,
+      ...timelineScrollSample(pane),
       place,
       fragment: this.readingFragment(pane, place),
     };
@@ -474,7 +475,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection.top === pane.scrollTop &&
       this.readingPlace?.place
     ) {
-      this.readingPlace.top = pane.scrollTop;
+      Object.assign(this.readingPlace, timelineScrollSample(pane));
       return;
     }
     this.readingPlace = this.measureReading(pane);
@@ -599,7 +600,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (reading) {
       this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { ...reading, top: pane.scrollTop };
+        this.readingPlace = { ...reading, ...timelineScrollSample(pane) };
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -853,7 +854,7 @@ class TimelineScroller extends Component<ScrollProps> {
             const top = pane.scrollTop;
             const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
-            if (isTimelineRangeClamp(pane, previous)) return;
+            if (isTimelineRangeClamp(pane, this.readingPlace)) return;
             if (movement && this.focusFrame === undefined)
               this.requestNearEdge(
                 pane,

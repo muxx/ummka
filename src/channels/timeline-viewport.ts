@@ -7,22 +7,35 @@ type Anchor = { id: string; offset: number; published: boolean };
 // native scroll. Record the applied (possibly clamped) offset at each write.
 const scrollOffsets = new WeakMap<HTMLElement, number>();
 
-// Scroll dimensions are integers, but engines can expose fractional offsets.
-export function isTimelineScrollPosition(pane: HTMLElement, top: number) {
-  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  return Math.abs(pane.scrollTop - Math.min(top, end)) <= 1;
+export function timelineScrollSample(pane: HTMLElement) {
+  return {
+    top: pane.scrollTop,
+    maxTop: Math.max(0, pane.scrollHeight - pane.clientHeight),
+  };
 }
 
-// WebKit can send the scroll from a shrinking range before ResizeObserver.
+// WebKit can deliver a fractional scroll offset before notifying ResizeObserver.
+// Only a smaller scroll range can clamp an offset that the reader already chose.
 export function isTimelineRangeClamp(
   pane: HTMLElement,
-  previous: number | undefined,
+  previous?: { top: number; maxTop?: number },
+) {
+  if (previous?.maxTop === undefined) return false;
+  const { top, maxTop } = timelineScrollSample(pane);
+  return (
+    maxTop < previous.maxTop &&
+    top < previous.top &&
+    previous.top >= maxTop - 1 &&
+    Math.abs(top - Math.min(previous.top, maxTop)) <= 1
+  );
+}
+
+export function isTimelineScrollPosition(
+  pane: HTMLElement,
+  previous: { top: number; maxTop?: number },
 ) {
   return (
-    previous !== undefined &&
-    pane.scrollTop < previous &&
-    previous >= Math.max(0, pane.scrollHeight - pane.clientHeight) - 1 &&
-    isTimelineScrollPosition(pane, previous)
+    pane.scrollTop === previous.top || isTimelineRangeClamp(pane, previous)
   );
 }
 

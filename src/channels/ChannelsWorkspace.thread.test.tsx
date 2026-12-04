@@ -1960,11 +1960,13 @@ test.each([
       expect(row.getBoundingClientRect().top).toBe(60);
 
       // A card below the reading line can temporarily make that line unreachable.
-      for (const [shrunkenEnd, move] of [
-        [120, false],
-        [120, true],
-        [159, false],
-        [165, false],
+      for (const [shrunkenEnd, move, restoredTop] of [
+        [120, 0, 160],
+        [120, 30, 90],
+        [120, 1, 697],
+        [120, 0.5, 697],
+        [159, 0, 160],
+        [165, 0, 160],
       ] as const) {
         quoteHeight = 137;
         replyOffset = 180;
@@ -1979,8 +1981,8 @@ test.each([
         );
         expect(pane.scrollTop).toBe(Math.min(160, shrunkenEnd));
         if (move) {
-          fireEvent.wheel(pane, { deltaY: -30 });
-          pane.scrollTop = 90;
+          fireEvent.wheel(pane, { deltaY: -move });
+          pane.scrollTop = shrunkenEnd - move;
           fireEvent.scroll(pane);
         }
         quoteHeight = 137;
@@ -1989,7 +1991,7 @@ test.each([
             { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
           ]),
         );
-        expect(pane.scrollTop).toBe(move ? 90 : 160);
+        expect(pane.scrollTop).toBe(restoredTop);
       }
 
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
