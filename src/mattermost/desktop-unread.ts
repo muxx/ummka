@@ -6,7 +6,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
-import { directPartnerId, type NameFormat } from "./channel-profiles.ts";
+import { directPartnerId } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { loadAccountDirectory, loadTeamDirectory } from "./navigation-data.ts";
 import { channelUnreadCounts } from "./sidebar-rows.ts";
@@ -77,16 +77,46 @@ export function accountDesktopUnread(
     | {
         rows: Map<string, Row>;
         teams: string[];
-        names: Map<string, string>;
-        nameFormat: NameFormat;
-        allowGroups: boolean;
-        statuses: boolean;
-        presentation?: { allowPostUsernameOverride: boolean; siteName: string };
         collapsed: boolean;
         peers: Set<string>;
         thread: DesktopUnread;
       }
     | undefined;
+  async function loadPolicy(signal: AbortSignal) {
+    const [directory, { server, desktopPresentation: presentation }] =
+      await Promise.all([
+        loadAccountDirectory(config, userId, signal),
+        loadWorkspaceConfiguration(config, signal),
+      ]);
+    const { collapsedThreads: collapsed, nameFormat } =
+      effectiveWorkspacePreferences(
+        sidebarPreferences(userId, directory.preferences),
+        server,
+      );
+    const teams = directory.teams.map(({ team }) => team.id);
+    return {
+      teams,
+      collapsed,
+      nameFormat,
+      names: new Map(directory.teams.map(({ team }) => [team.id, team.name])),
+      statuses: server.userStatusesEnabled,
+      presentation,
+      allowGroups: Boolean(
+        server.mentions?.customGroups || server.mentions?.ldapGroups,
+      ),
+    };
+  }
+  let currentPolicy: ReturnType<typeof loadPolicy> | undefined;
+  function policy(signal: AbortSignal) {
+    if (!currentPolicy) {
+      const reading = loadPolicy(signal).catch((error) => {
+        if (currentPolicy === reading) currentPolicy = undefined;
+        throw error;
+      });
+      currentPolicy = reading;
+    }
+    return currentPolicy;
+  }
   async function threadCounts(
     teams: string[],
     collapsed: boolean,
@@ -153,17 +183,7 @@ export function accountDesktopUnread(
     signal: AbortSignal,
   ) => {
     if (!snapshot || !changes) {
-      const [directory, { server, desktopPresentation: presentation }] =
-        await Promise.all([
-          loadAccountDirectory(config, userId, signal),
-          loadWorkspaceConfiguration(config, signal),
-        ]);
-      const { collapsedThreads: collapsed, nameFormat } =
-        effectiveWorkspacePreferences(
-          sidebarPreferences(userId, directory.preferences),
-          server,
-        );
-      const teams = directory.teams.map(({ team }) => team.id);
+      const { teams, collapsed } = await policy(signal);
       const [directories, thread] = await Promise.all([
         Promise.all(
           teams.map((id) => loadTeamDirectory(config, userId, id, signal)),
@@ -183,13 +203,6 @@ export function accountDesktopUnread(
         teams,
         collapsed,
         thread,
-        nameFormat,
-        statuses: server.userStatusesEnabled,
-        presentation,
-        names: new Map(directory.teams.map(({ team }) => [team.id, team.name])),
-        allowGroups: Boolean(
-          server.mentions?.customGroups || server.mentions?.ldapGroups,
-        ),
       };
     } else {
       const { teams, collapsed } = snapshot;
@@ -248,23 +261,31 @@ export function accountDesktopUnread(
   };
   return {
     read,
-    context(channelId: string) {
-      const row = snapshot?.rows.get(channelId);
-      if (!snapshot || !row || row.channel.deleteAt !== 0) return null;
-      const teamId = row.channel.teamId || snapshot.teams[0];
-      const team = snapshot.names.get(teamId);
+    invalidatePolicy() {
+      currentPolicy = undefined;
+    },
+    async context(channelId: string, signal: AbortSignal) {
+      const current = policy(signal);
+      const [settings, row] = await Promise.all([
+        current,
+        readRow(channelId, signal),
+      ]);
+      if (current !== currentPolicy || !row || row.channel.deleteAt !== 0)
+        return null;
+      const teamId = row.channel.teamId || settings.teams[0];
+      const team = settings.names.get(teamId);
       if (!team) return null;
       return {
         ...row,
         team,
         teamId,
-        collapsed: snapshot.collapsed,
-        nameFormat: snapshot.nameFormat,
-        allowGroups: snapshot.allowGroups,
-        statuses: snapshot.statuses,
-        siteName: snapshot.presentation?.siteName ?? "",
+        collapsed: settings.collapsed,
+        nameFormat: settings.nameFormat,
+        allowGroups: settings.allowGroups,
+        statuses: settings.statuses,
+        siteName: settings.presentation?.siteName ?? "",
         allowPostUsernameOverride:
-          snapshot.presentation?.allowPostUsernameOverride === true,
+          settings.presentation?.allowPostUsernameOverride === true,
       };
     },
   };

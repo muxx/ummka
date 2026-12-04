@@ -21,7 +21,9 @@ export async function prepareDesktopPost(
   userId: string,
   change: Extract<ChannelPostChange, { kind: "created" }>,
   locale: EntryLanguage,
-  context: ReturnType<ReturnType<typeof accountDesktopUnread>["context"]>,
+  context: Awaited<
+    ReturnType<ReturnType<typeof accountDesktopUnread>["context"]>
+  >,
   signal: AbortSignal,
 ) {
   if (!context || !isChannelsTeamName(context.team)) return;

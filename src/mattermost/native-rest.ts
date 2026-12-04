@@ -1667,6 +1667,12 @@ export async function openAccountRestConnection(
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
+            if (
+              notice.kind === "collapsePreference" ||
+              notice.kind === "reconcile" ||
+              notice.kind === "ownChannelMembership"
+            )
+              desktopUnread.invalidatePolicy();
             if (notice.kind === "collapsePreference") {
               clearImageDisclosure(
                 disclosureScope(canonicalServerUrl(serverUrl), userId),
@@ -1715,6 +1721,11 @@ export async function openAccountRestConnection(
                 incomingTyping.clear();
               }
             }
+            if (
+              change.kind === "policyChanged" ||
+              (change.kind === "teamDeparture" && change.own)
+            )
+              desktopUnread.invalidatePolicy();
             onAudience?.(change);
           },
           (active) => {
@@ -1827,13 +1838,13 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
     ) {
       return withAccountLifetime(
-        (active) =>
+        async (active) =>
           prepareDesktopPost(
             config,
             userId,
             change,
             locale,
-            desktopUnread.context(change.channelId),
+            await desktopUnread.context(change.channelId, active),
             active,
           ),
         signal,

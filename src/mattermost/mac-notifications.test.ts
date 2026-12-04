@@ -373,3 +373,95 @@ test("a server policy change refreshes the Dock and the delivery context before 
   await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
   a.listener.closed(login.serverUrl, login.userId, false);
 });
+
+test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
+  vi.useFakeTimers();
+  try {
+    let rejectSnapshot!: (reason: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      rejectSnapshot = reject;
+    });
+    const badge = vi.fn(),
+      show = vi.fn();
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      setBadgeLabel: badge,
+    } as unknown as ReturnType<typeof getCurrentWindow>);
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_threads") return [] as never;
+      if (name === "post_mac_notification") show(args);
+      return true as never;
+    });
+    let missing = true;
+    const connection = {
+      rid: 8,
+      lifetime: new AbortController().signal,
+      subscribeDesktopReads: () => () => {},
+      readDesktopUnread: vi
+        .fn(async () => ({ mentions: 3, unread: true }))
+        .mockReturnValueOnce(pending),
+      prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => {
+        if (postId === "missing" && missing)
+          throw Error("Membership unavailable");
+        return {
+          postId,
+          channelId: "c",
+          thread: "",
+          force: false,
+          createAt: 100,
+          title: postId,
+        };
+      }),
+    };
+    const login = {
+      serverUrl: "https://live.test",
+      userId: "u",
+      connection,
+    } as unknown as AccountEventSource;
+    const app = macNotifications("en");
+    const receive = (postId: string) =>
+      app.listener.notice(
+        login,
+        {
+          kind: "posts",
+          changes: [
+            {
+              kind: "created",
+              channelId: "c",
+              postId,
+              rootId: null,
+              audience: { mentioned: true, following: false },
+              notification: {},
+            },
+          ],
+        },
+        connection.lifetime,
+      );
+    app.listener.opened(login);
+    receive("fresh");
+    receive("missing");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(show).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        notice: expect.objectContaining({ postId: "fresh" }),
+      }),
+    );
+    expect(badge).not.toHaveBeenCalled();
+    rejectSnapshot(Error("Thread counts unavailable"));
+    missing = false;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(badge).toHaveBeenLastCalledWith("3");
+    receive("missing");
+    receive("new");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.prepareDesktopPost).toHaveBeenCalledTimes(3);
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(show).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        notice: expect.objectContaining({ postId: "new" }),
+      }),
+    );
+    app.listener.closed(login.serverUrl, login.userId, false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

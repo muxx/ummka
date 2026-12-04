@@ -24,9 +24,6 @@ type Changes = {
   full: boolean;
   reconcileCards: boolean;
   peers: boolean;
-  bulkReads: number;
-  cleared: ClearFilter[];
-  posts: Map<string, Created>;
 };
 const empty = (): Changes => ({
   channels: new Set(),
@@ -34,9 +31,6 @@ const empty = (): Changes => ({
   full: false,
   reconcileCards: false,
   peers: false,
-  bulkReads: 0,
-  cleared: [],
-  posts: new Map(),
 });
 type ClearFilter = {
   channel?: string;
@@ -63,7 +57,8 @@ function observeAccount(
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
   const seen = new Set<string>();
   let pending = empty();
-  let processing: Changes | undefined;
+  type LivePost = { bulkReads: number; cleared: ClearFilter[] };
+  const evaluating = new Set<LivePost>();
   let lastPost = -Infinity;
   let burst = 0;
   let active = false;
@@ -73,6 +68,10 @@ function observeAccount(
   function cleared(card: Card, filters: ClearFilter[]) {
     return filters.some(
       (f) =>
+        (!f.views ||
+          (!card.thread &&
+            !card.force &&
+            card.createAt <= (f.views[card.channelId] ?? -1))) &&
         (!f.post || f.post === card.postId) &&
         (!f.channel || f.channel === card.channelId) &&
         (f.thread === undefined || f.thread === card.thread) &&
@@ -81,7 +80,7 @@ function observeAccount(
           (!card.force && card.createAt <= f.through)),
     );
   }
-  async function readAfterBulk(card: Card, batch: Changes, checked: number) {
+  async function readAfterBulk(card: Card, batch: LivePost, checked: number) {
     if (!card.thread || card.force) return false;
     while (checked !== batch.bulkReads) {
       checked = batch.bulkReads;
@@ -99,8 +98,7 @@ function observeAccount(
     return false;
   }
   function confirmThreadReads() {
-    if (processing?.posts.size) processing.bulkReads++;
-    if (pending.posts.size) pending.bulkReads++;
+    for (const post of evaluating) post.bulkReads++;
     pending.reconcileCards = true;
   }
   async function reconcileThreads() {
@@ -142,6 +140,56 @@ function observeAccount(
     }, delay);
     delay = Math.min(delay * 2, 60_000);
   }
+  async function deliver(change: Created) {
+    if (seen.has(change.postId)) return;
+    seen.add(change.postId);
+    if (seen.size > 256) {
+      const first = seen.values().next();
+      if (!first.done) seen.delete(first.value);
+    }
+    const post: LivePost = { bulkReads: 0, cleared: [] };
+    evaluating.add(post);
+    try {
+      if (!(await authorize()) || signal.aborted) return;
+      const content = await account.connection.prepareDesktopPost(
+        change,
+        locale,
+        signal,
+      );
+      signal.throwIfAborted();
+      if (!content) return;
+      const checked = post.bulkReads;
+      if (
+        (checked && (await readAfterBulk(content, post, 0))) ||
+        cleared(content, post.cleared) ||
+        reading(content)
+      )
+        return;
+      signal.throwIfAborted();
+      const delivered = await invoke<boolean>("post_mac_notification", {
+        rid: account.connection.rid,
+        notice: {
+          ...content,
+          title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
+        },
+      });
+      if (
+        delivered &&
+        (signal.aborted ||
+          cleared(content, post.cleared) ||
+          (post.bulkReads !== checked &&
+            (await readAfterBulk(content, post, checked))))
+      ) {
+        dismiss({ post: change.postId });
+        return;
+      }
+    } catch {
+      if (!signal.aborted)
+        console.warn("Could not deliver a Mattermost post notification");
+    } finally {
+      evaluating.delete(post);
+    }
+  }
   async function flush() {
     active = true;
     try {
@@ -153,7 +201,6 @@ function observeAccount(
           pending.peers)
       ) {
         const batch = pending;
-        processing = batch;
         pending = empty();
         try {
           const value = await account.connection.readDesktopUnread(
@@ -168,12 +215,7 @@ function observeAccount(
           );
           signal.throwIfAborted();
           publish(value);
-          if (value.views)
-            void clear(account.serverUrl, account.userId, {
-              views: value.views,
-            }).catch(() =>
-              console.warn("Could not reconcile Mac channel notifications"),
-            );
+          if (value.views) dismiss({ views: value.views });
           if (batch.full || batch.reconcileCards) {
             try {
               await reconcileThreads();
@@ -189,55 +231,6 @@ function observeAccount(
               }
             }
           }
-          for (const change of batch.posts.values()) {
-            if (seen.has(change.postId) || !(await authorize())) continue;
-            try {
-              const content = await account.connection.prepareDesktopPost(
-                change,
-                locale,
-                signal,
-              );
-              signal.throwIfAborted();
-              if (!content) continue;
-              const checked = batch.bulkReads;
-              if (
-                (checked && (await readAfterBulk(content, batch, 0))) ||
-                cleared(content, batch.cleared) ||
-                reading(content)
-              )
-                continue;
-              signal.throwIfAborted();
-              const delivered = await invoke<boolean>("post_mac_notification", {
-                rid: account.connection.rid,
-                notice: {
-                  ...content,
-                  title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
-                },
-              });
-              if (
-                delivered &&
-                (signal.aborted ||
-                  cleared(content, batch.cleared) ||
-                  (batch.bulkReads !== checked &&
-                    (await readAfterBulk(content, batch, checked))))
-              ) {
-                dismiss({ post: change.postId });
-                continue;
-              }
-              if (delivered) {
-                seen.add(change.postId);
-                if (seen.size > 256) {
-                  const first = seen.values().next();
-                  if (!first.done) seen.delete(first.value);
-                }
-              }
-            } catch {
-              if (!signal.aborted)
-                console.warn(
-                  "Could not deliver a Mattermost post notification",
-                );
-            }
-          }
         } catch (error) {
           if (!signal.aborted && typeof directoryProblem(error) === "string") {
             publish({ mentions: 0, unread: false });
@@ -248,7 +241,6 @@ function observeAccount(
         }
       }
     } finally {
-      processing = undefined;
       active = false;
     }
   }
@@ -256,8 +248,7 @@ function observeAccount(
     if (!active) void flush();
   }
   function dismiss(filter: ClearFilter) {
-    if (pending.posts.size) pending.cleared.push(filter);
-    if (processing?.posts.size) processing.cleared.push(filter);
+    for (const post of evaluating) post.cleared.push(filter);
     void clear(account.serverUrl, account.userId, filter).catch(() =>
       console.warn("Could not clear Mac notifications"),
     );
@@ -273,10 +264,9 @@ function observeAccount(
             const now = performance.now();
             if (now - lastPost >= 100) burst = 0;
             lastPost = now;
-            if (++burst <= 5) pending.posts.set(change.postId, change);
+            if (++burst <= 5) void deliver(change);
           }
           if (change.kind === "deleted") {
-            pending.posts.delete(change.postId);
             dismiss({ post: change.postId });
           }
         }

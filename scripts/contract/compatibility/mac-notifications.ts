@@ -60,7 +60,7 @@ export async function checkMacNotifications(
     userId,
     change,
     "en",
-    unread.context(channelId),
+    await unread.context(channelId, signal),
     signal,
   );
   assert.equal(card?.postId, post.id);
@@ -89,7 +89,7 @@ export async function checkMacNotifications(
       userId,
       change,
       "en",
-      unread.context(channelId),
+      await unread.context(channelId, signal),
       signal,
     ),
     undefined,

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { Configuration } from "../../vendor/mattermost/index.js";
+import { ChannelsApi, Configuration } from "../../vendor/mattermost/index.js";
 import * as directory from "./navigation-data.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as configuration from "./workspace-server.ts";
@@ -115,4 +115,46 @@ test("an account activity receipt removes and restores a direct mention without 
   deleted = 0;
   expect((await signed.read(activity, signal)).mentions).toBe(1);
   expect(directory.loadTeamDirectory).toHaveBeenCalledOnce();
+});
+
+test("live delivery checks signed channel membership independently of the team unread directory", async () => {
+  const userId = "a".repeat(26),
+    teamId = "t".repeat(26),
+    channelId = "c".repeat(26);
+  vi.spyOn(directory, "loadAccountDirectory").mockResolvedValue({
+    teams: [{ team: { id: teamId, name: "winter" } }],
+    preferences: [],
+  } as unknown as Awaited<ReturnType<typeof directory.loadAccountDirectory>>);
+  vi.spyOn(configuration, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: { collapsedThreads: "disabled" },
+  } as unknown as Awaited<
+    ReturnType<typeof configuration.loadWorkspaceConfiguration>
+  >);
+  vi.spyOn(directory, "loadTeamDirectory").mockRejectedValue(
+    Error("Unavailable"),
+  );
+  vi.spyOn(ChannelsApi.prototype, "getChannel").mockResolvedValue({
+    id: channelId,
+    teamId,
+    deleteAt: 0,
+    type: "P",
+  });
+  const membership = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ channelId, userId, lastViewedAt: 125 });
+  const signed = accountDesktopUnread(
+    new Configuration(),
+    userId,
+    {} as Parameters<typeof accountDesktopUnread>[2],
+  );
+  const signal = new AbortController().signal;
+  await expect(signed.read(null, signal)).rejects.toThrow("Unavailable");
+  await expect(signed.context(channelId, signal)).resolves.toMatchObject({
+    team: "winter",
+    membership: { lastViewedAt: 125 },
+  });
+  membership.mockRejectedValueOnce(Error("Cannot verify current membership"));
+  await expect(signed.context(channelId, signal)).rejects.toThrow(
+    "Cannot verify current membership",
+  );
 });
