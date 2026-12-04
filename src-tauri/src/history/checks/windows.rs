@@ -81,6 +81,36 @@ fn ids(slice: &WindowSlice) -> Vec<&str> {
     slice.posts.iter().map(|p| p.id.as_str()).collect()
 }
 
+#[test]
+fn overflow_discards_cached_history_and_keeps_reply_draft() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    let page = page(WindowSource::Latest, &[(A, 100)]);
+    apply(&mut view, &page)?;
+    view.save_draft(CHANNEL, Some(A), None, "unfinished reply")?;
+    let stale = view.begin_channel_load(CHANNEL)?;
+    view.discard_channel_history(CHANNEL)?;
+    assert_eq!(
+        view.apply_channel_window(stale, &page)?,
+        PageWrite::Superseded
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    assert!(view.read_latest_window(CHANNEL, false, 8)?.is_none());
+    assert!(view.read_post(A)?.is_none());
+    assert_eq!(
+        view.read_draft(CHANNEL, Some(A))?.message,
+        "unfinished reply"
+    );
+    assert_eq!(apply(&mut view, &page)?, PageWrite::Applied);
+    assert_eq!(
+        ids(&view.read_latest_window(CHANNEL, false, 8)?.unwrap()),
+        [A]
+    );
+    Ok(())
+}
+
 fn ties_and_visibility(root: &Path) -> Result<(), HistoryError> {
     let identity = account(URL, ALICE);
     let mut view = AccountHistory::open(root, &identity)?;

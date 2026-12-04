@@ -64,6 +64,20 @@ function account() {
       .mockResolvedValue(null),
   };
 }
+test("overflow recovery reads the signed unread window and latest history only for its own channel", async () => {
+  const a = account();
+  for (const recoverUnreadChannel of [id("x"), channelId]) {
+    await applyOpenChannelEvents(
+      a,
+      opened,
+      { kind: "reconcile", recoverUnreadChannel },
+      signal,
+    );
+  }
+  expect(
+    a.refreshChannelHistory.mock.calls.map(([query]) => query.kind),
+  ).toEqual(["latest", "latest", "unread"]);
+});
 test("a group of new IDs in an empty open channel reads a single real page in the selected mode", async () => {
   const a = account();
   const batch = [

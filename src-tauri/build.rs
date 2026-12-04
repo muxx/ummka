@@ -222,6 +222,7 @@ fn main() {
         "read_channel_window",
         "begin_cached_post_observation",
         "finish_cached_post_observation",
+        "discard_channel_history",
         "begin_channel_history_load",
         "begin_own_post_history_change",
         "store_own_post_history_change",

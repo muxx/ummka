@@ -286,6 +286,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::history::read_channel_window,
             rest_ipc::history::begin_cached_post_observation,
             rest_ipc::history::finish_cached_post_observation,
+            rest_ipc::history::discard_channel_history,
             rest_ipc::history::begin_channel_history_load,
             rest_ipc::history::begin_own_post_history_change,
             rest_ipc::history::store_own_post_history_change,

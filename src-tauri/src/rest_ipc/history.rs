@@ -307,6 +307,19 @@ pub(crate) async fn finish_cached_post_observation<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn discard_channel_history<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    channel_id: String,
+) -> Result<(), ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.discard_channel_history(&channel_id)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn begin_channel_history_load<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

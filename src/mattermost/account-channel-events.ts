@@ -11,7 +11,11 @@ export type {
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
-  | { kind: "reconcile"; joinedTeams?: string[] };
+  | {
+      kind: "reconcile";
+      joinedTeams?: string[];
+      recoverUnreadChannel?: string;
+    };
 
 export type ChannelReactionNotice = {
   kind: "reactions";

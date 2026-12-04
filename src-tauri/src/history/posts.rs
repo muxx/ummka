@@ -628,6 +628,19 @@ fn confirmed_edit_is_visible(
 }
 
 impl AccountHistory {
+    /// Discard server-backed history after the mounted channel outruns its event buffer.
+    pub fn discard_channel_history(&mut self, channel: &str) -> Result<(), HistoryError> {
+        if !is_mattermost_id(channel) {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.write(|tx| {
+            advance_deletion_revision(tx, channel)?;
+            tx.execute(super::departure::REMOVE_WINDOWS, [channel])?;
+            tx.execute(super::departure::REMOVE_POSTS, [channel])?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn begin_own_post_change(
         &mut self,
         target: OwnPostTarget,
