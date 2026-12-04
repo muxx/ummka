@@ -311,7 +311,10 @@ export function createTimelineReader(
     try {
       let read = before;
       const entry =
-        boundary && !paged && state.page?.gapsBefore?.length
+        read !== "latest" &&
+        boundary &&
+        !paged &&
+        state.page?.gapsBefore?.length
           ? await account.readChannelWindow({
               ...scope,
               kind: "unread",
@@ -322,8 +325,8 @@ export function createTimelineReader(
           : null;
       const keepsPlace =
         entry &&
-        (read === "latest" ||
-          read.some((id) => entry.posts.some((post) => post.id === id)));
+        read !== "latest" &&
+        read.some((id) => entry.posts.some((post) => post.id === id));
       let result = keepsPlace
         ? { page: entry, positionLost: false }
         : await readCommittedTimeline(

@@ -652,7 +652,9 @@ test("keeps the saved row before a visit gap and moves the unread divider when t
     />
   );
   const { container, rerender } = render(view(oldPage, first.id));
-  const gap = screen.getByText(
+  const gap = container.querySelector<HTMLElement>(".timeline-gap");
+  if (!gap) throw Error("Missing offline gap");
+  expect(within(gap).getByRole("status").textContent).toBe(
     "Лента между этими сообщениями ещё не загружена.",
   );
   expect(gap.tabIndex).toBe(-1);
@@ -1693,17 +1695,23 @@ test("scrolling across a visible interior gap pages online and keeps offline his
     gapsBefore: ["upper"],
   };
   const load = vi.fn();
-  const view = (offline: boolean) => (
+  const view = (offline: boolean, status?: "loading" | "error") => (
     <ChannelTimeline
       {...base}
       offline={offline}
       page={history}
       onReadEdge={load}
+      edgeReads={
+        status ? { upper: { postId: "upper", status, reason: "server" } } : {}
+      }
     />
   );
   const { rerender } = render(view(true));
   const pane = screen.getByRole("region", { name: "Channel messages" });
-  const gap = screen.getByText(
+  const gap = pane.querySelector<HTMLElement>(".timeline-gap");
+  if (!gap) throw Error("Missing gap");
+  const caption = within(gap).getByRole("status");
+  expect(caption.textContent).toBe(
     "History between these messages hasn’t loaded yet.",
   );
   Object.defineProperties(pane, {
@@ -1725,9 +1733,21 @@ test("scrolling across a visible interior gap pages online and keeps offline his
   setTimelineScrollTop(pane, 410);
   fireEvent.scroll(pane);
   expect(load).not.toHaveBeenCalled();
+  pane.focus();
   pane.scrollTop = 390;
   fireEvent.scroll(pane);
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+  rerender(view(false, "loading"));
+  expect(within(gap).getByRole("status")).toBe(caption);
+  rerender(view(false, "error"));
+  expect(within(gap).getByRole("status")).toBe(caption);
+  expect(caption.textContent).toContain("the server didn’t return the page");
+  expect(
+    within(gap).getByRole("button", {
+      name: caption.textContent + " Try again",
+    }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(pane);
 });
 test.each([false, true])(
   "keyboard retry keeps the failed gap reachable and respects a focus change (%s)",
@@ -1755,7 +1775,7 @@ test.each([false, true])(
     const { rerender } = render(timeline(false));
     const pane = screen.getByRole("region");
     Object.defineProperty(pane, "clientHeight", { value: 200 });
-    const retry = screen.getByRole("button", { name: "Try again" });
+    const retry = screen.getByRole("button", { name: /Try again$/ });
     retry.focus();
     fireEvent.click(retry, { detail: 0 });
     expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
@@ -1763,7 +1783,7 @@ test.each([false, true])(
     const draft = screen.getByRole("textbox", { name: "Draft" });
     if (moveFocus) draft.focus();
     rerender(timeline(false));
-    const returned = screen.getByRole("button", { name: "Try again" });
+    const returned = screen.getByRole("button", { name: /Try again$/ });
     expect(document.activeElement).toBe(moveFocus ? draft : returned);
     if (!moveFocus) {
       fireEvent.click(returned, { detail: 0 });

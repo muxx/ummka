@@ -962,31 +962,32 @@ export function ChannelTimeline({
   );
   function gapMarker(postId: string) {
     const read = edgeReads[postId];
+    const description =
+      read?.status === "error"
+        ? historyPageError(locale, text.failed.older, read.reason)
+        : read?.status === "loading"
+          ? text.loading
+          : text.gap;
     return (
       <div
         className="timeline-gap"
         tabIndex={-1}
         data-history-gap={offline ? undefined : postId}
       >
-        {!read ? (
-          text.gap
-        ) : read.status === "loading" ? (
-          text.loading
-        ) : (
-          <>
-            {historyPageError(locale, text.failed.older, read.reason)}{" "}
-            <button
-              type="button"
-              className="history-page-edge__action"
-              disabled={offline || edgeLoading(edgeReads)}
-              onClick={(event) => {
-                focusHistoryMarker(event);
-                onReadEdge?.("older", postId);
-              }}
-            >
-              {workspaceCopy[locale].retry}
-            </button>
-          </>
+        <span role="status">{description}</span>{" "}
+        {read?.status === "error" && (
+          <button
+            type="button"
+            className="history-page-edge__action"
+            aria-label={`${description} ${workspaceCopy[locale].retry}`}
+            disabled={offline || edgeLoading(edgeReads)}
+            onClick={(event) => {
+              focusHistoryMarker(event);
+              onReadEdge?.("older", postId);
+            }}
+          >
+            {workspaceCopy[locale].retry}
+          </button>
         )}
       </div>
     );

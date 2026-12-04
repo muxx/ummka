@@ -1788,6 +1788,57 @@ test("opens at the first stored foreign post and freezes the old visit across me
   expect(view.result.current.initialUnreadId).toBe(root.id);
 });
 
+test("the live end keeps a full initial unread window when a newer block arrives", async () => {
+  const native = account();
+  const posts = Array.from({ length: 91 }, (_, i) => ({
+    ...root,
+    id: i.toString(36).padStart(26, "0"),
+    createAt: 200 - i,
+  }));
+  const initial = posts.slice(60);
+  const oldGap = initial[14].id;
+  const newGap = posts[59].id;
+  const entry = { ...end(...initial), gapsBefore: [oldGap] };
+  native.readChannelWindow.mockResolvedValue(entry);
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  expect(view.result.current.initialUnreadId).toBe(initial.at(-1)?.id);
+  view.result.current.viewport.current = viewport([initial[0].id], true);
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "unread")
+      return { ...entry, newer: { kind: "more", postId: newGap } };
+    if (q.kind === "latest") return end(...posts.slice(0, q.limit));
+    if (q.kind === "aroundFirst") {
+      const candidates = posts.filter((p) => q.candidates.includes(p.id));
+      const match = q.newestFirst ? candidates[0] : candidates.at(-1);
+      return match ? end(match) : null;
+    }
+    if (q.kind === "around" && q.visitedPosts) {
+      const index = posts.findIndex((p) => p.id === q.postId);
+      const slice = posts.slice(
+        Math.max(0, index - q.newer),
+        index + q.older + 1,
+      );
+      return {
+        ...end(...slice),
+        gapsBefore: [newGap, oldGap].filter((id) =>
+          slice.some((p) => p.id === id),
+        ),
+      };
+    }
+    throw Error("Unexpected channel query");
+  });
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page?.posts).toHaveLength(91);
+  expect(view.result.current.page?.posts).toEqual(posts);
+  expect(view.result.current.page?.gapsBefore).toEqual([newGap, oldGap]);
+  expect(view.result.current.page?.newer.kind).toBe("end");
+  expect(view.result.current.initialUnreadId).toBe(initial.at(-1)?.id);
+});
+
 test("two live-end updates preserve both blocks after paging away from the unread entry", async () => {
   const native = account();
   const gap = {
