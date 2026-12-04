@@ -52,8 +52,7 @@ type Props = {
   timeZone?: string;
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
-  unreadId?: string | null;
-  gapsBefore?: readonly string[];
+  groupStarts?: ReadonlySet<string | null | undefined>;
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
   children: (
@@ -137,8 +136,7 @@ export function TimelineDays({
   author,
   boundary,
   separateEvents,
-  unreadId,
-  gapsBefore,
+  groupStarts,
   unknownDate,
   children,
 }: Props) {
@@ -238,7 +236,7 @@ export function TimelineDays({
               next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
           (nextIndex > index &&
-            (nextIndex === boundary?.index || gapsBefore?.includes(next.id))) ||
+            (nextIndex === boundary?.index || groupStarts?.has(next.id))) ||
           separateEvents.has(next.id) ||
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&
@@ -278,8 +276,7 @@ export function TimelineDays({
     day.rows.push({
       post,
       continuation:
-        post.id !== unreadId &&
-        !gapsBefore?.includes(post.id) &&
+        !groupStarts?.has(post.id) &&
         reading !== "deleted" &&
         reading !== "unavailable" &&
         continues(previous, member, author),

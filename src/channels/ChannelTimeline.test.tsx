@@ -351,10 +351,16 @@ test("joins on opposite sides of the unread marker stay in separate rows", () =>
     />,
   );
   const events = screen.getAllByRole("article", { name: "System event" });
-  expect(events.map((row) => row.dataset.postId)).toEqual(["p0", "p3", "p4"]);
-  expect(screen.getAllByRole("button", { name: "and 2 others" })).toHaveLength(
-    2,
-  );
+  expect(events.map((row) => row.dataset.postId)).toEqual(["p0", "p3"]);
+  expect(
+    within(events[0]).getByRole("button", { name: "and 2 others" }),
+  ).toBeTruthy();
+  expect(
+    within(events[1]).getByRole("button", { name: "and 3 others" }),
+  ).toBeTruthy();
+  expect(
+    events[1].previousElementSibling?.hasAttribute("data-live-unread"),
+  ).toBe(true);
 });
 
 test("respects hidden guest labels on joins and grouped invitations", () => {
@@ -439,9 +445,9 @@ test("groups fresh additions on the same side of the live unread divider", () =>
     />,
   );
   expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
-    2,
+    1,
   );
-  expect(screen.getByRole("button", { name: "and 3 others" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "and 4 others" })).toBeTruthy();
   expect(view.container.querySelectorAll("[data-live-unread]")).toHaveLength(1);
 });
 

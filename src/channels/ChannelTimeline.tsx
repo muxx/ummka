@@ -1070,19 +1070,13 @@ export function ChannelTimeline({
         {localNotice}
         <TimelineDays
           messages={ordered}
-          separateEvents={
-            new Set([
-              address?.anchorId,
-              openThreadPostId,
-              marker ?? undefined,
-              live.first,
-            ])
+          separateEvents={new Set([address?.anchorId, openThreadPostId])}
+          groupStarts={
+            new Set([marker, live.first, ...(page?.gapsBefore ?? [])])
           }
           locale={locale}
           timeZone={timeZone}
           author={author}
-          unreadId={marker}
-          gapsBefore={page?.gapsBefore}
           unknownDate={text.unknownDate}
         >
           {(post, continuation, hasContinuation, group) => (
