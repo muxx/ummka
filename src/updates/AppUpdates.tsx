@@ -151,9 +151,11 @@ export function useUpdateInteractionLock() {
     : {};
 }
 export function UpdateNotice({
+  covered,
   saveDrafts,
   anchor,
 }: {
+  covered?: boolean;
   saveDrafts?: SaveUpdateDrafts;
   anchor?: string;
 }) {
@@ -281,6 +283,8 @@ export function UpdateNotice({
   return (
     <section
       ref={surface}
+      inert={covered || undefined}
+      aria-hidden={covered || undefined}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
         if (

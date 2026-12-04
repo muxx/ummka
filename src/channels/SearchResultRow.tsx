@@ -158,7 +158,7 @@ export function SearchPostResult({
         aria-current={restored || undefined}
         aria-disabled={!online}
         aria-label={label}
-        aria-describedby={date ? `${id} ${id}-date` : id}
+        aria-describedby={id}
         onClick={(event) => {
           if (online) open(event.currentTarget);
         }}
@@ -178,7 +178,7 @@ export function SearchPostResult({
               <bdi>{author || text.member}</bdi>
             </strong>
             {date && (
-              <time id={`${id}-date`} dateTime={date.toISOString()}>
+              <time dateTime={date.toISOString()}>
                 {shortDate[language].format(date)}
               </time>
             )}

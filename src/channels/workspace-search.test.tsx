@@ -445,6 +445,8 @@ test("marks only the displayed result's words and exposes thread context without
     name: /^Первый экрана/,
     description: /Анна.*Релизы.*ответ в обсуждении/,
   });
+  const byline = first.querySelector(".search-result-byline");
+  expect(first.getAttribute("aria-describedby")).toBe(byline?.id);
   expect(first.querySelector("mark")?.textContent).toBe("экрана");
   expect(first.querySelector("img")).toBeNull();
   expect(first.querySelector("time")?.dateTime).toBe(

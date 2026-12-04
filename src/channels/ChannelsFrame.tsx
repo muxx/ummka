@@ -7,6 +7,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useSyncExternalStore,
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
 import {
@@ -29,6 +30,7 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
+import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
@@ -245,6 +247,14 @@ export function ChannelsFrame({
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
   const interactionLock = useUpdateInteractionLock();
+  const screenSearch = useSyncExternalStore(
+    watchSearchLayout,
+    fullScreenSearch,
+  );
+  const covered = Boolean(searchDrawer && screenSearch);
+  const workspaceLock = covered
+    ? { ...interactionLock, inert: true, "aria-hidden": true as const }
+    : interactionLock;
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
@@ -601,7 +611,7 @@ export function ChannelsFrame({
     >
       {panes.storageUnavailable && <PaneWidthNotice language={language} />}
       <header
-        {...interactionLock}
+        {...workspaceLock}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -685,6 +695,7 @@ export function ChannelsFrame({
         </div>
       </header>
       <UpdateNotice
+        covered={covered && !interactionLock.inert}
         saveDrafts={saveDrafts}
         anchor={
           compact || isAndroid
@@ -700,7 +711,7 @@ export function ChannelsFrame({
         }
       />
       <div
-        {...interactionLock}
+        {...workspaceLock}
         className="channels-panes"
         data-page={visiblePage}
         data-android-route={
@@ -950,6 +961,8 @@ export function ChannelsFrame({
       </div>
       {searchDrawer && (
         <SearchDrawerLayer
+          screen={screenSearch}
+          interactionLock={interactionLock}
           thread={Boolean(thread && !showingPanel)}
           collapse={searchDrawer.collapse}
         >

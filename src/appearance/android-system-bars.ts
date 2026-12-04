@@ -32,7 +32,7 @@ export function syncAndroidSystemBars() {
     ),
   ).at(-1);
   const drawer = document.querySelector<HTMLElement>(
-    '.search-drawer-layer[data-layout="screen"]',
+    '.search-drawer-layer[data-layout="screen"]:not([hidden])',
   );
   const color = screen
     ? headerColor(screen)

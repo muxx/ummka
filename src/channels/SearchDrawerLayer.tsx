@@ -2,17 +2,21 @@ import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid } from "../build-platform.ts";
-import { fullScreenSearch } from "./search-layout.ts";
+import type { useUpdateInteractionLock } from "../updates/AppUpdates.tsx";
 
 // Follow the actual reading surface, including sidebar resizing, the thread
 // resizer and a composer that grows as its draft wraps.
 export function SearchDrawerLayer({
   children,
   thread,
+  screen,
+  interactionLock,
   collapse,
 }: {
   children: ReactNode;
   thread: boolean;
+  screen: boolean;
+  interactionLock: ReturnType<typeof useUpdateInteractionLock>;
   collapse: () => void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
@@ -29,45 +33,39 @@ export function SearchDrawerLayer({
       thread && panes?.querySelector<HTMLElement>(".channels-thread");
     const base = side || feed;
     if (!cover || !panes || !top || !base) return;
-    const previous = new Map<HTMLElement, string | null>();
+    let covered: {
+      node: HTMLElement;
+      previousAriaHidden: string | null;
+    } | null = null;
     function uncover() {
-      for (const [region, hidden] of previous) {
-        region.inert = false;
-        if (hidden === null) region.removeAttribute("aria-hidden");
-        else region.setAttribute("aria-hidden", hidden);
-      }
-      previous.clear();
+      if (!covered) return;
+      const { node, previousAriaHidden } = covered;
+      node.inert = false;
+      if (previousAriaHidden === null) node.removeAttribute("aria-hidden");
+      else node.setAttribute("aria-hidden", previousAriaHidden);
+      covered = null;
     }
     function place() {
       if (!cover || !panes || !top || !base) return;
       const rect = base.getBoundingClientRect();
-      const mobile = fullScreenSearch();
-      const layout = mobile ? "screen" : "anchored";
-      if (cover.dataset.layout !== layout) {
-        cover.dataset.layout = layout;
-        if (isAndroid) queueMicrotask(syncAndroidSystemBars);
-      }
-      const width = mobile
+      const width = screen
         ? window.innerWidth
         : side || rect.width < 900
           ? rect.width
           : 420;
-      cover.style.inset = mobile
+      cover.style.inset = screen
         ? "0"
         : `${rect.top}px auto auto ${rect.right - width}px`;
-      cover.style.width = mobile ? "auto" : width + "px";
-      cover.style.height = mobile ? "auto" : rect.height + "px";
-      const regions = mobile
-        ? [panes, top]
-        : width === rect.width
-          ? [base]
-          : [];
-      uncover();
-      for (const region of regions) {
-        if (region.inert) continue;
-        previous.set(region, region.getAttribute("aria-hidden"));
-        region.inert = true;
-        region.setAttribute("aria-hidden", "true");
+      cover.style.width = screen ? "auto" : width + "px";
+      cover.style.height = screen ? "auto" : rect.height + "px";
+      if (screen || width !== rect.width) uncover();
+      else if (!base.inert) {
+        covered = {
+          node: base,
+          previousAriaHidden: base.getAttribute("aria-hidden"),
+        };
+        base.inert = true;
+        base.setAttribute("aria-hidden", "true");
       }
     }
     function outside(e: Event) {
@@ -95,11 +93,21 @@ export function SearchDrawerLayer({
       panes.removeEventListener("pointerdown", outside, true);
       panes.removeEventListener("focusin", outside);
       uncover();
-      if (isAndroid) queueMicrotask(syncAndroidSystemBars);
     };
-  }, [thread]);
+  }, [thread, screen]);
+  useLayoutEffect(() => {
+    if (!isAndroid || !screen || interactionLock.inert) return;
+    queueMicrotask(syncAndroidSystemBars);
+    return () => queueMicrotask(syncAndroidSystemBars);
+  }, [screen, interactionLock.inert]);
   return (
-    <div className="search-drawer-layer" ref={layer}>
+    <div
+      className="search-drawer-layer"
+      data-layout={screen ? "screen" : "anchored"}
+      ref={layer}
+      {...interactionLock}
+      hidden={screen && interactionLock.inert}
+    >
       {children}
     </div>
   );

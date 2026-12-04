@@ -4,3 +4,8 @@ export function fullScreenSearch() {
   const { innerWidth, innerHeight } = window;
   return innerWidth <= 740 || (isMobile && innerHeight <= 740);
 }
+
+export function watchSearchLayout(changed: () => void) {
+  window.addEventListener("resize", changed);
+  return () => window.removeEventListener("resize", changed);
+}

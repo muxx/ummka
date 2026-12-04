@@ -16949,17 +16949,77 @@ test.runIf(isAndroid)(
     const layer = panel.closest<HTMLElement>(".search-drawer-layer");
     const toolbar = trigger.closest<HTMLElement>(".channels-bar");
     expect(layer?.dataset.layout).toBe("screen");
-    expect(toolbar?.inert).toBe(true);
+    expect(toolbar?.hasAttribute("inert")).toBe(true);
     vi.stubGlobal("innerWidth", 840);
     vi.stubGlobal("innerHeight", 360);
     fireEvent.resize(window);
     expect(layer?.dataset.layout).toBe("screen");
-    expect(toolbar?.inert).toBe(true);
+    expect(toolbar?.hasAttribute("inert")).toBe(true);
     expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
     fireEvent.click(
       within(panel).getByRole("button", { name: "Close search" }),
     );
-    expect(toolbar?.inert).toBe(false);
+    expect(toolbar?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(trigger);
   },
 );
+
+test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi
+    .spyOn(updateClient, "checkUpdate")
+    .mockResolvedValue({ version: "0.1.6", downloaded: true });
+  const handoff = deferred<"installer" | "restarting">();
+  const install = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    support.mockRestore();
+    overlay.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+    install.mockRestore();
+  });
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 840);
+  const account = mount(true, true, { updateReady: true });
+  await screen.findByText(root.message);
+  const action = await screen.findByRole("button", {
+    name: isAndroid ? "Install" : "Restart",
+  });
+  const notice = action.closest("section");
+  const { panel } = await enterSearch();
+  const row = await within(panel).findByRole("button", {
+    name: "Found in search",
+  });
+  expect(notice?.hasAttribute("inert")).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: isAndroid ? "Install" : "Restart" }),
+  ).toBeNull();
+  vi.stubGlobal("innerWidth", 1300);
+  vi.stubGlobal("innerHeight", 900);
+  fireEvent.resize(window);
+  expect(notice?.hasAttribute("inert")).toBe(false);
+  fireEvent.click(action);
+  await waitFor(() => expect(install).toHaveBeenCalledOnce());
+  expect(
+    row.closest<HTMLElement>(".search-drawer-layer")?.hasAttribute("inert"),
+  ).toBe(true);
+  expect(fireEvent.click(row)).toBe(false);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  vi.stubGlobal("innerWidth", 390);
+  fireEvent.resize(window);
+  expect(notice?.hasAttribute("inert")).toBe(false);
+  expect(row.closest<HTMLElement>(".search-drawer-layer")?.hidden).toBe(true);
+  await act(async () =>
+    handoff.resolve(isAndroid ? "installer" : "restarting"),
+  );
+});
