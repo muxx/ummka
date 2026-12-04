@@ -10,6 +10,7 @@ import {
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
+  ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
@@ -26,6 +27,14 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+export type NotificationReadingAddress = Pick<
+  ChannelPostChange,
+  "channelId" | "rootId"
+> & {
+  account: WorkspaceConnection;
+  teamId: string;
+  force?: boolean;
+};
 type WorkspaceNotice =
   | ChannelHistoryNotice
   | ChannelReactionNotice
@@ -40,6 +49,7 @@ function changedChannels(notice: WorkspaceNotice) {
 type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
   signal: AbortSignal;
+  suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{

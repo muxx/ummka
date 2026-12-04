@@ -80,6 +80,7 @@ import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
+  type NotificationReadingAddress,
   type OpenEventTarget,
   useAccountPostObserver,
 } from "./use-account-post-observer.ts";
@@ -801,6 +802,7 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    accountConnection: workspace.connection,
     visits: channelVisitsFor(workspace.connection),
     reconcileMountedCatalog,
     deliverAccountNotice(
@@ -13531,7 +13533,9 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
   },
 );
 
-function mountVersionedReplyDraft() {
+function mountVersionedReplyDraft(eventSlot?: {
+  current: OpenEventTarget | null;
+}) {
   const replyDraft = {
     channelId: general,
     rootId: root.id,
@@ -13580,6 +13584,7 @@ function mountVersionedReplyDraft() {
     });
   const adopt = vi.fn<DraftFileOwner["adoptWorkingServerDraft"]>();
   const account = mount(true, true, {
+    eventSlot,
     workingDrafts: {
       readWorkingDrafts: async () => ({
         kind: "list",
@@ -15917,5 +15922,139 @@ test.each(["offline", "other team"])(
       screen.queryByRole("dialog", { name: "Mark this category as read?" }),
     ).toBeNull();
     expect(account.recordChannelsRead).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(isMobile).each([true, false])(
+  "only the visible conversation in the focused desktop window suppresses a post notice (collapsed %s)",
+  async (collapsed) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const { account, openThread, target } = liveWorkspace(collapsed);
+    await screen.findByText(root.message);
+    const feed = document.querySelector<HTMLElement>(
+      ".channels-conversation .timeline-scroll",
+    );
+    if (!feed) throw Error("Missing mounted channel");
+    const box = new DOMRect(40, 50, 350, 600);
+    const bounds = vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(box);
+    const address = {
+      account: account.accountConnection,
+      teamId: team.id,
+      channelId: general,
+      rootId: null,
+    };
+    const reading = (patch: Partial<NotificationReadingAddress> = {}) =>
+      target().suppressDesktopNotification({ ...address, ...patch });
+
+    // A parked timeline can precede the currently visible timeline.
+    const parked = feed.cloneNode(false) as HTMLElement;
+    parked.hidden = true;
+    feed.before(parked);
+    expect(reading()).toBe(true);
+    for (const surface of [
+      "pdf-reader media-viewer",
+      "private-channel-access",
+    ]) {
+      const dialog = document.createElement("dialog");
+      dialog.className = surface;
+      document.body.append(dialog);
+      dialog.showModal();
+      expect(reading()).toBe(false);
+      dialog.close();
+      dialog.remove();
+      expect(reading()).toBe(true);
+    }
+    expect(reading({ rootId: root.id })).toBe(!collapsed);
+    expect(reading({ channelId: design })).toBe(false);
+    expect(reading({ teamId: "z".repeat(26) })).toBe(false);
+    expect(reading({ account: { ...address.account } })).toBe(false);
+    expect(reading({ force: true })).toBe(false);
+    focus.mockReturnValue(false);
+    expect(reading()).toBe(false);
+    focus.mockReturnValue(true);
+    visibility.mockReturnValue("hidden");
+    expect(reading()).toBe(false);
+    visibility.mockReturnValue("visible");
+    bounds.mockReturnValue(new DOMRect());
+    expect(reading()).toBe(false);
+    bounds.mockReturnValue(box);
+
+    if (collapsed) {
+      const pane = await openThread();
+      const replies = within(pane).getByRole("region", { name: "Replies" });
+      vi.spyOn(replies, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(420, 50, 350, 600),
+      );
+      expect(reading()).toBe(true);
+      expect(reading({ rootId: root.id })).toBe(true);
+      expect(reading({ rootId: secondRoot.id })).toBe(false);
+      fireEvent.click(
+        within(pane).getByRole("button", { name: "Close thread" }),
+      );
+      await waitFor(() => expect(reading({ rootId: root.id })).toBe(false));
+    }
+
+    const selected = target();
+    account.unmount();
+    expect(selected.signal.aborted).toBe(true);
+    expect(selected.suppressDesktopNotification(address)).toBe(false);
+    if (collapsed) {
+      const another = liveWorkspace(collapsed);
+      await screen.findByText(root.message);
+      expect(another.account.rid).toBe(account.rid);
+      expect(another.target().suppressDesktopNotification(address)).toBe(false);
+    }
+  },
+);
+
+test.skipIf(!usesMacOSOverlay)(
+  "the reading address follows a parked Threads view when returning from Drafts",
+  async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const slot = { current: null as OpenEventTarget | null };
+    const { account } = mountVersionedReplyDraft(slot);
+    const source = inboxRow(account);
+    const address = {
+      account: account.accountConnection,
+      teamId: team.id,
+      channelId: source.channelId,
+      rootId: source.id,
+    };
+    const reading = () =>
+      slot.current?.suppressDesktopNotification(address) ?? false;
+    const threads = await screen.findByRole("button", { name: /^Threads/ });
+    fireEvent.click(threads);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    async function setViewport() {
+      const feed = await screen.findByRole("region", { name: "Replies" });
+      vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(420, 50, 350, 600),
+      );
+    }
+    await setViewport();
+    expect(reading()).toBe(true);
+    const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.input(draft, { target: { value: "A parked reply draft" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+    await screen.findByRole("heading", { name: "Drafts" });
+    expect(reading()).toBe(false);
+    fireEvent.click(threads);
+    await setViewport();
+    expect(reading()).toBe(true);
+    expect(
+      (
+        await screen.findByRole<HTMLTextAreaElement>("textbox", {
+          name: "Reply in thread…",
+        })
+      ).value,
+    ).toBe("A parked reply draft");
   },
 );
