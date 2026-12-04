@@ -5,15 +5,22 @@ use reqwest::{Request, Response, StatusCode, Url, header};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 const MAX_BYTES: usize = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 512;
 
+pub(in crate::rest) struct ResponsePolicy {
+    freshness: CachePolicy,
+    // RFC 9111 §4 prefers the response with the most recent Date. HTTP dates
+    // have second precision, so use receipt order to break ties.
+    order: (SystemTime, Instant),
+}
+
 struct Entry {
     url: Url,
-    policy: CachePolicy,
+    policy: ResponsePolicy,
     body: Arc<Vec<u8>>,
 }
 
@@ -27,7 +34,7 @@ fn policy_response(
     response: &Response,
     delay: Duration,
     now: SystemTime,
-) -> Option<tauri::http::Response<()>> {
+) -> Option<(tauri::http::Response<()>, SystemTime)> {
     let mut input = tauri::http::Response::new(());
     *input.status_mut() = response.status();
     let headers = input.headers_mut();
@@ -57,20 +64,22 @@ fn policy_response(
         let seconds = value.to_str().ok()?.parse::<u32>().ok()?;
         age += Duration::from_secs(u64::from(seconds));
     }
-    if let Some(value) = headers.get(header::DATE) {
-        let date = httpdate::parse_http_date(value.to_str().ok()?).ok()?;
-        age = age.max(now.duration_since(date).unwrap_or_default());
-    }
+    let date = match headers.get(header::DATE) {
+        Some(value) => httpdate::parse_http_date(value.to_str().ok()?).ok()?,
+        None => now,
+    };
+    age = age.max(now.duration_since(date).unwrap_or_default());
     headers.insert(header::AGE, age.as_secs().into());
-    Some(input)
+    Some((input, date))
 }
 
 impl CardImageCache {
-    pub(super) fn policy(
+    pub(in crate::rest) fn policy(
         request: &Request,
         response: &Response,
         delay: Duration,
-    ) -> Option<CachePolicy> {
+    ) -> Option<ResponsePolicy> {
+        let received = Instant::now();
         // Authorization stays in the transport. Don't model variants of request
         // headers that weren't available when constructing this cache request.
         if response.status() != StatusCode::OK
@@ -88,9 +97,10 @@ impl CardImageCache {
             return None;
         }
         let now = SystemTime::now();
-        let policy = CachePolicy::new_options(
+        let (input, date) = policy_response(response, delay, now)?;
+        let freshness = CachePolicy::new_options(
             request,
-            &policy_response(response, delay, now)?,
+            &input,
             now,
             CacheOptions {
                 shared: false,
@@ -99,7 +109,12 @@ impl CardImageCache {
                 ..CacheOptions::default()
             },
         );
-        (policy.is_storable() && !policy.time_to_live(now).is_zero()).then_some(policy)
+        (freshness.is_storable() && !freshness.time_to_live(now).is_zero()).then_some(
+            ResponsePolicy {
+                freshness,
+                order: (date, received),
+            },
+        )
     }
 
     pub(super) fn get(&self, request: &Request) -> Option<Arc<Vec<u8>>> {
@@ -110,6 +125,7 @@ impl CardImageCache {
         let entry = entries.remove(index)?;
         if !entry
             .policy
+            .freshness
             .before_request(request, SystemTime::now())
             .satisfies_without_revalidation()
         {
@@ -120,18 +136,27 @@ impl CardImageCache {
         Some(body)
     }
 
-    pub(in crate::rest) fn insert(&self, url: &Url, policy: CachePolicy, bytes: Arc<Vec<u8>>) {
-        if bytes.len() > MAX_BYTES {
+    pub(in crate::rest) fn insert(&self, url: &Url, policy: ResponsePolicy, bytes: Arc<Vec<u8>>) {
+        if bytes.capacity() > MAX_BYTES {
             return;
         }
         let mut entries = self.0.lock().unwrap();
-        entries.retain(|entry| &entry.url != url);
-        let mut size = entries.iter().map(|entry| entry.body.len()).sum::<usize>() + bytes.len();
+        if let Some(index) = entries.iter().position(|entry| &entry.url == url) {
+            if entries[index].policy.order >= policy.order {
+                return;
+            }
+            entries.remove(index);
+        }
+        let mut size = entries
+            .iter()
+            .map(|entry| entry.body.capacity())
+            .sum::<usize>()
+            + bytes.capacity();
         while entries.len() >= MAX_ENTRIES || size > MAX_BYTES {
             let Some(removed) = entries.pop_front() else {
                 break;
             };
-            size -= removed.body.len();
+            size -= removed.body.capacity();
         }
         entries.push_back(Entry {
             url: url.clone(),
@@ -166,9 +191,11 @@ mod tests {
         };
         // Sharing a backing allocation exercises the real byte accounting
         // without allocating hundreds of MiB in the test process.
-        for (image_size, capacity) in [(1, 512), (2 * 1024 * 1024, 256)] {
+        for (allocation, capacity) in [(1, 512), (2 * 1024 * 1024, 256)] {
             let cache = CardImageCache::default();
-            let bytes = Arc::new(vec![0; image_size]);
+            let mut body = Vec::with_capacity(allocation);
+            body.push(1);
+            let bytes = Arc::new(body);
             let response = response("max-age=600", "0", "origin");
             let insert = |index| {
                 let request = request(index);

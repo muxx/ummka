@@ -367,11 +367,14 @@ async fn signed_cards(
         .append_pair("url", &selected[0].as_ref().unwrap().url);
     let response = tauri::http::Response::builder()
         .header("cache-control", "max-age=600")
-        .body(())?;
-    let policy = http_cache_semantics::CachePolicy::new(
+        .body(Vec::new())?
+        .into();
+    let policy = crate::rest::card_image_delivery::CardImageCache::policy(
         &Request::new(Method::GET, proxy.clone()),
         &response,
-    );
+        std::time::Duration::ZERO,
+    )
+    .expect("fresh proxy fixture");
     let proxy_bytes = seen.deliver(image(1), &cancel).await?.unwrap();
     reader
         .card_image_cache

@@ -582,7 +582,7 @@ export function AttachmentPreview({
     <button
       className="media-action"
       aria-label={jumpLabel}
-      title={jumpLabel}
+      data-tooltip={jumpLabel}
       type="button"
       onClick={() => {
         if (!state.postId) return;

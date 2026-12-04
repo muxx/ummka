@@ -171,6 +171,59 @@ async fn serve<F: std::future::Future<Output = ()> + Send>(
 }
 
 #[tokio::test]
+async fn delayed_body_cannot_displace_a_newer_cached_response() {
+    use std::time::{Duration, SystemTime};
+    use tokio::{io::AsyncWriteExt, sync::oneshot};
+
+    let url = Url::parse(SOURCE).unwrap();
+    let request = || Request::new(Method::GET, url.clone());
+    let date = SystemTime::now() - Duration::from_secs(30);
+    for (held_date_offset, expected) in [(0, b"new"), (1, b"new"), (2, b"old")] {
+        let cache = CardImageCache::default();
+        let held_date = httpdate::fmt_http_date(date + Duration::from_secs(held_date_offset));
+        let (release, wait) = oneshot::channel();
+        let (response, worker) = serve(async move |mut stream| {
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nCache-Control: max-age=600\r\nDate: {held_date}\r\nContent-Length: 3\r\n\r\n"
+            );
+            stream.write_all(headers.as_bytes()).await.unwrap();
+            wait.await.unwrap();
+            stream.write_all(b"old").await.unwrap();
+        })
+        .await;
+        let held = DeliveredImage::read(request(), response, Some(&cache), Instant::now());
+        tokio::pin!(held);
+        tokio::select! {
+            biased;
+            _ = &mut held => panic!("body completed before release"),
+            () = std::future::ready(()) => {}
+        }
+
+        let response = tauri::http::Response::builder()
+            .header("cache-control", "max-age=600")
+            .header(
+                "date",
+                httpdate::fmt_http_date(date + Duration::from_secs(1)),
+            )
+            .body(b"new".to_vec())
+            .unwrap()
+            .into();
+        let ready = DeliveredImage::read(request(), response, Some(&cache), Instant::now())
+            .await
+            .unwrap();
+        let install = |image: DeliveredImage| {
+            let (key, policy) = image.cache_entry.unwrap();
+            cache.insert(&key, policy, image.bytes);
+        };
+        install(ready);
+        release.send(()).unwrap();
+        install(held.await.unwrap());
+        worker.await.unwrap();
+        assert_eq!(cache.get(&request()).unwrap().as_slice(), expected);
+    }
+}
+
+#[tokio::test]
 async fn streams_stop_at_the_announced_or_observed_limit_without_reading_the_tail() {
     use tokio::io::AsyncWriteExt;
 

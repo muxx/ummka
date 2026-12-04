@@ -790,7 +790,9 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   const dialog = await screen.findByRole("dialog", { name: "sky.png" });
   const image = within(dialog).getByAltText("");
   fireEvent.load(image);
-  within(dialog).getByRole("button", { name: "Go to message" }).focus();
+  const jump = within(dialog).getByRole("button", { name: "Go to message" });
+  expect(jump.dataset.tooltip).toBe("Go to message");
+  jump.focus();
   view.rerender(fixture(false));
   await waitFor(() =>
     expect(document.activeElement).toBe(

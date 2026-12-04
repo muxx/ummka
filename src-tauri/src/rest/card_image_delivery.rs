@@ -258,7 +258,7 @@ async fn anonymous_image(
 
 pub(super) struct DeliveredImage {
     pub(super) bytes: Arc<Vec<u8>>,
-    pub(super) cache_entry: Option<(Url, http_cache_semantics::CachePolicy)>,
+    pub(super) cache_entry: Option<(Url, cache::ResponsePolicy)>,
 }
 
 impl DeliveredImage {
