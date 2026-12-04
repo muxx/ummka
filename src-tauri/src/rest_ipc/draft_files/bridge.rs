@@ -249,6 +249,7 @@ struct Denial {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
+    available_slots: usize,
     files: Vec<FileSnapshot>,
     channel_denial: Option<Denial>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,17 +305,6 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     policy: Policy,
     drop_token: Option<Uuid>,
 ) -> Result<Vec<Selection>, SelectionError> {
-    let webview = window.as_ref();
-    let account = account(webview, rid)?;
-    let draft = draft.address()?;
-    let sessions = webview.state::<AccountSessions>();
-    let max_file_bytes = match policy.native()? {
-        UploadPolicy::Allowed { max_file_bytes } => max_file_bytes,
-        UploadPolicy::Denied => return Err(DraftFilesError::PermissionDenied.into()),
-        UploadPolicy::Unknown => return Err(DraftFilesError::PolicyUnavailable.into()),
-    };
-    // Claim the OS selection before a history read can queue behind a writer.
-    // These are locators only. Opening them still requires live draft membership.
     let dropped = match drop_token {
         None => None,
         #[cfg(target_os = "macos")]
@@ -330,47 +320,147 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
             ));
         }
     };
-    let (lifetime, before) = with_current_draft(
+    select_files(
+        &window,
+        rid,
+        workspace,
+        draft,
+        policy,
+        async |lifetime, max_size, _| {
+            let documents = match dropped {
+                Some(documents) => documents,
+                None => picker::pick_for_draft_files(&window, lifetime)
+                    .await
+                    .map_err(SelectionError::Picker)?,
+            };
+            Ok(prepare_files(
+                lifetime,
+                max_size,
+                documents
+                    .into_iter()
+                    .map(picker::PickedDocument::into_source),
+            )
+            .await?)
+        },
+    )
+    .await
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) async fn paste_draft_image<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Vec<Selection>, SelectionError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Paste {
+        rid: ResourceId,
+        workspace: ResourceId,
+        draft: Draft,
+        policy: Policy,
+        name: String,
+        mime_type: String,
+    }
+    let invalid = || SelectionError::Workspace(DraftFilesError::SourceUnavailable);
+    let meta = request
+        .headers()
+        .get("x-ummka-image")
+        .ok_or_else(invalid)?
+        .as_bytes();
+    let paste: Paste =
+        serde_json::from_slice(&percent_encoding::percent_decode(meta).collect::<Vec<_>>())
+            .map_err(|_| invalid())?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(invalid());
+    };
+    if !crate::rest::file_upload::file_name(&paste.name)
+        || !paste.mime_type.strip_prefix("image/").is_some_and(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+        })
+    {
+        return Err(invalid());
+    }
+    let info = DocumentInfo {
+        name: paste.name,
+        size: Some(bytes.len() as u64),
+        mime_type: Some(paste.mime_type),
+    };
+    select_files(
+        &window,
+        paste.rid,
+        paste.workspace,
+        paste.draft,
+        paste.policy,
+        async |lifetime, max_size, slots| {
+            if bytes.len() as u64 > max_size {
+                return Ok(vec![Err(AddResult::TooLarge(info))]);
+            }
+            if bytes.is_empty() {
+                return Ok(vec![Err(AddResult::Empty(info))]);
+            }
+            if slots == 0 {
+                return Ok(vec![Err(AddResult::LimitReached(info))]);
+            }
+            let source =
+                crate::device_document::SelectedDocument::from_pasted_image(info, bytes.to_vec());
+            Ok(prepare_files(lifetime, max_size, [source]).await?)
+        },
+    )
+    .await
+}
+
+async fn select_files<R: Runtime>(
+    window: &WebviewWindow<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    draft: Draft,
+    policy: Policy,
+    prepare: impl AsyncFnOnce(
+        &tokio_util::sync::CancellationToken,
+        u64,
+        usize,
+    ) -> Result<Vec<super::PreparedFile>, SelectionError>,
+) -> Result<Vec<Selection>, SelectionError> {
+    let webview = window.as_ref();
+    let account = account(webview, rid)?;
+    let draft = draft.address()?;
+    let sessions = webview.state::<AccountSessions>();
+    let max_file_bytes = match policy.native()? {
+        UploadPolicy::Allowed { max_file_bytes } => max_file_bytes,
+        UploadPolicy::Denied => return Err(DraftFilesError::PermissionDenied.into()),
+        UploadPolicy::Unknown => return Err(DraftFilesError::PolicyUnavailable.into()),
+    };
+    let (lifetime, before, slots) = with_current_draft(
         &account,
         &sessions,
         workspace,
         draft.clone(),
-        |owner, state, draft, membership| {
+        |owner, state, draft, membership, slots| {
             if membership == DraftMembership::Departed {
                 return Err(DraftFilesError::Cancelled);
             }
             if state.channel_denials.contains_key(&draft.channel_id) {
                 return Err(DraftFilesError::PermissionDenied);
             }
-            Ok((owner.file_lifetime(state, draft)?, membership))
+            Ok((owner.file_lifetime(state, draft)?, membership, slots))
         },
     )
     .await?;
-    let selected = match dropped {
-        Some(documents) => documents,
-        None => picker::pick_for_draft_files(&window, &lifetime)
-            .await
-            .map_err(SelectionError::Picker)?,
-    };
-    let prepared = prepare_files(
-        &lifetime,
-        max_file_bytes,
-        selected
-            .into_iter()
-            .map(picker::PickedDocument::into_source),
-    )
-    .await?;
+    let prepared = prepare(&lifetime, max_file_bytes, slots).await?;
     let owner_lifetime = lifetime.clone();
     let result = with_current_draft(
         &account,
         &sessions,
         workspace,
         draft,
-        move |_, state, draft, membership| match membership {
+        move |_, state, draft, membership, slots| match membership {
             DraftMembership::Active(revision)
                 if before == DraftMembership::Active(revision.clone()) =>
             {
-                publish_files(state, draft, &owner_lifetime, revision, prepared)
+                publish_files(state, draft, &owner_lifetime, revision, slots, prepared)
             }
             _ => Err(DraftFilesError::Cancelled),
         },
@@ -396,8 +486,9 @@ pub(crate) async fn read_draft_files<R: Runtime>(
         &webview.state::<AccountSessions>(),
         workspace,
         draft,
-        |_, state, draft, _| {
+        |_, state, draft, _, slots| {
             Ok(Snapshot {
+                available_slots: slots,
                 files: state
                     .files(draft)
                     .into_iter()

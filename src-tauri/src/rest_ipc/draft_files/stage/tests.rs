@@ -831,6 +831,21 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
     let WorkingDraftWrite::Adopted { draft } = adopt(vec![shared, distinct, awaiting]).await else {
         panic!("the overlap and an unresolved file fit the shared limit of ten");
     };
+    let available_slots = async || {
+        let snapshot = crate::rest_ipc::draft_files::bridge::read_draft_files(
+            fixture.view().clone(),
+            fixture.rid,
+            fixture.workspace,
+            serde_json::from_value(serde_json::json!({"channelId": CHANNEL, "rootId": null}))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        serde_json::to_value(snapshot).unwrap()["availableSlots"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(available_slots().await, 0);
     let first = read(None).await;
     assert_eq!(first["drafts"][0]["fileCount"], 10);
     assert_eq!(fixture.file_ids(), [shared, distinct, awaiting]);
@@ -849,6 +864,7 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
         "Server version B"
     );
     remove(awaiting).unwrap();
+    assert_eq!(available_slots().await, 1);
     let last = fixture.append_ready("k");
     let duplicated = fixture.append_ready("j");
     assert_eq!(

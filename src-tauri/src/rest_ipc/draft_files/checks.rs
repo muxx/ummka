@@ -528,6 +528,10 @@ async fn access(
     let (early, _) = fixture
         .select(account, workspace, channel, "denied")
         .await?;
+    // Select before the other upload records denial, then try starting after it.
+    let (blocked, source) = fixture
+        .select(account, workspace, &right, "blocked")
+        .await?;
     start(account, workspace, &left, late);
     fixture.stage("late-denied", "seen", "OK").await?;
     start(account, workspace, channel, early);
@@ -557,9 +561,6 @@ async fn access(
         None
     );
     close_workspace(account, second_workspace).unwrap();
-    let (blocked, source) = fixture
-        .select(account, workspace, &right, "blocked")
-        .await?;
     let refusal = UploadFailure::PermissionDenied(Some(original.response));
     assert!(!refusal.can_retry());
     assert_eq!(

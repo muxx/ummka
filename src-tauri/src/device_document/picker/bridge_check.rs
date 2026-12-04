@@ -19,6 +19,12 @@ pub(crate) enum Choice {
     ComposerPair,
     ComposerReply,
     #[cfg(target_os = "macos")]
+    ComposerPaste {
+        mixed: bool,
+        #[serde(default)]
+        oversized: bool,
+    },
+    #[cfg(target_os = "macos")]
     ComposerReplyDrop {
         x: f64,
         y: f64,
@@ -34,6 +40,32 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
     choice: Choice,
 ) -> Result<(), PresentationError> {
     match choice {
+        #[cfg(target_os = "macos")]
+        Choice::ComposerPaste { mixed, oversized } => {
+            // The disposable hosted macOS job owns its login session and general pasteboard.
+            if option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted") {
+                return Err(PresentationError::Unsupported);
+            }
+            unsafe extern "C" {
+                fn ummka_fixture_paste(
+                    view: *mut std::ffi::c_void,
+                    mixed: bool,
+                    icon: *const u8,
+                    icon_len: usize,
+                );
+            }
+            window
+                .with_webview(move |webview| unsafe {
+                    let icon: &[u8] = if oversized {
+                        include_bytes!("../../../icons/night-aurora.png")
+                    } else {
+                        &[]
+                    };
+                    ummka_fixture_paste(webview.inner().cast(), mixed, icon.as_ptr(), icon.len());
+                })
+                .map_err(|_| PresentationError::Unavailable)?;
+            return Ok(());
+        }
         #[cfg(target_os = "macos")]
         Choice::ComposerReplyDrop { x, y } => {
             unsafe extern "C" {
@@ -106,7 +138,7 @@ pub(super) fn show<R: Runtime>(
         .ok_or(PresentationError::Unavailable)?;
     let files: &[&str] = match choice {
         #[cfg(target_os = "macos")]
-        Choice::ComposerReplyDrop { .. } => unreachable!(),
+        Choice::ComposerReplyDrop { .. } | Choice::ComposerPaste { .. } => unreachable!(),
         Choice::Pair => &["bridge-slow", "bridge-fast"],
         Choice::Fast => &["bridge-fast"],
         Choice::Retry => &["bridge-retry"],

@@ -1256,7 +1256,8 @@ export async function respondToWorkspace(
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
             EnableMobileFileDownload: "true",
-            MaxFileSize: "104857600",
+            MaxFileSize:
+              browserToken === "fixture-browser-action" ? "8192" : "104857600",
             EnableFileSearch: "true",
             ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
           }

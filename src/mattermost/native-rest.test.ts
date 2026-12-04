@@ -5602,3 +5602,136 @@ test("the signed account observer publishes closed-channel revocations and confi
     localStorage.clear();
   }
 });
+
+test.each([0, 10])(
+  "a full native draft with %i local selections refuses pasted images before reading their bytes",
+  async (local) => {
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce({
+        files: Array(local).fill({ id: "local" }),
+        channelDenial: null,
+        availableSlots: 0,
+      });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    try {
+      const workspace = await account.openDraftFileWorkspace();
+      const file = new File(["image bytes"], "copy.png", { type: "image/png" });
+      const read = vi.fn();
+      Object.defineProperty(file, "arrayBuffer", { value: read });
+      const result = await workspace.choose(
+        { channelId: "c".repeat(26) },
+        { kind: "allowed", maxFileBytes: "10000" },
+        { images: [file, file] },
+      );
+      expect(result.map((item) => item.kind)).toEqual([
+        "limitReached",
+        "limitReached",
+      ]);
+      expect(read).not.toHaveBeenCalled();
+      expect(ipc.mock.calls.map(([command]) => command)).not.toContain(
+        "paste_draft_image",
+      );
+    } finally {
+      await account.close();
+    }
+  },
+);
+
+test.each(["permission_denied", "cancelled"])(
+  "a later paste refusal (%s) removes only images staged by that paste",
+  async (reason) => {
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce({
+        files: [{ id: "existing" }],
+        channelDenial: null,
+        availableSlots: 9,
+      })
+      .mockResolvedValueOnce([{ kind: "added", file: { id: "pasted" } }])
+      .mockRejectedValueOnce(reason)
+      .mockResolvedValueOnce(undefined);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    try {
+      const workspace = await account.openDraftFileWorkspace();
+      const channelId = "c".repeat(26);
+      const file = new File(["copy"], "copy.png", { type: "image/png" });
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () => new ArrayBuffer(4),
+      });
+      await expect(
+        workspace.choose(
+          { channelId },
+          { kind: "allowed", maxFileBytes: "10000" },
+          { images: [file, file, file] },
+        ),
+      ).rejects.toBe(reason);
+      expect(
+        ipc.mock.calls.filter(([cmd]) => cmd === "paste_draft_image"),
+      ).toHaveLength(2);
+      expect(
+        ipc.mock.calls.filter(([cmd]) => cmd === "remove_draft_file"),
+      ).toEqual([
+        [
+          "remove_draft_file",
+          {
+            rid: 27,
+            workspace: 42,
+            draft: { channelId, rootId: null },
+            file: "pasted",
+          },
+        ],
+      ]);
+    } finally {
+      await account.close();
+    }
+  },
+);
+
+test("closing the inline edit during a clipboard read stops the batch before native staging", async () => {
+  ipc
+    .mockResolvedValueOnce(27)
+    .mockResolvedValueOnce(42)
+    .mockResolvedValueOnce("edit-owner")
+    .mockResolvedValueOnce({ availableSlots: 10, channelDenial: null });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  try {
+    const workspace = await account.openDraftFileWorkspace();
+    const edit = await workspace.openEdit(
+      { channelId: "c".repeat(26), postId: "p".repeat(26) },
+      [],
+    );
+    let finish!: (data: ArrayBuffer) => void;
+    const bytes = new Promise<ArrayBuffer>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.fn(() => bytes);
+    const file = new File(["copy"], "copy.png", { type: "image/png" });
+    Object.defineProperty(file, "arrayBuffer", { value: read });
+    const paste = edit.choose(
+      { kind: "allowed", maxFileBytes: "10000" },
+      { images: [file, file, file] },
+    );
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await edit.close();
+    finish(new ArrayBuffer(4));
+    await expect(paste).rejects.toBe("cancelled");
+    expect(read).toHaveBeenCalledOnce();
+    expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain(
+      "paste_draft_image",
+    );
+  } finally {
+    await account.close();
+  }
+});

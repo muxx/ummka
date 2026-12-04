@@ -218,7 +218,7 @@ pub async fn start_upload<R: Runtime>(
         &view.state::<AccountSessions>(),
         workspace,
         draft,
-        move |owner, state, draft, _| start_file(owner, state, http, draft, file, policy),
+        move |owner, state, draft, _, _| start_file(owner, state, http, draft, file, policy),
     )
     .await
 }

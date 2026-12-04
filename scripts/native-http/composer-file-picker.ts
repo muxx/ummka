@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { arrayBuffer } from "node:stream/consumers";
+import { PNG } from "pngjs";
 
 export const composerFileIds = {
+  "composer-paste": "uploadclipboard".padEnd(26, "0"),
   "composer-slow": "uploadslow".padEnd(26, "0"),
   "composer-ready": "uploadready".padEnd(26, "0"),
   "composer-held": "uploadheld".padEnd(26, "0"),
@@ -35,6 +37,13 @@ export function composerFilePickerFixture(
       res.once("close", () => signal("composer-held-thumbnail", "closed"));
       signal("composer-held-thumbnail", "received");
       return "composer-held-thumbnail";
+    }
+    const pasted = `/browser-action-check/api/v4/files/${composerFileIds["composer-paste"]}/thumbnail`;
+    if (url.pathname === pasted) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, { "Content-Type": "image/png" }).end(pixels);
+      return "composer-paste-thumbnail";
     }
     const ready = `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}`;
     if (url.pathname === `${ready}/info`) {
@@ -80,10 +89,23 @@ export function composerFilePickerFixture(
     assert.equal(form.get("channel_id"), town);
     const file = form.get("files");
     assert(file instanceof File);
-    const name = file.name.slice(0, -4);
+    const name = file.name.startsWith("composer-")
+      ? file.name.slice(0, -4)
+      : "composer-paste";
     assert(Object.hasOwn(composerFileIds, name));
     const id = composerFileIds[name as keyof typeof composerFileIds];
-    if (name === "composer-reply") assert.equal(await file.text(), name);
+    if (name === "composer-paste") {
+      // WebKit can re-encode native PNG data and supplies the filename itself.
+      assert.match(file.name, /\.png$/iu);
+      const png = Buffer.from(await file.arrayBuffer());
+      const decoded = PNG.sync.read(png);
+      assert.equal(decoded.width, 2);
+      assert.equal(decoded.height, 1);
+      assert.deepEqual(
+        decoded.data,
+        Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]),
+      );
+    } else if (name === "composer-reply") assert.equal(await file.text(), name);
     else if (name === "composer-slow") {
       assert.equal(file.name, "composer-slow.bmp");
       assert.deepEqual(
@@ -104,7 +126,10 @@ export function composerFilePickerFixture(
     const attempt = (attempts.get(name) ?? 0) + 1;
     attempts.set(name, attempt);
     const visit = `${name}-${attempt}`;
-    if (name === "composer-reply" && attempt === 1) {
+    if (
+      (name === "composer-reply" && attempt === 1) ||
+      (name === "composer-paste" && attempt % 2 === 1)
+    ) {
       res.destroy();
     } else if (name === "composer-slow") {
       res.once("close", () => signal(visit, "closed"));

@@ -19,6 +19,7 @@ import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkOwnPresenceMenu } from "./own-presence-menu.ts";
 import { checkOwnProfileEditor } from "./own-profile-editor.ts";
+import { checkDesktopEditPaste } from "./own-published-post.ts";
 import {
   verifyAttachmentReturn,
   verifySearchAttachment,
@@ -894,7 +895,7 @@ export async function checkDesktopBack(port: string, server: string) {
     openThreadFromMessageMenu(opener),
   );
   await fixtureStep("copy-desktop-reply-permalink", async () => {
-    const { thread, field } = await findThreadDraft(host);
+    const { pane, thread, field } = await findThreadDraft(host);
     const reply = thread
       .getByText("Reply visible only inside Town’s thread")
       .closest("article");
@@ -906,6 +907,7 @@ export async function checkDesktopBack(port: string, server: string) {
     await fixtureStep("thread-file-picker", () =>
       checkThreadFilePicker(field, server, port),
     );
+    await checkDesktopEditPaste(pane);
   });
   await verifyWorkspaceBack(host, port, opener, channel);
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Search" })));

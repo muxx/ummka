@@ -73,6 +73,119 @@ async function sent(
   }
 }
 
+/** The shared macOS login session may contain personal clipboard data. Only a disposable Mac runs this test. */
+export async function checkSystemPaste(
+  field: HTMLTextAreaElement,
+  checkSize = false,
+) {
+  if (!import.meta.env.UMMKA_SYSTEM_PASTE) return;
+  const form = field.closest<HTMLElement>(".own-post-editor, .draft-wrap");
+  check(form, "No active composer for system paste");
+  const ui = within(form);
+  const previousFiles = [...form.querySelectorAll(".draft-attachments li")];
+  const old = field.value;
+  field.focus();
+  field.setSelectionRange(0, old.length);
+  await invoke("prepare_draft_picker_fixture", {
+    choice: { composerPaste: { mixed: true } },
+  });
+  await waitFor(() =>
+    check(
+      field.value === "clipboard mixed text",
+      "System Paste lost the clipboard text",
+    ),
+  );
+  const afterMixed = [...form.querySelectorAll(".draft-attachments li")];
+  check(
+    afterMixed.length === previousFiles.length &&
+      previousFiles.every((row, index) => row === afterMixed[index]),
+    "Mixed paste attached an image",
+  );
+  flushSync(() => fireEvent.input(field, { target: { value: old } }));
+  field.setSelectionRange(Math.min(2, old.length), Math.min(6, old.length));
+  const [start, end] = [field.selectionStart, field.selectionEnd];
+  const outside = () =>
+    [...document.querySelectorAll(".draft-attachment__remove")].filter(
+      (button) => !form.contains(button),
+    );
+  const neighbors = outside();
+  if (checkSize) {
+    await invoke("prepare_draft_picker_fixture", {
+      choice: { composerPaste: { mixed: false, oversized: true } },
+    });
+    await ui.findByText(/exceeds the server’s .* limit/);
+    check(
+      !ui.queryByRole("list", { name: "Message files" }),
+      "Oversized paste attached a file",
+    );
+    check(
+      document.activeElement === field &&
+        field.value === old &&
+        field.selectionStart === start &&
+        field.selectionEnd === end,
+      "Oversized paste changed the draft",
+    );
+    // The refusal is visible before the native workspace finishes rereading its snapshot.
+    await waitFor(() =>
+      check(
+        ui
+          .getByRole("button", { name: "Attach a file" })
+          .getAttribute("aria-disabled") !== "true",
+        "The refused paste did not release its workspace",
+      ),
+    );
+  }
+  await invoke("prepare_draft_picker_fixture", {
+    choice: { composerPaste: { mixed: false } },
+  });
+  const retry = await waitFor(
+    () => {
+      const button = ui.queryByRole("button", { name: /^Retry uploading / });
+      const feedback = [
+        ...form.querySelectorAll(
+          ".draft-attachments, .draft-attachment-note, .draft-submit-error",
+        ),
+      ]
+        .map((node) => node.textContent)
+        .join(" ");
+      check(
+        button,
+        "Missing pasted-image retry control. Attachment state: " + feedback,
+      );
+      return button;
+    },
+    { timeout: 8000 },
+  );
+  check(
+    document.activeElement === field &&
+      field.value === old &&
+      field.selectionStart === start &&
+      field.selectionEnd === end,
+    "System image paste lost the focused editor or its selection",
+  );
+  retry.click();
+  const ready = await ui.findByText(/Uploaded/);
+  const row = ready.closest("li");
+  check(row, "System Paste produced no attachment in the focused editor");
+  check(
+    field.value === old &&
+      field.selectionStart === start &&
+      field.selectionEnd === end,
+    "System image paste replaced the selection",
+  );
+  check(
+    outside().length === neighbors.length &&
+      neighbors.every((button) => button.isConnected),
+    "System paste changed the neighboring draft",
+  );
+  within(row)
+    .getByRole("button", { name: /^Remove / })
+    .click();
+  await waitFor(() =>
+    check(!row.isConnected, "Pasted attachment survived removal"),
+  );
+}
+
 export async function checkChannelFilePicker(
   field: HTMLTextAreaElement,
   server: string,
@@ -90,6 +203,8 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
+    await checkSystemPaste(field, true);
+
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
@@ -193,6 +308,7 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
+  await checkSystemPaste(field);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });
     field.scrollIntoView({ block: "nearest" });

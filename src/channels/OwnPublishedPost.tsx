@@ -178,6 +178,7 @@ export function OwnPostInlineEditor({
   const fileCheck = useRef<HTMLButtonElement>(null);
   const help = useId();
   const description = useId();
+  const [pasteError, setPasteError] = useState("");
   const [attachmentStatus, setAttachmentStatus] = useState("");
   const [message, setMessage] = useState(actions.draftText);
   const fileView = useSyncExternalStore(
@@ -197,6 +198,25 @@ export function OwnPostInlineEditor({
   const retained = fileView?.retainedFileIds ?? postFileIds(form.post);
   const [metadata, setMetadata] = useState(form.post.attachments?.files ?? []);
   const hidden = form.kind === "delete";
+  const canPasteImage = !!(
+    files &&
+    upload.kind === "allowed" &&
+    actions.online &&
+    !locking &&
+    !hidden &&
+    !fileView?.busy &&
+    !fileView?.syncFailed &&
+    !fileView?.denied
+  );
+  const pasteBlock = canPasteImage
+    ? ""
+    : fileView?.denied || upload.kind === "denied"
+      ? fileText.denied
+      : upload.kind === "unknown"
+        ? fileText.policy
+        : fileText.unavailable;
+  if (pasteError && pasteError !== pasteBlock) setPasteError("");
+
   const { focus, post } = form;
   const { takeEditFocus } = actions;
   const mentions = composerPostMentions(message);
@@ -394,12 +414,24 @@ export function OwnPostInlineEditor({
         language={language}
         id={description + "-length"}
       />
+      {pasteError && (
+        <p role="alert" className="draft-submit-error">
+          {pasteError}
+        </p>
+      )}
       {!unavailable && suggestions.panel}
       <textarea
         ref={field}
         hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
-        onPaste={tools.paste}
+        onPaste={(event) =>
+          tools.paste(event, (images) => {
+            if (files && upload.kind === "allowed" && canPasteImage) {
+              setPasteError("");
+              void files.choose(upload, { images });
+            } else setPasteError(pasteBlock);
+          })
+        }
         onKeyUp={tools.endPlainPaste}
         onBlurCapture={tools.endPlainPaste}
         value={message}
@@ -416,6 +448,7 @@ export function OwnPostInlineEditor({
             .join(" ") || undefined
         }
         onChange={(event) => {
+          setPasteError("");
           suggestions.type(event.currentTarget);
           changeMessage(event.currentTarget.value);
         }}

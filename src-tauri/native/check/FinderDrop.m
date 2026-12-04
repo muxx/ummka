@@ -26,3 +26,17 @@ void ummka_fixture_drop(NSView *view, NSURL *url, double x, double y) {
         [board releaseGlobally];
     }
 }
+
+// This entry point exists only in the isolated webview-check bundle.
+void ummka_fixture_paste(NSView *view, bool mixed, const unsigned char *icon, size_t iconLength) {
+    // Mixed paste uses blue/yellow. Only the red/green image is allowed to reach the upload fixture.
+    NSString *encoded = mixed ? @"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgYPj//z8DAAj+Av5VTYf5AAAAAElFTkSuQmCC" : @"iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC";
+    NSData *png = iconLength ? [NSData dataWithBytes:icon length:iconLength] : [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    [item setData:png forType:NSPasteboardTypePNG];
+    if (mixed) [item setString:@"clipboard mixed text" forType:NSPasteboardTypeString];
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    [board writeObjects:@[item]];
+    [NSApp sendAction:@selector(paste:) to:view from:nil];
+}

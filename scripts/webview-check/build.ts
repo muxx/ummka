@@ -26,6 +26,9 @@ export async function buildWebviewFixture(
         externalHref ?? "",
       ),
       "import.meta.env.UMMKA_PHYSICAL_FULLSCREEN": fullscreen,
+      "import.meta.env.UMMKA_SYSTEM_PASTE":
+        platform === "macos" &&
+        isGitHubHostedMac(process.platform, process.env),
       "import.meta.env.UMMKA_INBOX_FOCUS":
         platform === "macos" &&
         process.env.UMMKA_CHECK_MACOS_INBOX_FOCUS === "1",

@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
 import { composerTextHistory } from "../mattermost/composer-text-history.ts";
@@ -222,11 +223,24 @@ export function useComposerTools({
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }
-  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+  function paste(
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    attach?: (images: File[]) => void,
+  ) {
     if (disabled || preview || plainPaste.current || event.defaultPrevented)
       return;
     const input = event.currentTarget;
     if (input.readOnly || input.disabled) return;
+    if (usesMacOSOverlay && !event.clipboardData.getData("text/plain").trim()) {
+      const images = Array.from(event.clipboardData.files).filter((file) =>
+        file.type.startsWith("image/"),
+      );
+      if (images.length) {
+        event.preventDefault();
+        attach?.(images);
+        return;
+      }
+    }
     const insert = composerPasteText(
       event.clipboardData,
       input.value,

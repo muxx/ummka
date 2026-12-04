@@ -1,3 +1,4 @@
+import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -111,7 +112,7 @@ export function createComposerFileWorkspace(
       }
       return {
         read: () => workspace.read(place),
-        choose: (policy, token) => workspace.choose(place, policy, token),
+        choose: (policy, source) => workspace.choose(place, policy, source),
         startUpload: (id, policy) => workspace.startUpload(place, id, policy),
         remove: (id) => workspace.remove(place, id),
       };
@@ -283,15 +284,33 @@ export function createComposerFileWorkspace(
           publish({ busy: false });
         }
       },
-      choose(policy: Allowed, dropToken?: string) {
+      choose(policy: Allowed, source?: ComposerFileSource) {
         return change(async (workspace) => {
-          const choices = await workspace.choose(policy, dropToken);
+          const choices = await workspace.choose(policy, source);
           if (closed || retired) return;
           const refused: Refused[] = [];
           const added: DraftFile[] = [];
           for (const choice of choices) {
             if (choice.kind === "added") added.push(choice.file);
             else refused.push(choice);
+          }
+          if (added.length) {
+            hasSelection = true;
+            const starts = await Promise.allSettled(
+              added.map(({ id }) => workspace.startUpload(id, policy)),
+            );
+            if (typeof source === "object" && "images" in source) {
+              const deniedAtStart = starts.some((result) =>
+                result.status === "rejected"
+                  ? result.reason === "permission_denied"
+                  : result.value.upload.kind === "failed" &&
+                    result.value.upload.failure.kind === "permissionDenied",
+              );
+              if (deniedAtStart) {
+                await Promise.all(added.map(({ id }) => workspace.remove(id)));
+                throw "permission_denied";
+              }
+            }
           }
           if (refused.length) {
             publish({
@@ -303,12 +322,6 @@ export function createComposerFileWorkspace(
             });
             announce({ kind: "refused" });
           }
-          if (!added.length) return;
-          hasSelection = true;
-          // Even a lost start response is reconciled by reading the native snapshot.
-          await Promise.allSettled(
-            added.map(({ id }) => workspace.startUpload(id, policy)),
-          );
         });
       },
       async retry(file: DraftFile, policy: Allowed) {

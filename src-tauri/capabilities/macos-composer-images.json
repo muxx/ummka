@@ -1,0 +1,8 @@
+{
+  "identifier": "macos-composer-images",
+  "description": "Attach image bytes explicitly pasted into the local composer.",
+  "platforms": ["macOS"],
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-paste-draft-image"]
+}

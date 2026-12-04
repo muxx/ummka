@@ -10,6 +10,8 @@ type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
   | { kind: "denied" | "unknown" };
 
+export type ComposerFileSource = string | { images: File[] };
+
 type Document = { name: string; size: string | null; mimeType: string | null };
 type Failure = {
   kind:
@@ -184,6 +186,7 @@ export async function openDraftFileWorkspace(
   const workspace = await whileOpen(() =>
     invoke<number>("open_draft_file_workspace", { rid }),
   );
+  const lifetime = new AbortController();
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
@@ -220,7 +223,86 @@ export async function openDraftFileWorkspace(
     return result;
   }
   const files = {
-    choose(draft: FileAddress, policy: UploadPolicy, dropToken?: string) {
+    async choose(
+      draft: FileAddress,
+      policy: UploadPolicy,
+      source?: ComposerFileSource,
+      signal = lifetime.signal,
+    ) {
+      if (typeof source === "object") {
+        if (policy.kind !== "allowed") throw "permission_denied";
+        const snapshot = await request<
+          Pick<Snapshot, "channelDenial"> & { availableSlots: number }
+        >("read_draft_files", { draft });
+        if (snapshot.channelDenial) throw "permission_denied";
+        let slots = snapshot.availableSlots;
+        const selected: Selection[] = [];
+        for (const file of source.images) {
+          signal.throwIfAborted();
+          const name = file.name || "image." + file.type.slice(6).split("+")[0];
+          const document = {
+            name,
+            mimeType: file.type,
+            size: String(file.size),
+          };
+          if (BigInt(file.size) > BigInt(policy.maxFileBytes)) {
+            selected.push({ kind: "tooLarge", document });
+            continue;
+          }
+          if (!file.size) {
+            selected.push({ kind: "empty", document });
+            continue;
+          }
+          if (slots <= 0) {
+            selected.push({ kind: "limitReached", document });
+            continue;
+          }
+          try {
+            const metadata = {
+              rid,
+              workspace,
+              draft,
+              policy: uploadPolicy(policy),
+              name,
+              mimeType: file.type,
+            };
+            const body = await whileOpen(() => file.arrayBuffer());
+            signal.throwIfAborted();
+            const result = await whileOpen(() =>
+              invoke<Selection[]>("paste_draft_image", body, {
+                headers: {
+                  "x-ummka-image": encodeURIComponent(JSON.stringify(metadata)),
+                },
+              }),
+            );
+            selected.push(...result);
+            if (result.some((item) => item.kind === "limitReached")) slots = 0;
+            else slots -= result.filter((item) => item.kind === "added").length;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (
+              error === "unknown_edit_owner" ||
+              error === "unknown_workspace" ||
+              error === "unknown_connection" ||
+              error === "account_unavailable" ||
+              error === "session_unavailable"
+            )
+              throw "cancelled";
+            if (error === "permission_denied" || error === "cancelled") {
+              await Promise.all(
+                selected
+                  .filter((item) => item.kind === "added")
+                  .map((item) => files.remove(draft, item.file.id)),
+              );
+              throw error;
+            }
+            selected.push({ kind: "unavailable" });
+          }
+        }
+        signal.throwIfAborted();
+        return selected;
+      }
+      const dropToken = source;
       return request<Selection[]>("choose_draft_files", {
         draft,
         ...(dropToken && { dropToken }),
@@ -319,8 +401,11 @@ export async function openDraftFileWorkspace(
       );
       return result.kind === "updated" ? bindFiles(result) : result;
     },
-    choose: (draft: DraftLocation, policy: UploadPolicy, token?: string) =>
-      files.choose(address(draft), policy, token),
+    choose: (
+      draft: DraftLocation,
+      policy: UploadPolicy,
+      token?: ComposerFileSource,
+    ) => files.choose(address(draft), policy, token),
     read: (draft: DraftLocation) => files.read(address(draft)),
     startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
       files.startUpload(address(draft), file, policy),
@@ -341,16 +426,21 @@ export async function openDraftFileWorkspace(
         retainedFileIds,
       });
       const draft = { channelId, edit: { postId, owner } };
+      const editLifetime = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, editLifetime.signal]);
       return {
-        choose: (policy: UploadPolicy, token?: string) =>
-          files.choose(draft, policy, token),
+        choose: (policy: UploadPolicy, token?: ComposerFileSource) =>
+          files.choose(draft, policy, token, signal),
         read: () => files.read<EditSnapshot>(draft),
         startUpload: (file: string, policy: UploadPolicy) =>
           files.startUpload(draft, file, policy),
         remove: (file: string) => files.remove(draft, file),
         confirmUploadPolicy: (observedDenial: string, policy: UploadPolicy) =>
           files.confirmUploadPolicy(draft, observedDenial, policy),
-        close: () => request<void>("close_post_edit_files", { draft }),
+        close: () => {
+          editLifetime.abort("cancelled");
+          return request<void>("close_post_edit_files", { draft });
+        },
       };
     },
     stage(
@@ -365,6 +455,7 @@ export async function openDraftFileWorkspace(
       });
     },
     close() {
+      lifetime.abort("cancelled");
       return request<void>("close_draft_file_workspace");
     },
   };

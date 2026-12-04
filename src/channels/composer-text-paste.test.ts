@@ -1,5 +1,6 @@
 import type { Tokens } from "marked";
 import { expect, test } from "vitest";
+import { usesMacOSOverlay } from "../build-platform.ts";
 import {
   composerTextHistory,
   rememberComposerText,
@@ -389,5 +390,18 @@ test("preformatted spacing and literal angle brackets survive table publication"
   }
   expect(table.rows.map((row) => row.map(visible))).toEqual(
     values.map((value) => [value, "12"]),
+  );
+});
+
+test("files accompanied by a URL keep the target platform's normal paste path", () => {
+  const data = {
+    getData: (type: string) =>
+      type === "text/plain" ? "https://example.org" : "",
+    files: [
+      new File(["x"], "image.png", { type: "image/png" }),
+    ] as unknown as FileList,
+  };
+  expect(composerPasteText(data, "label", 0, 5)).toBe(
+    usesMacOSOverlay ? "[label](https://example.org)" : undefined,
   );
 });

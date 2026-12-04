@@ -4,7 +4,7 @@ use objc2_foundation::NSURL;
 use rustix::fs::{Mode, OFlags, open};
 use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
 
-struct ScopedUrl {
+pub(super) struct ScopedUrl {
     url: Retained<NSURL>,
     started: bool,
 }
@@ -17,10 +17,13 @@ impl Drop for ScopedUrl {
     }
 }
 
-pub(super) struct Location {
-    scope: ScopedUrl,
-    device: u64,
-    inode: u64,
+pub(super) enum Location {
+    Picked {
+        scope: ScopedUrl,
+        device: u64,
+        inode: u64,
+    },
+    Pasted(tempfile::NamedTempFile),
 }
 fn read_file(path: &Path) -> Result<(File, std::fs::Metadata), DocumentUnavailable> {
     // A picker result may have been replaced by a FIFO since selection.
@@ -63,7 +66,7 @@ impl SelectedDocument {
             }
             Ok(Arc::new(Self {
                 info,
-                location: Location {
+                location: Location::Picked {
                     scope,
                     device: meta.dev(),
                     inode: meta.ino(),
@@ -74,25 +77,47 @@ impl SelectedDocument {
         .map_err(|_| DocumentUnavailable)?
     }
 
+    pub async fn from_pasted_image(
+        info: DocumentInfo,
+        bytes: Vec<u8>,
+    ) -> Result<Arc<Self>, DocumentUnavailable> {
+        use std::io::Write;
+        tokio::task::spawn_blocking(move || {
+            let mut file = tempfile::NamedTempFile::new().map_err(|_| DocumentUnavailable)?;
+            file.write_all(&bytes).map_err(|_| DocumentUnavailable)?;
+            Ok(Arc::new(Self {
+                info,
+                location: Location::Pasted(file),
+            }))
+        })
+        .await
+        .map_err(|_| DocumentUnavailable)?
+    }
+
     pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
         let source = self.clone();
         tokio::task::spawn_blocking(move || {
-            let path = source
-                .location
-                .scope
-                .url
-                .to_file_path()
-                .ok_or(DocumentUnavailable)?;
-            let (file, meta) = read_file(&path)?;
-            if source.location.device != meta.dev()
-                || source.location.inode != meta.ino()
-                || source.info.size != Some(meta.len())
-            {
-                return Err(DocumentUnavailable);
-            }
+            let file = match &source.location {
+                Location::Pasted(file) => file.reopen().map_err(|_| DocumentUnavailable)?,
+                Location::Picked {
+                    scope,
+                    device,
+                    inode,
+                } => {
+                    let path = scope.url.to_file_path().ok_or(DocumentUnavailable)?;
+                    let (file, meta) = read_file(&path)?;
+                    if *device != meta.dev()
+                        || *inode != meta.ino()
+                        || source.info.size != Some(meta.len())
+                    {
+                        return Err(DocumentUnavailable);
+                    }
+                    file
+                }
+            };
             Ok(OpenedDocument {
                 reader: Box::pin(tokio::fs::File::from_std(file)),
-                length: Some(meta.len()),
+                length: source.info.size,
                 _source: source,
             })
         })
