@@ -49,7 +49,7 @@ export function useComposerTools({
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   message: string;
-  change: (message: string, expected?: string) => boolean;
+  change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
   formattingKey: FormattingBarContext;
   online: boolean;
@@ -150,13 +150,16 @@ export function useComposerTools({
     focus.current = preview ? "field" : "preview";
     setPreview(!preview);
   }
-  function apply(next: { text: string; selection: ComposerSelection }) {
+  function apply(
+    next: { text: string; selection: ComposerSelection },
+    recalled = false,
+  ) {
     history.current = null;
     selection.current = { text: next.text, range: next.selection };
     if (next.text === message) focusField();
     else {
       focus.current = "field";
-      change(next.text);
+      change(next.text, undefined, recalled);
     }
   }
   function format(action: ComposerFormat) {
@@ -290,7 +293,7 @@ export function useComposerTools({
           const text = rows[index] ?? "";
           event.preventDefault();
           event.stopPropagation();
-          apply({ text, selection: [text.length, text.length, "none"] });
+          apply({ text, selection: [text.length, text.length, "none"] }, true);
           history.current = { rows, index };
           return;
         }
@@ -326,7 +329,6 @@ export function useComposerTools({
     endPlainPaste: () => {
       plainPaste.current = false;
     },
-    recalled: () => history.current?.rows[history.current.index],
     resetHistory: () => {
       history.current = null;
     },

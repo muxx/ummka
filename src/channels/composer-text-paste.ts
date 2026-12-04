@@ -19,6 +19,29 @@ const cellFormat = new TurndownService({ emDelimiter: "*" }).addRule(
   },
 );
 
+// Turndown targets CommonMark. Published posts also interpret GFM strike delimiters.
+const escapeText = cellFormat.escape.bind(cellFormat);
+cellFormat.escape = (value) => escapeText(value).replaceAll("~", "\\~");
+
+// The table grammar consumes one backslash before a literal pipe. Inside code,
+// an odd run of backslashes cannot be represented directly before that pipe.
+function separateCodePipes(cell: HTMLTableCellElement) {
+  for (const code of cell.querySelectorAll("code")) {
+    const parts = (code.textContent ?? "").split(/(?<=\\)\|/u);
+    if (parts.length === 1) continue;
+    const nodes: Node[] = [];
+    for (const [index, part] of parts.entries()) {
+      if (index) nodes.push(document.createTextNode("|"));
+      if (part) {
+        const span = document.createElement("code");
+        span.textContent = part;
+        nodes.push(span);
+      }
+    }
+    code.replaceWith(...nodes);
+  }
+}
+
 /** Plain text and binary paste stay with the native editor. */
 export function composerPasteText(
   data: Pick<DataTransfer, "getData" | "files">,
@@ -86,6 +109,7 @@ export function composerPasteText(
       for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
         for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
       }
+      separateCodePipes(cell);
       rows[y][x] = cellFormat
         .turndown(cell)
         .replace(/\s*\n\s*/gu, " ")

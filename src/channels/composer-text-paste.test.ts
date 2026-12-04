@@ -252,3 +252,24 @@ test("pasted plain Markdown syntax and rich text stay distinct in a published ta
   ).toBe("**draft**");
   expect(right.tokens).toMatchObject([{ type: "strong", text: "Approved" }]);
 });
+
+test("literal strike markers and backslash-pipes survive the published table grammar", () => {
+  const grid = composerPasteText(
+    clipboard(
+      "",
+      String.raw`<table><tr><th>Label</th><th>Value</th></tr><tr><td>~~draft~~</td><td>ok</td></tr><tr><td><code>a\|b</code></td><td>12</td></tr></table>`,
+    ),
+    "",
+    0,
+    0,
+  );
+  if (!grid) throw Error("No converted table");
+  const [table] = lexPostMarkdown(grid);
+  if (table?.type !== "table") throw Error("No published table");
+  const [strike, code] = (table as Tokens.Table).rows;
+  expect(strike[0].tokens.some((token) => token.type === "del")).toBe(false);
+  const visible = (cell: Tokens.TableCell) =>
+    cell.tokens.map((token) => ("text" in token ? token.text : "")).join("");
+  expect(strike.map(visible)).toEqual(["~~draft~~", "ok"]);
+  expect(code.map(visible)).toEqual([String.raw`a\|b`, "12"]);
+});

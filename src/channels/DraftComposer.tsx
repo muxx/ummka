@@ -314,10 +314,13 @@ function DraftField({
     state.stored.commandPending && state.message === state.stored.message;
   const wide = useMemo(
     () =>
-      !deletedRoot && (!state.message.startsWith("/") || textRevision)
+      !deletedRoot &&
+      (!state.message.startsWith("/") ||
+        state.recalled === state.message ||
+        textRevision)
         ? composerPostMentions(state.message).channel
         : [],
-    [deletedRoot, state.message, textRevision],
+    [deletedRoot, state.message, state.recalled, textRevision],
   );
   const postContext = sendContext?.post;
   const needsAudience =
@@ -354,7 +357,7 @@ function DraftField({
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
     if (editor.getSnapshot().changingFiles) return;
-    const publishRecalled = tools.recalled() === state.message;
+    const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
@@ -372,7 +375,7 @@ function DraftField({
     void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
   const installing = useInstallingUpdate();
-  function changeMessage(message: string, expected?: string) {
+  function changeMessage(message: string, expected?: string, recalled = false) {
     if (installing) return false;
     if (expected !== undefined) {
       const live = editor.getSnapshot();
@@ -388,7 +391,7 @@ function DraftField({
     }
     setSendError("");
     sending.clearFeedback();
-    editor.edit(message);
+    editor.edit(message, recalled);
     return true;
   }
   const readyFiles = visibleFiles.flatMap((file) =>
@@ -424,7 +427,7 @@ function DraftField({
     submit: () => submit(),
   });
   const command =
-    state.message.startsWith("/") && tools.recalled() !== state.message;
+    state.message.startsWith("/") && state.recalled !== state.message;
   const tooLong = state.message.length > limit;
   const postCandidate =
     parseComposerSubmission({
@@ -435,7 +438,7 @@ function DraftField({
   const postTooLong =
     tooLong &&
     (postCandidate ||
-      tools.recalled() === state.message ||
+      state.recalled === state.message ||
       sending.oversized === state.message);
   const labelSend = command ? copy.command : copy.send;
   const attachEnabled = Boolean(

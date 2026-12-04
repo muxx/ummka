@@ -2315,6 +2315,10 @@ test("an over-limit slash command can run, while a recalled slash post keeps its
   fireEvent.change(input, { target: { value: "" } });
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe(slash);
+  view.unmount();
+  await waitFor(() => expect(connection.saveDraft).toHaveBeenCalled());
+  render(<DraftComposer {...props} online maxPostSize={40} />);
+  expect((await field()).value).toBe(slash);
   fireEvent.click(screen.getByRole("button", { name: "Отправить сообщение" }));
   await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
   expect(props.sendContext.performOther).toHaveBeenCalledOnce();

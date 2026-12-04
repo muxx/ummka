@@ -4,6 +4,8 @@ import type {
   openAccountRestConnection,
 } from "../mattermost/native-rest.ts";
 
+import { parseComposerSubmission } from "./composer-submission.ts";
+
 type DraftStorage = Pick<
   Awaited<ReturnType<typeof openAccountRestConnection>>,
   "readDraft" | "saveDraft" | "submitDraft"
@@ -21,6 +23,7 @@ type RemoveRetainedFile = (
 
 type EditorState = {
   message: string;
+  recalled?: string;
   stored: ComposerDraft;
   conflict: boolean;
   submitting: boolean;
@@ -60,6 +63,7 @@ export async function openDraftEditor(
   function publish(next: EditorState) {
     if (next.message !== state.message || (next.conflict && !state.conflict))
       editGeneration++;
+    if (next.recalled !== next.message || next.conflict) delete next.recalled;
     state = next;
     for (const listener of listeners) listener();
   }
@@ -125,7 +129,7 @@ export async function openDraftEditor(
     }, 600);
   }
 
-  function edit(message: string) {
+  function edit(message: string, recalled = false) {
     if (message === state.message) return;
     unschedule();
     const matches = message === state.stored.message;
@@ -133,6 +137,15 @@ export async function openDraftEditor(
     publish({
       ...state,
       message,
+      recalled:
+        recalled &&
+        parseComposerSubmission({
+          message,
+          hasAttachments: false,
+          scheduled: false,
+        }).kind !== "post"
+          ? message
+          : undefined,
       conflict,
       error: matches && !writeUnconfirmed ? null : state.error,
     });

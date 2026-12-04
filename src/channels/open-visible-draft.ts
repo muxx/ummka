@@ -53,6 +53,7 @@ export function openVisibleDraft(connection: Storage, location: DraftLocation) {
           const state = editor.getSnapshot();
           if (
             !entry.readers &&
+            !state.recalled &&
             !state.conflict &&
             state.message === state.stored.message
           )
