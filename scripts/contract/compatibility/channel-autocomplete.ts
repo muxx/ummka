@@ -134,7 +134,7 @@ export async function checkChannelAutocomplete(
     );
     assert.deepEqual(Object.fromEntries(url.searchParams), {
       in_team: target.inTeam,
-      in_channel: target.inChannel,
+      ...(target.inChannel && { in_channel: target.inChannel }),
       name: target.name,
       limit: String(target.limit),
     });
@@ -151,6 +151,11 @@ export async function checkChannelAutocomplete(
     );
   }
 
+  await autocomplete(
+    { inTeam: currentTeam, name: prefix, limit: 25 },
+    [alpha, outside, zulu],
+    undefined,
+  );
   await autocomplete(query(open), [alpha, zulu], [outside]);
   await autocomplete(query(closed), [alpha], [outside, zulu]);
   await autocomplete(query(direct), [remote], [alpha, outside, zulu]);
