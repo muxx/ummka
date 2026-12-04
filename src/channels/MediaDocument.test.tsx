@@ -23,6 +23,9 @@ test("switches between table and original without fetching the document again", 
   };
   const view = render(<MediaDocument {...props} raw={false} />);
   await screen.findByRole("cell", { name: "a,b" });
+  expect(screen.getByRole("region", { name: "File contents" }).tabIndex).toBe(
+    0,
+  );
   view.rerender(<MediaDocument {...props} raw />);
   expect(view.container.querySelector("pre")?.textContent).toBe(
     'name,note\r\none,"a,b"',

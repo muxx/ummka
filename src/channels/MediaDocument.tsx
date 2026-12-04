@@ -141,7 +141,13 @@ export function MediaDocument({
     return () => owner.abort();
   }, [read, postId, fileId, online]);
   return (
-    <section key={String(raw)} className="media-doc-body">
+    <section
+      key={String(raw)}
+      className="media-doc-body"
+      aria-label={language === "ru" ? "Содержимое файла" : "File contents"}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
+      tabIndex={0}
+    >
       <article className="media-paper">
         {!result ? (
           <p role="status">
