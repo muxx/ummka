@@ -1191,3 +1191,26 @@ test("file search marks the collapsed photo and transfers the mark on expansion"
       .hasAttribute("data-navigation-file"),
   ).toBe(true);
 });
+
+test("explicit PDF downloads retry a previous reader failure once per click", async () => {
+  const r = readerFixture(async () => false);
+  r.acquire
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"));
+  const save = vi.fn().mockResolvedValue("saved");
+  setup([pdf()], "en", true, {
+    ...r.connection,
+    saveCachedAttachment: undefined,
+    saveMessageFile: save,
+  });
+  fireEvent.click(pdfTrigger());
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByRole("button", { name: "Try again" });
+  const download = dialog.getByRole("button", { name: "Download Roadmap.pdf" });
+  await act(async () => fireEvent.click(download));
+  expect(r.acquire).toHaveBeenCalledTimes(2);
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(download));
+  expect(r.acquire).toHaveBeenCalledTimes(3);
+  expect(save).toHaveBeenCalledTimes(1);
+});

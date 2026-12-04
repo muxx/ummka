@@ -7,7 +7,6 @@
   width: 100%;
   max-width: 100%;
   height: 100vh;
-  height: 100dvh;
   max-height: none;
   margin: 0;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
@@ -18,6 +17,11 @@
   overflow: hidden;
   background: var(--canvas);
   color: var(--text);
+}
+@supports (height: 100dvh) {
+  .window-dialog.media-viewer[open] {
+    height: 100dvh;
+  }
 }
 .window-dialog.media-gallery[open] {
   background: transparent;

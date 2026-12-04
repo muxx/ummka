@@ -444,6 +444,7 @@ export async function saveObservedPdf(
   let cancel: (() => void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
+      let attempted = false;
       cancel = () => reject("cancelled");
       signal.addEventListener("abort", cancel, { once: true });
       observer = connection.observeOriginal(fileId, (original) => {
@@ -452,15 +453,21 @@ export async function saveObservedPdf(
             resolve();
             break;
           case "checking":
+            break;
           case "receiving":
+            attempted = true;
             break;
           case "missing":
-            if (online) {
+          case "busy":
+          case "failed":
+          case "cancelled":
+            if (online && !attempted) {
+              attempted = true;
               // Initial notification can run before observeOriginal returns.
               queueMicrotask(() => {
                 if (!signal.aborted) observer?.start("whileObserved");
               });
-            } else reject("missing");
+            } else reject(original.status);
             break;
           default:
             reject(original.status);
