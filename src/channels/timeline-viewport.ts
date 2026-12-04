@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
 type Anchor = { id: string; offset: number; published: boolean };
@@ -6,6 +7,82 @@ type Anchor = { id: string; offset: number; published: boolean };
 // A browser scroll event does not distinguish an app-requested jump from a
 // native scroll. Record the applied (possibly clamped) offset at each write.
 const scrollOffsets = new WeakMap<HTMLElement, number>();
+
+function timelineExtent(pane: HTMLElement) {
+  // The zero-height flex items move together on scroll. Their separation
+  // retains the subpixel range lost when scrollHeight is rounded.
+  const first = pane.firstElementChild?.getBoundingClientRect().top ?? 0;
+  const last = pane.lastElementChild?.getBoundingClientRect().top ?? 0;
+  return last - first - pane.getBoundingClientRect().height;
+}
+
+// The two integer CSSOM heights may differ from their exact difference by
+// one CSS pixel. Clamping can additionally quantize to a device pixel.
+function scrollRangeRounding(pane: HTMLElement) {
+  const scale =
+    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
+    (pane.currentCSSZoom ?? 1);
+  return 1 + 1 / scale;
+}
+
+export function timelineScrollSample(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  return {
+    top,
+    maxTop,
+    extent:
+      top >= maxTop - scrollRangeRounding(pane)
+        ? timelineExtent(pane)
+        : undefined,
+  };
+}
+
+// WebKit can deliver a fractional scroll offset before notifying ResizeObserver.
+// Only a smaller scroll range can clamp an offset that the reader already chose.
+export function isTimelineRangeClamp(
+  pane: HTMLElement,
+  previous?: ReturnType<typeof timelineScrollSample>,
+) {
+  if (!previous) return false;
+  const top = pane.scrollTop;
+  if (top >= previous.top) return false;
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  const rounding = scrollRangeRounding(pane);
+  if (
+    previous.top < maxTop - rounding ||
+    Math.abs(top - Math.min(previous.top, maxTop)) > rounding
+  )
+    return false;
+  const shrank =
+    maxTop < previous.maxTop ||
+    (maxTop === previous.maxTop &&
+      previous.extent !== undefined &&
+      timelineExtent(pane) < previous.extent);
+  return shrank && clampedTimelineOffset(pane, previous.top) === top;
+}
+
+export function isTimelineScrollPosition(
+  pane: HTMLElement,
+  previous: ReturnType<typeof timelineScrollSample>,
+) {
+  return (
+    pane.scrollTop === previous.top || isTimelineRangeClamp(pane, previous)
+  );
+}
+
+export function observeTimelineContent(
+  resize: ResizeObserver,
+  prior: Set<Element>,
+  pane: HTMLElement,
+  rows: string,
+) {
+  const next = new Set([...pane.children, ...pane.querySelectorAll(rows)]);
+  for (const element of prior)
+    if (!next.has(element)) resize.unobserve(element);
+  for (const element of next) if (!prior.has(element)) resize.observe(element);
+  return next;
+}
 
 export function observeTimelineOffset(pane: HTMLElement) {
   const top = pane.scrollTop;
@@ -82,7 +159,9 @@ export function restoreTimelineAnchor(
     row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
   const current = pane.scrollTop;
   if (offset === place.offset) return { top: current, remainder };
-  const desired = current + offset - place.offset + remainder;
+  // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
+  const desired =
+    current + (offset - place.offset) / (pane.currentCSSZoom ?? 1) + remainder;
   const target = Math.min(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,
@@ -91,7 +170,9 @@ export function restoreTimelineAnchor(
   const top = pane.scrollTop;
   return {
     top,
-    remainder: target - top,
+    // A clipped write ends at the physical boundary. Carry only quantization
+    // from a reachable target into the next layout correction.
+    remainder: target !== desired ? 0 : target - top,
     clamped: Math.abs(target - desired) > 1,
   };
 }

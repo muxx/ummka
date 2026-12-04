@@ -40,6 +40,11 @@ import {
   TimelinePost,
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
+import {
+  captureCardFragment,
+  type ReadingFragment,
+  visibleCardPart,
+} from "./timeline-card-fragment.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
@@ -47,13 +52,17 @@ import type {
 } from "./timeline-reader.ts";
 import {
   isReadingVisible,
+  isTimelineRangeClamp,
+  isTimelineScrollPosition,
   measureTimeline,
+  observeTimelineContent,
   observeTimelineOffset,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
+  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -147,10 +156,6 @@ type ScrollProps = {
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
   jump?: ReactNode;
-};
-type ReadingFragment = {
-  row: HTMLElement;
-  parts: { node: HTMLElement; offset: number }[];
 };
 type ReadingSnapshot = {
   place: TimelinePlace | null;
@@ -337,7 +342,8 @@ class TimelineScroller extends Component<ScrollProps> {
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: ReadingSnapshot & { top: number };
+  private readingPlace?: ReadingSnapshot &
+    ReturnType<typeof timelineScrollSample>;
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -373,17 +379,12 @@ class TimelineScroller extends Component<ScrollProps> {
     const resize = this.resize;
     if (!resize) return;
     // Two cards can change height while the entire row retains its size.
-    const content = new Set<Element>([
-      ...pane.children,
-      ...pane.querySelectorAll(
-        ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
-      ),
-    ]);
-    for (const old of this.observedContent)
-      if (!content.has(old)) resize.unobserve(old);
-    for (const item of content)
-      if (!this.observedContent.has(item)) resize.observe(item);
-    this.observedContent = content;
+    this.observedContent = observeTimelineContent(
+      resize,
+      this.observedContent,
+      pane,
+      ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
+    );
   }
 
   private viewportChanged() {
@@ -399,7 +400,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       !reading ||
       !pane.clientHeight ||
-      pane.scrollTop !== Math.min(reading.top, end)
+      !isTimelineScrollPosition(pane, reading)
     )
       return;
     // Measure after restoring the last rendered position. A card or message
@@ -434,63 +435,7 @@ class TimelineScroller extends Component<ScrollProps> {
       `[data-post-id="${CSS.escape(first.id)}"]`,
     );
     if (!row) return;
-    const cards = row.querySelector(
-      ":scope > .timeline-post-body > .published-post-cards",
-    );
-    const firstCard = cards?.querySelector("[data-published-card]");
-    const { top, bottom } = pane.getBoundingClientRect();
-    // Before the first card, keep the post's own reading position.
-    if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
-      return;
-    const parts: ReadingFragment["parts"] = [];
-    const includeVisible = (node: Element) => {
-      if (!(node instanceof HTMLElement)) return;
-      const bounds = node.getBoundingClientRect();
-      if (
-        bounds.height &&
-        bounds.bottom > top &&
-        bounds.top < bottom &&
-        getComputedStyle(node).visibility === "visible"
-      )
-        parts.push({ node, offset: bounds.top - top });
-    };
-    for (const child of cards.querySelectorAll(
-      ":scope > [data-published-card-origin] > *",
-    )) {
-      if (child.hasAttribute("data-published-card")) {
-        const bounds = child.getBoundingClientRect();
-        if (bounds.bottom <= top || bounds.top >= bottom) continue;
-        const start = parts.length;
-        for (const part of child.querySelectorAll(
-          "[data-published-card-part], [data-published-disclosure-action]",
-        ))
-          includeVisible(part);
-        // A floating thumbnail spans several lines. At the reading line,
-        // restore the adjacent text before falling back to the image.
-        const thumbnail = parts.findIndex(
-          ({ node, offset }, i) =>
-            i >= start &&
-            node.dataset.publishedCardPart === "thumbnail" &&
-            offset <= 0,
-        );
-        if (thumbnail >= 0) {
-          const adjacent = parts.findIndex(
-            ({ offset }, i) => i > thumbnail && offset <= 0,
-          );
-          if (adjacent > thumbnail)
-            parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
-        }
-      } else includeVisible(child);
-    }
-    // Attachments, reactions and any other sections following the cards
-    // participate in the same row's reading position.
-    for (
-      let next = cards.nextElementSibling;
-      next;
-      next = next.nextElementSibling
-    )
-      includeVisible(next);
-    if (parts.length) return { row, parts };
+    return captureCardFragment(pane, row);
   }
 
   private measureReading(
@@ -499,7 +444,7 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const place = this.place(pane, historical);
     return {
-      top: pane.scrollTop,
+      ...timelineScrollSample(pane),
       place,
       fragment: this.readingFragment(pane, place),
     };
@@ -512,7 +457,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection.top === pane.scrollTop &&
       this.readingPlace?.place
     ) {
-      this.readingPlace.top = pane.scrollTop;
+      Object.assign(this.readingPlace, timelineScrollSample(pane));
       return;
     }
     this.readingPlace = this.measureReading(pane);
@@ -638,7 +583,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (reading) {
       this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { ...reading, top: pane.scrollTop };
+        this.readingPlace = { ...reading, ...timelineScrollSample(pane) };
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -754,12 +699,7 @@ class TimelineScroller extends Component<ScrollProps> {
         reading = { node: row, offset: anchor.offset };
         break;
       }
-      reading = fragment.parts.find(
-        ({ node, offset }) =>
-          row.contains(node) &&
-          node.getBoundingClientRect().height > Math.max(0, -offset) &&
-          getComputedStyle(node).visibility === "visible",
-      );
+      reading = visibleCardPart(pane, fragment);
       if (reading) break;
       // When the visible fragment is gone, preserve the next visible post.
       originalRow = { node: row, offset: anchor.offset };
@@ -883,13 +823,13 @@ class TimelineScroller extends Component<ScrollProps> {
             const top = pane.scrollTop;
             const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
-            // WebKit can deliver the scroll from a shrinking range before its resize notification.
             if (
-              previous !== undefined &&
-              top < previous &&
-              top === Math.max(0, pane.scrollHeight - pane.clientHeight)
-            )
+              this.readingPlace &&
+              isTimelineRangeClamp(pane, this.readingPlace)
+            ) {
+              Object.assign(this.readingPlace, timelineScrollSample(pane));
               return;
+            }
             if (movement && this.focusFrame === undefined)
               this.requestNearEdge(
                 pane,
@@ -902,7 +842,9 @@ class TimelineScroller extends Component<ScrollProps> {
           aria-label={this.props.label}
         >
           <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            <span aria-hidden="true" className="timeline-range-marker" />
             {this.props.children}
+            <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}
