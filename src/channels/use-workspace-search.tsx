@@ -49,12 +49,15 @@ const isAvailableScope = (
 ) =>
   teamId === null ? teams.length > 1 : teams.some(({ id }) => id === teamId);
 
+type DraftSlot = { current: SearchDraft | null };
+type SearchForm = {
+  initial: SearchDraft;
+  slot: DraftSlot;
+  opener: HTMLElement | null;
+};
 type SearchEdit = { removed: readonly string[]; focus?: SearchPanelFocus };
 // Team workspaces can remount while the same signed connection remains open.
-const drafts = new WeakMap<
-  SearchAccount,
-  Map<string, { current: SearchDraft | null }>
->();
+const drafts = new WeakMap<SearchAccount, Map<string, DraftSlot>>();
 function teamSearchDraft(account: SearchAccount, teamId: string) {
   let teams = drafts.get(account);
   if (!teams) {
@@ -132,7 +135,7 @@ export function useWorkspaceSearch(
     ? [settings.allTeams, settings.files, settings.archivedChannels].join("/")
     : "";
   const text = searchCopy[language];
-  const [form, setForm] = useState<SearchDraft | null>(null);
+  const [form, setForm] = useState<SearchForm | null>(null);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
   const [issues, setIssues] = useState<Partial<Record<SearchOwner, string>>>(
@@ -147,6 +150,7 @@ export function useWorkspaceSearch(
     | ({
         query: SearchInput;
         result: SearchSession | null;
+        draft: DraftSlot;
         policyKey: string;
       } & SearchEdit)
     | null
@@ -171,7 +175,9 @@ export function useWorkspaceSearch(
   const knownTeams = observedDirectory?.teams ?? null;
   const teams =
     knownTeams ??
-    (form?.scope && form.scope.id !== team.id ? [team, form.scope] : [team]);
+    (form?.initial.scope && form.initial.scope.id !== team.id
+      ? [team, form.initial.scope]
+      : [team]);
   const lostScope = Boolean(
     allTeams &&
       knownTeams &&
@@ -256,11 +262,12 @@ export function useWorkspaceSearch(
   });
   const trigger = useRef<HTMLButtonElement>(null);
   const previousPolicy = useRef(policyKey);
-  const restoreTrigger = useRef(false);
+  const restoreTrigger = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!open && restoreTrigger.current) {
-      restoreTrigger.current = false;
-      trigger.current?.focus();
+      const opener = restoreTrigger.current;
+      restoreTrigger.current = null;
+      (opener.isConnected ? opener : trigger.current)?.focus();
     }
   }, [open]);
   useLayoutEffect(() => {
@@ -295,7 +302,7 @@ export function useWorkspaceSearch(
     }
     setIssues((current) => ({ ...current, dialog: undefined }));
     // The modal makes its opener inert until React commits the dismissal.
-    if (open) restoreTrigger.current = true;
+    if (form) restoreTrigger.current = form.opener ?? trigger.current;
     else trigger.current?.focus();
     setForm(null);
   }
@@ -331,11 +338,11 @@ export function useWorkspaceSearch(
           : "posts",
     };
   }
-  function edit() {
+  function edit(slot: DraftSlot, opener: HTMLButtonElement) {
     navigation.beforeOpen?.();
     abandonDestination();
     setIssues((current) => ({ ...current, dialog: undefined }));
-    setForm(retainedDraft.current ?? currentQuery());
+    setForm({ initial: slot.current ?? currentQuery(), slot, opener });
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
@@ -359,11 +366,18 @@ export function useWorkspaceSearch(
     }));
     request.current?.token.abort();
     request.current = null;
+    const nextEntry = {
+      query,
+      policyKey,
+      removed,
+      focus,
+      draft: { current: null },
+    };
     if (panel) {
       result.current?.close();
       result.current = null;
       setRestore(null);
-      setEntry({ query, result: null, policyKey, removed, focus });
+      setEntry({ ...nextEntry, result: null });
       if (!query.terms) {
         setPending(null);
         return true;
@@ -410,15 +424,15 @@ export function useWorkspaceSearch(
       result.current = session;
       setRestore(null);
       if (options.owner === "dialog") {
-        if (options.draft && retainedDraft.current === options.draft)
-          retainedDraft.current = null;
+        if (form && options.draft && form.slot.current === options.draft)
+          form.slot.current = null;
         setCollapsed(false);
         navigation.showResults?.();
         options.onOpened?.();
         setIssues({});
         setForm(null);
       }
-      setEntry({ query, result: session, policyKey, removed, focus });
+      setEntry({ ...nextEntry, result: session });
       void session.select(query.kind);
       return true;
     } catch (cause) {
@@ -472,12 +486,14 @@ export function useWorkspaceSearch(
       if (result.current !== source.model) result.current?.close();
       result.current = source.model;
       setCollapsed(false);
-      setEntry({
+      setEntry((current) => ({
+        draft:
+          current?.result === source.model ? current.draft : { current: null },
         query: source.query,
         result: source.model,
         policyKey,
         removed: [],
-      });
+      }));
       setRestore(row);
       return true;
     },
@@ -498,8 +514,16 @@ export function useWorkspaceSearch(
       navigation.beforeOpen?.();
       const query = { ...currentQuery(), terms: terms.trim() };
       setIssues((current) => ({ ...current, dialog: undefined }));
+      const active = document.activeElement;
       if (!query.terms) onOpened();
-      setForm(query);
+      setForm({
+        initial: query,
+        slot: retainedDraft,
+        opener:
+          active instanceof HTMLElement && active !== document.body
+            ? active
+            : trigger.current,
+      });
       return query.terms
         ? run(query, { owner: "dialog", origin, onOpened })
         : true;
@@ -511,7 +535,7 @@ export function useWorkspaceSearch(
         type="button"
         aria-haspopup="dialog"
         aria-label={text.open}
-        onClick={edit}
+        onClick={(event) => edit(retainedDraft, event.currentTarget)}
       >
         <svg
           aria-hidden="true"
@@ -537,7 +561,7 @@ export function useWorkspaceSearch(
         <SearchDialog
           account={connection}
           team={team}
-          initial={form}
+          initial={form.initial}
           allTeams={allTeams}
           teams={teams}
           directoryError={allTeams && observedDirectory?.failed === true}
@@ -546,7 +570,7 @@ export function useWorkspaceSearch(
           language={language}
           issue={issues.dialog ?? null}
           close={closeDialog}
-          retainedDraft={retainedDraft}
+          retainedDraft={form.slot}
           pending={pending === "dialog"}
           submit={(query, draft) =>
             void run(query, { owner: "dialog", draft, removed: draft.removed })
@@ -627,7 +651,7 @@ export function useWorkspaceSearch(
           channelName={names.channel}
           authorName={names.author}
           authorProfile={names.authorProfile}
-          edit={edit}
+          edit={(event) => edit(entry.draft, event.currentTarget)}
           dismiss={() => {
             retainedDraft.current = null;
             dismiss();

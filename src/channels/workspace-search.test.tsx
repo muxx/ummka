@@ -275,6 +275,55 @@ test("editing a result filter preserves the unsubmitted team draft", async () =>
   await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
 });
 
+test("cancelling the result editor restores focus to its opener", async () => {
+  render(<Window account={fixture()} />);
+  await submitSearch("выпуск");
+  const opener = screen.getByRole("button", { name: /, выпуск$/ });
+  opener.focus();
+  fireEvent.click(opener);
+  const input = within(await screen.findByRole("dialog")).getByRole(
+    "searchbox",
+  );
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test("result edits use the displayed query and preserve the independent header draft", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  await submitSearch("выпуск");
+  const header = await open();
+  await changeScope(within(header.form), other.displayName);
+  fireEvent.click(within(header.form).getByRole("button", { name: "Файлы" }));
+  fireEvent.change(header.input, { target: { value: "отдельный черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  const resultEdit = screen.getByRole("button", { name: /, выпуск$/ });
+  fireEvent.click(resultEdit);
+  const result = within(await screen.findByRole("dialog"));
+  const input = result.getByRole<HTMLInputElement>("searchbox");
+  expect(input.value).toBe("выпуск");
+  expect(
+    result.getByRole("button", { name: "Сообщения", pressed: true }),
+  ).toBeTruthy();
+  await result.findByRole("button", { name: /Где искать.*Север/ });
+  fireEvent.change(input, { target: { value: "уточнение" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  fireEvent.click(resultEdit);
+  const reopened = within(await screen.findByRole("dialog"));
+  expect(reopened.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "уточнение",
+  );
+  fireEvent.click(reopened.getByRole("button", { name: "Найти" }));
+  await screen.findByRole("button", { name: /, уточнение$/ });
+  const restored = await open();
+  expect(restored.input.value).toBe("отдельный черновик");
+  expect(
+    within(restored.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
+});
+
 test("a successful slash search opens subsequent edits on the selected result tab", async () => {
   const account = fixture();
   const zone = deferred<string>();
