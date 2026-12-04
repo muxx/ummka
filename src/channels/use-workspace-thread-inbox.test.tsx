@@ -817,3 +817,39 @@ test("an available viewport anchor restores immediately when the opener is absen
     vi.unstubAllGlobals();
   }
 });
+
+test("Back can focus an opener moved one row past the first page without moving its viewport", async () => {
+  const post = { ...root, id: "z".repeat(26), message: "Original opener" };
+  const opener = { ...row, id: post.id, post };
+  const otherPost = { ...root, id: "b".repeat(26), message: "Replacement" };
+  const replacement = { ...row, id: otherPost.id, post: otherPost };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({
+      items: [row, replacement],
+      nextBefore: replacement.id,
+    })
+    .mockResolvedValueOnce({ items: [opener], nextBefore: null });
+  const view = renderReturnScreen(read, post);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    const list = await screen.findByRole("tabpanel");
+    await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    const button = await screen.findByRole("button", {
+      name: /Original opener/,
+    });
+    expect(document.activeElement).toBe(button);
+    expect(list.scrollTop).toBe(90);
+    expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+      undefined,
+      replacement.id,
+    ]);
+  } finally {
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

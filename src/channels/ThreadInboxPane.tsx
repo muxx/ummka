@@ -336,13 +336,12 @@ export function ThreadInboxPane({
       const opener = rows.find((row) => row.id === place.id);
       if (
         !opener &&
-        rows.length <= place.index &&
         page.nextBefore &&
         (page.rows?.length ?? 0) < place.restoreRowLimit &&
         (page.status === "ready" || page.status === "loading")
       ) {
-        // Back still owns the keyboard. Fetch the former row's position when
-        // it was farther down, independently of the already restored viewport.
+        // Look for the opener within the saved range while Back owns focus.
+        // The viewport has already been restored independently.
         if (page.status === "ready") void model.loadMore();
         return;
       }
