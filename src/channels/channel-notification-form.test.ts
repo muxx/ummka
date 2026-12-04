@@ -170,10 +170,18 @@ test("enabled mode and melody inherit independently", () => {
   });
   form.resetSection("desktop");
   expect(form.sound).toEqual({ value: "off", account: "off", inherited: true });
-  expect(form.changes).toEqual({
-    desktopSound: "default",
-    desktopNotificationSound: "default",
+  expect(form.changes).toEqual({ desktopSound: "default" });
+});
+
+test("reverting to an inherited melody leaves empty saved fields untouched", () => {
+  const form = new ChannelNotificationForm("O", {
+    account: { desktopSound: "true", desktopNotificationSound: "Hello" },
+    channel: { desktopSound: "", desktopNotificationSound: "" },
   });
+  form.setSound("Ripple");
+  form.setSound("Hello");
+  expect(form.sound.inherited).toBe(true);
+  expect(form.changes).toEqual({});
 });
 
 test("disabling playback keeps the stored melody in the resolved settings", () => {

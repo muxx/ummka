@@ -51,7 +51,13 @@ export class ChannelNotificationForm {
   constructor(kind: ChannelKind, source: NotificationSource) {
     this.kind = kind;
     this.account = { ...source.account };
-    this.stored = { ...source.channel };
+    this.stored = {
+      ...source.channel,
+      desktopSound: source.channel.desktopSound || fieldDefault.desktopSound,
+      desktopNotificationSound:
+        source.channel.desktopNotificationSound ||
+        fieldDefault.desktopNotificationSound,
+    };
   }
 
   get changes(): ChannelNotifyProps {
