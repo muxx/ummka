@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { test } from "node:test";
+import { accountFollowedThreads } from "../../src/mattermost/account-followed-threads.ts";
 import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
 import {
@@ -17,7 +18,11 @@ import {
 import { loadTeamDirectory } from "../../src/mattermost/navigation-data.ts";
 import { readPostDestination } from "../../src/mattermost/post-destination.ts";
 import { loadVisibleProfiles } from "../../src/mattermost/visible-profiles.ts";
-import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  PostsApi,
+  TeamsApi,
+} from "../../vendor/mattermost/index.js";
 import {
   postLinks,
   systemReply as reply,
@@ -329,4 +334,36 @@ test("the thread inbox serves exact signed channel and member reads for the Dock
   ).json();
   assert.equal(member.channel_id, id);
   assert.equal(member.user_id, "f".repeat(26));
+});
+
+test("the Dock can read the other team advertised by the workspace Back fixture", async (t) => {
+  const who = "f".repeat(26);
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    try {
+      assert(
+        respondToAccount(req, res, url, who, () => {}, {
+          multipleBrowserTeams: true,
+        }),
+      );
+    } catch (error) {
+      res.writeHead(400).end(String(error));
+    }
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const basePath = `http://127.0.0.1:${(server.address() as AddressInfo).port}/browser-action-check`;
+  const api = new Configuration({
+    basePath,
+    accessToken: "fixture-browser-action",
+  });
+  const teams = await new TeamsApi(api).getTeamsForUser({ userId: "me" });
+  const other = teams.find((team) => team.name === "release")?.id;
+  assert.ok(other);
+  assert.deepEqual((await loadTeamDirectory(api, who, other)).channels, []);
+  const threads = accountFollowedThreads(api, (read) => read());
+  assert.equal(
+    (await threads.readFollowedThreadTotals(other, undefined, true)).total,
+    0,
+  );
 });

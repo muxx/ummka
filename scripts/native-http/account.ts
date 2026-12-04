@@ -133,6 +133,20 @@ export function respondToAccount(
       ],
       "users/me/preferences": null,
     };
+    const releaseChannels = `users/me/teams/${secondTeam}/channels`;
+    const releaseThreads = `users/me/teams/${secondTeam}/threads`;
+    if (multipleBrowserTeams && !emptyBrowserTeams) {
+      replies[releaseChannels] = [];
+      replies[releaseChannels + "/members"] = [];
+      replies[releaseChannels + "/categories"] = { order: [], categories: [] };
+      replies[releaseThreads] = {
+        total: 0,
+        total_unread_threads: 0,
+        total_unread_mentions: 0,
+        total_unread_urgent_mentions: 0,
+        threads: null,
+      };
+    }
     if (emptyBrowserTeams) {
       replies["users/me/teams"] = [];
       replies["users/me/teams/members"] = [];
@@ -148,7 +162,13 @@ export function respondToAccount(
       publicRead ? undefined : `Bearer ${browserToken}`,
     );
     assert.equal(request.headers.cookie, undefined);
-    assert.equal(url.search, publicRead ? "?format=old" : "");
+    const queries: Record<string, string> = {
+      "config/client": "?format=old",
+      "license/client": "?format=old",
+      [releaseChannels]: "?include_deleted=true",
+      [releaseThreads]: "?totalsOnly=true&excludeDirect=true",
+    };
+    assert.equal(url.search, queries[path] ?? "");
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify(replies[path]));
     return "browser-entry-" + path;

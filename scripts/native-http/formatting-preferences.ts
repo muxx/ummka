@@ -38,7 +38,8 @@ export function formattingPreferencesFixture() {
         assert.equal(phase, "online");
         assert.deepEqual(progress, {
           writes: formattingWrites.length,
-          ownerReads: 1,
+          // The workspace and its Dock observer both load the signed owner preferences.
+          ownerReads: 2,
           peerReads: 1,
           probes: 0,
         });

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { afterEach, expect, test, vi } from "vitest";
@@ -48,8 +49,13 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     a.listener.opened(login);
     return { login, state, owner, connection };
   }
+  const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const north = account("https://north.test", 1),
     south = account("https://south.test", 2);
+  expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
+  expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
+  network.mockRestore();
+  window.dispatchEvent(new Event("online"));
   const reading = vi.fn(() => true);
   a.registerReading(north.login.serverUrl, "u", reading);
   await vi.waitFor(() =>

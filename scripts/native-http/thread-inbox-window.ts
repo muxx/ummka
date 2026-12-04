@@ -184,9 +184,10 @@ export function threadInboxWindowFixture(
         assert(!firstFocus.includes("mark"));
         assert(secondFocus.includes("mark"));
       } else {
+        // In addition to the inbox, the Mac Dock fetches totals on login and on both subscription changes.
         assert.equal(
           visits.filter((v) => v === "totals").length,
-          marked ? 4 : 3,
+          isAndroid() ? 4 : 6,
         );
         assert.equal(visits.filter((v) => v === "followed").length, 2);
       }

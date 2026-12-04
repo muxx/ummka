@@ -330,6 +330,7 @@ function observeAccount(
     try {
       while (
         !signal.aborted &&
+        navigator.onLine !== false &&
         (pending.full ||
           pending.channels.size ||
           pending.threads ||
@@ -513,6 +514,13 @@ function observeAccount(
     }
     schedule();
   }
+  // Keep the requested snapshot pending across a known offline start.
+  window.addEventListener("online", schedule);
+  signal.addEventListener(
+    "abort",
+    () => window.removeEventListener("online", schedule),
+    { once: true },
+  );
   const detach = account.connection.subscribeDesktopReads(
     (channels, threads, viewed) => {
       for (const id of channels) pending.channels.add(id);
