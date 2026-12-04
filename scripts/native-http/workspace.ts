@@ -534,42 +534,40 @@ export async function respondToWorkspace(
   ];
   const joinedIds = [town, design, ...additionalRooms.map((room) => room.id)];
   const directIds = [...(visible ? [self] : []), ...groups.map(({ id }) => id)];
+  const rooms = [
+    townRoom,
+    {
+      id: design,
+      team_id: team,
+      type: "P",
+      name: "design",
+      display_name: "Design",
+      delete_at: 0,
+    },
+    ...additionalRooms,
+    ...groups.map(({ id, name, display_name }) => ({
+      id,
+      name,
+      display_name,
+      team_id: "",
+      type: "G",
+      delete_at: 0,
+    })),
+    ...(visible
+      ? [
+          {
+            id: self,
+            team_id: "",
+            type: "D",
+            name: `${member}__${member}`,
+            display_name: "",
+            delete_at: 0,
+          },
+        ]
+      : []),
+  ];
   const routes = new Map<string, unknown>([
-    [
-      `users/me/teams/${team}/channels`,
-      [
-        townRoom,
-        {
-          id: design,
-          team_id: team,
-          type: "P",
-          name: "design",
-          display_name: "Design",
-          delete_at: 0,
-        },
-        ...additionalRooms,
-        ...groups.map(({ id, name, display_name }) => ({
-          id,
-          name,
-          display_name,
-          team_id: "",
-          type: "G",
-          delete_at: 0,
-        })),
-        ...(visible
-          ? [
-              {
-                id: self,
-                team_id: "",
-                type: "D",
-                name: `${member}__${member}`,
-                display_name: "",
-                delete_at: 0,
-              },
-            ]
-          : []),
-      ],
-    ],
+    [`users/me/teams/${team}/channels`, rooms],
     [
       `users/me/teams/${team}/channels/members`,
       [...joinedIds, ...directIds].map((channel_id) => ({
@@ -1006,8 +1004,17 @@ export async function respondToWorkspace(
     visible.favoriteWrites = (visible.favoriteWrites ?? 0) + 1;
     return json(rows, "live-favorite-write");
   }
+  const exactRoom = rooms.find(({ id }) => path === `channels/${id}`);
+  if (exactRoom && req.method === "GET") {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    return json(exactRoom, "channel-identity");
+  }
   const visited = [...joinedIds, ...directIds].find(
-    (id) => path === `channels/${id}/members/${member}`,
+    (id) =>
+      path === `channels/${id}/members/${member}` ||
+      path === `channels/${id}/members/me`,
   );
   if (visited) {
     assert.equal(req.method, "GET");
