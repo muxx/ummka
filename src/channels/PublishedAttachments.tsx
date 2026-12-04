@@ -351,6 +351,7 @@ export function AttachmentPreview({
 }) {
   const text = attachmentCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
+  const inlineStatus = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusNewClose = useCallback((button: HTMLButtonElement | null) => {
     closeButton.current = button;
@@ -446,6 +447,7 @@ export function AttachmentPreview({
   const preview = Boolean(pdf || picture || (format && readDocument));
   useLayoutEffect(() => {
     const modal = preview ? dialog.current : null;
+    const surface = modal ?? inlineStatus.current;
 
     const button = selection.button;
     const article = button.closest<HTMLElement>("[data-post-id]");
@@ -462,7 +464,7 @@ export function AttachmentPreview({
     )?.focus({ preventScroll: true });
     return () => {
       const ownedFocus =
-        modal?.contains(document.activeElement) ||
+        surface?.contains(document.activeElement) ||
         (!modal && button === document.activeElement) ||
         document.activeElement === document.body;
       modal?.close();
@@ -543,7 +545,7 @@ export function AttachmentPreview({
   );
   if (!preview)
     return (
-      <div className="attachment-status" role="status">
+      <div ref={inlineStatus} className="attachment-status" role="status">
         {!displayed
           ? text[status === "loading" ? "pending" : status]
           : displayed.archived

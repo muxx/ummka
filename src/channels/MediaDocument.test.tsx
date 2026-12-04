@@ -32,6 +32,24 @@ test("switches between table and original without fetching the document again", 
   );
   expect(read).toHaveBeenCalledTimes(1);
 });
+test("a local draft keeps its document across connectivity changes", async () => {
+  const read = vi.fn().mockResolvedValue("# Local");
+  const props = {
+    read,
+    postId: null,
+    fileId: "draft",
+    workspace: 7,
+    format: "md" as const,
+    language: "en" as const,
+    raw: false,
+  };
+  const view = render(<MediaDocument {...props} online={false} />);
+  const heading = await screen.findByRole("heading", { name: "Local" });
+  view.rerender(<MediaDocument {...props} online />);
+  expect(screen.getByRole("heading", { name: "Local" })).toBe(heading);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
 test("raw Markdown preserves the original and marks its syntax", async () => {
   const source = "# Notes\n\n- **Done**";
   const view = render(

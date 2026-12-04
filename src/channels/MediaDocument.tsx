@@ -177,11 +177,12 @@ export function MediaDocument({
   format: "md" | "csv";
   raw: boolean;
 }) {
+  const obtain = workspace === undefined && online;
   const [result, setResult] = useState<{ text: string } | { error: true }>();
   useEffect(() => {
     const owner = new AbortController();
     setResult(undefined);
-    void read(postId, fileId, online, owner.signal, workspace).then(
+    void read(postId, fileId, obtain, owner.signal, workspace).then(
       (text) => {
         if (!owner.signal.aborted) setResult({ text });
       },
@@ -190,7 +191,7 @@ export function MediaDocument({
       },
     );
     return () => owner.abort();
-  }, [read, postId, fileId, online, workspace]);
+  }, [read, postId, fileId, obtain, workspace]);
   return (
     <section
       key={String(raw)}

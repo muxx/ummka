@@ -206,8 +206,10 @@ export function ImageStage({
     };
     const clamp = (n: number, limit: number) =>
       Math.max(-limit, Math.min(limit, n));
+    const visibleImage = () =>
+      box.querySelector<HTMLImageElement>("img:not([hidden])");
     const paint = () => {
-      const img = box.querySelector("img");
+      const img = visibleImage();
       if (!img) return;
       x = clamp(
         x,
@@ -220,7 +222,7 @@ export function ImageStage({
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
     const outside = (x: number, y: number) => {
-      const bounds = box.querySelector("img")?.getBoundingClientRect();
+      const bounds = visibleImage()?.getBoundingClientRect();
       return (
         bounds &&
         (x < bounds.left ||
@@ -239,8 +241,7 @@ export function ImageStage({
       box.setPointerCapture(e.pointerId);
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 1) {
-        background =
-          !box.querySelector("img") || Boolean(outside(e.clientX, e.clientY));
+        background = !visibleImage() || Boolean(outside(e.clientX, e.clientY));
         startX = e.clientX;
         startY = e.clientY;
         pinched = false;
@@ -276,10 +277,7 @@ export function ImageStage({
       if (scale === 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
         navigate(dx < 0 ? "next" : "previous");
       } else if (Math.hypot(dx, dy) < 10) {
-        if (
-          background &&
-          (!box.querySelector("img") || outside(e.clientX, e.clientY))
-        ) {
+        if (background && (!visibleImage() || outside(e.clientX, e.clientY))) {
           dismiss();
           return;
         }
@@ -299,6 +297,15 @@ export function ImageStage({
       if (e.key === "ArrowLeft" && navigate("previous")) e.preventDefault();
       else if (e.key === "ArrowRight" && navigate("next")) e.preventDefault();
     };
+    // The gallery may promote a sharper decoded image without changing photos.
+    const frames = new MutationObserver(() => {
+      if (scale > 1) paint();
+    });
+    frames.observe(box, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["hidden"],
+    });
     const dialog = box.closest("dialog");
     dialog?.addEventListener("keydown", key);
     box.addEventListener("pointerdown", down);
@@ -306,6 +313,7 @@ export function ImageStage({
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
     return () => {
+      frames.disconnect();
       dialog?.removeEventListener("keydown", key);
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);

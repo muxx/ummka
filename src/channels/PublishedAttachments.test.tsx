@@ -280,7 +280,10 @@ test("distinguishes missing, forbidden, retryable errors and offline metadata", 
   f.readPostFiles.mockResolvedValueOnce([]);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("File details are unavailable.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  fireEvent.click(close);
+  await waitFor(() => expect(document.activeElement).toBe(trigger()));
   f.readPostFiles.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -833,6 +836,26 @@ test("reconnect keeps the offline image until the authorized exact preview arriv
   const dialog = within(screen.getByRole("dialog", { name: "sky.png" }));
   const image = dialog.getByAltText("");
   fireEvent.load(image);
+  const stage = image.closest<HTMLElement>(".media-stage");
+  if (!stage) throw Error("Missing image stage");
+  stage.setPointerCapture = vi.fn();
+  const tap = () => {
+    fireEvent.pointerDown(stage, {
+      pointerId: 1,
+      button: 0,
+      clientX: 0,
+      clientY: 0,
+    });
+    fireEvent.pointerUp(stage, {
+      pointerId: 1,
+      button: 0,
+      clientX: 0,
+      clientY: 0,
+    });
+  };
+  tap();
+  tap();
+  expect(image.style.transform).toContain("scale(2)");
   await act(async () =>
     rerender(<FilesPanel connection={connection} read={read} online />),
   );
@@ -859,6 +882,7 @@ test("reconnect keeps the offline image until the authorized exact preview arriv
   fireEvent.load(candidate);
   expect(dialog.getByAltText("")).toBe(candidate);
   expect(candidate.hasAttribute("hidden")).toBe(false);
+  await waitFor(() => expect(candidate.style.transform).toContain("scale(2)"));
 });
 
 type FilePanelProps = React.ComponentProps<typeof ChannelFilesPanel>;
