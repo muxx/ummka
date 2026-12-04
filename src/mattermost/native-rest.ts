@@ -110,7 +110,7 @@ import {
   type ChannelRefreshResult,
   refreshChannelHistory,
 } from "./channel-history-refresh.ts";
-import { readChannelIdentity } from "./channel-identity.ts";
+import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
 import {
   type ChannelMemberQuery,
   readChannelMemberDirectory,
@@ -2351,6 +2351,40 @@ export async function openAccountRestConnection(
         (active) => readOwnMentionGroups(config, userId, active),
         signal,
       );
+    },
+    readSearchAuthors(teamId: string, prefix: string, signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        if (!isMattermostId(teamId))
+          throw new TypeError("Invalid Mattermost search team.");
+        const result = await readMentionPeople(
+          new UsersApi(config),
+          teamId,
+          undefined,
+          prefix,
+          active,
+        );
+        return result.users;
+      }, signal);
+    },
+    readSearchChannels(teamId: string, prefix: string, signal?: AbortSignal) {
+      return withAccountLifetime(async (active) => {
+        if (!isMattermostId(teamId))
+          throw new TypeError("Invalid Mattermost search team.");
+        const response = await channels.autocompleteChannelsForTeamForSearchRaw(
+          { teamId, name: prefix },
+          { signal: active },
+        );
+        if (response.raw.status !== 200) {
+          await response.raw.body?.cancel();
+          throw new TypeError("Incomplete Mattermost channel suggestions.");
+        }
+        const rows = (await response.value()).map(channelIdentity);
+        if (rows.some((room) => room.teamId && room.teamId !== teamId))
+          throw new TypeError(
+            "Unexpected team in Mattermost channel suggestions.",
+          );
+        return rows;
+      }, signal);
     },
     readMentionPeople(
       teamId: string,

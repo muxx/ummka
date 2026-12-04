@@ -333,3 +333,67 @@ test.each(["cancel", "close"] as const)(
     });
   },
 );
+
+test("searches members of the selected team and its joined conversations through their search routes", async () => {
+  const calls: URL[] = [];
+  const room = {
+    id: channel,
+    name: "releases",
+    display_name: "Релизы",
+    team_id: team,
+    type: "P",
+    delete_at: 0,
+  };
+  const dm = {
+    ...room,
+    id: outside,
+    name: [viewer, inside].sort().join("__"),
+    team_id: "",
+    type: "D",
+    display_name: "zeta",
+  };
+  fixture((url) => {
+    calls.push(url);
+    return {
+      body: url.pathname.endsWith("/users/autocomplete")
+        ? { users: [{ id: inside, username: "zeta" }] }
+        : [room, dm],
+    };
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    expect(
+      (await account.readSearchAuthors(team, "")).map((p) => p.username),
+    ).toEqual(["zeta"]);
+    expect(
+      (await account.readSearchChannels(team, "rel")).map((c) => [
+        c.id,
+        c.teamId,
+      ]),
+    ).toEqual([
+      [channel, team],
+      [outside, ""],
+    ]);
+    expect(
+      calls.map((url) => [
+        url.pathname.split("/api/v4/")[1],
+        Object.fromEntries(url.searchParams),
+      ]),
+    ).toEqual([
+      ["users/autocomplete", { in_team: team, name: "", limit: "25" }],
+      [`teams/${team}/channels/search_autocomplete`, { name: "rel" }],
+    ]);
+    await expect(account.readSearchChannels(inside, "rel")).rejects.toThrow(
+      "Unexpected team",
+    );
+    await expect(account.readSearchAuthors("", "zeta")).rejects.toThrow(
+      "Invalid Mattermost search team",
+    );
+    await expect(
+      account.readSearchChannels(team, "rel", AbortSignal.abort()),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(3);
+  } finally {
+    await account.close();
+  }
+});

@@ -1,4 +1,4 @@
-import type { ChannelsApi } from "../../vendor/mattermost/index.js";
+import type { Channel, ChannelsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export async function readChannelIdentity(
@@ -16,8 +16,14 @@ export async function readChannelIdentity(
   }
   const channel = await reply.value();
   signal?.throwIfAborted();
+  if (channel?.id !== channelId)
+    throw new TypeError("Invalid Mattermost channel identity.");
+  return channelIdentity(channel);
+}
+
+export function channelIdentity(channel: Channel) {
   if (
-    channel?.id !== channelId ||
+    !isMattermostId(channel?.id) ||
     typeof channel.name !== "string" ||
     !channel.name.trim() ||
     typeof channel.displayName !== "string" ||
@@ -32,5 +38,5 @@ export async function readChannelIdentity(
     !(direct && teamId === "")
   )
     throw new TypeError("Invalid Mattermost conversation kind or team.");
-  return { id: channelId, kind, teamId, name, displayName, deleteAt } as const;
+  return { id: channel.id, kind, teamId, name, displayName, deleteAt } as const;
 }
