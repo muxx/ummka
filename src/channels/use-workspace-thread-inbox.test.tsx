@@ -326,7 +326,7 @@ test.each(["same cursor", "moved cursor", "visible opener"])(
       });
     });
     await waitFor(() => expect(cursors).toEqual([undefined, first.id]));
-    expect(result.current.restoring).toBe(true);
+    expect(result.current.returnViewport).toBe("waiting");
     await act(async () => {
       await result.current.model?.refreshReadState();
     });
@@ -334,7 +334,7 @@ test.each(["same cursor", "moved cursor", "visible opener"])(
       expect(cursors).toEqual([undefined, first.id, undefined, refreshed.id]),
     );
     expect(abandoned?.aborted).toBe(true);
-    await waitFor(() => expect(result.current.restoring).toBe(false));
+    await waitFor(() => expect(result.current.returnViewport).toBe("ready"));
     expect(result.current.state?.page.rows?.map(({ id }) => id)).toEqual([
       refreshed.id,
       root.id,
@@ -390,7 +390,8 @@ function ReturnScreen({
         threadOpen={Boolean(inbox.selection)}
         place={inbox.returnPlace}
         finishListReturn={inbox.finishListReturn}
-        restoring={inbox.restoring}
+        didRestoreViewport={inbox.didRestoreViewport}
+        returnViewport={inbox.returnViewport}
         choose={inbox.choose}
         locale="en"
         author={() => ({ name: "River" })}
@@ -739,6 +740,41 @@ test("a compact list revealed during a failed personal read refresh restores its
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(list.scrollTop).toBe(90));
     expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Back seeks a hidden anchor again if a signed refresh pushes it onto the next page", async () => {
+  const post = { ...root, id: "a".repeat(26), message: "Earlier opener" };
+  const first = { ...row, id: post.id, post, lastReplyAt: 4 };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [first, row], nextBefore: null })
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [row], nextBefore: null });
+  const view = renderReturnScreen(read, post, first.id, true);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByRole("button", { name: /Previously readable root/ });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Receive read notice" }),
+    );
+    await waitFor(() =>
+      expect(read.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    await waitFor(() =>
+      expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+        undefined,
+        undefined,
+        first.id,
+      ]),
+    );
+    expect(screen.getByRole("tabpanel").scrollTop).toBe(90);
   } finally {
     bounds.mockRestore();
     view.unmount();

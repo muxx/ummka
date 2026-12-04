@@ -6015,7 +6015,6 @@ export function ChannelsWorkspace({
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
-              restoring={inbox.restoring}
               choose={(row, offset, onOpen) =>
                 inbox.choose(
                   row,
@@ -6025,6 +6024,8 @@ export function ChannelsWorkspace({
               }
               place={inbox.returnPlace}
               finishListReturn={inbox.finishListReturn}
+              didRestoreViewport={inbox.didRestoreViewport}
+              returnViewport={inbox.returnViewport}
               capture={(place) => {
                 inboxList.current = place;
               }}

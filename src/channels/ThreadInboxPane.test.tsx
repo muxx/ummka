@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   type FollowedPageRead,
@@ -61,13 +61,21 @@ function Harness({
   place?: ThreadInboxPlace;
 }) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const [applied, didRestoreViewport] = useState<ThreadInboxPlace>();
   return (
     <ThreadInboxPane
       model={model}
       selected={place?.id}
       finishListReturn={() => {}}
+      returnViewport={
+        place && applied === place
+          ? "applied"
+          : state.page.status === "ready" && !restoring
+            ? "ready"
+            : "waiting"
+      }
+      didRestoreViewport={didRestoreViewport}
       place={place}
-      restoring={restoring}
       state={state}
       locale="en"
       author={() => ({ name: "River" })}

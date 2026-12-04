@@ -69,11 +69,18 @@ export function useWorkspaceThreadInbox(
   const [paused, setPaused] = useState(false);
   const [listReturn, setListReturn] = useState<{
     place: ThreadInboxPlace;
-    seeking: boolean;
+    viewportApplied: boolean;
   }>();
   const finishListReturn = useCallback((place: ThreadInboxPlace) => {
     setListReturn((current) =>
       current?.place === place ? undefined : current,
+    );
+  }, []);
+  const didRestoreViewport = useCallback((place: ThreadInboxPlace) => {
+    setListReturn((current) =>
+      current?.place === place && !current.viewportApplied
+        ? { place, viewportApplied: true }
+        : current,
     );
   }, []);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -284,7 +291,7 @@ export function useWorkspaceThreadInbox(
       opening.current?.controller.abort();
       opening.current = null;
     }
-    setListReturn({ place, seeking: true });
+    setListReturn({ place, viewportApplied: false });
     if (
       !visible ||
       selection?.id !== post.id ||
@@ -309,34 +316,24 @@ export function useWorkspaceThreadInbox(
     setPaused(false);
     return true;
   }
-  useEffect(() => {
-    if (!listReturn || !inbox || !state) return;
-    const { place: restoring, seeking } = listReturn;
-    const { tab, page } = state;
-    if (tab !== restoring.tab) {
-      finishListReturn(restoring);
-      return;
-    }
-    // A retry or a signed refresh can still deliver the missing anchor. The
-    // access and navigation handlers cancel the return when it no longer applies.
-    if (!seeking || page.status !== "ready") return;
-    const rowCount = page.rows?.length ?? 0;
-    if (
+  const place = listReturn?.place;
+  const page = state?.page;
+  const needsReturnPage = Boolean(
+    place &&
+      !listReturn?.viewportApplied &&
+      state?.tab === place.tab &&
+      page?.status === "ready" &&
       page.nextBefore &&
-      rowCount < restoring.restoreRowLimit &&
-      (!page.rows?.some((row) => row.id === restoring.id) ||
-        (restoring.position.id &&
-          !page.rows?.some((row) => row.id === restoring.position.id)))
-    ) {
-      void inbox.loadMore();
-      return;
-    }
-    setListReturn((current) =>
-      current?.place === restoring
-        ? { place: restoring, seeking: false }
-        : current,
-    );
-  }, [inbox, listReturn, state, finishListReturn]);
+      (page.rows?.length ?? 0) < place.restoreRowLimit &&
+      (!page.rows?.some((row) => row.id === place.id) ||
+        (place.position.id &&
+          !page.rows?.some((row) => row.id === place.position.id))),
+  );
+  useEffect(() => {
+    if (!place || !inbox || !state) return;
+    if (state.tab !== place.tab) finishListReturn(place);
+    else if (needsReturnPage) void inbox.loadMore();
+  }, [inbox, place, state, needsReturnPage, finishListReturn]);
   function show() {
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
@@ -546,6 +543,12 @@ export function useWorkspaceThreadInbox(
   const selectedRowId =
     (paused ? selection : active)?.id ??
     (reopeningDenied ? undefined : reopeningId);
+  const returnViewport: "waiting" | "ready" | "applied" =
+    listReturn?.viewportApplied
+      ? "applied"
+      : page?.status === "ready" && !needsReturnPage
+        ? "ready"
+        : "waiting";
   return {
     model: inbox,
     windows,
@@ -555,7 +558,8 @@ export function useWorkspaceThreadInbox(
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
     returnPlace: listReturn?.place,
-    restoring: Boolean(listReturn?.seeking),
+    returnViewport,
+    didRestoreViewport,
     finishListReturn,
     selection:
       active && denied

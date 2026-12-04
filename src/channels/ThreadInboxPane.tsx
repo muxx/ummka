@@ -211,12 +211,13 @@ export function ThreadInboxPane({
   selected,
   selectionOffset,
   threadOpen = false,
-  restoring,
   readCommands,
   compact = false,
   choose,
   place,
   finishListReturn,
+  returnViewport,
+  didRestoreViewport,
   capture,
   locale,
   author,
@@ -229,7 +230,6 @@ export function ThreadInboxPane({
   selected?: string;
   selectionOffset?: number;
   threadOpen?: boolean;
-  restoring?: boolean;
   readCommands?: ThreadReadCommands;
   compact?: boolean;
   choose: (
@@ -239,6 +239,8 @@ export function ThreadInboxPane({
   ) => void;
   place?: ThreadInboxPlace;
   finishListReturn: (place: ThreadInboxPlace) => void;
+  returnViewport: "waiting" | "ready" | "applied";
+  didRestoreViewport: (place: ThreadInboxPlace) => void;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
   author: TimelineAuthor;
@@ -286,7 +288,6 @@ export function ThreadInboxPane({
     [page.rows],
   );
   const origin = useRef<ThreadInboxPlace | null>(null);
-  const restored = useRef<ThreadInboxPlace | undefined>(undefined);
   const lastSelection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!selected || !selectionOffset) return;
@@ -304,7 +305,6 @@ export function ThreadInboxPane({
       origin.current = null;
       lastSelection.current = undefined;
     }
-    restored.current = undefined;
   }, [place]);
   useLayoutEffect(() => {
     const list = scroller.current;
@@ -326,10 +326,10 @@ export function ThreadInboxPane({
   useLayoutEffect(() => {
     const list = scroller.current;
     if (!place || !visible || tab !== place.tab || !list) return;
-    if (restored.current !== place) {
-      if (restoring || page.status !== "ready") return;
+    if (returnViewport === "waiting") return;
+    if (returnViewport === "ready") {
       restoreList(list, place.position);
-      restored.current = place;
+      if (selected || threadOpen) didRestoreViewport(place);
     }
     if (selected || threadOpen) return;
     if (list.ownerDocument.activeElement === list) {
@@ -344,14 +344,14 @@ export function ThreadInboxPane({
     finishListReturn(place);
   }, [
     place,
-    restoring,
     visible,
     tab,
-    page.status,
     selected,
     threadOpen,
     rows,
     prefix,
+    returnViewport,
+    didRestoreViewport,
     finishListReturn,
   ]);
   function openRow(row: ThreadInboxRow, index: number) {
