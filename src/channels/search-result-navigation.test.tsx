@@ -20,12 +20,16 @@ import { accountPostCollections } from "../mattermost/account-post-collections.t
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import {
   listInstallations,
   readInstallationSelection,
 } from "../mattermost/installation-registry.ts";
 import { readPostAnchor } from "../mattermost/message-anchors.ts";
-import { getCurrentAccountId } from "../mattermost/native-rest.ts";
+import {
+  getCurrentAccountId,
+  openAccountRestConnection,
+} from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
@@ -5906,6 +5910,23 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   fireEvent.click(
     await screen.findByRole("button", { name: "Find a channel" }),
   );
+  const replacement = "x".repeat(26);
+  vi.mocked(getDeviceLaunchContext).mockResolvedValue({
+    status: "ready",
+    serverUrl: "https://example.test",
+    userId: replacement,
+    installations: ["https://example.test"],
+  });
+  const next = {
+    ...account,
+    rid: account.rid + 1,
+    lifetime: new AbortController().signal,
+    close: vi.fn(async () => {}),
+    readPostAnchor: vi.fn(),
+  };
+  vi.mocked(openAccountRestConnection).mockResolvedValue(
+    next as unknown as Awaited<ReturnType<typeof openAccountRestConnection>>,
+  );
   const picker = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );
@@ -5914,6 +5935,7 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   });
   fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
   await waitFor(() => expect(account.close).toHaveBeenCalled());
+  expect(next.close).not.toHaveBeenCalled();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });

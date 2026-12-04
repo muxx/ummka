@@ -1,3 +1,4 @@
+import { directoryProblem } from "./account-directory-error.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -8,7 +9,7 @@ type Observe = Connection["observeChannelEvents"];
 type Listener = Parameters<Observe>;
 type Notice = Parameters<Listener[0]>[0];
 
-export type DesktopAccount = {
+type DesktopAccount = {
   serverUrl: string;
   userId: string;
   connection: Connection;
@@ -30,6 +31,7 @@ function desktopAccount(
   identity: { serverUrl: string; userId: string },
   listener: DesktopAccountListener,
   lifetime: AbortSignal,
+  retired: () => void,
 ) {
   const account = {
     ...identity,
@@ -87,6 +89,7 @@ function desktopAccount(
         if (!signal.aborted) {
           failure = { error };
           failView?.(error);
+          if (typeof directoryProblem(error) === "string") retired();
         }
       })
       .finally(() => {
@@ -140,7 +143,8 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
     raw?: Connection;
   };
   const entries = new Map<string, Entry>();
-  let generation = 0;
+  let discovery = new AbortController();
+  const background = new Map<string, () => void>();
 
   function remove(serverUrl: string, entry: Entry) {
     if (entries.get(serverUrl) !== entry) return;
@@ -176,6 +180,10 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
           { serverUrl, userId },
           listener,
           owner.signal,
+          () => {
+            remove(serverUrl, entry);
+            background.get(serverUrl)?.();
+          },
         );
       })
       .catch((error: unknown) => {
@@ -216,26 +224,50 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
       selected: string | null,
       signedIn: boolean,
     ) {
-      const stamp = ++generation;
+      discovery.abort();
+      discovery = new AbortController();
+      background.clear();
+      const { signal } = discovery;
       for (const [server, entry] of entries)
         if (!servers.includes(server) || (server === selected && !signedIn))
           remove(server, entry);
       for (const server of servers) {
         if (server === selected) continue;
-        void getCurrentAccountId(server)
-          .then(async (userId) => {
-            if (stamp !== generation) return;
-            const previous = entries.get(server);
-            if (userId) await ensure(server, userId).ready;
-            else if (previous) remove(server, previous);
-          })
-          .catch(() =>
-            console.error("Could not open the saved desktop account"),
-          );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let pending = false;
+        let delay = 1000;
+        function retry() {
+          if (signal.aborted || pending) return;
+          clearTimeout(timer);
+          pending = true;
+          void getCurrentAccountId(server)
+            .then(async (userId) => {
+              if (signal.aborted) return;
+              const previous = entries.get(server);
+              if (userId) await ensure(server, userId).ready;
+              else if (previous) remove(server, previous);
+              delay = 1000;
+            })
+            .catch(() => {
+              if (signal.aborted) return;
+              timer = setTimeout(retry, delay);
+              delay = Math.min(delay * 2, 60_000);
+            })
+            .finally(() => {
+              pending = false;
+            });
+        }
+        background.set(server, retry);
+        window.addEventListener("online", retry, { signal });
+        signal.addEventListener("abort", () => clearTimeout(timer), {
+          once: true,
+        });
+        retry();
       }
     },
     close() {
-      generation++;
+      discovery.abort();
+      background.clear();
       for (const [server, entry] of entries) remove(server, entry);
     },
   };

@@ -134,3 +134,37 @@ test("dismounting a channel view during delivery preserves the background receip
   await active.close();
   pool.close();
 });
+
+test("online retries a failed background login and native retirement replaces the same user's reader", async () => {
+  const retired = deferred<void>(),
+    owner = new AbortController();
+  vi.mocked(getCurrentAccountId).mockResolvedValue("u");
+  const raw = (rid: number, reader: Promise<void>) =>
+    ({
+      rid,
+      lifetime: owner.signal,
+      close: vi.fn(async () => {}),
+      observeChannelEvents: () => reader,
+    }) as unknown as Account;
+  const old = raw(1, retired.promise),
+    next = raw(2, new Promise(() => {}));
+  vi.mocked(openAccountRestConnection)
+    .mockRejectedValueOnce("credential_storage_unavailable")
+    .mockResolvedValueOnce(old)
+    .mockResolvedValueOnce(next);
+  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+  const pool = desktopAccountConnections(listener);
+  pool.reconcile(["north", "south"], "north", true);
+  await vi.waitFor(() =>
+    expect(openAccountRestConnection).toHaveBeenCalledTimes(1),
+  );
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() => expect(listener.opened).toHaveBeenCalledTimes(1));
+  retired.reject("cancelled");
+  await vi.waitFor(() => expect(listener.opened).toHaveBeenCalledTimes(2));
+  expect(old.close).toHaveBeenCalledOnce();
+  const lease = await pool.acquire("south", "u");
+  expect(lease.rid).toBe(2);
+  await lease.close();
+  pool.close();
+});
