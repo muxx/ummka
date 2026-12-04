@@ -23,7 +23,10 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
-import { HistoricalPrivateMessage } from "./PrivateSystemMessages.tsx";
+import {
+  HistoricalPrivateMessage,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
@@ -911,6 +914,9 @@ export function ChannelTimeline({
   unread,
   onOpenUnread,
 }: TimelineProps) {
+  const notices = usePrivateMessages(
+    page?.newer.kind === "end" ? { channelId } : undefined,
+  );
   const scroller = useRef<TimelineScroller>(null);
   const positioned = useRef<number | null>(null);
   const [unreadLanding, setUnreadLanding] = useState<{
@@ -1082,7 +1088,7 @@ export function ChannelTimeline({
         {boundary("older")}
         {localNotice}
         <TimelineDays
-          privatePlace={page?.newer.kind === "end" ? { channelId } : undefined}
+          notices={notices}
           messages={ordered}
           separateEvents={
             new Set([

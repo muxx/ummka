@@ -9,13 +9,13 @@ import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { useTimelinePostFormat } from "./TimelinePost.tsx";
 
-type Notice = { id: number; at: number; text: string };
-const empty: readonly Notice[] = [];
+export type PrivateNotice = { id: number; at: number; text: string };
+const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
   JSON.stringify([place.channelId, place.rootId ?? null]);
 
 export function privateMessages() {
-  const conversations = new Map<string, Notice[]>();
+  const conversations = new Map<string, PrivateNotice[]>();
   const listeners = new Set<() => void>();
   let id = 0;
   return {
@@ -62,7 +62,7 @@ export function HistoricalPrivateMessage({
   const [initialId] = useState(() => messages.at(-1)?.id ?? 0);
   const latest = messages.at(-1);
   return latest && latest.id > initialId ? (
-    <div className="historical-private-message" role="status">
+    <div className="historical-private-message">
       <PrivateSystemMessage
         notice={latest}
         locale={locale}
@@ -77,7 +77,7 @@ export function PrivateSystemMessage({
   locale,
   timeZone,
 }: {
-  notice: Notice;
+  notice: PrivateNotice;
   locale: EntryLanguage;
   timeZone?: string;
 }) {

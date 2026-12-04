@@ -1,11 +1,10 @@
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { isAndroid } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
+  type PrivateNotice,
   PrivateSystemMessage,
-  usePrivateMessages,
 } from "./PrivateSystemMessages.tsx";
 import {
   EventProfileFocus,
@@ -42,7 +41,7 @@ function eligibleAddition(post: TimelineMessage) {
 }
 
 type Props = {
-  privatePlace?: DraftLocation;
+  notices?: readonly PrivateNotice[];
   surface?: PostSurface;
   messages: readonly TimelineMessage[];
   locale: string;
@@ -128,7 +127,7 @@ function continues(
 
 export function TimelineDays({
   messages,
-  privatePlace,
+  notices = [],
   surface = "channel",
   locale,
   timeZone,
@@ -140,7 +139,6 @@ export function TimelineDays({
   unknownDate,
   children,
 }: Props) {
-  const notices = usePrivateMessages(privatePlace);
   const own = useContext(OwnPublishedPost);
   const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
     null,

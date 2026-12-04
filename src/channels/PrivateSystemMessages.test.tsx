@@ -4,30 +4,35 @@ import {
   HistoricalPrivateMessage,
   PrivateMessages,
   privateMessages,
+  usePrivateMessages,
 } from "./PrivateSystemMessages.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import "./workspace-dom.test-utils.ts";
+
+function Days({ place }: { place: { channelId: string; rootId?: string } }) {
+  return (
+    <TimelineDays
+      notices={usePrivateMessages(place)}
+      locale="en"
+      timeZone="UTC"
+      author={() => undefined}
+      messages={[]}
+      unknownDate="Unknown"
+    >
+      {() => null}
+    </TimelineDays>
+  );
+}
 
 test("private answers appear in the originating conversation and retire with the signed account", () => {
   const account = privateMessages();
   const channel = { channelId: "room" };
   const thread = { ...channel, rootId: "root" };
-  function timeline(store: typeof account, place: typeof channel) {
-    return (
-      <PrivateMessages value={store}>
-        <TimelineDays
-          privatePlace={place}
-          locale="en"
-          timeZone="UTC"
-          author={() => undefined}
-          messages={[]}
-          unknownDate="Unknown"
-        >
-          {() => null}
-        </TimelineDays>
-      </PrivateMessages>
-    );
-  }
+  const timeline = (store: typeof account, place: typeof channel) => (
+    <PrivateMessages value={store}>
+      <Days place={place} />
+    </PrivateMessages>
+  );
   const view = render(timeline(account, thread));
   act(() => {
     account.add(channel, "Channel answer");
@@ -60,11 +65,13 @@ test.each([undefined, "thread"])(
     const result = within(view.container);
     expect(result.queryByText("Previous answer")).toBeNull();
     act(() => account.add(place, "Images expanded"));
-    expect(result.getByRole("status").textContent).toContain("Images expanded");
+    expect(result.getByRole("article").textContent).toContain(
+      "Images expanded",
+    );
     act(() => account.add({ channelId: "other" }, "Different channel"));
     expect(result.queryByText("Different channel")).toBeNull();
     act(() => account.add(place, "Images collapsed"));
-    expect(result.getByRole("status").textContent).toContain(
+    expect(result.getByRole("article").textContent).toContain(
       "Images collapsed",
     );
     expect(result.queryByText("Images expanded")).toBeNull();

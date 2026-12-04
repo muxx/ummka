@@ -36,7 +36,10 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
-import { HistoricalPrivateMessage } from "./PrivateSystemMessages.tsx";
+import {
+  HistoricalPrivateMessage,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
@@ -689,6 +692,11 @@ function ThreadContent({
       : undefined) ??
     (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
+  const notices = usePrivateMessages(
+    !inaccessible && state.down.status === "end"
+      ? { channelId: post.channelId, rootId: reader.rootId }
+      : undefined,
+  );
   useEffect(() => {
     if (inaccessible === "session" || inaccessible === "unauthorized")
       sessionIssue(inaccessible);
@@ -1044,11 +1052,7 @@ function ThreadContent({
           )}
           {outgoing.localNotice}
           <TimelineDays
-            privatePlace={
-              !deletedRoot && !inaccessible && state.down.status === "end"
-                ? { channelId: post.channelId, rootId: reader.rootId }
-                : undefined
-            }
+            notices={notices}
             surface="thread"
             messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
             locale={locale}

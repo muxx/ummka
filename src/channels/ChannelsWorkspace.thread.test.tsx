@@ -67,6 +67,7 @@ import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import * as privateSystem from "./PrivateSystemMessages.tsx";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
@@ -15138,3 +15139,41 @@ test.each([403, 404])(
     expect(account.refreshReadSidebars).toHaveBeenCalledOnce();
   },
 );
+
+test("a private command answer follows the bottom of a full live thread", async () => {
+  const personal = privateSystem.privateMessages();
+  const store = vi
+    .spyOn(privateSystem, "privateMessages")
+    .mockReturnValue(personal);
+  onTestFinished(() => store.mockRestore());
+  mount(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await thread.findByText(reply.message);
+  const pane = thread.getByRole("region", { name: "Replies" });
+  let top = 500;
+  const height = () =>
+    1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
+  Object.defineProperties(pane, {
+    clientHeight: { value: 500 },
+    scrollHeight: { get: height },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(value, height() - 500);
+      },
+    },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, 500),
+  );
+  act(() =>
+    personal.add({ channelId: general, rootId: root.id }, "Images expanded"),
+  );
+  expect(thread.getByText("Images expanded")).toBeTruthy();
+  expect(pane.scrollTop).toBe(600);
+});
