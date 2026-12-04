@@ -120,6 +120,10 @@ export function useAttachmentWindow(
       online,
       sessionIssue,
       selected,
+      backOwner: selected && {
+        opener: selected.button,
+        close: () => close(selected.row),
+      },
       activeScope,
       saveOriginal(
         postId: string | null,
@@ -221,15 +225,16 @@ function FileImage({
         : compact
           ? 128
           : 620;
+  const obtain = workspace === undefined && online;
   const request = useMemo(
     () => ({
       fileId: file.id,
       variant: inlinePhoto ? ("preview" as const) : variant,
-      access: online ? ("obtain" as const) : ("cache" as const),
+      access: obtain ? ("obtain" as const) : ("cache" as const),
       maxWidth: maxEdge,
       maxHeight: maxEdge,
     }),
-    [file.id, variant, online, inlinePhoto, maxEdge],
+    [file.id, variant, obtain, inlinePhoto, maxEdge],
   );
   const source = useMemo(
     () =>
@@ -652,14 +657,23 @@ export function AttachmentPreview({
             language={language}
             close={() => window.close(selection.row)}
           >
-            <FileImage
-              key={displayed.id}
-              file={displayed}
-              variant="preview"
-              language={language}
-              workspace={workspace}
-              authorized={!cachedImage}
-            />
+            {online && cachedImage && state.kind === "failure" ? (
+              <span className="attachment-status">
+                <span role="status">{text.failure}</span>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+                  {text.retry}
+                </button>
+              </span>
+            ) : (
+              <FileImage
+                key={displayed.id}
+                file={displayed}
+                variant="preview"
+                language={language}
+                workspace={workspace}
+                authorized={!cachedImage}
+              />
+            )}
           </ImageStage>
         </>
       ) : format && readDocument ? (

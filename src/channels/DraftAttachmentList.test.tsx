@@ -88,14 +88,16 @@ test("taking a selected image out of a composer retires the native reader before
 });
 
 function DraftPreviewFixture({
+  online = true,
   file,
   connection,
 }: {
   file: DraftAttachment;
+  online?: boolean;
   connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
 }) {
   const owner = useAttachmentWindow(
-    { connection, online: true, sessionIssue: vi.fn() },
+    { connection, online, sessionIssue: vi.fn() },
     "c".repeat(26),
     "General",
   );
@@ -103,7 +105,7 @@ function DraftPreviewFixture({
     <AttachmentWindow value={owner}>
       <DraftAttachmentList
         channelId={"c".repeat(26)}
-        online
+        online={online}
         files={[file]}
         language="en"
         thread={false}
@@ -116,6 +118,53 @@ function DraftPreviewFixture({
     </AttachmentWindow>
   );
 }
+
+test("a draft photo keeps its selected-file image grant when connectivity changes", async () => {
+  const file: DraftFile = {
+    id: "local",
+    workspace: 9,
+    document: { name: "photo.png", mimeType: "image/png", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const address = {
+    url: "ummka-image://localhost/local",
+    result: async () => null,
+  };
+  const acquire = vi.fn(
+    async (_source: unknown, _signal: AbortSignal) => address,
+  );
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+    imageSources: { peek: () => address, acquire },
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "photo.png" }),
+  );
+  const modal = await within(document.body).findByRole("dialog", {
+    name: "photo.png",
+  });
+  const frame = within(modal).getByAltText("");
+  fireEvent.load(frame);
+  const grant = acquire.mock.calls.find(
+    ([target]) => (target as { preview?: boolean }).preview,
+  )?.[1];
+  expect(grant?.aborted).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture connection={connection} file={file} online={false} />,
+  );
+  view.rerender(<DraftPreviewFixture connection={connection} file={file} />);
+  expect(within(modal).getByAltText("")).toBe(frame);
+  expect(grant?.aborted).toBe(false);
+  view.unmount();
+  expect(grant?.aborted).toBe(true);
+});
 
 test("a draft Markdown attachment opens the same reader before and after upload", async () => {
   const local: DraftFile = {

@@ -16,16 +16,27 @@ function openDialog() {
 }
 
 export function useWorkspaceBack(
-  modal: boolean,
+  modal: boolean | { opener: HTMLElement; close: () => void },
   back: (() => void) | null,
   nativeBack = back,
 ) {
   const installing = useInstallingUpdate();
   const active =
-    installing || modal || back !== null || (isAndroid && nativeBack !== null);
+    installing ||
+    Boolean(modal) ||
+    back !== null ||
+    (isAndroid && nativeBack !== null);
   const handle = useEffectEvent((action: "escape" | "native") => {
     if (installing) return true;
     const dialog = openDialog();
+    // An inline attachment opened inside an editor owns Back before its parent.
+    if (
+      typeof modal === "object" &&
+      (!dialog || dialog.contains(modal.opener))
+    ) {
+      modal.close();
+      return true;
+    }
     if (dialog) {
       dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
       return true;

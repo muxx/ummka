@@ -74,7 +74,7 @@ function Timeline({
     "# General",
     resultFile,
   );
-  useWorkspaceBack(Boolean(files.selected), null);
+  useWorkspaceBack(files.backOwner ?? false, null);
   return (
     <AttachmentWindow value={files}>
       <ChannelTimeline
@@ -292,7 +292,10 @@ test("distinguishes missing, forbidden, retryable errors and offline metadata", 
     await screen.findByText("You don’t have access to this file."),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const dismiss = screen.getByRole("button", { name: "Close" });
+  dismiss.focus();
+  fireEvent.keyDown(dismiss, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger()));
   f.readPostFiles.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 404 })),
   );
@@ -736,6 +739,40 @@ test("an open Files preview stays cache-only on reconnect until its access is co
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("retrying a failed signed read keeps the same gallery open", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("disconnected"))
+    .mockResolvedValue({ file, postId: null });
+  const image = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    imageSources: { peek: () => image, acquire: async () => image },
+  };
+  const view = render(<FilesPanel connection={connection} read={read} />);
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const gallery = screen.getByRole("dialog");
+  view.rerender(<FilesPanel connection={connection} read={read} online />);
+  fireEvent.click(
+    await within(gallery).findByRole("button", { name: "Try again" }),
+  );
+  await waitFor(() =>
+    expect(
+      within(gallery).queryByRole("button", { name: "Try again" }),
+    ).toBeNull(),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("dialog")).toBe(gallery);
+});
 test.each([true, false])(
   "a failed attachment preview reports its status (online %s)",
   (online) => {

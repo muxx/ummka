@@ -4366,7 +4366,7 @@ export function ChannelsWorkspace({
   }
   const backWorkspace = workspaceBack();
   useWorkspaceBack(
-    overlayOpen,
+    attachments.backOwner ?? overlayOpen,
     backWorkspace,
     readingBackVisible &&
       !drawerOpener &&

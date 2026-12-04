@@ -75,7 +75,7 @@ function Panel({
     id,
     "# Releases",
   );
-  useWorkspaceBack(Boolean(attachment.selected), back);
+  useWorkspaceBack(attachment.backOwner ?? false, back);
   return (
     <PublishedLinkNavigation
       value={{ open: vi.fn(), openBookmark: open, serverUrl: base }}
