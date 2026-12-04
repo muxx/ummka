@@ -3502,6 +3502,7 @@ export function webviewServers(
           isConfig
             ? {
                 CollapsedThreads: "always_on",
+                DelayChannelAutocomplete: index === 1 ? "false" : "true",
                 RestrictDirectMessage: "team",
                 FeatureFlagEnableSharedChannelsDMs: "true",
                 EnableConfirmNotificationsToChannel: "false",

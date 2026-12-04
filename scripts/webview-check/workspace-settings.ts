@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openAccountRestConnection } from "../../src/mattermost/native-rest.ts";
-import { effectiveWorkspacePreferences } from "../../src/mattermost/workspace-preferences.ts";
+import {
+  effectiveWorkspacePreferences,
+  type SavedWorkspaceSettings,
+} from "../../src/mattermost/workspace-preferences.ts";
 import type {
   AccountEventRoute,
   ChannelTypingPolicy,
@@ -56,6 +59,12 @@ async function checkTypingRefresh(
     )
       throw Error("incorrect signed typing policy");
     const { server } = await account.readWorkspaceSettings();
+    if (
+      server?.delayChannelAutocomplete !== (guest === false ? undefined : true)
+    )
+      throw Error(
+        "wrong channel autocomplete delay after signed policy refresh",
+      );
     if (
       !server ||
       server.hideGuestTags !== guest ||
@@ -189,14 +198,24 @@ export async function checkWorkspaceSettings(
     Object.hasOwn(effective.viewTimes, "historical-channel-key")
   )
     throw Error("server license and personal settings did not combine");
+  const stored = await invoke<SavedWorkspaceSettings>(
+    "read_workspace_settings",
+    { rid: account.rid },
+  );
+  if (
+    !stored.server ||
+    Object.hasOwn(stored.server, "delayChannelAutocomplete")
+  )
+    throw Error(
+      "The live autocomplete threshold was written to the offline policy",
+    );
+  const persistedPolicy = stored.server;
   await withVisibleTestWindow(() =>
     checkWindowEvents(account, other, async (allowed) => {
       const route = await publish(
         account.rid,
         await begin(),
-        {
-          ...(await account.readWorkspaceSettings()).server,
-        },
+        persistedPolicy,
         allowed ? "" : "wss://elsewhere.example.test",
       );
       if (route !== (allowed ? "sameInstallation" : "unsupported"))

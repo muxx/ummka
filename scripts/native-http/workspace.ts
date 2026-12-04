@@ -1222,6 +1222,7 @@ export async function respondToWorkspace(
       path === "config/client"
         ? {
             CollapsedThreads: "always_on",
+            DelayChannelAutocomplete: "true",
             TeammateNameDisplay: "username",
             LockProfileFieldsForEmailUsers: "none",
             EnableFileAttachments: "true",
