@@ -186,6 +186,7 @@ export async function openDraftFileWorkspace(
   const workspace = await whileOpen(() =>
     invoke<number>("open_draft_file_workspace", { rid }),
   );
+  const lifetime = new AbortController();
   function request<T>(command: string, args?: Record<string, unknown>) {
     return whileOpen(() => invoke<T>(command, { ...args, rid, workspace }));
   }
@@ -226,6 +227,7 @@ export async function openDraftFileWorkspace(
       draft: FileAddress,
       policy: UploadPolicy,
       source?: ComposerFileSource,
+      signal = lifetime.signal,
     ) {
       if (typeof source === "object") {
         if (policy.kind !== "allowed") throw "permission_denied";
@@ -236,6 +238,7 @@ export async function openDraftFileWorkspace(
         let slots = snapshot.availableSlots;
         const selected: Selection[] = [];
         for (const file of source.images) {
+          signal.throwIfAborted();
           const name = file.name || "image." + file.type.slice(6).split("+")[0];
           const document = {
             name,
@@ -263,7 +266,8 @@ export async function openDraftFileWorkspace(
               name,
               mimeType: file.type,
             };
-            const body = await file.arrayBuffer();
+            const body = await whileOpen(() => file.arrayBuffer());
+            signal.throwIfAborted();
             const result = await whileOpen(() =>
               invoke<Selection[]>("paste_draft_image", body, {
                 headers: {
@@ -275,6 +279,15 @@ export async function openDraftFileWorkspace(
             if (result.some((item) => item.kind === "limitReached")) slots = 0;
             else slots -= result.filter((item) => item.kind === "added").length;
           } catch (error) {
+            signal.throwIfAborted();
+            if (
+              error === "unknown_edit_owner" ||
+              error === "unknown_workspace" ||
+              error === "unknown_connection" ||
+              error === "account_unavailable" ||
+              error === "session_unavailable"
+            )
+              throw "cancelled";
             if (error === "permission_denied" || error === "cancelled") {
               await Promise.all(
                 selected
@@ -286,6 +299,7 @@ export async function openDraftFileWorkspace(
             selected.push({ kind: "unavailable" });
           }
         }
+        signal.throwIfAborted();
         return selected;
       }
       const dropToken = source;
@@ -412,16 +426,21 @@ export async function openDraftFileWorkspace(
         retainedFileIds,
       });
       const draft = { channelId, edit: { postId, owner } };
+      const editLifetime = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, editLifetime.signal]);
       return {
         choose: (policy: UploadPolicy, token?: ComposerFileSource) =>
-          files.choose(draft, policy, token),
+          files.choose(draft, policy, token, signal),
         read: () => files.read<EditSnapshot>(draft),
         startUpload: (file: string, policy: UploadPolicy) =>
           files.startUpload(draft, file, policy),
         remove: (file: string) => files.remove(draft, file),
         confirmUploadPolicy: (observedDenial: string, policy: UploadPolicy) =>
           files.confirmUploadPolicy(draft, observedDenial, policy),
-        close: () => request<void>("close_post_edit_files", { draft }),
+        close: () => {
+          editLifetime.abort("cancelled");
+          return request<void>("close_post_edit_files", { draft });
+        },
       };
     },
     stage(
@@ -436,6 +455,7 @@ export async function openDraftFileWorkspace(
       });
     },
     close() {
+      lifetime.abort("cancelled");
       return request<void>("close_draft_file_workspace");
     },
   };
