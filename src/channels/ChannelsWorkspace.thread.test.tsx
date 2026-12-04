@@ -1994,6 +1994,36 @@ test.each([
         expect(pane.scrollTop).toBe(restoredTop);
       }
 
+      // A clamp scroll and a one-pixel user scroll can both arrive before resize.
+      for (const rootOnly of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = rootOnly ? 1200 : 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = 120 - 560;
+        pane.scrollTop = 120;
+        fireEvent.scroll(pane);
+        if (!rootOnly) {
+          fireEvent.wheel(pane, { deltaY: -1 });
+          pane.scrollTop = 119;
+          fireEvent.scroll(pane);
+        }
+        const notifyResize = () =>
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+        notifyResize();
+        quoteHeight = 137;
+        notifyResize();
+        expect(pane.scrollTop, rootOnly ? "long root" : "second scroll").toBe(
+          rootOnly ? 160 : 697,
+        );
+      }
+
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
       for (const scrollFirst of [true, false]) {
         for (const nearEdge of [false, true]) {

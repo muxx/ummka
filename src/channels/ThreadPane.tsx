@@ -1281,7 +1281,7 @@ type FeedProps = {
   hour12: boolean;
   children: ReactNode;
 };
-type Place = ThreadReadingPlace & { edge?: Direction; maxTop?: number };
+type Place = ThreadReadingPlace & { edge?: Direction };
 
 class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
@@ -1289,10 +1289,12 @@ class ThreadFeed extends Component<FeedProps> {
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: Place;
+  private lastViewport?: ReturnType<typeof timelineScrollSample>;
 
   private rememberPlace = () => {
     const pane = this.pane.current;
     if (!pane?.clientHeight || !isReadingVisible(pane)) return;
+    this.lastViewport = timelineScrollSample(pane);
     if (this.lastCorrection?.top === pane.scrollTop) return;
     this.lastCorrection = undefined;
     this.readingPlace = this.capturePlace() ?? undefined;
@@ -1517,7 +1519,12 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
-    if (!pane || !saved || !isTimelineScrollPosition(pane, saved))
+    if (
+      !pane ||
+      !saved ||
+      !this.lastViewport ||
+      !isTimelineScrollPosition(pane, this.lastViewport)
+    )
       return this.capturePlace(preserveFirstReply);
     if (preserveFirstReply && !saved.id) {
       const first = this.capturePlace(true);
@@ -1531,7 +1538,7 @@ class ThreadFeed extends Component<FeedProps> {
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
     const place: Place = {
-      ...timelineScrollSample(pane),
+      top: pane.scrollTop,
       atEnd:
         pane.hasAttribute("data-reading-end") &&
         isReadingVisible(pane) &&
@@ -1571,7 +1578,7 @@ class ThreadFeed extends Component<FeedProps> {
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();
     if (!place) return null;
-    const { edge: _edge, maxTop: _maxTop, ...reading } = place;
+    const { edge: _edge, ...reading } = place;
     return reading;
   }
   private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {
@@ -1597,10 +1604,13 @@ class ThreadFeed extends Component<FeedProps> {
         this.lastCorrection,
       );
       // Layout moved the viewport, but the reader is still reading the same reply.
-      this.readingPlace = { ...place, ...timelineScrollSample(pane) };
+      this.readingPlace = { ...place, top: this.lastCorrection.top };
     } else {
-      this.lastCorrection = undefined;
       pane.scrollTop = place.top;
+      // The root can occupy the entire viewport. Keep its requested offset
+      // while a smaller range prevents the browser from applying it.
+      this.lastCorrection = { top: pane.scrollTop, remainder: 0 };
+      this.readingPlace = place;
     }
   }
 
@@ -1708,8 +1718,15 @@ class ThreadFeed extends Component<FeedProps> {
           onKeyDown={this.markUserScroll}
           onScroll={() => {
             const pane = this.pane.current;
-            if (!pane || isTimelineRangeClamp(pane, this.readingPlace)) return;
-            if (this.readingPlace?.top !== pane.scrollTop) this.rememberPlace();
+            if (!pane) return;
+            if (isTimelineRangeClamp(pane, this.lastViewport)) {
+              this.lastViewport = timelineScrollSample(pane);
+              return;
+            }
+            if (this.lastViewport?.top !== pane.scrollTop) {
+              this.lastCorrection = undefined;
+              this.rememberPlace();
+            }
             this.observeUnread();
           }}
           data-reading-end={this.props.state.down.status === "end" || undefined}

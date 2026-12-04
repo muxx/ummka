@@ -854,7 +854,13 @@ class TimelineScroller extends Component<ScrollProps> {
             const top = pane.scrollTop;
             const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
-            if (isTimelineRangeClamp(pane, this.readingPlace)) return;
+            if (
+              this.readingPlace &&
+              isTimelineRangeClamp(pane, this.readingPlace)
+            ) {
+              Object.assign(this.readingPlace, timelineScrollSample(pane));
+              return;
+            }
             if (movement && this.focusFrame === undefined)
               this.requestNearEdge(
                 pane,
