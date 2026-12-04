@@ -363,6 +363,9 @@ export function SearchFilterField({
           </button>
         ))}
       </div>
+      <p role="status" className="search-scope-note search-suggestion-status">
+        {note}
+      </p>
       {children}
       <div className="search-hints">
         <span>{text.refine}</span>
@@ -380,9 +383,6 @@ export function SearchFilterField({
           ))}
         <small>{text.keys}</small>
       </div>
-      <p role="status" className="search-scope-note search-suggestion-status">
-        {note}
-      </p>
     </>
   );
 }

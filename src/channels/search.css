@@ -590,6 +590,7 @@
   margin-inline-start: auto;
 }
 dialog.search-query-editor[data-layout="screen"] {
+  container: search-screen / size;
   padding: var(--window-dialog-safe-top, 0px)
     var(--window-dialog-safe-right, 0px) var(--window-dialog-safe-bottom, 0px)
     var(--window-dialog-safe-left, 0px);
@@ -637,13 +638,46 @@ dialog.search-query-editor[data-layout="screen"] {
   .search-query-editor .search-input-row {
     order: -2;
   }
-  .search-query-editor .search-options {
+  .search-query-editor :is(.search-options, .search-suggestion-status) {
     order: -1;
   }
   .search-query-editor[data-layout="anchored"] header {
     padding-block: 0;
   }
   .search-query-editor[data-layout="anchored"] form {
+    padding-block: 2px;
+    row-gap: 2px;
+  }
+}
+
+/* The on-screen keyboard can leave less room than the layout viewport. */
+@container search-screen (max-height: 260px) {
+  .search-query-editor .search-input-row {
+    order: -2;
+  }
+  .search-query-editor :is(.search-options, .search-suggestion-status) {
+    order: -1;
+  }
+}
+@container search-screen (max-height: 200px) {
+  .search-query-editor[data-layout="screen"] header {
+    min-height: 44px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .search-query-editor[data-layout="screen"] header h2 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .search-query-editor[data-layout="screen"] header > .channels-icon-action {
+    position: static;
+    flex: none;
+  }
+  .search-query-editor[data-layout="screen"] form {
     padding-block: 2px;
     row-gap: 2px;
   }
