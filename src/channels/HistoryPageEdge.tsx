@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import type { MouseEvent, Ref } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { HistoryPageFailure } from "./workspace-data.ts";
@@ -24,6 +24,11 @@ export function historyPageError(
 ) {
   const cause = copy[locale][reason];
   return cause ? `${description}: ${cause}` : `${description}.`;
+}
+
+export function focusHistoryMarker(event: MouseEvent<HTMLButtonElement>) {
+  if (event.detail === 0 || event.currentTarget === document.activeElement)
+    event.currentTarget.parentElement?.focus({ preventScroll: true });
 }
 
 export function HistoryPageEdge({
@@ -66,11 +71,7 @@ export function HistoryPageEdge({
           aria-label={description ? `${description} ${label}` : undefined}
           disabled={action.disabled}
           onClick={(event) => {
-            if (
-              event.detail === 0 ||
-              event.currentTarget === document.activeElement
-            )
-              event.currentTarget.parentElement?.focus({ preventScroll: true });
+            focusHistoryMarker(event);
             action.run();
           }}
         >

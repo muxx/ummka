@@ -14,7 +14,11 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
-import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
+import {
+  focusHistoryMarker,
+  HistoryPageEdge,
+  historyPageError,
+} from "./HistoryPageEdge.tsx";
 import {
   focusLiveUnread,
   LiveUnreadDivider,
@@ -154,7 +158,7 @@ type ReadingSnapshot = {
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
   focusedEventId?: string;
-  edge?: TimelineDirection;
+  edge?: { direction: TimelineDirection; gapId?: string };
 };
 
 // A stationary channel edge receives no native scroll event. Honor scroll
@@ -567,7 +571,8 @@ class TimelineScroller extends Component<ScrollProps> {
       active instanceof HTMLElement && pane.contains(active)
         ? active
         : undefined;
-    const direction = focused?.dataset.channelEdge;
+    const gapId = focused?.dataset.historyGap;
+    const direction = gapId ? "older" : focused?.dataset.channelEdge;
     return {
       ...this.beforeLayout(
         pane,
@@ -585,7 +590,9 @@ class TimelineScroller extends Component<ScrollProps> {
         "article[data-system-event]",
       )?.dataset.postId,
       edge:
-        direction === "older" || direction === "newer" ? direction : undefined,
+        direction === "older" || direction === "newer"
+          ? { direction, gapId }
+          : undefined,
     };
   }
 
@@ -677,31 +684,33 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private restoreEdgeFocus(
     pane: HTMLElement,
-    direction: TimelineDirection,
+    { direction, gapId }: NonNullable<ScrollSnapshot["edge"]>,
     previous: ScrollProps,
     place: TimelinePlace | null,
   ) {
     const { page, edgeReads } = this.props;
-    const read = edgeReads[direction];
+    const key = gapId ?? direction;
+    const read = edgeReads[key];
     if (read?.status === "loading") return;
     if (read?.status === "error") {
       pane
         .querySelector<HTMLButtonElement>(
-          `[data-channel-edge="${direction}"] button`,
+          gapId
+            ? `[data-history-gap="${CSS.escape(gapId)}"] button`
+            : `[data-channel-edge="${direction}"] button`,
         )
         ?.focus({ preventScroll: true });
       return;
     }
-    if (!page || (page === previous.page && !previous.edgeReads[direction]))
-      return;
+    if (!page || (page === previous.page && !previous.edgeReads[key])) return;
     const older = direction === "older";
-    const boundary = older
-      ? previous.page?.posts.at(-1)
-      : previous.page?.posts[0];
-    const index = page.posts.findIndex((post) => post.id === boundary?.id);
+    const boundaryId =
+      gapId ??
+      (older ? previous.page?.posts.at(-1) : previous.page?.posts[0])?.id;
+    const index = page.posts.findIndex((post) => post.id === boundaryId);
     const atEdge =
       !place?.anchors.length ||
-      place.anchors.some((row) => row.id === boundary?.id);
+      place.anchors.some((row) => row.id === boundaryId);
     const nearest =
       index >= 0 && atEdge ? page.posts[index + (older ? 1 : -1)] : undefined;
     // A cached reprojection can finish a read without advancing its edge.
@@ -711,7 +720,7 @@ class TimelineScroller extends Component<ScrollProps> {
       const { anchors } = measureTimeline(pane);
       target =
         (anchors.find((row) => row.offset >= 0) ?? anchors[0])?.id ??
-        boundary?.id;
+        boundaryId;
     }
     const row = target
       ? pane.querySelector<HTMLElement>(
@@ -968,6 +977,7 @@ export function ChannelTimeline({
     return (
       <div
         className="timeline-gap"
+        tabIndex={-1}
         data-history-gap={offline ? undefined : postId}
       >
         {!read ? (
@@ -981,7 +991,10 @@ export function ChannelTimeline({
               type="button"
               className="history-page-edge__action"
               disabled={offline || edgeLoading(edgeReads)}
-              onClick={() => onReadEdge?.("older", postId)}
+              onClick={(event) => {
+                focusHistoryMarker(event);
+                onReadEdge?.("older", postId);
+              }}
             >
               {workspaceCopy[locale].retry}
             </button>

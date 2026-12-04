@@ -1459,6 +1459,49 @@ test("scrolling across a visible interior gap pages online and keeps offline his
   fireEvent.scroll(pane);
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
 });
+test.each([false, true])(
+  "keyboard retry keeps the failed gap reachable and respects a focus change (%s)",
+  (moveFocus) => {
+    const history = {
+      ...page(post("upper", 30), post("lower", 10)),
+      gapsBefore: ["upper"],
+    };
+    const load = vi.fn();
+    const timeline = (loading: boolean) => (
+      <>
+        <input aria-label="Draft" />
+        <ChannelTimeline
+          {...base}
+          page={history}
+          onReadEdge={load}
+          edgeReads={{
+            upper: loading
+              ? { postId: "upper", status: "loading" }
+              : { postId: "upper", status: "error", reason: "server" },
+          }}
+        />
+      </>
+    );
+    const { rerender } = render(timeline(false));
+    const pane = screen.getByRole("region");
+    Object.defineProperty(pane, "clientHeight", { value: 200 });
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry, { detail: 0 });
+    expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+    rerender(timeline(true));
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    if (moveFocus) draft.focus();
+    rerender(timeline(false));
+    const returned = screen.getByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(moveFocus ? draft : returned);
+    if (!moveFocus) {
+      fireEvent.click(returned, { detail: 0 });
+      expect(load).toHaveBeenCalledTimes(2);
+    }
+  },
+);
+
 test("a failed visible gap keeps Retry while a second visible gap loads", () => {
   const history = {
     ...page(post("upper", 30), post("middle", 20), post("bottom", 10)),
