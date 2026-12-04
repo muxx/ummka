@@ -862,6 +862,7 @@ export function useOwnPublishedPost(settings: Settings) {
     start,
     online,
     keys: settings.keys,
+    maxPostSize: settings.server?.maxPostSize,
     mentions: (post: LocalPost) => settings.mentions?.(post.channelId),
     sessionIssue: settings.sessionIssue,
     emojiAccount: connection,

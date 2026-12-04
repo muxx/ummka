@@ -1874,7 +1874,7 @@ test("confirms only the identity of a live server post", async () => {
     source,
     wirePendingId: null,
   });
-  ipc.mockResolvedValueOnce(1);
+  ipc.mockResolvedValueOnce([["id-from-request", post.id]]);
   await expect(account.retireDeliveredPosts([post.id])).resolves.toBe(1);
   expect(ipc).toHaveBeenLastCalledWith("retire_delivered_posts", {
     rid: 17,

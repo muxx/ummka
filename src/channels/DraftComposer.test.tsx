@@ -10,6 +10,7 @@ import {
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { rememberComposerText } from "../mattermost/composer-text-history.ts";
 import type {
   ComposerDraft,
   DraftLocation,
@@ -411,8 +412,8 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   fireEvent.change(search, { target: { value: "thumbsup" } });
   await within(picker).findByRole("gridcell", { name: "+1" });
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(replyField.value).toBe("👍 ответ");
-  expect(replyField.selectionStart).toBe(2);
+  expect(replyField.value).toBe("👍  ответ");
+  expect(replyField.selectionStart).toBe(3);
   expect(document.activeElement).toBe(replyField);
   expect(channel.value).toBe("Канал");
   await waitFor(() =>
@@ -564,7 +565,7 @@ test("a stale or unavailable draft does not record a choice, and a history refus
       name: "wave",
     }),
   );
-  expect(draft.value).toBe("👋 text");
+  expect(draft.value).toBe("👋  text");
   fireEvent.click(opener);
   const recent = within(screen.getByRole("rowgroup", { name: "Недавние" }));
   expect(await recent.findByRole("gridcell", { name: "clap" })).toBeTruthy();
@@ -1555,7 +1556,7 @@ test("the thread editor chooses triggers and argument completions before sending
     expect(document.activeElement).toBe(input);
     await act(async () => vi.advanceTimersByTime(200));
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(input.hasAttribute("aria-describedby")).toBe(false);
+    expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
     expect(props.sendContext.performOther).not.toHaveBeenCalled();
     expect(connection.submitDraft).not.toHaveBeenCalled();
   } finally {
@@ -1584,7 +1585,9 @@ test("free arguments use a described sample, and the saved example remains avail
   typeCommand(input, "/Me  MiX  ");
   const sample = await screen.findByText("/me [text]");
   expect(screen.queryByRole("listbox")).toBeNull();
-  expect(input.getAttribute("aria-describedby")).toBe(sample.parentElement?.id);
+  expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(
+    sample.parentElement?.id,
+  );
   expect(read).toHaveBeenCalledExactlyOnceWith(
     {
       teamId: "team",
@@ -1600,12 +1603,12 @@ test("free arguments use a described sample, and the saved example remains avail
     screen.getByText("Действие. Варианты аргументов — когда вернётся связь."),
   ).toBeTruthy();
   fireEvent.keyDown(input, { key: "Escape" });
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   expect(input.value).toBe("/Me  MiX  ");
   typeCommand(input, "/missing");
   expect(input.hasAttribute("aria-describedby")).toBe(true);
   fireEvent.keyDown(input, { key: "Tab" });
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   expect(input.value).toBe("/missing");
   view.rerender(
     <DraftComposer
@@ -1615,7 +1618,7 @@ test("free arguments use a described sample, and the saved example remains avail
     />,
   );
   typeCommand(input, "/missing-prefix");
-  expect(input.hasAttribute("aria-describedby")).toBe(false);
+  expect(input.getAttribute("aria-describedby")).toMatch(/^\S+-length$/u);
   view.rerender(
     <DraftComposer
       {...props}
@@ -2242,5 +2245,114 @@ test("the channel composer completes @ from its signed scope without sending", a
   );
   expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
   expect(props.sendContext.route).not.toHaveBeenCalled();
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
+test("selection link, history browsing and the length warning preserve the draft", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  rememberComposerText(connection.lifetime, "первое", "id0");
+  rememberComposerText(connection.lifetime, "второе", "id1");
+  render(<DraftComposer {...props} maxPostSize={12} />);
+  const input = await field();
+  input.focus();
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe("второе");
+  const lengthId = input
+    .getAttribute("aria-describedby")
+    ?.split(" ")
+    .find((id) => id.endsWith("-length"));
+  if (!lengthId) throw Error("The focused field has no length description");
+  const lengthRegion = document.getElementById(lengthId);
+  expect(lengthRegion?.textContent).toBe("");
+  rememberComposerText(connection.lifetime, "из другого треда", "id2");
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe("первое");
+  fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });
+  expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "План выпуска" } });
+  fireEvent.keyDown(input, { key: "ArrowUp", metaKey: true });
+  expect(input.value).toBe("План выпуска");
+  input.setSelectionRange(5, 12);
+  fireEvent.keyDown(input, { key: "л", code: "KeyK", metaKey: true });
+  expect(lengthRegion?.textContent).toContain("24 / 12");
+  expect(input.value).toBe("План [выпуска](https://)");
+  expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
+    "https://",
+  );
+  expect(
+    input
+      .getAttribute("aria-describedby")
+      ?.split(" ")
+      .some((id) =>
+        document.getElementById(id)?.textContent?.includes("24 / 12"),
+      ),
+  ).toBe(true);
+  fireEvent.change(input, { target: { value: "допустимо" } });
+  expect(screen.queryByText(/Сообщение слишком длинное/)).toBeNull();
+});
+
+test("an over-limit slash command can run, while a recalled slash post keeps its original send intent", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  const slash = "/fixture command";
+  rememberComposerText(connection.lifetime, slash, "id");
+  props.sendContext.route.mockResolvedValue({ kind: "command" });
+  props.sendContext.performOther.mockResolvedValue({
+    kind: "post",
+    result: "unchanged",
+  });
+  const view = render(<DraftComposer {...props} online maxPostSize={5} />);
+  const input = await field();
+  input.focus();
+  fireEvent.change(input, { target: { value: slash } });
+  fireEvent.click(screen.getByRole("button", { name: "Выполнить команду" }));
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+  );
+  view.rerender(<DraftComposer {...props} online maxPostSize={40} />);
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe(slash);
+  view.unmount();
+  await waitFor(() => expect(connection.saveDraft).toHaveBeenCalled());
+  render(<DraftComposer {...props} online maxPostSize={40} />);
+  expect((await field()).value).toBe(slash);
+  fireEvent.click(screen.getByRole("button", { name: "Отправить сообщение" }));
+  await waitFor(() => expect(connection.submitDraft).toHaveBeenCalledOnce());
+  expect(props.sendContext.performOther).toHaveBeenCalledOnce();
+});
+
+test("quick reactions get classified before the post limit", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  props.sendContext.route
+    .mockResolvedValueOnce({
+      kind: "reaction",
+      action: "add",
+      emoji: "thumbsup",
+    })
+    .mockResolvedValueOnce({ kind: "post" });
+  props.sendContext.performOther.mockResolvedValue({
+    kind: "reaction",
+    answer: { kind: "unavailable" },
+    emoji: "thumbsup",
+  });
+  render(<DraftComposer {...props} online maxPostSize={5} />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "+:thumbsup:" } });
+  const send = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Отправить сообщение",
+  });
+  expect(send.disabled).toBe(false);
+  fireEvent.click(send);
+  await waitFor(() =>
+    expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
+  );
+  fireEvent.change(input, { target: { value: "+:unknown:" } });
+  fireEvent.click(send);
+  await screen.findByText(/Сообщение слишком длинное/);
+  expect(send.disabled).toBe(true);
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });

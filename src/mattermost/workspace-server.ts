@@ -66,6 +66,7 @@ export function loadWorkspaceConfiguration(
           "EnableLastActiveTime",
           "HideGuestTags",
           "MaxNotificationsPerChannel",
+          "MaxPostSize",
           "EnableUserTypingMessages",
           "TimeBetweenUserTypingUpdatesMilliseconds",
           "UniqueEmojiReactionLimitPerPost",

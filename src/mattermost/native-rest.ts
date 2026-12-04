@@ -139,6 +139,7 @@ import {
 } from "./channel-post-records.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
+import { rememberComposerText } from "./composer-text-history.ts";
 import { composerTyping } from "./composer-typing.ts";
 import {
   type KnownChannelName,
@@ -952,6 +953,7 @@ export async function openAccountRestConnection(
     userId,
     activity,
     notifyDraftChanges,
+    (id, message) => rememberComposerText(accountLifetime.signal, message, id),
   );
   const hasCachedOriginal = (fileId: string) =>
     readWhileOpen(() =>
@@ -1168,6 +1170,7 @@ export async function openAccountRestConnection(
   let policyGeneration = 0;
   let liveServerSettings: Pick<
     ServerPolicy,
+    | "maxPostSize"
     | "delayChannelAutocomplete"
     | "fileUpload"
     | "mobileFileDownload"
@@ -3003,6 +3006,7 @@ export async function openAccountRestConnection(
               load,
               {
                 server: {
+                  maxPostSize,
                   delayChannelAutocomplete,
                   fileUpload,
                   mobileFileDownload,
@@ -3029,6 +3033,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   liveSettings: {
+                    ...(maxPostSize && { maxPostSize }),
                     ...(delayChannelAutocomplete && {
                       delayChannelAutocomplete,
                     }),

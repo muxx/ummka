@@ -37,6 +37,7 @@ const copy = {
     linkLabel: "Link text",
     help: "Markdown help",
     files: "Attachments",
+    heading: "Heading",
     bold: "Bold",
     italic: "Italic",
     strike: "Strikethrough",
@@ -73,6 +74,7 @@ const copy = {
     linkLabel: "Текст ссылки",
     help: "Справка по Markdown",
     files: "Вложения",
+    heading: "Заголовок",
     bold: "Полужирный",
     italic: "Курсив",
     strike: "Зачёркнутый",
@@ -97,6 +99,7 @@ const icons = {
   preview:
     "M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Zm13 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z",
   pencil: "M4 20l4-.8L20 7l-3-3L5 16zm10-13 3 3",
+  heading: "M5 5v14m12-14v14M5 12h12",
   bold: "M6 12h8a4 4 0 0 0 0-8H6v16h9a4 4 0 0 0 0-8H6",
   italic: "M11 4h8M5 20h8M15 4 9 20",
   strike:
@@ -136,6 +139,7 @@ const formats: ComposerFormat[] = [
   "strike",
   "code",
   "codeBlock",
+  "heading",
   "quote",
   "list",
   "ordered",

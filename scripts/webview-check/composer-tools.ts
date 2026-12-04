@@ -141,8 +141,8 @@ export async function checkComposerTools({
   const confirmedImage = item.querySelector("img")?.src;
   if (!confirmedImage) throw Error("The signed emoji image was not confirmed");
   flushSync(() => fireEvent.click(item));
-  const withEmoji = `**:fixture_wave:**${start.slice(6)}`;
-  const caret = "**:fixture_wave:".length;
+  const withEmoji = `** :fixture_wave: **${start.slice(6)}`;
+  const caret = "** :fixture_wave: ".length;
   if (
     reply.value !== withEmoji ||
     Number(reply.selectionStart) !== caret ||

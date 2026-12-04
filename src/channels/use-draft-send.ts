@@ -61,10 +61,12 @@ export function useDraftSend(
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
   announce?: (message: string) => void,
+  maxPostSize?: number,
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
+  const [oversized, setOversized] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [runningCommand, setRunningCommand] = useState(false);
   const [confirmation, setConfirmation] = useState<MentionConfirmation | null>(
@@ -133,6 +135,7 @@ export function useDraftSend(
     message?: string,
     textRevision?: string,
     submitFiles?: SubmitDraftFiles,
+    publishRecalled = false,
   ) {
     if (!context || active.current || !online || context.signal?.aborted)
       return;
@@ -152,7 +155,7 @@ export function useDraftSend(
       if (textRevision !== undefined && prepared.revision !== textRevision)
         return;
       const route =
-        textRevision === undefined
+        textRevision === undefined && !publishRecalled
           ? await context.route(
               prepared.message,
               signal,
@@ -173,6 +176,10 @@ export function useDraftSend(
           present(answer);
           await editor.refresh();
         }
+        return;
+      }
+      if (maxPostSize !== undefined && prepared.message.length > maxPostSize) {
+        setOversized(prepared.message);
         return;
       }
       const decision = await prepareVisiblePost(
@@ -283,7 +290,11 @@ export function useDraftSend(
     begin,
     resolveAttempt,
     feedback,
-    clearFeedback: () => setFeedback(null),
+    oversized,
+    clearFeedback: () => {
+      setFeedback(null);
+      setOversized(null);
+    },
     confirm,
     confirmation,
     busy,

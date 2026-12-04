@@ -1,4 +1,5 @@
 import {
+  type ClipboardEvent,
   type KeyboardEvent,
   type RefObject,
   useContext,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import { composerTextHistory } from "../mattermost/composer-text-history.ts";
 import type { ComposerEmojiHistoryAccount } from "./composer-emoji-history.ts";
 import {
   type ComposerFormat,
@@ -22,6 +24,7 @@ import {
   formattingNeedsRead,
   unknownFormatting,
 } from "./composer-formatting-preferences.ts";
+import { composerPasteText } from "./composer-text-paste.ts";
 
 const noFormattingSubscription = () => () => {};
 
@@ -40,17 +43,19 @@ export function useComposerTools({
   online,
   disabled,
   readyFiles,
+  historyAccount,
   linkLabel,
   submit,
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   message: string;
-  change: (message: string, expected?: string) => boolean;
+  change: (message: string, expected?: string, recalled?: boolean) => boolean;
   emojiAccount: ComposerEmojiHistoryAccount;
   formattingKey: FormattingBarContext;
   online: boolean;
   disabled: boolean;
   readyFiles: boolean;
+  historyAccount?: AbortSignal;
   linkLabel: string;
   submit: () => void;
 }) {
@@ -66,6 +71,10 @@ export function useComposerTools({
     snapshot.hidden === null ||
     formattingBusy ||
     formattingNeedsRead(snapshot.attempt);
+  const plainPaste = useRef(false);
+  const history = useRef<{ rows: readonly string[]; index: number } | null>(
+    null,
+  );
   const [preview, setPreview] = useState(false);
   const [emoji, setEmoji] = useState<{
     anchor: HTMLButtonElement;
@@ -141,12 +150,16 @@ export function useComposerTools({
     focus.current = preview ? "field" : "preview";
     setPreview(!preview);
   }
-  function apply(next: { text: string; selection: ComposerSelection }) {
+  function apply(
+    next: { text: string; selection: ComposerSelection },
+    recalled = false,
+  ) {
+    history.current = null;
     selection.current = { text: next.text, range: next.selection };
     if (next.text === message) focusField();
     else {
       focus.current = "field";
-      change(next.text);
+      change(next.text, undefined, recalled);
     }
   }
   function format(action: ComposerFormat) {
@@ -198,13 +211,33 @@ export function useComposerTools({
     )
       return false;
     const [start, end] = saved.range;
-    const updated =
-      saved.text.slice(0, start) + choice.text + saved.text.slice(end);
+    const insert =
+      (start && !/\s/u.test(saved.text[start - 1]) ? " " : "") +
+      choice.text +
+      " ";
+    const updated = saved.text.slice(0, start) + insert + saved.text.slice(end);
     const changed = updated !== saved.text;
     if (changed && !change(updated, saved.text)) return false;
-    const caret = start + choice.text.length;
+    const caret = start + insert.length;
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
+  }
+  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (disabled || preview || plainPaste.current || event.defaultPrevented)
+      return;
+    const input = event.currentTarget;
+    if (input.readOnly || input.disabled) return;
+    const insert = composerPasteText(
+      event.clipboardData,
+      input.value,
+      input.selectionStart,
+      input.selectionEnd,
+    );
+    if (
+      insert !== undefined &&
+      document.execCommand("insertText", false, insert)
+    )
+      event.preventDefault();
   }
   function keyDown(event: KeyboardEvent) {
     if (
@@ -216,6 +249,56 @@ export function useComposerTools({
       return;
     const modifier = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+    plainPaste.current =
+      modifier && event.shiftKey && (key === "v" || event.code === "KeyV");
+    const input = field.current;
+    if (
+      input &&
+      input === event.target &&
+      !disabled &&
+      !preview &&
+      !input.readOnly &&
+      modifier &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      if (
+        (key === "k" || event.code === "KeyK") &&
+        input.selectionStart !== input.selectionEnd
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        format("link");
+        return;
+      }
+      if (historyAccount && (key === "arrowup" || key === "arrowdown")) {
+        const previous = history.current;
+
+        const browsing =
+          previous &&
+          input.value !== "" &&
+          previous.rows[previous.index] === input.value;
+        const rows = browsing
+          ? previous.rows
+          : composerTextHistory(historyAccount);
+        if (rows?.length && (input.value === "" || browsing)) {
+          const index = Math.max(
+            0,
+            Math.min(
+              rows.length,
+              (browsing ? previous.index : rows.length) +
+                (key === "arrowup" ? -1 : 1),
+            ),
+          );
+          const text = rows[index] ?? "";
+          event.preventDefault();
+          event.stopPropagation();
+          apply({ text, selection: [text.length, text.length, "none"] }, true);
+          history.current = { rows, index };
+          return;
+        }
+      }
+    }
     if (
       key === "p" &&
       ((event.metaKey && event.shiftKey) || (event.ctrlKey && event.altKey))
@@ -242,6 +325,13 @@ export function useComposerTools({
     }
   }
   return {
+    paste,
+    endPlainPaste: () => {
+      plainPaste.current = false;
+    },
+    resetHistory: () => {
+      history.current = null;
+    },
     formatting: snapshot.hidden === false && !preview,
     formattingUnknown: snapshot.hidden === null,
     formattingAttempt: snapshot.attempt,

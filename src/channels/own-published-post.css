@@ -99,7 +99,7 @@
   background: var(--danger-fill);
   color: var(--on-danger);
 }
-.own-post-editor button[aria-disabled="true"],
+.own-post-editor button:is(:disabled, [aria-disabled="true"]),
 .own-post-dialog button[aria-disabled="true"],
 .own-post-check button[aria-disabled="true"] {
   border-color: var(--divider);

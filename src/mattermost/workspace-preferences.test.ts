@@ -236,3 +236,14 @@ test("a malformed signed conversation preference does not become a shown fact", 
   expect(projected.directShown).toEqual({});
   expect(projected.preciseVisibility.directShown).toEqual({});
 });
+
+test("projects the server's positive post length limit", () => {
+  expect(workspaceServerPolicy({ MaxPostSize: "16383" }, {}).maxPostSize).toBe(
+    16383,
+  );
+  for (const value of ["", "invalid", "0", "-1", "3.5"]) {
+    expect(
+      workspaceServerPolicy({ MaxPostSize: value }, {}).maxPostSize,
+    ).toBeUndefined();
+  }
+});
