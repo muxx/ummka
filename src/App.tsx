@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { usesMacOSOverlay } from "./build-platform";
+import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
@@ -9,7 +9,7 @@ import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
-import { desktopAccountConnections } from "./mattermost/desktop-account-connections";
+import { accountEventConnections } from "./mattermost/account-event-connections";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
@@ -25,14 +25,14 @@ type Launch =
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
     });
 
-type DesktopAccounts = ReturnType<typeof desktopAccountConnections>;
+type AccountConnections = ReturnType<typeof accountEventConnections>;
 
 function prepareAccountConnection(
   serverUrl: string,
   userId: string,
-  desktop: DesktopAccounts | null,
+  accounts: AccountConnections | null,
 ) {
-  const pending = (desktop?.acquire ?? openAccountRestConnection)(
+  const pending = (accounts?.acquire ?? openAccountRestConnection)(
     serverUrl,
     userId,
   );
@@ -54,16 +54,16 @@ function prepareAccountConnection(
 }
 
 export function App({ language }: { language: EntryLanguage }) {
-  const [desktop] = useState(() =>
-    usesMacOSOverlay
-      ? desktopAccountConnections({
+  const [accounts] = useState(() =>
+    targetPlatform === "darwin"
+      ? accountEventConnections({
           opened: () => {},
           notice: () => {},
           closed: () => {},
         })
       : null,
   );
-  useEffect(() => () => desktop?.close(), [desktop]);
+  useEffect(() => () => accounts?.close(), [accounts]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -83,7 +83,7 @@ export function App({ language }: { language: EntryLanguage }) {
   return (
     <AppUpdates language={language}>
       <EntryRoute
-        desktop={desktop}
+        accounts={accounts}
         key={entry.attempt}
         language={language}
         reopen={reopen}
@@ -96,7 +96,7 @@ export function App({ language }: { language: EntryLanguage }) {
   );
 }
 function EntryRoute({
-  desktop,
+  accounts,
   language,
   reopen,
   recheckPrepared,
@@ -104,7 +104,7 @@ function EntryRoute({
   signedIn,
   threadReads,
 }: {
-  desktop: DesktopAccounts | null;
+  accounts: AccountConnections | null;
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
@@ -130,7 +130,7 @@ function EntryRoute({
           preparation = prepareAccountConnection(
             result.serverUrl,
             result.userId,
-            desktop,
+            accounts,
           );
           setPrepared({
             launch: { ...result, claimConnection: preparation.claim },
@@ -146,7 +146,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [desktop]);
+  }, [accounts]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -183,12 +183,12 @@ function EntryRoute({
   const launch = prepared?.routed ? prepared.launch : "reading";
   useEffect(() => {
     if (typeof launch === "object")
-      desktop?.reconcile(
+      accounts?.reconcile(
         "installations" in launch ? launch.installations : [],
         "serverUrl" in launch ? launch.serverUrl : null,
         launch.status === "ready",
       );
-  }, [desktop, launch]);
+  }, [accounts, launch]);
   const text = sessionText[language];
   const address =
     typeof launch === "object" && "serverUrl" in launch
@@ -275,12 +275,13 @@ function EntryRoute({
           <AccountTeamWindow
             serverUrl={launch.serverUrl}
             userId={launch.userId}
-            openConnection={desktop?.acquire}
+            openConnection={accounts?.acquire}
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}
             onSessionEnded={(connection) => {
-              if (connection) desktop?.retire(launch.serverUrl, connection.rid);
+              if (connection)
+                accounts?.retire(launch.serverUrl, connection.rid);
               reopen();
             }}
             systemPost={request}

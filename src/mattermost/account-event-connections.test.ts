@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { desktopAccountConnections } from "./desktop-account-connections.ts";
+import { accountEventConnections } from "./account-event-connections.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -43,7 +43,7 @@ test("the active view and background server each have one reader until sign-out 
     } as unknown as Account;
   });
   const listener = { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() };
-  const pool = desktopAccountConnections(listener);
+  const pool = accountEventConnections(listener);
   pool.reconcile(["north", "south"], "north", true);
   const north = await pool.acquire("north", "recipient");
   const owner = new AbortController();
@@ -86,7 +86,7 @@ test("replacing a saved login while it opens discards the old reader", async () 
     .mockReturnValueOnce(opening.promise)
     .mockResolvedValueOnce(next as unknown as Account);
   const listener = { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() };
-  const pool = desktopAccountConnections(listener);
+  const pool = accountEventConnections(listener);
   const previous = pool
     .acquire("north", "first")
     .catch((error: unknown) => error);
@@ -114,7 +114,7 @@ test("dismounting a channel view during delivery preserves the background receip
     },
   } as unknown as Account);
   const listener = { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() };
-  const pool = desktopAccountConnections(listener);
+  const pool = accountEventConnections(listener);
   const active = await pool.acquire("north", "first");
   const scope = new AbortController();
   const started = deferred<void>();
@@ -153,7 +153,7 @@ test("online retries a failed background login and native retirement replaces th
     .mockResolvedValueOnce(old)
     .mockResolvedValueOnce(next);
   const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
-  const pool = desktopAccountConnections(listener);
+  const pool = accountEventConnections(listener);
   pool.reconcile(["north", "south"], "north", true);
   await vi.waitFor(() =>
     expect(openAccountRestConnection).toHaveBeenCalledTimes(1),
@@ -167,4 +167,61 @@ test("online retries a failed background login and native retirement replaces th
   expect(lease.rid).toBe(2);
   await lease.close();
   pool.close();
+});
+
+test("the mounted view receives terminal session loss during its first snapshot", async () => {
+  const stream = deferred<void>();
+  const snapshot = deferred<void>();
+  const raw = {
+    rid: 1,
+    lifetime: new AbortController().signal,
+    close: vi.fn(async () => {}),
+    observeChannelEvents: () => stream.promise,
+  };
+  vi.mocked(openAccountRestConnection).mockResolvedValue(
+    raw as unknown as Account,
+  );
+  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+  const pool = accountEventConnections(listener);
+  const lease = await pool.acquire("north", "user");
+  const observing = lease.observeChannelEvents(
+    () => snapshot.promise,
+    new AbortController().signal,
+  );
+  stream.reject("cancelled");
+  await expect(observing).rejects.toBe("cancelled");
+  expect(listener.closed).toHaveBeenCalledOnce();
+  snapshot.resolve();
+  await lease.close();
+  expect(raw.close).toHaveBeenCalledOnce();
+});
+
+test("a background stream recovers without a view or connectivity change and retirement cancels its retry", async () => {
+  vi.useFakeTimers();
+  try {
+    const observeChannelEvents = vi
+      .fn()
+      .mockRejectedValue("event_stream_failed");
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime: new AbortController().signal,
+      close: vi.fn(async () => {}),
+      observeChannelEvents,
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    vi.mocked(getCurrentAccountId).mockResolvedValue("user");
+    pool.reconcile(["north", "south"], "north", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(2);
+    pool.close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

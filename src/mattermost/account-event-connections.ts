@@ -9,16 +9,16 @@ type Observe = Connection["observeChannelEvents"];
 type Listener = Parameters<Observe>;
 type Notice = Parameters<Listener[0]>[0];
 
-type DesktopAccount = {
+type AccountEventSource = {
   serverUrl: string;
   userId: string;
   connection: Connection;
 };
 
-export type DesktopAccountListener = {
-  opened: (account: DesktopAccount) => void;
+export type AccountEventListener = {
+  opened: (account: AccountEventSource) => void;
   notice: (
-    account: DesktopAccount,
+    account: AccountEventSource,
     notice: Notice,
     delivery: AbortSignal,
   ) => void;
@@ -26,10 +26,10 @@ export type DesktopAccountListener = {
 };
 
 // A server keeps one native event reader while its Channels view comes and goes.
-function desktopAccount(
+function shareAccountEvents(
   connection: Connection,
   identity: { serverUrl: string; userId: string },
-  listener: DesktopAccountListener,
+  listener: AccountEventListener,
   lifetime: AbortSignal,
   retired: () => void,
 ) {
@@ -49,15 +49,20 @@ function desktopAccount(
   let reader = false;
   let socket: string | null = null;
   let running: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   let failure: { error: unknown } | undefined;
   let failView: ((error: unknown) => void) | undefined;
 
   function start() {
     if (signal.aborted || running) return;
+    clearTimeout(timer);
     failure = undefined;
     running = connection
       .observeChannelEvents(
         async (notice, delivery) => {
+          delay = 1000;
           const target = view;
           if (!signal.aborted && !delivery.aborted)
             listener.notice(account, notice, delivery);
@@ -90,6 +95,10 @@ function desktopAccount(
           failure = { error };
           failView?.(error);
           if (typeof directoryProblem(error) === "string") retired();
+          else {
+            timer = setTimeout(start, delay);
+            delay = Math.min(delay * 2, 60_000);
+          }
         }
       })
       .finally(() => {
@@ -99,29 +108,29 @@ function desktopAccount(
 
   async function watch(...args: Listener): Promise<void> {
     const stop = AbortSignal.any([args[1], signal]);
-    if (stop.aborted) return;
+    if (stop.aborted) {
+      if (!args[1].aborted && failure) throw failure.error;
+      return;
+    }
     if (view && !view[1].aborted)
       throw new Error("Account view already attached");
     view = args;
+    let detach!: () => void;
+    const finished = new Promise<void>((resolve, reject) => {
+      detach = resolve;
+      failView = reject;
+      stop.addEventListener("abort", detach, { once: true });
+    });
     try {
       if (failure) start();
       args[2]?.(socket);
       args[4]?.(reader);
       if (policy) args[3]?.(policy);
-      // A new view takes a fresh snapshot after any time spent in the background.
+      // The view may retire while its first snapshot is in flight.
       attached = args[0]({ kind: "reconcile" }, stop);
-      await attached;
-      if (stop.aborted) return;
-      if (failure) throw failure.error;
-      await new Promise<void>((resolve, reject) => {
-        const finish = () => resolve();
-        failView = (error) => {
-          stop.removeEventListener("abort", finish);
-          reject(error);
-        };
-        stop.addEventListener("abort", finish, { once: true });
-      });
+      await Promise.race([finished, attached.then(() => finished)]);
     } finally {
+      stop.removeEventListener("abort", detach);
       if (view === args) {
         view = undefined;
         failView = undefined;
@@ -134,7 +143,7 @@ function desktopAccount(
   return account.connection;
 }
 
-export function desktopAccountConnections(listener: DesktopAccountListener) {
+export function accountEventConnections(listener: AccountEventListener) {
   type Entry = {
     userId: string;
     owner: AbortController;
@@ -155,7 +164,7 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
       void entry.raw
         .close()
         .catch(() =>
-          console.error("Could not close the desktop account connection"),
+          console.error("Could not close the account event connection"),
         );
   }
   function ensure(serverUrl: string, userId: string) {
@@ -175,7 +184,7 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
           () => remove(serverUrl, entry),
           { once: true },
         );
-        return desktopAccount(
+        return shareAccountEvents(
           connection,
           { serverUrl, userId },
           listener,
@@ -212,7 +221,7 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
           void entry.raw
             .close()
             .catch(() =>
-              console.error("Could not close the desktop account connection"),
+              console.error("Could not close the account event connection"),
             );
       }
       return ready.then(
