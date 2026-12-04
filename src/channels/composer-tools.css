@@ -183,6 +183,9 @@
   min-inline-size: 48px;
   block-size: 48px;
 }
+.composer-tool-buttons[data-mobile-actions] > button:focus-visible {
+  outline-offset: -3px;
+}
 .composer-tool-buttons[data-mobile-actions] svg {
   inline-size: 21px;
   block-size: 21px;

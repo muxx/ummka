@@ -53,6 +53,7 @@ export type AndroidIme = {
 };
 export type AssertAndroidIme = (shown: boolean, phase: string) => Promise<void>;
 export type AndroidForeground = (visible: boolean) => Promise<void>;
+export type CancelAndroidMedia = (media: "gallery" | "camera") => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
   swipe: SwipeAndroid,
@@ -63,6 +64,7 @@ export type OnAndroidInputReady = (
   ime: AndroidIme,
   assertIme: AssertAndroidIme,
   foreground: AndroidForeground,
+  cancelMedia: CancelAndroidMedia,
 ) => void;
 
 export async function launchWebview(
@@ -403,6 +405,25 @@ export async function launchWebview(
     },
     waitForIme,
     foreground,
+    async (media) => {
+      await keyevent("KEYCODE_ENTER");
+      const target =
+        media === "camera" ? "com.android.camera2" : "providers.media";
+      const deadline = Date.now() + 12000;
+      for (;;) {
+        const window = await adb("shell", "dumpsys", "window");
+        const focused = window
+          .split("\n")
+          .find((line) => line.includes("mCurrentFocus="));
+        if (focused?.includes(target)) break;
+        assert(
+          Date.now() < deadline,
+          "Keyboard did not open Android " + media + ": " + focused,
+        );
+        await delay(100);
+      }
+      await keyevent("KEYCODE_BACK");
+    },
   );
   if (runningPid === undefined) {
     assert.match(

@@ -284,16 +284,13 @@ export function ComposerToolButtons({
                     type="button"
                     aria-label={quickLabels[language][action]}
                     data-tooltip={quickLabels[language][action]}
-                    disabled={
-                      disabled ||
-                      (media && !quick.mediaEnabled) ||
-                      (action === "slash" && quick.hasText)
-                    }
-                    onClick={() =>
-                      media
-                        ? quick.pick?.(action)
-                        : quick.start(action === "mention" ? "@" : "/")
-                    }
+                    disabled={disabled || (action === "slash" && quick.hasText)}
+                    aria-disabled={(media && !quick.mediaEnabled) || undefined}
+                    onClick={() => {
+                      if (media) {
+                        if (quick.mediaEnabled) quick.pick?.(action);
+                      } else quick.start(action === "mention" ? "@" : "/");
+                    }}
                   >
                     <Icon name={action} />
                   </button>

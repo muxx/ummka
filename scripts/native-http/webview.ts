@@ -24,6 +24,7 @@ import {
   type AndroidForeground,
   type AndroidIme,
   type AssertAndroidIme,
+  type CancelAndroidMedia,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
   type PreviewSwipeAndroid,
@@ -407,6 +408,7 @@ export function webviewServers(
     close: ReturnType<typeof fixtureReceipt>;
   } | null = null;
   let androidIme: AndroidIme | undefined;
+  let cancelAndroidMedia: CancelAndroidMedia | undefined;
   const directoryImeSteps = [
     "directory-ime-back",
     "directory-tap-result",
@@ -3744,6 +3746,7 @@ export function webviewServers(
           "external-handoff",
           "search-ime-back",
           "composer-ime-back",
+          "composer-media-back",
           "emoji-ime-back",
           "attachment-search-input",
           "attachment-search-submit",
@@ -3930,6 +3933,10 @@ export function webviewServers(
       tableBack = true;
     } else if (step === "recipient-picker-confirm") {
       await recipientWindow.confirmRemote();
+    } else if (step === "composer-media-back") {
+      const cancel = cancelAndroidMedia;
+      assert(cancel && (name === "gallery" || name === "camera"));
+      if (!(await press(() => cancel(name)))) return;
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();
       console.log(
@@ -4341,6 +4348,7 @@ export function webviewServers(
       ime: AndroidIme,
       assertIme?: AssertAndroidIme,
       foreground?: AndroidForeground,
+      cancelMedia?: CancelAndroidMedia,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
@@ -4350,6 +4358,7 @@ export function webviewServers(
       androidIme = ime;
       assertAndroidIme = assertIme;
       foregroundAndroid = foreground;
+      cancelAndroidMedia = cancelMedia;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");

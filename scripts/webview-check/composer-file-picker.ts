@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesMacOSOverlay,
+} from "../../src/build-platform.ts";
 import {
   openAccountRestConnection,
   openNativeRestConnection,
@@ -203,6 +207,35 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
+    if (isAndroid) {
+      for (const [label, media] of [
+        ["Open gallery", "gallery"],
+        ["Take a photo", "camera"],
+      ]) {
+        const button = ui.getByRole<HTMLButtonElement>("button", {
+          name: label,
+        });
+        button.focus();
+        const response = await control.fetchApi(
+          `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}`,
+        );
+        check(response.status === 204, "Android media Back failed");
+        await waitFor(
+          () =>
+            check(
+              button.getAttribute("aria-disabled") !== "true" &&
+                document.activeElement === button &&
+                document.hasFocus(),
+              "Android media Back lost its opener",
+            ),
+          { timeout: 8000 },
+        );
+        check(
+          field.value === sentText && !ui.queryByRole("list"),
+          "Cancelled media selection changed the draft",
+        );
+      }
+    }
     await checkSystemPaste(field, true);
 
     await choose(ui, "composerPair");
