@@ -55,7 +55,14 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
-test.each(["following", "reader moved", "historical", "hidden"] as const)(
+test.each([
+  "following",
+  "near append",
+  "near reflow",
+  "reader moved",
+  "historical",
+  "hidden",
+] as const)(
   "a card grows and a post arrives before resize delivery: %s",
   (scenario) => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
@@ -97,14 +104,28 @@ test.each(["following", "reader moved", "historical", "hidden"] as const)(
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, -top, 500, height),
     );
+    const near = scenario === "near append" || scenario === "near reflow";
+    if (near) top -= 9;
     fireEvent.scroll(pane);
     height += 120;
     if (scenario === "reader moved") top -= 80;
     if (scenario === "hidden")
       vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    view.rerender(<ChannelTimeline {...base} page={window(true)} />);
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        offline
+        page={window(scenario !== "near reflow")}
+      />,
+    );
     expect(top).toBe(
-      scenario === "following" ? 648 : scenario === "reader moved" ? 400 : 480,
+      scenario === "following" || scenario === "near append"
+        ? 648
+        : scenario === "near reflow"
+          ? 471
+          : scenario === "reader moved"
+            ? 400
+            : 480,
     );
   },
 );

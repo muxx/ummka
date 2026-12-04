@@ -51,6 +51,7 @@ import type {
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
 import {
+  followsAppendedMessage,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
@@ -152,7 +153,7 @@ type ScrollProps = {
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
   onAutoPage?: TimelineProps["onReadEdge"];
-  hasRows: boolean;
+  messages: readonly TimelineMessage[];
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
   jump?: ReactNode;
@@ -530,13 +531,23 @@ class TimelineScroller extends Component<ScrollProps> {
         : undefined;
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
-    return {
-      ...this.beforeLayout(
+    const historical =
+      previous.historical ||
+      this.props.historical ||
+      edgeLoading(previous.edgeReads) ||
+      edgeLoading(this.props.edgeReads);
+    const followAppend =
+      !historical &&
+      previous.page?.newer.kind === "end" &&
+      this.props.page?.newer.kind === "end" &&
+      followsAppendedMessage(
         pane,
-        previous.historical ||
-          edgeLoading(previous.edgeReads) ||
-          edgeLoading(this.props.edgeReads),
-      ),
+        previous.messages,
+        this.props.messages,
+        this.readingPlace,
+      );
+    return {
+      ...(followAppend ? { place: null } : this.beforeLayout(pane, historical)),
       // Post actions manage their own focus during local edits and reactions.
       focused:
         previous.page !== this.props.page ||
@@ -734,7 +745,8 @@ class TimelineScroller extends Component<ScrollProps> {
           {...this.postTouch}
           data-reading-end={this.props.page?.newer.kind === "end" || undefined}
           data-latest={
-            (!this.props.historical && this.props.hasRows) || undefined
+            (!this.props.historical && this.props.messages.length > 0) ||
+            undefined
           }
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
@@ -1046,7 +1058,7 @@ export function ChannelTimeline({
         page={page}
         edgeReads={edgeReads}
         onAutoPage={onReadEdge}
-        hasRows={ordered.length > 0}
+        messages={ordered}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
         jump={

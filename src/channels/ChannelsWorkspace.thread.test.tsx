@@ -2153,7 +2153,9 @@ test.each([
       // A card below the reading line can temporarily make that line unreachable.
       for (const [shrunkenEnd, move, restoredTop] of [
         [120, 0, 160],
+        [120, 80, 40],
         [120, 30, 90],
+        [120, 9, 111],
         [120, 1, 697],
         [120, 0.5, 697],
         [159, 0, 160],
@@ -8096,7 +8098,8 @@ test("a tall latest channel retains its signed tail during and after minimizatio
       scrollHeight: {
         get: () =>
           840 +
-          24 *
+          // Two hidden arrivals leave the reader outside the mobile follow distance.
+          40 *
             [...newcomers, afterRestore].filter(({ id }) =>
               pane.querySelector(`[data-post-id="${id}"]`),
             ).length,

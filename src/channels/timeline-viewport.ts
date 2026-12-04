@@ -32,6 +32,7 @@ export function timelineScrollSample(pane: HTMLElement) {
   return {
     top,
     maxTop,
+    withinFollowDistance: isWithinFollowDistance(pane),
     extent:
       top >= maxTop - scrollRangeRounding(pane)
         ? timelineExtent(pane)
@@ -114,7 +115,48 @@ export function isWithinFollowDistance(pane: HTMLElement) {
   const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
   if (!isMobile) return distance <= 10;
   const density = isAndroid ? window.devicePixelRatio : 1;
-  return distance * density * (pane.currentCSSZoom ?? 1) <= 60;
+  const scale = density * (pane.currentCSSZoom ?? 1);
+  const limit = 60 / scale;
+  if (Math.abs(distance - limit) > scrollRangeRounding(pane))
+    return distance <= limit;
+  // Only the cutoff needs the engine's exact maximum. The real pane stays put.
+  const maximum = clampedTimelineOffset(pane, pane.scrollHeight);
+  const exact = maximum === undefined ? distance : maximum - pane.scrollTop;
+  return isAndroid ? Math.round(exact * scale) <= 60 : exact <= limit;
+}
+
+type RowIdentity = { id: string; localId?: string };
+
+function sameRow(a: RowIdentity, b: RowIdentity) {
+  return (
+    a.id === b.id ||
+    a.id === b.localId ||
+    a.localId === b.id ||
+    (a.localId !== undefined && a.localId === b.localId)
+  );
+}
+
+export function followsAppendedMessage(
+  pane: HTMLElement,
+  previous: readonly RowIdentity[],
+  next: readonly RowIdentity[],
+  saved: ReturnType<typeof timelineScrollSample> | undefined,
+) {
+  const prior = previous.at(-1),
+    tail = next.at(-1);
+  if (!tail || !isReadingVisible(pane) || (prior && sameRow(prior, tail)))
+    return false;
+  // Replacing a pending ID, deleting the tail, or replacing the whole window
+  // is not an append to the currently visible conversation.
+  if (
+    prior &&
+    (!next.some((row) => sameRow(row, prior)) ||
+      previous.some((row) => sameRow(row, tail)))
+  )
+    return false;
+  return saved && isTimelineScrollPosition(pane, saved)
+    ? saved.withinFollowDistance
+    : isWithinFollowDistance(pane);
 }
 
 export function measureTimeline(
@@ -122,9 +164,7 @@ export function measureTimeline(
   followEnd = false,
   row?: HTMLElement,
 ) {
-  const atBottom =
-    isReadingVisible(pane) &&
-    (followEnd ? isWithinFollowDistance(pane) : isTimelineAtEnd(pane));
+  const atBottom = isReadingVisible(pane) && isTimelineAtEnd(pane);
   if (followEnd && atBottom)
     return { atBottom, top: pane.scrollTop, anchors: [] };
   const bounds = pane.getBoundingClientRect();

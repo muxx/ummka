@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { unreadViewportPosition } from "./live-unread.ts";
 import {
+  followsAppendedMessage,
   isWithinFollowDistance,
   measureTimeline,
 } from "./timeline-viewport.ts";
@@ -29,7 +30,8 @@ test.each([0, 6, 9, 10, 20, 80])(
   "desktop follow and read at %i CSS pixels",
   (distance) => {
     const pane = viewport(distance);
-    expect(measureTimeline(pane, true).atBottom).toBe(distance <= 10);
+    expect(isWithinFollowDistance(pane)).toBe(distance <= 10);
+    expect(measureTimeline(pane, true).atBottom).toBe(distance <= 2);
     expect(measureTimeline(pane).atBottom).toBe(distance <= 2);
     expect(unreadViewportPosition(pane, "channel")).toBe(
       distance <= 2 ? "following" : "away",
@@ -61,4 +63,20 @@ test("iOS compares points independently of the Retina scale", () => {
   vi.stubGlobal("devicePixelRatio", 3);
   expect(isWithinFollowDistance(viewport(60))).toBe(true);
   expect(isWithinFollowDistance(viewport(61))).toBe(false);
+});
+
+test("only an appended tail can use the visual tolerance", () => {
+  const pane = viewport(9);
+  const a = { id: "a" },
+    b = { id: "b" },
+    c = { id: "c" };
+  expect(followsAppendedMessage(pane, [a], [a, b], undefined)).toBe(true);
+  for (const [before, after] of [
+    [[a], [a]],
+    [[a, b], [a]],
+    [[b], [a, b]],
+    [[a], [c]],
+    [[a], [{ id: "b", localId: "a" }]],
+  ])
+    expect(followsAppendedMessage(pane, before, after, undefined)).toBe(false);
 });

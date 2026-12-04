@@ -73,10 +73,10 @@ import {
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
+  followsAppendedMessage,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
-  isWithinFollowDistance,
   observeTimelineContent,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
@@ -1516,9 +1516,20 @@ class ThreadFeed extends Component<FeedProps> {
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
-    return place
-      ? { place, edge: edge === "up" || edge === "down" ? edge : undefined }
-      : null;
+    if (!place || !pane) return null;
+    const followAppend =
+      previous.state.down.status === "end" &&
+      this.props.state.down.status === "end" &&
+      followsAppendedMessage(
+        pane,
+        previous.messages,
+        this.props.messages,
+        this.lastViewport,
+      );
+    return {
+      place: followAppend ? { ...place, atEnd: true } : place,
+      edge: edge === "up" || edge === "down" ? edge : undefined,
+    };
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
@@ -1553,7 +1564,7 @@ class ThreadFeed extends Component<FeedProps> {
       atEnd:
         pane.hasAttribute("data-reading-end") &&
         isReadingVisible(pane) &&
-        isWithinFollowDistance(pane),
+        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
     };
     if (
       pane.scrollTop === 0 &&
@@ -1594,7 +1605,10 @@ class ThreadFeed extends Component<FeedProps> {
     return place;
   }
   isReadingAtEnd() {
-    return this.getUnreadReadingPosition() === "following";
+    const pane = this.pane.current;
+    return Boolean(
+      pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
+    );
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();
