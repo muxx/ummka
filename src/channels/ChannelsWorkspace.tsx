@@ -3687,6 +3687,7 @@ export function ChannelsWorkspace({
       draftVisible ||
       directoryOpen ||
       document.visibilityState !== "visible" ||
+      document.querySelector("dialog.media-viewer[open]") ||
       !document.hasFocus()
     )
       return false;

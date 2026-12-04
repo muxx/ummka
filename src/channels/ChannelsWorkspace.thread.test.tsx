@@ -15954,6 +15954,14 @@ test.skipIf(isMobile).each([true, false])(
     parked.hidden = true;
     feed.before(parked);
     expect(reading()).toBe(true);
+    const viewer = document.createElement("dialog");
+    viewer.className = "pdf-reader media-viewer";
+    document.body.append(viewer);
+    viewer.showModal();
+    expect(reading()).toBe(false);
+    viewer.close();
+    viewer.remove();
+    expect(reading()).toBe(true);
     expect(reading({ rootId: root.id })).toBe(!collapsed);
     expect(reading({ channelId: design })).toBe(false);
     expect(reading({ teamId: "z".repeat(26) })).toBe(false);
