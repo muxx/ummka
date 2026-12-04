@@ -2310,6 +2310,7 @@ test.each([
   "reply",
   "root during count update",
   "root with visible reply",
+  "root before card with visible reply",
 ] as const)(
   "removing a published image above the reading line preserves the %s",
   async (reading) => {
@@ -2400,7 +2401,7 @@ test.each([
       },
     });
     const cardElement = picture.closest<HTMLElement>("[data-published-card]");
-    const visibleReply = reading === "root with visible reply";
+    const visibleReply = reading.endsWith("with visible reply");
     const caption = pane.querySelector<HTMLElement>(
       visibleReply
         ? '[data-published-card-part="title"]'
@@ -2425,8 +2426,24 @@ test.each([
       if (visibleReply) return picture.isConnected ? 810 : 680;
       return captionTop() + pane.scrollTop + 40;
     };
+    const rootRow = pane.querySelector<HTMLElement>(
+      ".thread-root [data-post-id]",
+    );
+    if (inRoot && rootRow) {
+      vi.spyOn(rootRow, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, -pane.scrollTop, 400, cardHeight() + 10),
+      );
+    }
+    const cardStart =
+      reading === "root before card with visible reply" ? 615 : 0;
     vi.spyOn(cardElement, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, -pane.scrollTop, 400, cardHeight()),
+      () =>
+        new DOMRect(
+          0,
+          cardStart - pane.scrollTop,
+          400,
+          cardHeight() - cardStart,
+        ),
     );
     const replyTop = () => {
       if (visibleReply)

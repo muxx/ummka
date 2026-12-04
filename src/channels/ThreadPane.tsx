@@ -1562,8 +1562,14 @@ class ThreadFeed extends Component<FeedProps> {
     )
       return place;
     const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
-    const fragment = root && captureCardFragment(pane, root);
-    if (fragment) return { ...place, fragment };
+    if (root) {
+      const rootBounds = root.getBoundingClientRect();
+      if (rootBounds.bottom > bounds.top && rootBounds.top < bounds.bottom) {
+        // Keep the text above the first card at its scroll offset. A reply
+        // farther down the same viewport can move independently of the text.
+        return { ...place, fragment: captureCardFragment(pane, root) };
+      }
+    }
     const items = pane.querySelectorAll<HTMLElement>(
       ".thread-reply [data-post-id]",
     );
