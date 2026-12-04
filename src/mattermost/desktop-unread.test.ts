@@ -1,5 +1,16 @@
-import { expect, test } from "vitest";
-import { desktopChannelUnread, dockLabel } from "./desktop-unread.ts";
+import { afterEach, expect, test, vi } from "vitest";
+import { Configuration } from "../../vendor/mattermost/index.js";
+import * as directory from "./navigation-data.ts";
+import * as profiles from "./visible-profiles.ts";
+import * as configuration from "./workspace-server.ts";
+
+afterEach(() => vi.restoreAllMocks());
+
+import {
+  accountDesktopUnread,
+  desktopChannelUnread,
+  dockLabel,
+} from "./desktop-unread.ts";
 
 test("the Dock tile combines accounts and gives mentions precedence", () => {
   const unread = { mentions: 0, unread: true };
@@ -43,4 +54,65 @@ test("collapsed root counts exclude muted, archived and deactivated conversation
     mentions: 5,
     unread: true,
   });
+});
+
+test("an account activity receipt removes and restores a direct mention without a channel event", async () => {
+  const me = "a".repeat(26),
+    peer = "b".repeat(26),
+    team = "t".repeat(26),
+    channelId = "c".repeat(26);
+  vi.spyOn(directory, "loadAccountDirectory").mockResolvedValue({
+    teams: [{ team: { id: team, name: "winter" } }],
+    preferences: [],
+  } as unknown as Awaited<ReturnType<typeof directory.loadAccountDirectory>>);
+  const channel = {
+    id: channelId,
+    type: "D",
+    name: me + "__" + peer,
+    deleteAt: 0,
+    totalMsgCount: 1,
+    totalMsgCountRoot: 1,
+  };
+  const membership = {
+    channelId,
+    userId: me,
+    mentionCount: 1,
+    mentionCountRoot: 1,
+    msgCount: 0,
+    msgCountRoot: 0,
+  };
+  vi.spyOn(directory, "loadTeamDirectory").mockResolvedValue({
+    teamId: team,
+    channels: [{ channel, membership }],
+    categories: [],
+  });
+  vi.spyOn(configuration, "loadWorkspaceConfiguration").mockResolvedValue({
+    server: { collapsedThreads: "disabled" },
+  } as unknown as Awaited<
+    ReturnType<typeof configuration.loadWorkspaceConfiguration>
+  >);
+  let deleted = 0;
+  vi.spyOn(profiles, "loadVisibleProfiles").mockImplementation(
+    async () =>
+      [{ id: peer, deleteAt: deleted }] as Awaited<
+        ReturnType<typeof profiles.loadVisibleProfiles>
+      >,
+  );
+  const signed = accountDesktopUnread(new Configuration(), me, {
+    readFollowedThreadTotals: vi.fn(async () => ({
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+    })),
+  } as unknown as Parameters<typeof accountDesktopUnread>[2]);
+  const signal = new AbortController().signal;
+  expect((await signed.read(null, signal)).mentions).toBe(1);
+  const activity = { channels: [], threads: false, peers: true };
+  deleted = 40;
+  expect(await signed.read(activity, signal)).toMatchObject({
+    mentions: 0,
+    unread: false,
+  });
+  deleted = 0;
+  expect((await signed.read(activity, signal)).mentions).toBe(1);
+  expect(directory.loadTeamDirectory).toHaveBeenCalledOnce();
 });

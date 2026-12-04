@@ -103,105 +103,119 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   a.listener.closed(north.login.serverUrl, "u", false);
 });
 
-test("startup clears delivered replies only through the thread read time, and an in-flight reply obeys remote reads", async () => {
-  const thread = { teamId: "t", channelId: "c", rootId: "r" };
-  const clear = vi.fn(),
-    post = vi.fn();
-  vi.mocked(getCurrentWindow).mockReturnValue({
-    setBadgeLabel: vi.fn(),
-  } as unknown as ReturnType<typeof getCurrentWindow>);
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "delivered_mac_threads") return [thread] as never;
-    if (name === "clear_mac_notifications") clear(args);
-    if (name === "post_mac_notification") post(args);
-    return true as never;
-  });
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const card = {
-    ...thread,
-    thread: "r",
-    postId: "p",
-    createAt: 190,
-    deliveryTeamId: "t",
-    force: false,
-    title: "reply",
-  };
-  const connection = {
-    rid: 1,
-    lifetime: new AbortController().signal,
-    subscribeDesktopReads: () => () => {},
-    readDesktopUnread: vi.fn(async () => ({ mentions: 0, unread: false })),
-    readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 100 })),
-    prepareDesktopPost: vi.fn(async () => {
-      await held;
-      return card;
-    }),
-  };
-  const login = {
-    serverUrl: "https://south.test",
-    userId: "u",
-    connection,
-  } as unknown as AccountEventSource;
-  const notifications = macNotifications("en");
-  notifications.listener.opened(login);
-  await vi.waitFor(() =>
-    expect(clear).toHaveBeenCalledWith({
-      filter: {
-        server: login.serverUrl,
-        user: "u",
-        channel: "c",
-        thread: "r",
-        through: 100,
-      },
-    }),
-  );
-  const emit = (event: Parameters<typeof notifications.listener.notice>[1]) =>
-    notifications.listener.notice(login, event, connection.lifetime);
-  emit({
-    kind: "posts",
-    changes: [
-      {
-        kind: "created",
+test.each(["thread", "team"] as const)(
+  "startup clears delivered replies only through the thread read time, and an in-flight reply obeys remote %s reads",
+  async (scope) => {
+    const thread = { teamId: "t", channelId: "c", rootId: "r" };
+    const clear = vi.fn(),
+      post = vi.fn();
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      setBadgeLabel: vi.fn(),
+    } as unknown as ReturnType<typeof getCurrentWindow>);
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_threads") return [thread] as never;
+      if (name === "clear_mac_notifications") clear(args);
+      if (name === "post_mac_notification") post(args);
+      return true as never;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const card = {
+      ...thread,
+      thread: "r",
+      postId: "p",
+      createAt: 190,
+      deliveryTeamId: "t",
+      force: false,
+      title: "reply",
+    };
+    const connection = {
+      rid: 1,
+      lifetime: new AbortController().signal,
+      subscribeDesktopReads: () => () => {},
+      readDesktopUnread: vi.fn(async () => ({ mentions: 0, unread: false })),
+      readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 100 })),
+      prepareDesktopPost: vi.fn(async () => {
+        await held;
+        return card;
+      }),
+    };
+    const login = {
+      serverUrl: "https://south.test",
+      userId: "u",
+      connection,
+    } as unknown as AccountEventSource;
+    const notifications = macNotifications("en");
+    notifications.listener.opened(login);
+    await vi.waitFor(() =>
+      expect(clear).toHaveBeenCalledWith({
+        filter: {
+          server: login.serverUrl,
+          user: "u",
+          channel: "c",
+          thread: "r",
+          through: 100,
+        },
+      }),
+    );
+    const emit = (event: Parameters<typeof notifications.listener.notice>[1]) =>
+      notifications.listener.notice(login, event, connection.lifetime);
+    emit({
+      kind: "posts",
+      changes: [
+        {
+          kind: "created",
+          channelId: "c",
+          rootId: "r",
+          postId: "p",
+          audience: { mentioned: true, following: true },
+          notification: {},
+        },
+      ],
+    });
+    await vi.waitFor(() =>
+      expect(connection.prepareDesktopPost).toHaveBeenCalledOnce(),
+    );
+    if (scope === "team") {
+      connection.readFollowedThreadState.mockResolvedValue({
+        lastViewedAt: 200,
+      });
+      emit({
+        kind: "ownReadChange",
+        scope: "teamThreads",
+        teamId: "another",
+        timestamp: null,
+      });
+    } else
+      emit({
+        kind: "ownReadChange",
+        scope: "thread",
         channelId: "c",
-        rootId: "r",
-        postId: "p",
-        audience: { mentioned: true, following: true },
-        notification: {},
-      },
-    ],
-  });
-  await vi.waitFor(() =>
-    expect(connection.prepareDesktopPost).toHaveBeenCalledOnce(),
-  );
-  emit({
-    kind: "ownReadChange",
-    scope: "thread",
-    channelId: "c",
-    teamId: "t",
-    threadId: "r",
-    timestamp: 200,
-    unreadReplies: 0,
-    unreadMentions: 0,
-    previousUnreadMentions: 1,
-    previousUnreadReplies: 1,
-  });
-  release();
-  await vi.waitFor(() =>
-    expect(connection.readDesktopUnread).toHaveBeenCalledTimes(3),
-  );
-  expect(post).not.toHaveBeenCalled();
-  emit({ kind: "channelMemberUpdated", channelId: "m" });
-  await vi.waitFor(() =>
-    expect(connection.readDesktopUnread).toHaveBeenLastCalledWith(
-      { channels: ["m"], threads: false },
-      expect.any(AbortSignal),
-    ),
-  );
-  notifications.listener.closed(login.serverUrl, login.userId, false);
-});
+        teamId: "t",
+        threadId: "r",
+        timestamp: 200,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        previousUnreadMentions: 1,
+        previousUnreadReplies: 1,
+      });
+    release();
+    await vi.waitFor(() =>
+      expect(connection.readDesktopUnread).toHaveBeenCalledTimes(3),
+    );
+    expect(post).not.toHaveBeenCalled();
+    emit({ kind: "channelStateChanged", channelId: "m" });
+    await vi.waitFor(() =>
+      expect(connection.readDesktopUnread).toHaveBeenLastCalledWith(
+        { channels: ["m"], threads: false },
+        expect.any(AbortSignal),
+      ),
+    );
+    notifications.listener.closed(login.serverUrl, login.userId, false);
+  },
+);
 
 test("a failed startup snapshot retries without another post and remote bulk reads reconcile delivered personal threads", async () => {
   vi.useFakeTimers();
@@ -280,6 +294,12 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     );
     await vi.advanceTimersByTimeAsync(0);
     expect(badge).toHaveBeenLastCalledWith(undefined);
+    a.listener.audience?.(login, { kind: "activeMembersChanged" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.readDesktopUnread).toHaveBeenLastCalledWith(
+      { channels: [], threads: false, peers: true },
+      expect.any(AbortSignal),
+    );
     expect(show).not.toHaveBeenCalled();
     a.listener.closed(login.serverUrl, login.userId, false);
   } finally {

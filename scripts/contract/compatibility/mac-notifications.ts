@@ -94,5 +94,11 @@ export async function checkMacNotifications(
     ),
     undefined,
   );
+  await new PostsApi(writer).createPost({
+    createPostRequest: { channelId, message },
+  });
+  const beforeArchive = await unread.read(delta, signal);
+  assert.equal(beforeArchive.mentions, final.mentions + 1);
   await channels.deleteChannel({ channelId });
+  assert.equal((await unread.read(delta, signal)).mentions, final.mentions);
 }

@@ -17,6 +17,10 @@ export type AccountEventSource = {
 
 export type AccountEventListener = {
   opened: (account: AccountEventSource) => void;
+  audience?: (
+    account: AccountEventSource,
+    change: Parameters<NonNullable<Listener[3]>>[0],
+  ) => void;
   notice: (
     account: AccountEventSource,
     notice: Notice,
@@ -84,6 +88,7 @@ function shareAccountEvents(
         },
         (change) => {
           if (change.kind === "policyChanged") policy = change;
+          if (!signal.aborted) listener.audience?.(account, change);
           view?.[3]?.(change);
         },
         (value) => {

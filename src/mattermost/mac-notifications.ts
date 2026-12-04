@@ -23,6 +23,8 @@ type Changes = {
   threads: boolean;
   full: boolean;
   reconcileCards: boolean;
+  peers: boolean;
+  bulkReads: number;
   cleared: ClearFilter[];
   posts: Map<string, Created>;
 };
@@ -31,6 +33,8 @@ const empty = (): Changes => ({
   threads: false,
   full: false,
   reconcileCards: false,
+  peers: false,
+  bulkReads: 0,
   cleared: [],
   posts: new Map(),
 });
@@ -39,7 +43,6 @@ type ClearFilter = {
   post?: string;
   through?: number;
   thread?: string;
-  team?: string;
   threadsOnly?: boolean;
   views?: Record<string, number>;
 };
@@ -72,12 +75,33 @@ function observeAccount(
       (f) =>
         (!f.post || f.post === card.postId) &&
         (!f.channel || f.channel === card.channelId) &&
-        (f.team === undefined || f.team === card.deliveryTeamId) &&
         (f.thread === undefined || f.thread === card.thread) &&
         (!f.threadsOnly || Boolean(card.thread)) &&
         (f.through === undefined ||
           (!card.force && card.createAt <= f.through)),
     );
+  }
+  async function readAfterBulk(card: Card, batch: Changes, checked: number) {
+    if (!card.thread || card.force) return false;
+    while (checked !== batch.bulkReads) {
+      checked = batch.bulkReads;
+      const state = await account.connection.readFollowedThreadState(
+        {
+          rootId: card.thread,
+          teamId: card.deliveryTeamId,
+          channelId: card.channelId,
+        },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (state.lastViewedAt >= card.createAt) return true;
+    }
+    return false;
+  }
+  function confirmThreadReads() {
+    if (processing?.posts.size) processing.bulkReads++;
+    if (pending.posts.size) pending.bulkReads++;
+    pending.reconcileCards = true;
   }
   async function reconcileThreads() {
     type Thread = Parameters<
@@ -123,7 +147,10 @@ function observeAccount(
     try {
       while (
         !signal.aborted &&
-        (pending.full || pending.channels.size || pending.threads)
+        (pending.full ||
+          pending.channels.size ||
+          pending.threads ||
+          pending.peers)
       ) {
         const batch = pending;
         processing = batch;
@@ -132,7 +159,11 @@ function observeAccount(
           const value = await account.connection.readDesktopUnread(
             batch.full
               ? null
-              : { channels: [...batch.channels], threads: batch.threads },
+              : {
+                  channels: [...batch.channels],
+                  threads: batch.threads,
+                  ...(batch.peers && { peers: true }),
+                },
             signal,
           );
           signal.throwIfAborted();
@@ -167,12 +198,15 @@ function observeAccount(
                 signal,
               );
               signal.throwIfAborted();
+              if (!content) continue;
+              const checked = batch.bulkReads;
               if (
-                !content ||
-                reading(content) ||
-                cleared(content, batch.cleared)
+                (checked && (await readAfterBulk(content, batch, 0))) ||
+                cleared(content, batch.cleared) ||
+                reading(content)
               )
                 continue;
+              signal.throwIfAborted();
               const delivered = await invoke<boolean>("post_mac_notification", {
                 rid: account.connection.rid,
                 notice: {
@@ -182,7 +216,10 @@ function observeAccount(
               });
               if (
                 delivered &&
-                (signal.aborted || cleared(content, batch.cleared))
+                (signal.aborted ||
+                  cleared(content, batch.cleared) ||
+                  (batch.bulkReads !== checked &&
+                    (await readAfterBulk(content, batch, checked))))
               ) {
                 dismiss({ post: change.postId });
                 continue;
@@ -270,14 +307,14 @@ function observeAccount(
               threadsOnly: true,
               through: notice.timestamp,
             });
-          else pending.reconcileCards = true;
+          else confirmThreadReads();
         }
         break;
       case "followedThreadsChanged":
         pending.threads = true;
         pending.reconcileCards = true;
         break;
-      case "channelMemberUpdated":
+      case "channelStateChanged":
         pending.channels.add(notice.channelId);
         break;
       case "ownChannelMembership":
@@ -297,7 +334,7 @@ function observeAccount(
     (channels, threads, viewed) => {
       for (const id of channels) pending.channels.add(id);
       pending.threads ||= threads;
-      pending.reconcileCards ||= threads;
+      if (threads) confirmThreadReads();
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
           dismiss({ channel: id, through: time, thread: "" });
@@ -306,6 +343,10 @@ function observeAccount(
   );
   return {
     notice,
+    refreshPeers() {
+      pending.peers = true;
+      schedule();
+    },
     close: () => {
       owner.abort();
       detach();
@@ -365,6 +406,12 @@ export function macNotifications(locale: EntryLanguage) {
     },
     notice(account, event) {
       accounts.get(account.serverUrl)?.notice(event);
+    },
+    audience(account, change) {
+      const session = accounts.get(account.serverUrl);
+      if (change.kind === "activeMembersChanged") session?.refreshPeers();
+      if (change.kind === "teamDeparture" && change.own)
+        session?.notice({ kind: "reconcile" });
     },
     closed(server, user, removed) {
       accounts.get(server)?.close();

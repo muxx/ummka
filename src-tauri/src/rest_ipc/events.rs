@@ -26,7 +26,7 @@ pub(crate) enum Notice {
     },
     OwnChannelMembership(OwnChannelMembership),
     FollowedThreadsChanged,
-    ChannelMemberUpdated {
+    ChannelStateChanged {
         #[serde(rename = "channelId")]
         channel_id: String,
     },
@@ -456,7 +456,7 @@ enum Address {
     Membership(OwnChannelMembership),
     TeamDeparture(String),
     FollowedThreadsChanged,
-    ChannelMemberUpdated(String),
+    ChannelStateChanged(String),
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -593,10 +593,16 @@ impl crate::realtime::EventConsumer for WindowSink {
             return Ok(Some(Address::FollowedThreadsChanged));
         }
         if let Some(channel) = event
+            .archived_channel(self.account.user_id())
+            .map_err(EventConnectionError::Protocol)?
+        {
+            return Ok(Some(Address::ChannelStateChanged(channel)));
+        }
+        if let Some(channel) = event
             .updated_member_channel(self.account.user_id())
             .map_err(EventConnectionError::Protocol)?
         {
-            return Ok(Some(Address::ChannelMemberUpdated(channel)));
+            return Ok(Some(Address::ChannelStateChanged(channel)));
         }
         if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
             return Ok(Some(Address::CollapsePreference(collapsed)));
@@ -738,8 +744,8 @@ impl crate::realtime::EventConsumer for WindowSink {
                     }
                 }
                 Address::FollowedThreadsChanged => Notice::FollowedThreadsChanged,
-                Address::ChannelMemberUpdated(channel_id) => {
-                    Notice::ChannelMemberUpdated { channel_id }
+                Address::ChannelStateChanged(channel_id) => {
+                    Notice::ChannelStateChanged { channel_id }
                 }
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),

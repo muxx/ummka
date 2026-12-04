@@ -206,7 +206,6 @@ pub(crate) struct ClearFilter {
     post: Option<String>,
     through: Option<u64>,
     thread: Option<String>,
-    team: Option<String>,
     threads_only: Option<bool>,
     views: Option<std::collections::BTreeMap<String, u64>>,
 }
@@ -219,7 +218,6 @@ pub(crate) async fn clear_mac_notifications(filter: ClearFilter) -> Result<bool,
         post,
         through,
         thread,
-        team,
         threads_only,
         views,
     } = filter;
@@ -238,9 +236,6 @@ pub(crate) async fn clear_mac_notifications(filter: ClearFilter) -> Result<bool,
     }
     if let Some(thread) = thread {
         filter["thread"] = Value::String(thread);
-    }
-    if let Some(team) = team {
-        filter["team"] = Value::String(team);
     }
     if let Some(true) = threads_only {
         filter["threadsOnly"] = Value::Bool(true);

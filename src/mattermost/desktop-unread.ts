@@ -145,7 +145,11 @@ export function accountDesktopUnread(
     }
   }
   const read = async (
-    changes: { channels: readonly string[]; threads: boolean } | null,
+    changes: {
+      channels: readonly string[];
+      threads: boolean;
+      peers?: boolean;
+    } | null,
     signal: AbortSignal,
   ) => {
     if (!snapshot || !changes) {
@@ -203,17 +207,25 @@ export function accountDesktopUnread(
       const direct = updates.flatMap(({ row }) =>
         row?.channel.type === "D" ? [row] : [],
       );
-      const peers = await activePeers(direct, signal);
-      signal.throwIfAborted();
-      for (const { channel } of direct) {
-        const id = directPartnerId(channel.name ?? "", userId);
-        if (id && !peers.has(id)) snapshot.peers.delete(id);
-      }
-      for (const id of peers) snapshot.peers.add(id);
+      const rows = new Map(snapshot.rows);
       for (const { id, row } of updates) {
-        if (row) snapshot.rows.set(id, row);
-        else snapshot.rows.delete(id);
+        if (row) rows.set(id, row);
+        else rows.delete(id);
       }
+      const peers = await activePeers(
+        changes.peers ? rows.values() : direct,
+        signal,
+      );
+      signal.throwIfAborted();
+      if (changes.peers) snapshot.peers = peers;
+      else {
+        for (const { channel } of direct) {
+          const id = directPartnerId(channel.name ?? "", userId);
+          if (id && !peers.has(id)) snapshot.peers.delete(id);
+        }
+        for (const id of peers) snapshot.peers.add(id);
+      }
+      snapshot.rows = rows;
       snapshot.thread = thread;
     }
     const result = desktopChannelUnread(

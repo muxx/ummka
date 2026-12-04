@@ -89,7 +89,7 @@ export type ChannelEventNotice =
       ageMs: number;
     }
   | { kind: "followedThreadsChanged" }
-  | { kind: "channelMemberUpdated"; channelId: string }
+  | { kind: "channelStateChanged"; channelId: string }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
