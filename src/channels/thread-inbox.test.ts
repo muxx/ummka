@@ -51,6 +51,82 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("bulk verification follows the signed refresh that replaces its held page", async () => {
+  const { account, view } = setup();
+  const page = { items: [row("a")], nextBefore: null };
+  account.readFollowedThreads.mockResolvedValue(page);
+  await view.show("followed");
+  const retired = deferred<Page>(),
+    fresh = deferred<Page>();
+  account.readFollowedThreads
+    .mockReturnValueOnce(retired.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const verified = view.checkReadState(new AbortController().signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const other = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3),
+  );
+  fresh.resolve(page);
+  await other;
+  expect(await verified).toBe(true);
+  retired.resolve(page);
+});
+
+test("an expired bulk verification cancels its pending page and totals and keeps the cached list", async () => {
+  const { account, view } = setup();
+  const cached = page([a], true);
+  account.readFollowedThreads.mockResolvedValue(cached);
+  await view.show("followed");
+  const heldPage = deferred<Page>();
+  const heldTotals = deferred<typeof totals>();
+  account.readFollowedThreads.mockReturnValueOnce(heldPage.promise);
+  account.readFollowedThreadTotals.mockReturnValueOnce(heldTotals.promise);
+  const delivery = new AbortController();
+  const check = view.checkReadState(delivery.signal);
+  await vi.waitFor(() => {
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
+  });
+  const pageSignal = account.readFollowedThreads.mock.calls.at(-1)?.[1];
+  const totalsSignal = account.readFollowedThreadTotals.mock.calls.at(-1)?.[1];
+  try {
+    delivery.abort();
+    expect(await check).toBe(false);
+    expect(pageSignal?.aborted).toBe(true);
+    expect(totalsSignal?.aborted).toBe(true);
+    expect(view.getSnapshot().page.status).not.toBe("loading");
+    expect(view.getSnapshot().totals.status).not.toBe("loading");
+    expect(view.getSnapshot().page.rows?.map((row) => row.id)).toEqual([a.id]);
+  } finally {
+    heldPage.resolve(cached);
+    heldTotals.resolve(totals);
+  }
+});
+
+test("an individual signed receipt replaces the bulk check without an uncertain result", async () => {
+  const { account, view } = setup();
+  const post = row("a");
+  const page = { items: [post], nextBefore: null };
+  account.readFollowedThreads.mockResolvedValue(page);
+  await view.show("followed");
+  const old = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(old.promise);
+  const check = view.checkReadState(new AbortController().signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  await view.confirmRead({
+    ...post,
+    unreadReplies: 0,
+    lastViewedAt: post.lastReplyAt,
+  });
+  expect(await check).toBe(true);
+  old.resolve(page);
+});
+
 test("two deleted roots keep their own positions in Followed and Unread after both lists reopen", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockImplementation(async ({ unread }) =>

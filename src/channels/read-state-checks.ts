@@ -23,7 +23,10 @@ function retryDelay(error: unknown, delay: number) {
 // other notices. A newer check of the same scope replaces the delayed one.
 export function createReadStateChecks(
   owner: AbortSignal,
-  afterPending: (read: () => Promise<void>) => Promise<void>,
+  afterPending: (
+    read: () => Promise<void>,
+    channelIds?: readonly string[],
+  ) => Promise<void>,
   report: (error: unknown) => void,
   onTeamDenied?: () => void,
 ): ReadStateCheck {
@@ -95,16 +98,27 @@ export function createReadStateChecks(
           } finally {
             clearTimeout(timer);
           }
-          delay = Math.min(30_000, delay * 2);
-          await afterPending(async () => {
-            next = await check(active, delay);
-          });
+          if (pause > 0) delay = Math.min(30_000, delay * 2);
+          await afterPending(
+            async () => {
+              next = await check(active, delay);
+            },
+            key.startsWith("channel/")
+              ? [key.slice("channel/".length)]
+              : undefined,
+          );
         }
       } catch (error) {
         if (!active.aborted) throw error;
       } finally {
         finish();
       }
+    }
+    // The account owns this addressed check once the socket delivers it.
+    // Its write barrier must never hold the receipt for the next notice.
+    if (completion === "afterChannelWrites") {
+      void retry(0).catch(report);
+      return;
     }
     let next: number | null;
     try {

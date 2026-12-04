@@ -10,7 +10,7 @@ import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 type Data = TeamSidebar["data"];
 type Category = Data["categories"][number];
 type Channel = Data["channels"][number];
-type Preview = (data: Data) => Data;
+type Preview = (data: Data, snapshot?: TeamSidebar) => Data;
 type Runtime = {
   captureFocus: () => void;
   catalog: SidebarCategoryCatalog;
@@ -22,9 +22,11 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
   limit?: number;
-  write: (signal: AbortSignal) => Promise<unknown>;
+  receiptTimeout?: number;
+  write: (signal: AbortSignal, dispatch: () => void) => Promise<unknown>;
   verify?: (
     signal: AbortSignal,
     runtime: Runtime,
@@ -33,6 +35,7 @@ type Action = {
 };
 type Pending = Action & {
   phase: "writing" | "checking" | "retry";
+  waitingForReceipt?: "queued" | "sent";
   projected: boolean;
   controller: AbortController;
   signal: AbortSignal;
@@ -74,13 +77,26 @@ function reachedReadBoundary(
 
 // Keep the read boundary captured at click time. Messages arriving during a
 // delayed write must still appear unread.
-export function previewRead(channels: Channel[]): Preview {
+export function previewRead(
+  channels: Channel[],
+  observedOrders: NonNullable<TeamSidebar["memberOrders"]>,
+  receipt?: { order: string; times: Record<string, number> },
+): Preview {
   const atClick = new Map(channels.map((room) => [room.id, room]));
-  return (data) => ({
+  return (data, snapshot) => ({
     ...data,
     channels: data.channels.map((row) => {
       const before = atClick.get(row.id);
-      if (!before) return row;
+      if (
+        !before ||
+        BigInt(snapshot?.memberOrders?.[row.id] ?? 0) >
+          BigInt(receipt?.order ?? observedOrders[row.id] ?? 0)
+      )
+        return row;
+      const at = receipt?.times[row.id];
+      if (receipt && at === undefined) return row;
+      const allRead = at === undefined || at >= (before.lastPostAt ?? 0);
+      const rootsRead = at === undefined || at >= (before.lastRootPostAt ?? 0);
       const mentions = (root: boolean) => {
         const mention = root ? "mentionCountRoot" : "mentionCount";
         const read = root ? "msgCountRoot" : "msgCount";
@@ -100,13 +116,18 @@ export function previewRead(channels: Channel[]): Preview {
       };
       return {
         ...row,
-        msgCount: Math.max(row.msgCount ?? 0, before.totalMsgCount ?? 0),
-        msgCountRoot: Math.max(
-          row.msgCountRoot ?? 0,
-          before.totalMsgCountRoot ?? 0,
-        ),
-        mentionCount: mentions(false),
-        mentionCountRoot: mentions(true),
+        lastViewedAt:
+          at === undefined
+            ? row.lastViewedAt
+            : Math.max(row.lastViewedAt ?? 0, at),
+        msgCount: allRead
+          ? Math.max(row.msgCount ?? 0, before.totalMsgCount ?? 0)
+          : row.msgCount,
+        msgCountRoot: rootsRead
+          ? Math.max(row.msgCountRoot ?? 0, before.totalMsgCountRoot ?? 0)
+          : row.msgCountRoot,
+        mentionCount: allRead ? mentions(false) : row.mentionCount,
+        mentionCountRoot: rootsRead ? mentions(true) : row.mentionCountRoot,
       };
     }),
   });
@@ -134,6 +155,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
   async function check(op: Pending) {
     const { signal } = op;
     if (signal.aborted) return finish(op);
+    const waiting = op.waitingForReceipt;
     const runtime = active;
     if (!runtime || signal.aborted) {
       op.phase = "retry";
@@ -143,10 +165,32 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
     op.phase = "checking";
     publish();
     const teamRead = op.target !== "preferences";
+    const reader = op.receiptTimeout ? new AbortController() : undefined;
+    const readSignal = reader
+      ? AbortSignal.any([signal, reader.signal])
+      : signal;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = op.verify
-        ? await op.verify(signal, runtime, publish)
-        : await runtime.catalog.refresh(signal);
+      const reading =
+        op.verify && !waiting
+          ? op.verify(readSignal, runtime, publish)
+          : runtime.catalog.refresh(readSignal);
+      const timeout = op.receiptTimeout;
+      const result =
+        timeout && reader
+          ? await Promise.race([
+              reading,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  const error = new Error("Channel read check timed out");
+                  reader.abort(error);
+                  reject(error);
+                }, timeout);
+              }),
+            ])
+          : await reading;
+      if (waiting !== op.waitingForReceipt) return;
+      readSignal.throwIfAborted();
       if (signal.aborted) return finish(op);
       if (!result) throw Error("Sidebar update was not verified");
       // A reopened workspace must publish the read through its own observer.
@@ -155,8 +199,12 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         return;
       }
       if (typeof result === "function") result();
-      finish(op);
+      if (waiting === "sent") {
+        op.phase = "retry";
+        publish();
+      } else finish(op);
     } catch (error) {
+      if (waiting !== op.waitingForReceipt) return;
       if (signal.aborted) return finish(op);
       const issue = runtime.catalog.failure(error, signal, teamRead);
       // Losing this team does not undo a write or invalidate an account-wide
@@ -172,15 +220,43 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         return;
       }
       op.phase = "retry";
-      op.projected = op.departure?.confirmed() ?? false;
+      op.projected = op.retainPreview?.() ?? op.departure?.confirmed() ?? false;
       publish();
+    } finally {
+      clearTimeout(timer);
+      reader?.abort();
     }
   }
   async function send(op: Pending) {
     const { signal } = op;
     const origin = active?.catalog;
+    const queued = new AbortController();
+    let dispatched = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function armDeadline() {
+      clearTimeout(timer);
+      if (op.receiptTimeout)
+        timer = setTimeout(() => {
+          if (signal.aborted) return;
+          if (!dispatched)
+            queued.abort(new Error("Channel read timed out before dispatch"));
+          op.waitingForReceipt = dispatched ? "sent" : "queued";
+          op.projected = false;
+          op.phase = "retry";
+          publish();
+        }, op.receiptTimeout);
+    }
+    function dispatch() {
+      queued.signal.throwIfAborted();
+      dispatched = true;
+      armDeadline();
+    }
+    armDeadline();
     try {
-      const written = await op.write(signal);
+      const written = await op.write(
+        op.receiptTimeout ? AbortSignal.any([signal, queued.signal]) : signal,
+        dispatch,
+      );
       if (signal.aborted) return finish(op);
       if (written === false) {
         if (active)
@@ -190,6 +266,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       }
     } catch (error) {
       if (signal.aborted) return finish(op);
+      if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);
       if (active && issue !== "closed")
@@ -205,7 +282,11 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         finish(op);
         return;
       }
+    } finally {
+      clearTimeout(timer);
     }
+    op.waitingForReceipt = undefined;
+    op.projected ||= op.retainPreview?.() ?? false;
     await check(op);
   }
   return {
@@ -345,7 +426,7 @@ export function useSidebarActions(
     if (!current) return null;
     let data = current.data;
     for (const op of pending)
-      if (op.projected && op.preview) data = op.preview(data);
+      if (op.projected && op.preview) data = op.preview(data, current);
     return data === current.data ? current : { ...current, data };
   }, [available, sidebar, pending]);
   return {

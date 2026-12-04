@@ -252,6 +252,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::visibility::store_conversation_visibility,
             rest_ipc::sidebar::select_sidebar_channel,
             rest_ipc::sidebar::replace_sidebar_selection,
+            rest_ipc::sidebar::reserve_channel_read_order,
             rest_ipc::sidebar::begin_channel_member_load,
             rest_ipc::sidebar::store_channel_member_counts,
             rest_ipc::sidebar::cancel_channel_member_load,
