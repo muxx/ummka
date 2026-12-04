@@ -151,6 +151,8 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
+import { prepareDesktopPost } from "./desktop-post.ts";
+import { accountDesktopUnread } from "./desktop-unread.ts";
 import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
@@ -967,7 +969,19 @@ export async function openAccountRestConnection(
     acquireOriginal,
   );
   const commands = new CommandsApi(config);
-  const followedThreads = accountFollowedThreads(config, readWhileOpen);
+  type LocalReadChanged = (
+    channels: readonly string[],
+    threads: boolean,
+    viewed?: Record<string, number>,
+  ) => void;
+  const readListeners = new Set<LocalReadChanged>();
+  const notifyDesktopReads: LocalReadChanged = (channels, threads, viewed) => {
+    for (const listener of readListeners) listener(channels, threads, viewed);
+  };
+  const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
+    notifyDesktopReads([], true),
+  );
+  const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
     query: Parameters<typeof followedThreads.readFollowedThreads>[0],
     signal?: AbortSignal,
@@ -1665,6 +1679,7 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
       _viewChannel?: () => string | null,
+      postedAck?: boolean,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -1677,6 +1692,12 @@ export async function openAccountRestConnection(
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
             (notice, delivery) => {
+              if (
+                notice.kind === "threadModeChanged" ||
+                notice.kind === "reconcile" ||
+                notice.kind === "ownChannelMembership"
+              )
+                desktopUnread.invalidatePolicy();
               if (notice.kind === "collapsePreference") {
                 clearImageDisclosure(
                   disclosureScope(canonicalServerUrl(serverUrl), userId),
@@ -1726,6 +1747,11 @@ export async function openAccountRestConnection(
                   incomingTyping.clear();
                 }
               }
+              if (
+                change.kind === "policyChanged" ||
+                (change.kind === "teamDeparture" && change.own)
+              )
+                desktopUnread.invalidatePolicy();
               onAudience?.(change);
             },
             (active) => {
@@ -1733,6 +1759,7 @@ export async function openAccountRestConnection(
               onReader?.(active);
               if (!active) incomingTyping.clear();
             },
+            postedAck,
           ),
         ),
       ).finally(() =>
@@ -1864,6 +1891,43 @@ export async function openAccountRestConnection(
       },
     }),
     ...followedThreads,
+    prepareDesktopPost(
+      change: Parameters<typeof prepareDesktopPost>[2],
+      locale: Parameters<typeof prepareDesktopPost>[3],
+      signal: AbortSignal,
+    ) {
+      return withAbortSignals(
+        [signal, accountLifetime.signal],
+        async (active) =>
+          prepareDesktopPost(
+            config,
+            userId,
+            change,
+            locale,
+            await desktopUnread.context(change.channelId, active),
+            active,
+          ),
+      );
+    },
+    subscribeDesktopReads(listener: LocalReadChanged) {
+      readListeners.add(listener);
+      return () => {
+        readListeners.delete(listener);
+      };
+    },
+    readDesktopThreadMode(signal: AbortSignal) {
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.threadMode(active),
+      );
+    },
+    readDesktopUnread(
+      changes: Parameters<typeof desktopUnread.read>[0],
+      signal: AbortSignal,
+    ) {
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.read(changes, active),
+      );
+    },
     readFollowedThreads: readCheckedThreadPage,
     publishFollowedThreads: readCheckedThreadPage,
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
@@ -2351,6 +2415,7 @@ export async function openAccountRestConnection(
           onNativeSend,
         );
         active.throwIfAborted();
+        notifyDesktopReads(channelIds, false, times);
         return { order, times };
       }, signal);
     },
@@ -2360,8 +2425,8 @@ export async function openAccountRestConnection(
       postId: string,
       collapsedThreads: boolean,
     ) {
-      return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal, {
+      return withAccountLifetime(async (signal) => {
+        const result = await loadChannelMember(teamId, channelId, signal, {
           request: () =>
             channelReads.markPostUnread(
               channelId,
@@ -2369,8 +2434,10 @@ export async function openAccountRestConnection(
               signal,
               collapsedThreads,
             ),
-        }),
-      );
+        });
+        notifyDesktopReads([channelId], true);
+        return result;
+      });
     },
     checkChannelMember(teamId: string, channelId: string) {
       return withAccountLifetime((signal) =>
@@ -2381,7 +2448,8 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (signal) => {
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
-        await channelReads.viewChannel(channelId, signal);
+        const times = await channelReads.viewChannel(channelId, signal);
+        if (channelId) notifyDesktopReads([channelId], false, times);
         return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },
@@ -2397,10 +2465,16 @@ export async function openAccountRestConnection(
       changes: ChannelNotifyProps,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () => updateChannelNotifications(config, channelId, changes, signal),
-        signal,
-      );
+      return readWhileOpen(async () => {
+        const updated = await updateChannelNotifications(
+          config,
+          channelId,
+          changes,
+          signal,
+        );
+        notifyDesktopReads([channelId], false);
+        return updated;
+      }, signal);
     },
     ...accountMentionGroups(config, readWhileOpen),
     readOwnMentionGroups(signal?: AbortSignal) {

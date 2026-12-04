@@ -30,6 +30,43 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
+    pub(crate) fn archived_channel(&self, user: &str) -> Result<Option<String>, StreamError> {
+        if self.name != "channel_deleted"
+            || optional_id(&self.broadcast, "user_id")?.is_some_and(|id| id != user)
+        {
+            return Ok(None);
+        }
+        let id = optional_id(&self.data, "channel_id")?.ok_or(StreamError::InvalidFrame)?;
+        let channel = optional_id(&self.broadcast, "channel_id")?;
+        let team = optional_id(&self.broadcast, "team_id")?;
+        if channel.is_some_and(|broadcast| broadcast != id) || (channel.is_none() && team.is_none())
+        {
+            return Err(StreamError::InvalidFrame);
+        }
+        Ok(Some(id.to_owned()))
+    }
+
+    pub(crate) fn updated_member_channel(&self, user: &str) -> Result<Option<String>, StreamError> {
+        if self.name != "channel_member_updated"
+            || optional_id(&self.broadcast, "user_id")? != Some(user)
+        {
+            return Ok(None);
+        }
+        let raw = self
+            .data
+            .get("channelMember")
+            .and_then(Value::as_str)
+            .ok_or(StreamError::InvalidFrame)?;
+        let member: Map<String, Value> =
+            serde_json::from_str(raw).map_err(|_| StreamError::InvalidFrame)?;
+        if optional_id(&member, "user_id")? != Some(user) {
+            return Ok(None);
+        }
+        optional_id(&member, "channel_id")?
+            .map(|id| Some(id.to_owned()))
+            .ok_or(StreamError::InvalidFrame)
+    }
+
     pub(super) fn installation_broadcast(&self) -> Result<bool, StreamError> {
         Ok(optional_id(&self.broadcast, "user_id")?.is_none()
             && optional_id(&self.broadcast, "team_id")?.is_none()
@@ -127,3 +164,50 @@ impl ServerEvent {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod notify_props_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn member_preferences_only_refresh_the_signed_recipient() {
+        let user = "u".repeat(26);
+        let channel = "c".repeat(26);
+        let mut event = ServerEvent {
+            name: "channel_member_updated".into(),
+            data: Map::from_iter([(
+                "channelMember".into(),
+                Value::String(json!({"channel_id":channel,"user_id":user}).to_string()),
+            )]),
+            broadcast: Map::from_iter([("user_id".into(), Value::String(user.clone()))]),
+        };
+        assert_eq!(event.updated_member_channel(&user).unwrap(), Some(channel));
+        assert_eq!(event.updated_member_channel(&"x".repeat(26)).unwrap(), None);
+        event.data.clear();
+        assert!(event.updated_member_channel(&user).is_err());
+    }
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn public_and_private_archives_refresh_the_committed_channel() {
+        let c = "c".repeat(26);
+        let t = "t".repeat(26);
+        let u = "u".repeat(26);
+        for broadcast in [json!({"team_id": t}), json!({"channel_id": c})] {
+            let frame = ServerEvent {
+                name: "channel_deleted".into(),
+                data: json!({"channel_id":c,"delete_at":200})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                broadcast: broadcast.as_object().unwrap().clone(),
+            };
+            assert_eq!(frame.archived_channel(&u).unwrap(), Some(c.clone()));
+        }
+    }
+}

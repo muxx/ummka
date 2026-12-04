@@ -3718,7 +3718,7 @@ export function ChannelsWorkspace({
       isMobile ||
       account !== connection ||
       account.lifetime.aborted ||
-      teamId !== team.id ||
+      (teamId !== "" && teamId !== team.id) ||
       draftVisible ||
       directoryOpen ||
       document.visibilityState !== "visible" ||

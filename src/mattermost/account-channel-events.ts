@@ -69,6 +69,9 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
+  | { kind: "followedThreadsChanged" }
+  | { kind: "channelStateChanged"; channelId: string; archived: boolean }
+  | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
@@ -153,6 +156,7 @@ async function observe(
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
+  postedAck?: boolean,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -339,6 +343,7 @@ async function observe(
     observerStart = performance.now();
     const stream = invoke<void>("run_channel_observer", {
       ...owner,
+      ...(postedAck && { postedAck }),
       events: new Channel(receive),
     });
     await Promise.race([stream, failure]);
@@ -365,6 +370,7 @@ export function accountChannelEvents(rid: number) {
     onSocket?: (socket: string | null) => void,
     onAudience?: (change: ChannelAudienceChange) => void,
     onReader?: (active: boolean) => void,
+    postedAck?: boolean,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -392,6 +398,7 @@ export function accountChannelEvents(rid: number) {
           appliedAudienceRevision = revision;
         },
         onReader,
+        postedAck,
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;

@@ -29,6 +29,8 @@ pub struct PostAudience {
 #[serde(rename_all = "camelCase")]
 pub struct PostNotificationMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
+    should_ack: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     channel_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_display_name: Option<String>,
@@ -88,6 +90,11 @@ impl ServerEvent {
     fn post_notification_metadata(&self) -> PostNotificationMetadata {
         let text = |key| self.data.get(key).and_then(Value::as_str);
         PostNotificationMetadata {
+            should_ack: self
+                .data
+                .get("should_ack")
+                .and_then(Value::as_bool)
+                .filter(|v| *v),
             channel_kind: text("channel_type")
                 .filter(|kind| matches!(*kind, "O" | "P" | "D" | "G"))
                 .map(str::to_owned),
@@ -199,6 +206,28 @@ mod tests {
                 }
                 assert_eq!(value, expected);
             }
+        }
+    }
+
+    #[test]
+    fn only_a_signed_post_with_an_explicit_true_requests_a_receipt() {
+        for (request, wanted) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("true"), false),
+        ] {
+            let post = json!({"id":POST, "channel_id":CHANNEL});
+            let mut e = frame("posted", post, json!({"channel_id":CHANNEL}));
+            e.data.insert("should_ack".into(), request);
+            assert_eq!(
+                e.channel_post_change(USER)
+                    .unwrap()
+                    .unwrap()
+                    .notification
+                    .unwrap()
+                    .should_ack,
+                wanted.then_some(true)
+            );
         }
     }
 

@@ -118,3 +118,15 @@ fn rejects_partial_personal_receipts_without_broadening_the_scope() {
     event.name = "ignored".into();
     assert_eq!(event.own_read_change(USER), Ok(None));
 }
+
+#[test]
+fn follow_changes_invalidate_only_the_recipient_totals() {
+    let event = frame(
+        "thread_follow_changed",
+        json!({"thread_id":POST,"state":false}),
+        TEAM,
+        "",
+    );
+    assert!(event.own_thread_follow_change(USER).unwrap());
+    assert!(!event.own_thread_follow_change(OTHER).unwrap());
+}

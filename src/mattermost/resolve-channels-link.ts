@@ -5,11 +5,17 @@ import { parseHttpPathUrl } from "./server-url.ts";
 /** Resolve a copied Channels link against the installations currently saved on this device. */
 export async function resolveChannelsLink(
   href: string,
+  recordedServer?: string,
 ): Promise<ChannelsTarget | null> {
   const url = parseHttpPathUrl(href);
   if (!url) return null;
+  const saved = await listInstallations();
+  if (recordedServer !== undefined)
+    return saved.includes(recordedServer)
+      ? parseChannelsLink(recordedServer, url.href)
+      : null;
   let matched = "";
-  for (const base of await listInstallations()) {
+  for (const base of saved) {
     if (
       base.length > matched.length &&
       (url.href === base || url.href.startsWith(`${base}/`))

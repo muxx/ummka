@@ -77,7 +77,7 @@ function accessRefused(outcome: Outcome) {
   return outcome.kind === "refused" && outcome.error.response.status !== 400;
 }
 
-async function missingMembership(error: unknown) {
+export async function missingThreadMembership(error: unknown) {
   if (!(error instanceof ResponseError) || error.response.status !== 404)
     return false;
   const body = await error.response
@@ -369,7 +369,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 const absent =
                   unknown &&
                   unknown.action !== "auto" &&
-                  (await missingMembership(error));
+                  (await missingThreadMembership(error));
                 assertCurrent();
                 if (!absent) {
                   if (root.autoReview?.kind === "observed")

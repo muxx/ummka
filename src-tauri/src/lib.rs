@@ -100,6 +100,18 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             app_updates::download_app_update,
             #[cfg(target_os = "macos")]
             app_updates::install_app_update,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::mac_badges_enabled,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::authorize_mac_notifications,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::post_mac_notification,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::clear_mac_notifications,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::delivered_mac_posts,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::delivered_mac_recipients,
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,
@@ -217,6 +229,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::delivery::dismiss_pending_post,
             rest_ipc::events::prepare_channel_observer,
             rest_ipc::events::send_channel_typing,
+            rest_ipc::events::report_post_notification,
             rest_ipc::events::read_account_event_connection_id,
             rest_ipc::events::set_channel_observer_active,
             rest_ipc::events::run_channel_observer,
@@ -468,33 +481,39 @@ pub fn run() {
     }
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
     let config = rest_ipc::file_export::panel_check::configure(config);
-    build(Builder::default(), config)
-        .expect("could not start ummka")
-        .run(move |app, event| {
-            #[cfg(target_os = "macos")]
-            match event {
-                tauri::RunEvent::Ready => {
-                    window_chrome::install(app).expect("observe the main AppKit window");
-                }
-                tauri::RunEvent::Exit => window_state::save_before_exit(app),
-                _ => {}
+    let app = build(Builder::default(), config).expect("could not start ummka");
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe().ok().is_some_and(|path| {
+        path.ancestors()
+            .any(|parent| parent.extension().is_some_and(|ext| ext == "app"))
+    }) {
+        rest_ipc::mac_notifications::install(app.handle());
+    }
+    app.run(move |app, event| {
+        #[cfg(target_os = "macos")]
+        match event {
+            tauri::RunEvent::Ready => {
+                window_chrome::install(app).expect("observe the main AppKit window");
             }
-            #[cfg(all(feature = "webview-check", target_os = "macos"))]
-            if check_picker
-                && let tauri::RunEvent::ExitRequested {
-                    code: None, api, ..
-                } = event
-            {
-                // Let the fixture verify cancellation after the last window closes.
-                api.prevent_exit();
-                return;
-            }
-            #[cfg(all(target_os = "macos", feature = "webview-check"))]
-            let rejected_control = check_link_window::is_rejected_control(&event);
-            channels_links::receive(app, event);
-            #[cfg(all(target_os = "macos", feature = "webview-check"))]
-            if rejected_control {
-                check_link_window::observe_rejected_control(app);
-            }
-        });
+            tauri::RunEvent::Exit => window_state::save_before_exit(app),
+            _ => {}
+        }
+        #[cfg(all(feature = "webview-check", target_os = "macos"))]
+        if check_picker
+            && let tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+        {
+            // Let the fixture verify cancellation after the last window closes.
+            api.prevent_exit();
+            return;
+        }
+        #[cfg(all(target_os = "macos", feature = "webview-check"))]
+        let rejected_control = check_link_window::is_rejected_control(&event);
+        channels_links::receive(app, event);
+        #[cfg(all(target_os = "macos", feature = "webview-check"))]
+        if rejected_control {
+            check_link_window::observe_rejected_control(app);
+        }
+    });
 }

@@ -165,6 +165,7 @@ test("online retries a failed background login and native retirement replaces th
   await vi.waitFor(() =>
     expect(openAccountRestConnection).toHaveBeenCalledTimes(1),
   );
+  expect(listener.closed).toHaveBeenCalledWith("south", "u", false);
   window.dispatchEvent(new Event("online"));
   await vi.waitFor(() => expect(listener.opened).toHaveBeenCalledTimes(1));
   retired.reject("cancelled");

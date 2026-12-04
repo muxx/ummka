@@ -1,4 +1,5 @@
 export type PostNotificationMetadata = {
+  shouldAck?: boolean;
   channelKind?: "O" | "P" | "D" | "G";
   channelDisplayName?: string;
   senderName?: string;

@@ -39,6 +39,14 @@ fn main() {
                 .compile("ummka_check_finder_drop");
             println!("cargo:rerun-if-changed=native/check/FinderDrop.m");
         }
+        cc::Build::new()
+            .file("native/notifications/MacNotifications.m")
+            .flag("-fobjc-arc")
+            .flag("-Wno-unguarded-availability-new")
+            .compile("ummka_mac_notifications");
+        println!("cargo:rerun-if-changed=native/notifications/MacNotifications.m");
+        println!("cargo:rerun-if-changed=native/notifications/NotificationFilter.h");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");
         println!("cargo:rerun-if-changed=native/pdf/macos/Reader.h");
         println!("cargo:rustc-link-lib=framework=Foundation");
@@ -75,6 +83,12 @@ fn main() {
         "prepare_file_export",
         "save_attachment",
         "cancel_file_export",
+        "mac_badges_enabled",
+        "authorize_mac_notifications",
+        "post_mac_notification",
+        "clear_mac_notifications",
+        "delivered_mac_posts",
+        "delivered_mac_recipients",
         "get_current_account_id",
         "list_account_ids",
         "forget_local_account",
@@ -137,6 +151,7 @@ fn main() {
         "dismiss_pending_post",
         "prepare_channel_observer",
         "send_channel_typing",
+        "report_post_notification",
         "read_account_event_connection_id",
         "set_channel_observer_active",
         "run_channel_observer",

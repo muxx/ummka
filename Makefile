@@ -27,7 +27,12 @@ generate-bindings:
 check-macos-fullscreen-pointer:
 	xcrun clang --analyze -Xanalyzer -analyzer-werror -Xanalyzer -analyzer-output=text -fobjc-arc -Wall -Wextra -Werror scripts/webview-check/macos-fullscreen-pointer.m
 
-check-macos: .check-tools/installed check-macos-fullscreen-pointer
+.check-tools/macos-notification-filter: scripts/webview-check/macos-notification-filter.m src-tauri/native/notifications/NotificationFilter.h
+	@mkdir -p .check-tools
+	xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation $< -o $@
+
+check-macos: .check-tools/installed check-macos-fullscreen-pointer .check-tools/macos-notification-filter
+	.check-tools/macos-notification-filter
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck
 	.check-tools/shellcheck scripts/*.sh
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx

@@ -21,6 +21,24 @@ import {
 } from "./emoji-catalog-fixture-data.ts";
 import { truncateStatusAcknowledgement } from "./own-status-write.ts";
 
+const releaseTeam = `browser-entry-users/me/teams/${"b".repeat(26)}`;
+export const releaseChannelsVisit = `${releaseTeam}/channels`;
+export const dockSnapshotVisits = [
+  releaseChannelsVisit,
+  `${releaseChannelsVisit}/members`,
+  `${releaseChannelsVisit}/categories`,
+  `${releaseTeam}/threads`,
+  "browser-entry-users/me/preferences",
+  "browser-entry-users/me/teams",
+  "browser-entry-users/me/teams/members",
+  "live-config/client",
+  "live-license/client",
+  "live-channels",
+  "live-members",
+  "live-categories",
+  "live-authors",
+];
+
 const team = "Team0123456789012345678901";
 const town = "c".repeat(26);
 const townFile = "h".repeat(26);
@@ -534,42 +552,40 @@ export async function respondToWorkspace(
   ];
   const joinedIds = [town, design, ...additionalRooms.map((room) => room.id)];
   const directIds = [...(visible ? [self] : []), ...groups.map(({ id }) => id)];
+  const rooms = [
+    townRoom,
+    {
+      id: design,
+      team_id: team,
+      type: "P",
+      name: "design",
+      display_name: "Design",
+      delete_at: 0,
+    },
+    ...additionalRooms,
+    ...groups.map(({ id, name, display_name }) => ({
+      id,
+      name,
+      display_name,
+      team_id: "",
+      type: "G",
+      delete_at: 0,
+    })),
+    ...(visible
+      ? [
+          {
+            id: self,
+            team_id: "",
+            type: "D",
+            name: `${member}__${member}`,
+            display_name: "",
+            delete_at: 0,
+          },
+        ]
+      : []),
+  ];
   const routes = new Map<string, unknown>([
-    [
-      `users/me/teams/${team}/channels`,
-      [
-        townRoom,
-        {
-          id: design,
-          team_id: team,
-          type: "P",
-          name: "design",
-          display_name: "Design",
-          delete_at: 0,
-        },
-        ...additionalRooms,
-        ...groups.map(({ id, name, display_name }) => ({
-          id,
-          name,
-          display_name,
-          team_id: "",
-          type: "G",
-          delete_at: 0,
-        })),
-        ...(visible
-          ? [
-              {
-                id: self,
-                team_id: "",
-                type: "D",
-                name: `${member}__${member}`,
-                display_name: "",
-                delete_at: 0,
-              },
-            ]
-          : []),
-      ],
-    ],
+    [`users/me/teams/${team}/channels`, rooms],
     [
       `users/me/teams/${team}/channels/members`,
       [...joinedIds, ...directIds].map((channel_id) => ({
@@ -1006,8 +1022,20 @@ export async function respondToWorkspace(
     visible.favoriteWrites = (visible.favoriteWrites ?? 0) + 1;
     return json(rows, "live-favorite-write");
   }
+  const exactRoom = rooms.find(({ id }) => path === `channels/${id}`);
+  if (exactRoom && req.method === "GET") {
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    return json(
+      exactRoom,
+      exactRoom.id === town ? "dock-town-channel" : "dock-other-channel",
+    );
+  }
   const visited = [...joinedIds, ...directIds].find(
-    (id) => path === `channels/${id}/members/${member}`,
+    (id) =>
+      path === `channels/${id}/members/${member}` ||
+      path === `channels/${id}/members/me`,
   );
   if (visited) {
     assert.equal(req.method, "GET");
@@ -1024,7 +1052,7 @@ export async function respondToWorkspace(
         mention_count_root: 0,
         urgent_mention_count: 0,
       },
-      "channel-visit-member",
+      path.endsWith("/me") ? "dock-other-member" : "channel-visit-member",
     );
   }
   const ownPresence = path === "users/status/ids";
