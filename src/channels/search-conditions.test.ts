@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import {
+  appendSearchFilter,
   changeSearchScope,
   insertSearchValue,
+  mattermostSearchTerms,
   removeSearchConditions,
   searchConditions,
   searchFilterAt,
@@ -61,6 +63,31 @@ test("completes a spaced value from the colon and preserves the next condition",
   const token = searchFilterAt(terms, 5);
   if (!token) throw Error("Missing incomplete author");
   expect(insertSearchValue(terms, token, "bob").terms).toBe("from:bob in:town");
+});
+
+test("refining replaces only the unfinished suffix", () => {
+  expect(appendSearchFilter('release "from:"   -from:"" in:  ', "on:")).toBe(
+    'release "from:"   on:',
+  );
+  expect(appendSearchFilter('release from: "anna"  ', "in:")).toBe(
+    'release from: "anna"  in:',
+  );
+  expect(appendSearchFilter('release "literal from:"', "in:")).toBe(
+    'release "literal from:" in:',
+  );
+});
+
+test("sends single-token flag values unquoted without editing literal phrases or merging their neighbors", () => {
+  expect(
+    mattermostSearchTerms(
+      '"from:literal" -on: "2024-02-29"after:"2024-01-01" before:"2024-03-01" from:"anna" in:"general" ext:"pdf"',
+    ),
+  ).toBe(
+    '"from:literal" -on: 2024-02-29 after:2024-01-01 before:2024-03-01 from:anna in:general ext:pdf',
+  );
+  expect(mattermostSearchTerms('release -"two words" in:"two words"')).toBe(
+    'release -"two words" in:"two words"',
+  );
 });
 
 test("date choices use the calendar even for months without loaded messages", () => {

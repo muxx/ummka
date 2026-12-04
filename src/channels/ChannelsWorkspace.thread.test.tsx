@@ -28,6 +28,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
@@ -45,6 +46,7 @@ import type {
   ComposerDraft,
   DraftLocation,
 } from "../mattermost/native-rest.ts";
+import * as accountRest from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
@@ -69,6 +71,7 @@ import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import * as privateSystem from "./PrivateSystemMessages.tsx";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
@@ -224,6 +227,7 @@ function mount(
     writable?: boolean;
     directDesign?: boolean;
     privateChannel?: boolean;
+    privateReplies?: ReturnType<typeof privateSystem.privateMessages>;
     type?: string;
     second?: boolean;
     presence?: Connection["presence"];
@@ -398,6 +402,7 @@ function mount(
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
+    notifySourceChanged: changes.sourceChanged,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,
@@ -789,6 +794,12 @@ function mount(
     const content = (
       <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
     );
+    if (options.privateReplies)
+      return (
+        <privateSystem.PrivateMessages value={options.privateReplies}>
+          {content}
+        </privateSystem.PrivateMessages>
+      );
     return options.eventSlot || options.workingDrafts ? (
       <ChannelEventTargetContext.Provider value={context}>
         {content}
@@ -2154,7 +2165,9 @@ test.each([
       // A card below the reading line can temporarily make that line unreachable.
       for (const [shrunkenEnd, move, restoredTop] of [
         [120, 0, 160],
+        [120, 80, 40],
         [120, 30, 90],
+        [120, 9, 111],
         [120, 1, 697],
         [120, 0.5, 697],
         [159, 0, 160],
@@ -3258,6 +3271,51 @@ test("the selected platform owns Back only while its thread is open", async () =
   );
   expect(document.activeElement).toBe(opener);
 });
+
+test.each([100, 500])(
+  "a private answer remains visible at thread scroll offset %i",
+  async (offset) => {
+    const personal = privateSystem.privateMessages();
+    mount(true, true, { privateReplies: personal });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText(reply.message);
+    const pane = thread.getByRole("region", { name: "Replies" });
+    let top = offset;
+    const height = () =>
+      1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, height() - 500);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 500),
+    );
+    act(() =>
+      personal.add({ channelId: general, rootId: root.id }, "Images expanded"),
+    );
+    expect(within(pane).getByText("Images expanded")).toBeTruthy();
+    expect(pane.scrollTop).toBe(offset === 500 ? 600 : offset);
+    expect(thread.getAllByText("Images expanded")).toHaveLength(
+      offset === 500 ? 1 : 2,
+    );
+    if (offset === 100) {
+      pane.scrollTop = 600;
+      fireEvent.scroll(pane);
+      expect(thread.getAllByText("Images expanded")).toHaveLength(1);
+    }
+  },
+);
 
 test("the composer preview batches names that occur only in a local draft", async () => {
   const people = ["draft-first", "draft-second"].map((username, index) =>
@@ -7886,6 +7944,131 @@ test.each(["channel", "thread"] as const)(
   },
 );
 
+test.each([
+  { name: "passive clamp", pixels: null },
+  ...(isAndroid
+    ? [
+        { name: "Android at 60 physical pixels", pixels: 60 },
+        { name: "Android at 61 physical pixels", pixels: 61 },
+      ]
+    : []),
+])(
+  "a signed reply preserves the reader's append decision after $name",
+  async ({ pixels }) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const row = (await thread.findByText(reply.message)).closest("article");
+    if (!row) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id: liveReply.postId,
+      userId: foreign,
+      createAt: 300,
+      updateAt: 300,
+      message: "Appended signed reply",
+    };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      replies: [reply, peer],
+    });
+    const zoom = pixels === null ? 1 : 4;
+    vi.stubGlobal("devicePixelRatio", 2.625);
+    let extent = 800;
+    const height = () =>
+      extent + (pane.querySelector(`[data-post-id="${peer.id}"]`) ? 240 : 0);
+    const start = pixels === null ? 160 : 600 - pixels / (2.625 * zoom);
+    let offset = start;
+    Object.defineProperties(pane, {
+      currentCSSZoom: { value: zoom },
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 200 * zoom),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, (start + 20 - offset) * zoom, 390, 80 * zoom),
+    );
+    fireEvent.scroll(pane);
+    if (pixels === null) {
+      extent = 320;
+      pane.scrollTop = start;
+      fireEvent.scroll(pane);
+      expect(offset).toBe(120);
+      extent = 800;
+    }
+    await deliver(liveReply);
+    await thread.findByText(peer.message);
+    expect(offset).toBeCloseTo(pixels === 60 ? 840 : start, 4);
+  },
+);
+
+test.each([
+  { id: "z".repeat(26), at: 200, top: 840 },
+  { id: "a".repeat(26), at: 200, top: 591 },
+  { id: "a".repeat(26), at: 201, top: 840 },
+])(
+  "reconciliation replaces a missing reply tail and respects thread order ($id, $at)",
+  async ({ id, at, top }) => {
+    const { account, openThread, target } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const previous = (await thread.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!previous) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id,
+      userId: foreign,
+      message: "Replacement reply",
+      createAt: at,
+      updateAt: at,
+    };
+    account.readThreadPage.mockResolvedValue({ ...page, replies: [peer] });
+    const height = () =>
+      pane.querySelector(`[data-post-id="${id}"]`) ? 1040 : 800;
+    let offset = 591;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(previous, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 595 - offset, 390, 80),
+    );
+    fireEvent.scroll(pane);
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    await thread.findByText(peer.message);
+    expect(thread.queryByText(reply.message)).toBeNull();
+    expect(offset).toBe(top);
+  },
+);
+
 test("a reopened inbox thread follows only its mounted end after resuming", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");
@@ -8053,7 +8236,11 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     await reopened.findByText(restored.message);
     expect(feed.scrollTop).toBe(600);
     expect(row.getBoundingClientRect().top).toBe(30);
-    feed.scrollTop = feed.scrollHeight;
+    // A later pending row remains last while the new signed reply is inserted before it.
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    feed.scrollTop = feed.scrollHeight - feed.clientHeight - 9;
     fireEvent.scroll(feed);
     received = [...received, following];
     await deliver({
@@ -8146,7 +8333,8 @@ test("a tall latest channel retains its signed tail during and after minimizatio
       scrollHeight: {
         get: () =>
           840 +
-          24 *
+          // Two hidden arrivals leave the reader outside the mobile follow distance.
+          40 *
             [...newcomers, afterRestore].filter(({ id }) =>
               pane.querySelector(`[data-post-id="${id}"]`),
             ).length,
@@ -8449,6 +8637,117 @@ test("the open channel reserves reconciled posts until their own signed addresse
   );
   expect(jump()).toBeNull();
 });
+
+test.each([false, true])(
+  "the unread jump survives snapshot recovery (overflow: %s)",
+  async (overflow) => {
+    const { account, target, pane, peer } = await unreadWorkspace();
+    type Account = Awaited<
+      ReturnType<typeof accountRest.openAccountRestConnection>
+    >;
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const stop = new AbortController();
+    const open = vi
+      .spyOn(accountRest, "openAccountRestConnection")
+      .mockResolvedValue({
+        ...account,
+        lifetime: stop.signal,
+        discardChannelHistory: vi.fn(async () => {}),
+        refreshWorkspaceServerPolicy: async () => true,
+        observeChannelEvents: (apply: typeof receive) => {
+          receive = apply;
+          return new Promise<void>(() => {});
+        },
+        close: async () => {},
+      } as unknown as Account);
+    const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+    const pool = accountEventConnections(listener);
+    try {
+      const lease = await pool.acquire("https://winter.test", foreign);
+      let fail = true;
+      const watching = lease.observeChannelEvents(async (notice, signal) => {
+        if (fail) {
+          fail = false;
+          throw Error("offline");
+        }
+        if (notice.kind === "posts" || notice.kind === "reconcile")
+          await target().apply(notice, signal);
+      }, stop.signal);
+      await act(async () => {
+        if (overflow) {
+          for (let i = 0; i < 125; i++)
+            await receive(
+              {
+                kind: "posts",
+                changes: [
+                  {
+                    kind: "edited",
+                    postId: String(i),
+                    channelId: general,
+                    rootId: null,
+                  },
+                ],
+              },
+              stop.signal,
+            );
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                { ...liveRoot, postId: "own-before", authorId: userId },
+              ],
+            },
+            stop.signal,
+          );
+        }
+        await receive(
+          { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+          stop.signal,
+        );
+        if (overflow) {
+          await receive({ kind: "posts", changes: [liveReply] }, stop.signal);
+          await receive(
+            {
+              kind: "posts",
+              changes: [
+                {
+                  kind: "edited",
+                  postId: "last-edit",
+                  channelId: general,
+                  rootId: null,
+                },
+              ],
+            },
+            stop.signal,
+          );
+        }
+      });
+      expect(listener.notice).toHaveBeenCalledTimes(overflow ? 129 : 1);
+      expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+      const jump = await screen.findByRole(
+        "button",
+        { name: "New messages" },
+        { timeout: 4000 },
+      );
+      const row = screen.getByText(peer.message).closest("article");
+      expect(
+        screen
+          .getByRole("separator", { name: "Unread messages" })
+          .closest("[data-live-unread]")?.nextElementSibling,
+      ).toBe(row);
+      expect(pane.scrollTop).toBe(42);
+      fireEvent.click(jump);
+      expect(document.activeElement).toBe(row);
+      stop.abort();
+      await watching;
+      await lease.close();
+    } finally {
+      stop.abort();
+      pool.close();
+      open.mockRestore();
+    }
+  },
+);
 
 test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {
   const { account, deliver, pane, peer } = await unreadWorkspace({
@@ -10947,6 +11246,15 @@ test("reaction notices schedule exact visible rows across both panes and leave t
   const opened = live.account.refreshLivePostReactions.mock.lastCall?.[0];
   expect(opened).toContainEqual(hiddenAddress);
   expect(opened).not.toContainEqual(otherChannel);
+  live.account.refreshLivePostReactions.mockClear();
+  live.account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  await act(async () => target.apply({ kind: "reconcile" }, target.signal));
+  await waitFor(() =>
+    expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
+      expect.arrayContaining([rootAddress, replyAddress]),
+      target.signal,
+    ),
+  );
 });
 
 test("changing the open root inside one channel cancels the previous focused event read", async () => {
@@ -10988,6 +11296,56 @@ const removedOpenRoot = {
   postId: root.id,
   rootId: null,
 };
+
+test("a signed deletion locks the open draft while history reconciliation is still blocked", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  const pane = within(await openThread());
+  const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const text = "Keep the last line to copy";
+  fireEvent.change(field, { target: { value: text } });
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  account.refreshChannelHistory.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    throw Error("offline");
+  });
+  const mounted = target();
+  const snapshot = mounted
+    .apply({ kind: "reconcile" }, mounted.signal)
+    .catch(() => {});
+  try {
+    await entered.promise;
+    act(() =>
+      account.notifySourceChanged(general, {
+        kind: "deleted",
+        postId: root.id,
+        rootId: null,
+      }),
+    );
+    const locked = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked).toBe(field);
+    expect(locked.readOnly).toBe(true);
+    locked.select();
+    expect(locked.value.slice(locked.selectionStart, locked.selectionEnd)).toBe(
+      text,
+    );
+    expect(
+      pane.getByRole<HTMLButtonElement>("button", { name: "Send message" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.keyDown(locked, { key: "Enter" });
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await act(async () => snapshot);
+  }
+});
 
 test("the current unsaved reply stays selectable after the signed root deletion", async () => {
   const { account, openThread, deliver } = liveWorkspace();
@@ -11628,11 +11986,7 @@ async function invokeOwnAction(
   return opener;
 }
 
-test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
-  const overlay = vi
-    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-    .mockReturnValue(!isAndroid);
-  onTestFinished(() => overlay.mockRestore());
+function readyEditFiles(retainedFileIds: string[] = []) {
   const close = vi.fn(async () => {});
   const file = {
     id: "local-id",
@@ -11653,7 +12007,7 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       },
       read: async () => ({
         files: attached ? [file] : [],
-        retainedFileIds: [],
+        retainedFileIds,
         channelDenial: null,
       }),
       startUpload: async () => file,
@@ -11664,6 +12018,67 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       close,
     };
   });
+  return { openEdit, close };
+}
+
+test.each(["retained", "added"] as const)(
+  "Escape from a %s attachment returns to the unsaved message edit",
+  async (kind) => {
+    const overlay = vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!isAndroid);
+    onTestFinished(() => overlay.mockRestore());
+    const retained = kind === "retained" ? ["a".repeat(26)] : [];
+    const { openEdit } = readyEditFiles(retained);
+    const account = mount(true, true, {
+      contents: { message: root.message, attachments: { fileIds: retained } },
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readPostFiles"]>>>();
+    account.readPostFiles.mockReturnValue(pending.promise);
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(field, { target: { value: "Unfinished edit" } });
+    const form = field.form;
+    if (!form) throw Error("Missing message editor");
+    if (kind === "added")
+      fireEvent.click(
+        await within(form).findByRole("button", { name: "Attach a file" }),
+      );
+    const tile = await waitFor(() => {
+      const button = form.querySelector<HTMLButtonElement>(
+        ".draft-attachment__name",
+      );
+      if (!button) throw Error("Missing attachment tile");
+      return button;
+    });
+    vi.spyOn(tile, "getClientRects").mockReturnValue([
+      new DOMRect(0, 0, 80, 32),
+    ] as unknown as DOMRectList);
+    tile.focus();
+    fireEvent.click(tile);
+    const close = await within(form).findByRole("button", { name: "Close" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
+    expect(field.value).toBe("Unfinished edit");
+    expect(close.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(tile));
+    fireEvent.keyDown(tile, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  },
+);
+
+test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  onTestFinished(() => overlay.mockRestore());
+  const { openEdit, close } = readyEditFiles();
   const account = mount(true, true, {
     directoryPermissions: [...ownPostRights, "upload_file"],
     fileActions: { openEdit },
@@ -15208,10 +15623,206 @@ test("checking a lost reply mark reads membership without another thread or chan
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });
 
+test("a successful discussion mark preserves the visible error for another row", async () => {
+  const account = mount(true, true);
+  const a = inboxRow(account);
+  const b = { ...a, id: "y".repeat(26), message: "Other discussion" };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [a, b].map((post) => ({ ...inboxItem(post), unreadReplies: 0 })),
+    nextBefore: null,
+  });
+  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
+    ...page,
+    root: {
+      ...(rootId === a.id ? a : b),
+      rootId: "",
+      messageSource: undefined,
+    },
+    replies: [
+      {
+        ...reply,
+        id: rootId === a.id ? reply.id : "q".repeat(26),
+        rootId,
+        channelId: a.channelId,
+      },
+    ],
+  }));
+  const failed = deferred<void>(),
+    succeeded = deferred<void>();
+  account.markThreadUnreadFromPost.mockImplementation(
+    async (_team, post, _signal, send) => {
+      send?.();
+      if (post.rootId === a.id) {
+        await failed.promise;
+        throw Error("Lost receipt");
+      }
+      await succeeded.promise;
+      return {
+        id: b.id,
+        lastViewedAt: 199,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      };
+    },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  for (const name of [/Review this build/, /Other discussion/]) {
+    const entry = await screen.findByRole("button", { name });
+    const row = entry.closest("li");
+    if (!row) throw Error("Missing discussion");
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Discussion actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark as unread" }),
+    );
+  }
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2),
+  );
+  await act(async () => failed.resolve());
+  const error = await screen.findByText("The server did not confirm the mark.");
+  const notice = error.closest(".workspace-feedback");
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+  await act(async () => succeeded.resolve());
+  expect(
+    (await screen.findByText("Marked as unread.")).closest(
+      ".workspace-announcement",
+    ),
+  ).toBeTruthy();
+  expect(error.isConnected).toBe(true);
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+});
+
+test.each(["empty", "lost", "lost after leaving Threads"])(
+  "a %s last-reply result restores the confirmed list marker without replacing the preview",
+  async (outcome) => {
+    const account = mount(true, true);
+    const other = inboxRow(account, false, "Other discussion");
+    const post = { ...other, id: "y".repeat(26), message: "Review this build" };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [post, other].map((p) => ({ ...inboxItem(p), unreadReplies: 0 })),
+      nextBefore: null,
+    });
+    const latest = deferred<void>();
+    account.readThreadPage.mockImplementation(async ({ rootId }) => {
+      if (rootId === other.id)
+        return {
+          ...page,
+          root: { ...other, rootId: "", messageSource: undefined },
+          replies: [
+            {
+              ...reply,
+              rootId,
+              channelId: other.channelId,
+              message: "Reply in the other discussion",
+            },
+          ],
+        };
+      await latest.promise;
+      return {
+        ...page,
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies:
+          outcome === "empty"
+            ? []
+            : [{ ...reply, rootId: post.id, channelId: post.channelId }],
+      };
+    });
+    const receipt = deferred<void>();
+    account.markThreadUnreadFromPost.mockImplementationOnce(
+      async (_team, _post, _signal, send) => {
+        send?.();
+        await receipt.promise;
+        throw new Error("Lost receipt");
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    const entry = await screen.findByRole("button", {
+      name: /Review this build/,
+    });
+    const row = entry.closest("li");
+    if (!row) throw Error("Missing discussion");
+    const excerpt = row.querySelector(".inbox-excerpt");
+    expect(excerpt).toBeTruthy();
+    const opener = within(row).getByRole("button", {
+      name: "Discussion actions",
+    });
+    fireEvent.click(opener);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark as unread" }),
+    );
+    expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+    await act(async () => latest.resolve());
+    if (outcome !== "empty") {
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+      if (outcome === "lost") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: /Other discussion/ }),
+        );
+        await within(
+          await screen.findByRole("complementary", { name: "Thread" }),
+        ).findByText("Reply in the other discussion");
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "General" }));
+      }
+      await act(async () => receipt.resolve());
+      if (outcome !== "lost") {
+        expect(
+          screen.queryByText("The server did not confirm the mark."),
+        ).toBeNull();
+        fireEvent.click(
+          await screen.findByRole("button", { name: /^Threads/ }),
+        );
+        await screen.findByRole("button", { name: /Review this build/ });
+        expect(
+          screen.queryByText("The server did not confirm the mark."),
+        ).toBeNull();
+        return;
+      }
+    }
+    expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+    expect(row.querySelector(".inbox-unread-dot")).toBeNull();
+    if (outcome === "empty") expect(document.activeElement).toBe(opener);
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(
+      outcome === "empty" ? 0 : 1,
+    );
+    if (outcome === "lost") {
+      const notice = await screen.findByText(
+        "The server did not confirm the mark.",
+      );
+      expect(row.contains(notice)).toBe(false);
+      fireEvent.click(opener);
+      account.readFollowedThreadState.mockResolvedValueOnce({
+        id: post.id,
+        lastViewedAt: 200,
+        unreadReplies: 0,
+        unreadMentions: 0,
+        following: true,
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Check read status" }),
+      );
+      expect(await screen.findByText("Read status checked.")).toBeTruthy();
+      expect(
+        account.readFollowedThreadState.mock.calls.filter(
+          ([target]) => target.rootId === post.id,
+        ),
+      ).toHaveLength(1);
+      expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce();
+      expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+    }
+  },
+);
+
 test("marking B in the thread list leaves A open at its reading position with its draft", async () => {
   const account = mount(true, true);
   const a = inboxRow(account);
-  const b = { ...a, id: "y".repeat(26), message: "Second discussion" };
+  const b = {
+    ...a,
+    id: "y".repeat(26),
+    message: "Second discussion with a long **formatted** preview",
+  };
   const last = {
     ...reply,
     rootId: b.id,
@@ -15226,18 +15837,22 @@ test("marking B in the thread list leaves A open at its reading position with it
     })),
     nextBefore: null,
   }));
-  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
-    ...page,
-    root: {
-      ...(rootId === a.id ? a : b),
-      rootId: "",
-      messageSource: undefined,
-    },
-    replies:
-      rootId === a.id
-        ? [{ ...reply, rootId: a.id, channelId: a.channelId }]
-        : [last],
-  }));
+  const latest = deferred<void>();
+  account.readThreadPage.mockImplementation(async ({ rootId }) => {
+    if (rootId === b.id) await latest.promise;
+    return {
+      ...page,
+      root: {
+        ...(rootId === a.id ? a : b),
+        rootId: "",
+        messageSource: undefined,
+      },
+      replies:
+        rootId === a.id
+          ? [{ ...reply, rootId: a.id, channelId: a.channelId }]
+          : [last],
+    };
+  });
   const held =
     deferred<Awaited<ReturnType<Connection["markThreadUnreadFromPost"]>>>();
   account.markThreadUnreadFromPost.mockReturnValueOnce(held.promise);
@@ -15277,12 +15892,19 @@ test("marking B in the thread list leaves A open at its reading position with it
   const trigger = within(row).getByRole("button", {
     name: "Discussion actions",
   });
+  const excerpt = within(row).getByText("formatted").closest(".inbox-excerpt");
+  expect(excerpt).toBeTruthy();
   fireEvent.click(trigger);
   fireEvent.click(
     within(
       await screen.findByRole("dialog", { name: "Discussion actions" }),
     ).getByRole("button", { name: "Mark as unread" }),
   );
+  expect(entry.dataset.unread).toBe("true");
+  expect(row.querySelector(".inbox-unread-dot")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
+  expect(account.markThreadUnreadFromPost).not.toHaveBeenCalled();
+  await act(async () => latest.resolve());
   await waitFor(() =>
     expect(account.markThreadUnreadFromPost).toHaveBeenCalledOnce(),
   );
@@ -15291,6 +15913,7 @@ test("marking B in the thread list leaves A open at its reading position with it
     { id: last.id, rootId: b.id, createAt: last.createAt },
   ]);
   expect(within(row).queryByText("1 new reply")).toBeNull();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   marked = true;
   await act(async () =>
     held.resolve({
@@ -15301,6 +15924,7 @@ test("marking B in the thread list leaves A open at its reading position with it
     }),
   );
   expect(await within(row).findByText("1 new reply")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   expect(screen.getByRole("complementary", { name: "Thread" })).toBe(panel);
   expect(within(panel).queryByText(last.message)).toBeNull();
   expect(editor.value).toBe("Draft for A");
@@ -15324,7 +15948,8 @@ test("marking B in the thread list leaves A open at its reading position with it
       await screen.findByRole("dialog", { name: "Discussion actions" }),
     ).getByRole("button", { name: "Mark as read" }),
   );
-  expect(await within(row).findByText("Marked as read.")).toBeTruthy();
+  expect(await screen.findByText("Marked as read.")).toBeTruthy();
+  expect(row.querySelector(".inbox-excerpt")).toBe(excerpt);
   expect(account.markFollowedThreadRead.mock.lastCall?.slice(0, 2)).toEqual([
     team.id,
     b.id,
@@ -16890,7 +17515,10 @@ test.each([
       name: "Search messages",
     });
     expect(keyboard.value).toBe(`in:${value} `);
-    fireEvent.keyDown(keyboard, { key: "Escape" });
+    fireEvent.change(keyboard, { target: { value: "on:2024-02-2" } });
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(keyboard, shortcut);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe("local message draft");
     expect(account.readPostSearchPage).not.toHaveBeenCalled();

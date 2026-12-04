@@ -340,7 +340,8 @@ export function useWorkspaceSearch(
       restoreTrigger.current = { layer: "results", opener: trigger.current };
     setForm(null);
   }
-  function abandonDestination() {
+  function leaveSearchSource() {
+    navigation.beforeSearch?.();
     navigation.cancelOpening();
     clearPosition();
   }
@@ -400,8 +401,6 @@ export function useWorkspaceSearch(
         !isAvailableScope(knownTeams, query.scope?.id ?? null))
     )
       return false;
-    navigation.beforeSearch?.();
-    abandonDestination();
     const focus = options.owner === "results" ? options.focus : undefined;
     const interrupted = !panel && request.current?.owner === "results";
     setIssues((current) => ({
@@ -419,6 +418,7 @@ export function useWorkspaceSearch(
       draft: entry?.query === query ? entry.draft : { current: null },
     };
     if (panel) {
+      leaveSearchSource();
       result.current?.close();
       result.current = null;
       setRestore(null);
@@ -465,6 +465,7 @@ export function useWorkspaceSearch(
         includeDeletedChannels: settings.archivedChannels,
         timeZoneOffsetSeconds: offset,
       });
+      if (!panel) leaveSearchSource();
       result.current?.close();
       result.current = session;
       setRestore(null);
@@ -553,6 +554,7 @@ export function useWorkspaceSearch(
       return true;
     },
     dismiss,
+    closeDialog,
     leaveResults,
     abortPending: navigation.cancelOpening,
     back: open

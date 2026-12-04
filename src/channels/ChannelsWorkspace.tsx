@@ -454,6 +454,7 @@ function signedChannelPage(
   return { removed, forward };
 }
 
+const threadListFeedbackRoute = "thread-list";
 const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
@@ -549,8 +550,9 @@ export function ChannelsWorkspace({
   const appearanceLabel = language === "ru" ? "Оформление" : "Appearance";
   const {
     notice: feedback,
+    announcement: feedbackAnnouncement,
     report: reportFeedback,
-    discardOtherRoute,
+    setActiveRoutes,
   } = useWorkspaceFeedback(connection, team.id);
   const archivePolicy = policy.server.value?.search?.archivedChannels;
   const browser = workspace.messages.browser;
@@ -3339,6 +3341,50 @@ export function ChannelsWorkspace({
         inbox.hideRoot(access.postId, "forbidden");
     },
   );
+  const showDeletedRoot = useEffectEvent(
+    (eventChannel: string, rootId: string) => {
+      const focus = timeline.focus;
+      if (selection && panePost?.id === rootId)
+        inbox.removeOpenedRoot({
+          id: rootId,
+          channelId: eventChannel,
+          createAt: panePost.createAt,
+          rootId: null,
+          deleted: true,
+        });
+      if (
+        !selection &&
+        focus?.focusedReply &&
+        focus.focusedReply === panePost &&
+        focus.requestId === position?.request.requestId
+      )
+        setDeletedAddress({
+          requestId: focus.requestId,
+          post: panePost,
+        });
+      if (eventChannel === chosen)
+        timeline.restrictHistory({
+          kind: "unavailable",
+          postId: rootId,
+        });
+    },
+  );
+  const receiveSourceDeletion = useEffectEvent(
+    (channelId: string, postId: string) => {
+      const reader = eventThread.current;
+      if (
+        connection.lifetime.aborted ||
+        channelId !== eventChannel ||
+        reader?.rootId !== eventRoot ||
+        !reader
+      )
+        return;
+      if (
+        reader.deleteRoot({ kind: "deleted", channelId, postId, rootId: null })
+      )
+        showDeletedRoot(channelId, postId);
+    },
+  );
   const watchedHistoryChannels = JSON.stringify([
     ...new Set([
       ...retainedChannels.keys(),
@@ -3382,6 +3428,11 @@ export function ChannelsWorkspace({
           )
             reserveSignedChannelPage(rows, order);
         },
+        undefined,
+        (change) => {
+          if (change.kind === "deleted" && change.rootId === null)
+            receiveSourceDeletion(channelId, change.postId);
+        },
       ),
     );
     return () => {
@@ -3410,7 +3461,8 @@ export function ChannelsWorkspace({
       postId,
     }));
   });
-  const reactionViewportChanged = useRef<() => void>(undefined);
+  const reactionViewportChanged =
+    useRef<(recheckVisible?: boolean) => void>(undefined);
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
@@ -3459,6 +3511,8 @@ export function ChannelsWorkspace({
       let channelBaseline = channelBefore;
       const threadBefore = activeReader?.getSnapshot();
       const reconcile = notice.kind === "reconcile";
+      const recovered =
+        reconcile && notice.recoverUnreadChannel === eventChannel;
       const addresses = notice.kind === "posts" ? notice.changes : [];
       const channelChanges = addresses.filter(
         (row) =>
@@ -3509,7 +3563,12 @@ export function ChannelsWorkspace({
             onThreadPage(before, received, extendsKnownTail, removed) {
               threadPageCommitted = true;
               threadUnread.record(
-                reconcile ? { kind: "signed-page", removed } : threadChanges,
+                reconcile
+                  ? {
+                      kind: recovered ? "recovered-page" : "signed-page",
+                      removed,
+                    }
+                  : threadChanges,
                 received,
                 before,
                 userId,
@@ -3517,32 +3576,7 @@ export function ChannelsWorkspace({
                 extendsKnownTail,
               );
             },
-            onThreadDeleted(rootId) {
-              const focus = timeline.focus;
-              if (selection && panePost?.id === rootId)
-                inbox.removeOpenedRoot({
-                  id: rootId,
-                  channelId: eventChannel,
-                  createAt: panePost.createAt,
-                  rootId: null,
-                  deleted: true,
-                });
-              if (
-                !selection &&
-                focus?.focusedReply &&
-                focus.focusedReply === panePost &&
-                focus.requestId === position?.request.requestId
-              )
-                setDeletedAddress({
-                  requestId: focus.requestId,
-                  post: panePost,
-                });
-              if (eventChannel === chosen)
-                timeline.restrictHistory({
-                  kind: "unavailable",
-                  postId: rootId,
-                });
-            },
+            onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
             onHistoryAccess(access) {
               signal.throwIfAborted();
               inbox.windows?.restrictWindows(eventChannel, access);
@@ -3556,12 +3590,13 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
-      if (!outcome && channelBaseline && channelChanges.length)
+      if (reconcile && !outcome) reactionViewportChanged.current?.(true);
+      if (!outcome && channelBaseline && (channelChanges.length || recovered))
         channelUnread.record(
-          channelChanges,
-          [...committed.values()].sort(
-            (first, second) => first.createAt - second.createAt,
-          ),
+          recovered ? { kind: "recovered-page" } : channelChanges,
+          [...committed.values()]
+            .filter((row) => !settings.collapsedThreads || !row.rootId)
+            .sort((first, second) => first.createAt - second.createAt),
           channelBaseline.posts,
           userId,
           unreadViewportPosition(timeline.viewport.current, "channel"),
@@ -3696,7 +3731,7 @@ export function ChannelsWorkspace({
       isMobile ||
       account !== connection ||
       account.lifetime.aborted ||
-      teamId !== team.id ||
+      (teamId !== "" && teamId !== team.id) ||
       draftVisible ||
       directoryOpen ||
       document.visibilityState !== "visible" ||
@@ -3736,6 +3771,7 @@ export function ChannelsWorkspace({
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target: OpenEventTarget = {
+      channelId: eventChannel,
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3772,7 +3808,9 @@ export function ChannelsWorkspace({
       previous = new Set();
       schedule();
     }
-    reactionViewportChanged.current = schedule;
+    const checkViewport = (recheckVisible?: boolean) =>
+      recheckVisible ? foreground() : schedule();
+    reactionViewportChanged.current = checkViewport;
     pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
     window.addEventListener("online", foreground);
     document.addEventListener("visibilitychange", foreground);
@@ -3784,12 +3822,19 @@ export function ChannelsWorkspace({
       pane?.removeEventListener("scroll", scroll, true);
       window.removeEventListener("online", foreground);
       document.removeEventListener("visibilitychange", foreground);
-      if (reactionViewportChanged.current === schedule)
+      if (reactionViewportChanged.current === checkViewport)
         reactionViewportChanged.current = undefined;
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
+  }, [
+    eventSlot,
+    eventLocation,
+    eventChannel,
+    retryEvents,
+    connection,
+    timeline.viewport,
+  ]);
 
   const readingBackVisible =
     page === "conversation" &&
@@ -4067,7 +4112,7 @@ export function ChannelsWorkspace({
     event.preventDefault();
     if (event.repeat) return;
     if (search.dialog) {
-      search.back?.();
+      search.closeDialog();
       return;
     }
     search.openInConversation(
@@ -4126,8 +4171,9 @@ export function ChannelsWorkspace({
       online,
       nameFormat: settings?.nameFormat ?? ("username" as const),
       team: team.name,
+      timeZone: own?.timeZone,
     }),
-    [connection, online, settings?.nameFormat, team.name],
+    [connection, online, settings?.nameFormat, team.name, own?.timeZone],
   );
   const mediaPreferences = useMemo(
     () => ({
@@ -4145,10 +4191,13 @@ export function ChannelsWorkspace({
     presentationScope,
     inbox.visible || channel ? displayedTitle : (selectedLabel ?? ""),
   );
-  useLayoutEffect(
-    () => discardOtherRoute(presentationScope),
-    [discardOtherRoute, presentationScope],
-  );
+  useLayoutEffect(() => {
+    setActiveRoutes(
+      inbox.visible
+        ? [presentationScope, threadListFeedbackRoute]
+        : [presentationScope],
+    );
+  }, [setActiveRoutes, presentationScope, inbox.visible]);
   const actions = usePostActionScope(
     presentationScope,
     workspace.serverUrl,
@@ -4459,7 +4508,7 @@ export function ChannelsWorkspace({
   }
   const backWorkspace = workspaceBack();
   useWorkspaceBack(
-    overlayOpen,
+    attachments.backOwner ?? overlayOpen,
     backWorkspace,
     readingBackVisible &&
       !drawerOpener &&
@@ -6191,6 +6240,11 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
+                report: (message, options) =>
+                  reportFeedback(message, {
+                    ...options,
+                    route: threadListFeedbackRoute,
+                  }),
                 account: connection,
                 reads: workspace.threadReads,
                 teamId: team.id,
@@ -6584,7 +6638,7 @@ export function ChannelsWorkspace({
         />
       )}
       <span
-        className="workspace-presence-announcement"
+        className="workspace-announcement"
         aria-live="polite"
         aria-atomic="true"
       >
@@ -6593,14 +6647,9 @@ export function ChannelsWorkspace({
           : undefined}
       </span>
       <WorkspaceFeedback
-        notice={
-          revocationActive ||
-          resultRevocation ||
-          (feedback?.options.route !== undefined &&
-            feedback.options.route !== presentationScope)
-            ? null
-            : feedback
-        }
+        hidden={Boolean(revocationActive || resultRevocation)}
+        notice={feedback}
+        announcement={feedbackAnnouncement}
       />
       {resultRevocation && (
         <FeedbackNotice role="status">

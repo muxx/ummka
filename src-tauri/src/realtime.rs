@@ -3,7 +3,9 @@
 mod account;
 #[cfg(test)]
 pub(crate) use account::tests::check_blocked_typing;
-pub(crate) use account::{EventConsumer, TypingSlot};
+pub(crate) use account::{
+    EventConsumer, NotificationReceipt, NotificationStatus, ReceiptWriter, TypingSlot,
+};
 mod activity;
 pub(crate) use activity::run_groups;
 pub use activity::{EventActivity, EventAvailability};
@@ -104,6 +106,28 @@ impl ServerEvent {
             Some("false") => Some(false),
             _ => None,
         })
+    }
+
+    pub(crate) fn thread_mode_changed(&self, user: &str) -> Result<bool, EventConnectionError> {
+        if !matches!(
+            self.name.as_str(),
+            "preferences_changed" | "preferences_deleted"
+        ) || !self.addressed_to(user)?
+        {
+            return Ok(false);
+        }
+        let malformed = || EventConnectionError::Protocol(StreamError::InvalidFrame);
+        let raw = self
+            .data
+            .get("preferences")
+            .and_then(Value::as_str)
+            .ok_or_else(malformed)?;
+        let preferences: Vec<Value> = serde_json::from_str(raw).map_err(|_| malformed())?;
+        Ok(preferences.iter().any(|pref| {
+            pref["user_id"] == user
+                && pref["category"] == "display_settings"
+                && pref["name"] == "collapsed_reply_threads"
+        }))
     }
 
     pub(crate) fn workspace_policy_changed(&self) -> Result<bool, StreamError> {

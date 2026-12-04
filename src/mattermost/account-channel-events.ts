@@ -1,40 +1,21 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
+import { withAbortSignals } from "../device/abort-signal.ts";
+import type { ChannelPostChange } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
-export type PostNotificationMetadata = {
-  channelKind?: "O" | "P" | "D" | "G";
-  channelDisplayName?: string;
-  senderName?: string;
-  image?: boolean;
-  otherFile?: boolean;
-};
-
-export type ChannelPostChange = {
-  channelId: string;
-  postId: string;
-  rootId: string | null;
-} & (
-  | {
-      kind: "created";
-      authorId?: string;
-      audience: {
-        mentioned: boolean | null;
-        following: boolean | null;
-      };
-      notification: PostNotificationMetadata;
-    }
-  | {
-      kind: "edited" | "deleted";
-      audience?: never;
-      notification?: never;
-      authorId?: never;
-    }
-);
+export type {
+  ChannelPostChange,
+  PostNotificationMetadata,
+} from "./channel-post-event.ts";
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
-  | { kind: "reconcile"; joinedTeams?: string[] };
+  | {
+      kind: "reconcile";
+      joinedTeams?: string[];
+      recoverUnreadChannel?: string;
+    };
 
 export type ChannelReactionNotice = {
   kind: "reactions";
@@ -88,6 +69,9 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
+  | { kind: "followedThreadsChanged" }
+  | { kind: "channelStateChanged"; channelId: string; archived: boolean }
+  | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
@@ -172,6 +156,7 @@ async function observe(
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
+  postedAck?: boolean,
 ) {
   if (signal.aborted) return;
   let active = available();
@@ -283,7 +268,6 @@ async function observe(
       return;
     }
     const attempt = new AbortController();
-    const delivery = AbortSignal.any([signal, attempt.signal]);
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
     // The WebView can suspend channel callbacks after Rust sends the packet.
@@ -305,39 +289,41 @@ async function observe(
     const receivedAt = notice.kind === "typing" ? performance.now() : 0;
     // Resumption can arrive while the cancelled handler is releasing an HTTP request.
     applying = applying.then(async () => {
-      if (delivery.aborted) return;
       try {
-        const receiptId =
-          notice.kind === "ownPostReminderReceipt"
-            ? notice.receiptId
-            : undefined;
-        if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
-          await apply(
-            notice.kind === "typing"
-              ? {
-                  ...notice,
-                  ageMs:
-                    notice.ageMs + Math.trunc(performance.now() - receivedAt),
-                }
-              : notice,
-            delivery,
-          );
-          if (!delivery.aborted && receiptId !== undefined) {
-            reminderReceipts.add(receiptId);
-            if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
-              const oldest = reminderReceipts.values().next().value;
-              if (oldest !== undefined) reminderReceipts.delete(oldest);
+        if (signal.aborted || attempt.signal.aborted) return;
+        await withAbortSignals([signal, attempt.signal], async (delivery) => {
+          const receiptId =
+            notice.kind === "ownPostReminderReceipt"
+              ? notice.receiptId
+              : undefined;
+          if (receiptId === undefined || !reminderReceipts.has(receiptId)) {
+            await apply(
+              notice.kind === "typing"
+                ? {
+                    ...notice,
+                    ageMs:
+                      notice.ageMs + Math.trunc(performance.now() - receivedAt),
+                  }
+                : notice,
+              delivery,
+            );
+            if (!delivery.aborted && receiptId !== undefined) {
+              reminderReceipts.add(receiptId);
+              if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
+                const oldest = reminderReceipts.values().next().value;
+                if (oldest !== undefined) reminderReceipts.delete(oldest);
+              }
             }
           }
-        }
-        if (!delivery.aborted) {
-          await invoke<boolean>("acknowledge_channel_notice", {
-            ...owner,
-            receipt: packet.receipt,
-          });
-        }
+          if (!delivery.aborted) {
+            await invoke<boolean>("acknowledge_channel_notice", {
+              ...owner,
+              receipt: packet.receipt,
+            });
+          }
+        });
       } catch (error) {
-        if (!delivery.aborted) fail(error);
+        if (!signal.aborted && !attempt.signal.aborted) fail(error);
       } finally {
         if (current?.receipt === packet.receipt) current = undefined;
       }
@@ -357,6 +343,7 @@ async function observe(
     observerStart = performance.now();
     const stream = invoke<void>("run_channel_observer", {
       ...owner,
+      ...(postedAck && { postedAck }),
       events: new Channel(receive),
     });
     await Promise.race([stream, failure]);
@@ -383,6 +370,7 @@ export function accountChannelEvents(rid: number) {
     onSocket?: (socket: string | null) => void,
     onAudience?: (change: ChannelAudienceChange) => void,
     onReader?: (active: boolean) => void,
+    postedAck?: boolean,
   ): Promise<void> {
     if (signal.aborted) return Promise.resolve();
     const previous = current;
@@ -410,6 +398,7 @@ export function accountChannelEvents(rid: number) {
           appliedAudienceRevision = revision;
         },
         onReader,
+        postedAck,
       );
     })().finally(() => {
       if (current?.done === done) current = undefined;

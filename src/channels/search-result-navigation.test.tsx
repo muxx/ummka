@@ -20,12 +20,16 @@ import { accountPostCollections } from "../mattermost/account-post-collections.t
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import {
   listInstallations,
   readInstallationSelection,
 } from "../mattermost/installation-registry.ts";
 import { readPostAnchor } from "../mattermost/message-anchors.ts";
-import { getCurrentAccountId } from "../mattermost/native-rest.ts";
+import {
+  getCurrentAccountId,
+  openAccountRestConnection,
+} from "../mattermost/native-rest.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
@@ -610,7 +614,7 @@ test("opens the PDF on the published card addressed from file search and returns
   card.focus();
   fireEvent.click(card);
   await screen.findByRole("document", { name: /Pages of “first.pdf”/u });
-  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile);
+  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile, undefined);
   expect(acquire).not.toHaveBeenCalled();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "first.pdf" })).toBeNull();
@@ -1858,6 +1862,40 @@ test("the header and shortcut scope a conversation reached from Saved messages",
     ).toBeTruthy();
   }
 });
+
+test.each(["cancel", "failure"])(
+  "retains the Saved return route when search preparation ends in %s",
+  async (outcome) => {
+    const { account } = fixture();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Saved root preview/ }),
+    );
+    const back = { name: "Back to saved messages" };
+    await screen.findByRole("button", back);
+    const opener = screen.getByRole("button", {
+      name: "Search in this conversation",
+    });
+    const pending = pendingResult<string>();
+    account.readSearchTimezone.mockReturnValueOnce(pending.promise);
+    fireEvent.click(opener);
+    const form = within(await screen.findByRole("dialog"));
+    fireEvent.click(form.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(account.readSearchTimezone).toHaveBeenCalled());
+    if (outcome === "failure") {
+      await act(async () => pending.reject(Error("unavailable")));
+      await form.findByRole("alert");
+    }
+    fireEvent.click(form.getByRole("button", { name: "Close search" }));
+    if (outcome === "cancel") await act(async () => pending.resolve("UTC"));
+    expect(document.activeElement).toBe(opener);
+    expect(account.readPostSearchPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", back));
+    await screen.findByRole("complementary", { name: "Saved messages" });
+  },
+);
 
 test.each([root, reply])(
   "opens a saved root or collapsed reply by ID, then returns to its scroll position and channel draft $id",
@@ -4181,7 +4219,9 @@ test("opens scoped files from channel info and returns from the message to the s
   const bookmarkDetails = await screen.findByRole("dialog", {
     name: "bookmark.pdf",
   });
-  expect(within(bookmarkDetails).getByText("0 B, empty file")).toBeTruthy();
+  expect(
+    within(bookmarkDetails).getByRole("heading", { name: "bookmark.pdf" }),
+  ).toBeTruthy();
   expect(
     within(bookmarkDetails).queryByRole("button", { name: "Go to message" }),
   ).toBeNull();
@@ -6089,6 +6129,23 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   fireEvent.click(
     await screen.findByRole("button", { name: "Find a channel" }),
   );
+  const replacement = "x".repeat(26);
+  vi.mocked(getDeviceLaunchContext).mockResolvedValue({
+    status: "ready",
+    serverUrl: "https://example.test",
+    userId: replacement,
+    installations: ["https://example.test"],
+  });
+  const next = {
+    ...account,
+    rid: account.rid + 1,
+    lifetime: new AbortController().signal,
+    close: vi.fn(async () => {}),
+    readPostAnchor: vi.fn(),
+  };
+  vi.mocked(openAccountRestConnection).mockResolvedValue(
+    next as unknown as Awaited<ReturnType<typeof openAccountRestConnection>>,
+  );
   const picker = within(
     await screen.findByRole("dialog", { name: "Find a channel" }),
   );
@@ -6097,6 +6154,7 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   });
   fireEvent.click(picker.getByRole("option", { name: "Go to message" }));
   await waitFor(() => expect(account.close).toHaveBeenCalled());
+  expect(next.close).not.toHaveBeenCalled();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });

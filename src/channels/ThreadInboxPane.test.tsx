@@ -776,6 +776,58 @@ test("the header uses the full accessible mention count, an unread dot, or no ma
   ).toBeNull();
 });
 
+for (const tab of ["followed", "unread"] as const) {
+  for (const change of ["insert", "promote"] as const) {
+    test.each([0, 60])(
+      `keeps the top or visible row on ${tab} after ${change} at %i`,
+      async (top) => {
+        const { model, read } = setup();
+        const rows = ["a", "b", "c"].map((key, index) => ({
+          ...item(key, "Discussion " + key),
+          lastReplyAt: 30 - index,
+          unreadReplies: 1,
+        }));
+        read.mockResolvedValueOnce({ items: rows, nextBefore: null });
+        await act(() => model.show(tab));
+        const list = screen.getByRole("tabpanel");
+        vi.spyOn(list, "getClientRects").mockReturnValue({
+          length: 1,
+        } as DOMRectList);
+        const buttons = () =>
+          Array.from(list.querySelectorAll<HTMLElement>("[data-inbox-id]"));
+        for (const row of buttons()) {
+          vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+            () =>
+              new DOMRect(
+                0,
+                buttons().indexOf(row) * 50 - list.scrollTop,
+                160,
+                50,
+              ),
+          );
+        }
+        list.scrollTop = top;
+        const focused = buttons()[1];
+        focused.focus();
+        const first = {
+          ...(change === "insert" ? item("d", "Discussion d") : rows[2]),
+          lastReplyAt: 40,
+          unreadReplies: 1,
+        };
+        read.mockResolvedValueOnce({
+          items: [first, ...rows.filter((row) => row.id !== first.id)],
+          nextBefore: null,
+        });
+        await act(() => model.refreshReadState());
+        expect(buttons()[0]?.dataset.inboxId).toBe(first.id);
+        expect(list.scrollTop).toBe(top === 0 ? 0 : top + 50);
+        expect(document.activeElement).toBe(focused);
+        act(() => model.close());
+      },
+    );
+  }
+}
+
 test("a signed read refresh preserves the reader's new position after returning to a saved link", async () => {
   const thread = item("r", "Returned discussion");
   const place: ThreadInboxPlace = {

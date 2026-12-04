@@ -89,6 +89,7 @@ import {
   checkRequestLink,
 } from "./join-post-target.ts";
 import { checkKnownConversationVisibility } from "./known-conversation-visibility.ts";
+import { checkMacNotifications } from "./mac-notifications.ts";
 import {
   checkChannelRoster,
   checkEmptyTeamDirectory,
@@ -844,6 +845,15 @@ await create(
   `teams/${team.id}/members`,
   { team_id: team.id, user_id: reader.id },
   token,
+);
+await checkMacNotifications(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  reader.id,
+  readerLogin.login_id,
+  team.id,
+  base,
+  readerToken,
 );
 await checkIntegrationImageProxy(
   base,

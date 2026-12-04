@@ -23,6 +23,10 @@ import { groupConversationNavigation } from "../channels/group-conversation-navi
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import {
+  PrivateMessages,
+  privateMessages,
+} from "../channels/PrivateSystemMessages.tsx";
+import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
@@ -45,6 +49,7 @@ import {
   type JoinedTeams,
   orderJoinedTeams,
 } from "../mattermost/joined-teams";
+import type { macNotifications } from "../mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest";
 import type {
   AccountThreadReads,
@@ -102,6 +107,8 @@ export type TeamWorkspace = {
 type Props = {
   serverUrl: string;
   userId: string;
+  openConnection?: typeof openAccountRestConnection;
+  registerReading?: ReturnType<typeof macNotifications>["registerReading"];
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   siteName?: string;
@@ -113,7 +120,7 @@ type Props = {
     changed: Parameters<typeof ServerSignIn>[0]["onAccountChanged"];
   };
   language: EntryLanguage;
-  onSessionEnded: () => void;
+  onSessionEnded: (connection: Connection | null) => void;
   systemPost?: SystemPostRequest;
   opening?: SignedLinkOpening;
   linkNotice?: ReactNode;
@@ -156,6 +163,8 @@ function AccountWindow({
   serverUrl,
   userId,
   claimPreparedConnection,
+  openConnection = openAccountRestConnection,
+  registerReading,
   threadReads,
   siteName,
   deviceServers,
@@ -211,6 +220,7 @@ function AccountWindow({
   const [needsTeam, setNeedsTeam] = useState<SystemPostRequest | null>(null);
   const picker = systemPost !== undefined && needsTeam === systemPost;
   const connection = useRef<Connection | null>(null);
+  const responses = useRef<ReturnType<typeof privateMessages> | null>(null);
   const formatting = useRef<ReturnType<
     typeof observeComposerFormatting
   > | null>(null);
@@ -265,7 +275,19 @@ function AccountWindow({
         }
       : undefined,
   );
-  const { scheduledPosts } = events;
+  const { active: activeReading, scheduledPosts } = events;
+  useLayoutEffect(() => {
+    if (!eventAccount || !registerReading) return;
+    return registerReading(
+      serverUrl,
+      userId,
+      (address) =>
+        activeReading.current?.suppressDesktopNotification({
+          ...address,
+          account: eventAccount,
+        }) ?? false,
+    );
+  }, [activeReading, eventAccount, registerReading, serverUrl, userId]);
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
   useLayoutEffect(() => {
     scheduledPosts.retainForSelection(
@@ -329,6 +351,7 @@ function AccountWindow({
       readScope.current?.close();
       readScope.current = null;
       connection.current = null;
+      responses.current = null;
       readVersion.current++;
       setChoosing(false);
       setFirstChoice(null);
@@ -342,7 +365,7 @@ function AccountWindow({
       setNotice(null);
       try {
         await current.signOutOnDevice();
-        if (!signal.aborted) ended();
+        if (!signal.aborted) ended(current);
       } catch {
         if (!signal.aborted) {
           retryRemoval.current = () => void removeRejectedSession(current);
@@ -358,18 +381,19 @@ function AccountWindow({
       invalidated = true;
       withdraw();
       if (issue === "unauthorized") void removeRejectedSession(acquired);
-      else ended();
+      else ended(acquired);
     };
     async function load() {
       try {
         acquired = await (claimPreparedConnection
           ? claimPreparedConnection()
-          : openAccountRestConnection(serverUrl, userId));
+          : openConnection(serverUrl, userId));
         if (signal.aborted) {
           await acquired.close();
           return;
         }
         connection.current = acquired;
+        responses.current = privateMessages();
         const current = acquired;
         const active = () => connection.current === current && !exiting.current;
         const lifetime = AbortSignal.any([
@@ -404,7 +428,7 @@ function AccountWindow({
         const problem = directoryProblem(error);
         if (problem === "session" || problem === "unauthorized") {
           withdraw();
-          ended();
+          ended(acquired);
         } else {
           setNotice({ issue: "storage", code: problem.code });
           setLoading(false);
@@ -469,7 +493,7 @@ function AccountWindow({
         if (signal.aborted || invalidated || exiting.current) return;
         if (problem === "session") {
           withdraw();
-          ended();
+          ended(acquired);
         } else if (problem === "unauthorized") {
           invalidation.current?.("unauthorized");
         } else if (active()) {
@@ -515,12 +539,14 @@ function AccountWindow({
       readScope.current = null;
       readVersion.current++;
       connection.current = null;
+      responses.current = null;
       if (acquired) void acquired.close().catch(() => {});
     };
   }, [
     serverUrl,
     userId,
     claimPreparedConnection,
+    openConnection,
     reportRead,
     read,
     threadReads,
@@ -549,7 +575,7 @@ function AccountWindow({
           return "cleanup";
         }
       }
-      if (connection.current === current) onSessionEnded();
+      if (connection.current === current) onSessionEnded(current);
     } catch (cause) {
       if (connection.current !== current) return;
       if (mode === "server") throw cause;
@@ -921,38 +947,40 @@ function AccountWindow({
   ) {
     return (
       <ChannelEventTargetContext.Provider value={events}>
-        <ComposerFormattingPreferences value={formatting.current}>
-          {children({
-            serverUrl,
-            userId,
-            team: selected,
-            connection: connection.current,
-            commandCatalog:
-              catalog?.owner === connection.current &&
-              catalog.teamId === selected.id
-                ? catalog.rows
-                : null,
-            bookmarkWrites,
-            threadReads: readScope.current,
-            online,
-            policy,
-            sessionIssue,
-            exit: { cleanup, run: runExit },
-            directoryNotice: notice,
-            directoryCode,
-            checkPersonalRead: personalChecks.current,
-            teamChoice: {
-              teams: orderJoinedTeams(teams, language),
-              select: (team) =>
-                choose(team, {
-                  kind: "workspace",
-                  onAccepted: captureTeamChange(team.id),
-                }),
-            },
-            messages,
-            systemPost,
-          })}
-        </ComposerFormattingPreferences>
+        <PrivateMessages value={responses.current}>
+          <ComposerFormattingPreferences value={formatting.current}>
+            {children({
+              serverUrl,
+              userId,
+              team: selected,
+              connection: connection.current,
+              commandCatalog:
+                catalog?.owner === connection.current &&
+                catalog.teamId === selected.id
+                  ? catalog.rows
+                  : null,
+              bookmarkWrites,
+              threadReads: readScope.current,
+              online,
+              policy,
+              sessionIssue,
+              exit: { cleanup, run: runExit },
+              directoryNotice: notice,
+              directoryCode,
+              checkPersonalRead: personalChecks.current,
+              teamChoice: {
+                teams: orderJoinedTeams(teams, language),
+                select: (team) =>
+                  choose(team, {
+                    kind: "workspace",
+                    onAccepted: captureTeamChange(team.id),
+                  }),
+              },
+              messages,
+              systemPost,
+            })}
+          </ComposerFormattingPreferences>
+        </PrivateMessages>
         {messageDialog}
       </ChannelEventTargetContext.Provider>
     );

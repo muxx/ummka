@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
@@ -8,7 +9,9 @@ import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
+import { accountEventConnections } from "./mattermost/account-event-connections";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { macNotifications } from "./mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
   createThreadReadCoordination,
@@ -23,8 +26,18 @@ type Launch =
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
     });
 
-function prepareAccountConnection(serverUrl: string, userId: string) {
-  const pending = openAccountRestConnection(serverUrl, userId);
+type AccountConnections = ReturnType<typeof accountEventConnections>;
+type RegisterReading = ReturnType<typeof macNotifications>["registerReading"];
+
+function prepareAccountConnection(
+  serverUrl: string,
+  userId: string,
+  accounts: AccountConnections | null,
+) {
+  const pending = (accounts?.acquire ?? openAccountRestConnection)(
+    serverUrl,
+    userId,
+  );
   let unclaimed = true;
   // The result can arrive before the route is ready to handle a rejection.
   void pending.catch(() => {});
@@ -43,6 +56,28 @@ function prepareAccountConnection(serverUrl: string, userId: string) {
 }
 
 export function App({ language }: { language: EntryLanguage }) {
+  const [notifications] = useState(() =>
+    targetPlatform === "darwin" ? macNotifications(language) : null,
+  );
+  const [accounts] = useState(
+    () => notifications && accountEventConnections(notifications.listener),
+  );
+  useEffect(() => () => accounts?.close(), [accounts]);
+  useEffect(() => {
+    if (!notifications) return;
+    const owner = new AbortController();
+    void notifications.reconcileRecipients(owner.signal).catch(() => {
+      if (!owner.signal.aborted)
+        console.warn(
+          "Could not verify the owners of delivered Mac notifications",
+        );
+    });
+    window.addEventListener("focus", notifications.windowFocused);
+    return () => {
+      owner.abort();
+      window.removeEventListener("focus", notifications.windowFocused);
+    };
+  }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -62,6 +97,8 @@ export function App({ language }: { language: EntryLanguage }) {
   return (
     <AppUpdates language={language}>
       <EntryRoute
+        accounts={accounts}
+        registerReading={notifications?.registerReading}
         key={entry.attempt}
         language={language}
         reopen={reopen}
@@ -74,6 +111,8 @@ export function App({ language }: { language: EntryLanguage }) {
   );
 }
 function EntryRoute({
+  accounts,
+  registerReading,
   language,
   reopen,
   recheckPrepared,
@@ -81,6 +120,8 @@ function EntryRoute({
   signedIn,
   threadReads,
 }: {
+  accounts: AccountConnections | null;
+  registerReading?: RegisterReading;
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
@@ -97,8 +138,11 @@ function EntryRoute({
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
-    getDeviceLaunchContext((serverUrl) => {
-      if (active) setPreparingServer(serverUrl);
+    getDeviceLaunchContext((serverUrl, installations) => {
+      if (active) {
+        accounts?.reconcile(installations, serverUrl);
+        setPreparingServer(serverUrl);
+      }
     }).then(
       (result) => {
         if (!active) return;
@@ -106,6 +150,7 @@ function EntryRoute({
           preparation = prepareAccountConnection(
             result.serverUrl,
             result.userId,
+            accounts,
           );
           setPrepared({
             launch: { ...result, claimConnection: preparation.claim },
@@ -114,14 +159,16 @@ function EntryRoute({
         } else setPrepared({ launch: result, routed: false });
       },
       () => {
-        if (active) setPrepared({ launch: "failed", routed: false });
+        if (active) {
+          setPrepared({ launch: "failed", routed: false });
+        }
       },
     );
     return () => {
       active = false;
       preparation?.discard();
     };
-  }, []);
+  }, [accounts]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -156,6 +203,10 @@ function EntryRoute({
     requestAtStart,
   ]);
   const launch = prepared?.routed ? prepared.launch : "reading";
+  useEffect(() => {
+    if (typeof launch === "object" && launch.status === "sign_in_required")
+      accounts?.signedOut(launch.serverUrl);
+  }, [accounts, launch]);
   const text = sessionText[language];
   const address =
     typeof launch === "object" && "serverUrl" in launch
@@ -242,10 +293,16 @@ function EntryRoute({
           <AccountTeamWindow
             serverUrl={launch.serverUrl}
             userId={launch.userId}
+            openConnection={accounts?.acquire}
+            registerReading={registerReading}
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}
-            onSessionEnded={reopen}
+            onSessionEnded={(connection) => {
+              if (connection)
+                accounts?.retire(launch.serverUrl, connection.rid);
+              reopen();
+            }}
             systemPost={request}
             opening={opening}
             linkNotice={notice}

@@ -18,6 +18,7 @@ import { initials } from "./profile-initials.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { SearchMark } from "./SearchMark.tsx";
 import {
+  appendSearchFilter,
   insertSearchValue,
   searchChannelValue,
   searchFilterAt,
@@ -53,8 +54,17 @@ type Props = {
   change: (terms: string) => void;
   close: () => void;
   recent: () => void;
+  validation?: string;
+  inlineClose: ReactNode;
   children: ReactNode;
 };
+function revealFeedback(target: HTMLElement) {
+  const viewport = target.closest(".modal-scroll");
+  const previous = viewport?.scrollTop;
+  target.scrollIntoView?.({ block: "nearest" });
+  return viewport?.scrollTop !== previous;
+}
+
 export function SearchFilterField({
   account,
   input,
@@ -69,6 +79,8 @@ export function SearchFilterField({
   change,
   close,
   recent,
+  inlineClose,
+  validation,
   children,
 }: Props) {
   const text = searchCopy[language];
@@ -81,7 +93,7 @@ export function SearchFilterField({
   const nextCaret = useRef<number | null>(null);
   const token = searchFilterAt(terms, caret);
   const key =
-    !dismissed && !composing && !pending && teamId !== undefined
+    !validation && !dismissed && !composing && !pending && teamId !== undefined
       ? token?.key
       : undefined;
   const prefix = token?.prefix ?? "";
@@ -103,10 +115,8 @@ export function SearchFilterField({
     failed?: boolean;
   } | null>(null);
   useEffect(() => {
-    if (!request) {
-      setReply(null);
-      return;
-    }
+    setReply(null);
+    if (!request) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function read(): Promise<Choice[]> {
@@ -190,7 +200,8 @@ export function SearchFilterField({
     ) ||
       completeDate);
   const rows = exact ? [] : (current?.rows.slice(0, 6) ?? []);
-  const note =
+  const activeOption = rows[index] ? id + "-" + index : undefined;
+  const lookupNote =
     directory && teamId === null
       ? text.manualScope
       : current?.failed
@@ -200,7 +211,23 @@ export function SearchFilterField({
             ? text.invalidDate
             : text.noSuggestions
           : "";
-  const hasChoices = rows.length > 0 || Boolean(note);
+  const note = validation || lookupNote;
+  const feedbackId = activeOption ?? (note ? id + "-status" : undefined);
+  useLayoutEffect(() => {
+    if (!feedbackId) return;
+    const feedback = document.getElementById(feedbackId);
+    const scroll = feedback?.closest(".modal-scroll");
+    if (!feedback || !scroll) return;
+    const reveal = () => {
+      if (document.activeElement === input.current) revealFeedback(feedback);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(scroll);
+    observer.observe(feedback);
+    return () => observer.disconnect();
+  }, [feedbackId, input]);
+  const hasChoices = rows.length > 0 || Boolean(lookupNote);
   useLayoutEffect(() => {
     closeChoices.current = () => {
       if (!hasChoices) return false;
@@ -229,7 +256,7 @@ export function SearchFilterField({
     replace(updated.terms, updated.caret);
   }
   function addFilter(filter: string) {
-    const value = terms + (terms && !/\s$/u.test(terms) ? " " : "") + filter;
+    const value = appendSearchFilter(terms, filter);
     replace(value, value.length);
   }
   const filters = [
@@ -254,11 +281,13 @@ export function SearchFilterField({
             autoComplete="off"
             enterKeyHint="search"
             aria-label={placeholder}
+            aria-invalid={Boolean(validation) || undefined}
+            aria-describedby={validation ? id + "-status" : undefined}
             placeholder={placeholder}
             aria-expanded={rows.length > 0}
             aria-autocomplete="list"
             aria-controls={id}
-            aria-activedescendant={rows[index] ? id + "-" + index : undefined}
+            aria-activedescendant={activeOption}
             value={terms}
             readOnly={pending}
             onSelect={(e) => {
@@ -297,15 +326,18 @@ export function SearchFilterField({
               const next = nextSuggestionIndex(e.key, index, rows.length);
               if (next !== null) {
                 e.preventDefault();
+                if (next === index) {
+                  const selected = document.getElementById(id + "-" + next);
+                  if (selected) revealFeedback(selected);
+                }
                 setIndex(next);
-                document
-                  .getElementById(id + "-" + next)
-                  ?.scrollIntoView?.({ block: "nearest" });
               } else if (
                 (e.key === "Enter" || e.key === "Tab") &&
                 rows[index]
               ) {
                 e.preventDefault();
+                const selected = document.getElementById(id + "-" + index);
+                if (e.repeat || (selected && revealFeedback(selected))) return;
                 completedWithEnter.current = e.key === "Enter";
                 apply(rows[index]);
               } else if (e.key === "ArrowDown" && !terms.trim()) {
@@ -326,9 +358,16 @@ export function SearchFilterField({
             </button>
           )}
         </div>
-        <button type="submit" disabled={pending || teamId === undefined}>
-          {text.run}
+        <button
+          type="submit"
+          aria-label={text.run}
+          title={text.run}
+          disabled={pending || teamId === undefined}
+        >
+          <SearchMark />
+          <span>{text.run}</span>
         </button>
+        {inlineClose}
       </div>
       <div
         role="listbox"
@@ -354,6 +393,13 @@ export function SearchFilterField({
           </button>
         ))}
       </div>
+      <p
+        id={id + "-status"}
+        role="status"
+        className="search-scope-note search-suggestion-status"
+      >
+        {note}
+      </p>
       {children}
       <div className="search-hints">
         <span>{text.refine}</span>
@@ -371,9 +417,6 @@ export function SearchFilterField({
           ))}
         <small>{text.keys}</small>
       </div>
-      <p role="status" className="search-scope-note search-suggestion-status">
-        {note}
-      </p>
     </>
   );
 }

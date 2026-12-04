@@ -10,6 +10,10 @@ import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
+  type PrivateNotice,
+  PrivateSystemMessage,
+} from "./PrivateSystemMessages.tsx";
+import {
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
@@ -46,6 +50,7 @@ function eligibleMemberEvent(post: TimelineMessage) {
 }
 
 type Props = {
+  notices?: readonly PrivateNotice[];
   surface?: PostSurface;
   messages: readonly TimelineMessage[];
   locale: string;
@@ -131,6 +136,7 @@ function continues(
 
 export function TimelineDays({
   messages,
+  notices = [],
   surface = "channel",
   locale,
   timeZone,
@@ -202,13 +208,8 @@ export function TimelineDays({
   const occurrences = new Map<string, number>();
   let day: Day | undefined;
   let previous: ReturnType<typeof groupMember>;
-  for (let index = 0; index < messages.length; index++) {
-    const post = messages[index];
-    if (index === boundary?.index) {
-      day?.rows.push({ node: boundary.node });
-      previous = undefined;
-    }
-    const date = new Date(post.createAt);
+  function dayFor(stamp: number) {
+    const date = new Date(stamp);
     const valid = Number.isFinite(date.getTime());
     const calendar = valid ? formats.key.format(date) : "unknown";
     if (day?.calendar !== calendar) {
@@ -226,6 +227,33 @@ export function TimelineDays({
       };
       days.push(day);
     }
+    return { day, calendar, valid };
+  }
+  let pending = 0;
+  function insertNotices(before: number) {
+    while (pending < notices.length && notices[pending].at < before) {
+      const notice = notices[pending++];
+      dayFor(notice.at).day.rows.push({
+        node: (
+          <PrivateSystemMessage
+            key={`system-${notice.id}`}
+            notice={notice}
+            locale={locale === "ru" ? "ru" : "en"}
+            timeZone={timeZone}
+          />
+        ),
+      });
+      previous = undefined;
+    }
+  }
+  for (let index = 0; index < messages.length; index++) {
+    const post = messages[index];
+    if (index === boundary?.index) {
+      day?.rows.push({ node: boundary.node });
+      previous = undefined;
+    }
+    insertNotices(post.createAt);
+    const { day: currentDay, calendar, valid } = dayFor(post.createAt);
     const presentation = own && timelinePostPresentation(post, own, surface);
     const member = groupMember(presentation?.post ?? post);
     const reading = presentation?.reading?.kind;
@@ -258,6 +286,7 @@ export function TimelineDays({
             !profileGroup.members?.has(next.id)) ||
           !Number.isFinite(new Date(next.createAt).getTime()) ||
           next.createAt < first.createAt ||
+          (notices[pending]?.at ?? Infinity) < next.createAt ||
           formats.key.format(next.createAt) !== calendar ||
           members.has(next.channelEvent.memberId)
         )
@@ -274,7 +303,7 @@ export function TimelineDays({
         if (expanded) {
           for (const id of ids) if (!revealedIds.has(id)) newlyVisible.push(id);
         }
-        day.rows.push({
+        currentDay.rows.push({
           post,
           continuation: false,
           group: {
@@ -288,7 +317,7 @@ export function TimelineDays({
         continue;
       }
     }
-    day.rows.push({
+    currentDay.rows.push({
       post,
       continuation:
         !groupStarts?.has(post.id) &&
@@ -298,6 +327,7 @@ export function TimelineDays({
     });
     previous = valid ? member : undefined;
   }
+  insertNotices(Infinity);
   // Pagination can expose new names in a revealed group. Remember them even
   // if a reply or unread divider later splits them into a different row.
   useLayoutEffect(() => {

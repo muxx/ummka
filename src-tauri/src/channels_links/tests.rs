@@ -193,3 +193,21 @@ fn only_local_main_can_inspect_or_acknowledge_the_first_delivery() {
     assert_eq!(head(), Value::Null);
     assert!(!ack("2"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_notification_queued_before_the_webview_retains_its_server_and_user() {
+    let inbox = ChannelsLinks::default();
+    let server = "https://south.example.test/prefix";
+    let user = "a".repeat(26);
+    let account = crate::sessions::Account::new(server, &user).unwrap();
+    let href = format!("{server}/garden/pl/{}", "b".repeat(26));
+    let url = Url::parse(&href).unwrap();
+    assert_eq!(inbox.offer_notification(&url, &account), Ok(true));
+    let state = inbox.0.lock().unwrap();
+    let delivery = serde_json::to_value(state.links.front().unwrap()).unwrap();
+    assert_eq!(
+        delivery,
+        json!({"id":"1","href":href,"recipient":{"serverUrl":server,"userId":user}})
+    );
+}

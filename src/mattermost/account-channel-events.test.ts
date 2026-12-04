@@ -7,10 +7,12 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
+import { accountEventConnections } from "./account-event-connections.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
 import { sidebarReadsFor } from "./sidebar-read-queue.ts";
@@ -98,6 +100,54 @@ test("a replacement socket delivers a post while a retired catalog check waits f
     await observed;
   }
   expect(read).not.toHaveBeenCalled();
+});
+
+test("acknowledged receipts release their observer abort listeners on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const owner = new AbortController();
+  const add = vi.spyOn(owner.signal, "addEventListener");
+  const remove = vi.spyOn(owner.signal, "removeEventListener");
+  const started = deferred<(packet: unknown) => void>(),
+    stopped = deferred<void>();
+  const receipts: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (op, args) => {
+    if (op === "prepare_channel_observer") return "observer";
+    if (op === "run_channel_observer") {
+      started.resolve(
+        (args as { events: { onmessage(packet: unknown): void } }).events
+          .onmessage,
+      );
+      return stopped.promise;
+    }
+    if (op === "close_channel_observer") stopped.resolve();
+    if (op === "acknowledge_channel_notice")
+      receipts.push((args as { receipt: string }).receipt);
+  });
+  const watching = accountChannelEvents(7).observeChannelEvents(
+    async () => {},
+    owner.signal,
+  );
+  try {
+    const send = await started.promise;
+    const baseline = add.mock.calls.length - remove.mock.calls.length;
+    for (const receipt of ["first", "second", "third"]) {
+      send({
+        kind: "notice",
+        generation: 0,
+        receipt,
+        notice: { kind: "reconcile" },
+      });
+      await vi.waitFor(() => expect(receipts).toContain(receipt));
+      expect(add.mock.calls.length - remove.mock.calls.length).toBe(baseline);
+    }
+  } finally {
+    owner.abort();
+    await watching;
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
 });
 
 test("a replayed reconciliation is acknowledged when the typing writer becomes ready before its receipt", async () => {
@@ -1645,3 +1695,95 @@ test.each([true, false])(
     }
   },
 );
+
+test("an unopened background account confirms the native route before receipts, and verifies a changed policy", async () => {
+  vi.useFakeTimers();
+  const server = "https://south.test";
+  const config = vi
+    .spyOn(workspace, "loadWorkspaceConfiguration")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({
+      server: {
+        collapsedThreads: "disabled",
+        separateUnreads: false,
+        nameFormat: "username",
+        lockNameFormat: false,
+        userStatusesEnabled: true,
+        fileUpload: { kind: "disabled" },
+      },
+      eventAddress: { url: "", securePort: "443" },
+      typing: null,
+    });
+  const held = deferred<void>();
+  let routeAllowed = false;
+  let receive: ((packet: unknown) => void) | undefined;
+  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+  const pool = accountEventConnections(listener);
+  ipc.mockImplementation(async (op, args) => {
+    switch (op) {
+      case "get_current_account_id":
+        return "u".repeat(26);
+      case "open_rest_connection":
+        return 7;
+      case "begin_workspace_policy_load":
+        return 9;
+      case "store_workspace_policy":
+        routeAllowed = true;
+        return "sameInstallation";
+      case "prepare_channel_observer":
+        return "reader";
+      case "run_channel_observer":
+        receive = (args as { events: { onmessage(packet: unknown): void } })
+          .events.onmessage;
+        return held.promise;
+      case "close_channel_observer":
+        held.resolve();
+        return;
+      case "cancel_workspace_policy_load":
+      case "acknowledge_channel_notice":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error("Unexpected IPC " + op);
+    }
+  });
+  try {
+    pool.reconcile(["https://north.test", server], "https://north.test");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(receive).toBeDefined();
+    expect(routeAllowed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(routeAllowed).toBe(true);
+    if (routeAllowed) {
+      receive?.({ kind: "socket", generation: 0, socket: "south" });
+      receive?.({
+        kind: "notice",
+        generation: 0,
+        receipt: "live",
+        notice: created,
+      });
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listener.notice).toHaveBeenCalledOnce();
+    expect(ipc).toHaveBeenCalledWith(
+      "acknowledge_channel_notice",
+      expect.objectContaining({ receipt: "live", rid: 7 }),
+    );
+    routeAllowed = false;
+    receive?.({
+      kind: "audience",
+      socket: "south",
+      generation: 0,
+      revision: 1,
+      policyGeneration: 1,
+      change: { kind: "policyChanged" },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(routeAllowed).toBe(true);
+    expect(config).toHaveBeenCalledTimes(3);
+  } finally {
+    pool.close();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.useRealTimers();
+  }
+});

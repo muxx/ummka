@@ -236,3 +236,25 @@ fn collapse_settings_use_the_confirmed_accounts_preference_event() {
     event.name = "ephemeral_message".into();
     assert_eq!(event.collapse_preference(&own).unwrap(), None);
 }
+
+#[test]
+fn signed_thread_mode_changes_are_separate_from_preview_collapse() {
+    let own = "u".repeat(26);
+    let other = "v".repeat(26);
+    for name in ["preferences_changed", "preferences_deleted"] {
+        let pref = |user: &str, key: &str| json!({"user_id":user, "category":"display_settings","name":key,"value":"off"});
+        let mut event = ServerEvent {
+            name: name.into(),
+            data: serde_json::from_value(json!({"preferences":json!([pref(&own,"collapse_previews"),pref(&other,"collapsed_reply_threads")]).to_string()})).unwrap(),
+            broadcast: serde_json::from_value(json!({"user_id":own})).unwrap(),
+        };
+        assert!(!event.thread_mode_changed(&own).unwrap());
+        event.data.insert(
+            "preferences".into(),
+            json!(json!([pref(&own, "collapsed_reply_threads")]).to_string()),
+        );
+        assert!(event.thread_mode_changed(&own).unwrap());
+        assert!(!event.thread_mode_changed(&other).unwrap());
+        assert_eq!(event.collapse_preference(&own).unwrap(), None);
+    }
+}

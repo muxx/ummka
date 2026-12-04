@@ -17,7 +17,7 @@ import {
 } from "./SearchFilterField.tsx";
 import type { SearchKind } from "./SearchResultsPanel.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
-import { changeSearchScope } from "./search-conditions.ts";
+import { changeSearchScope, searchConditions } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
 import { fullScreenSearch } from "./search-layout.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -232,11 +232,21 @@ export function SearchDialog({
   const recents = useRef<HTMLUListElement>(null);
   const title = useId();
   const [draft, setDraft] = useState(initial);
-  const [needsTerms, setNeedsTerms] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const movedFocus = useRef<string | null>(null);
+  const [validation, setValidation] = useState<{
+    message: string;
+    caret: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!validation) return;
+    input.current?.focus();
+    input.current?.setSelectionRange(validation.caret, validation.caret);
+  }, [validation]);
   const { terms, scope: chosenScope, removed = [] } = draft;
   const changeDraft = useCallback(
     (next: SearchDraft) => {
-      setNeedsTerms(false);
+      setValidation(null);
       retainedDraft.current = next;
       setDraft(next);
     },
@@ -290,12 +300,63 @@ export function SearchDialog({
       modal?.close();
     };
   }, [anchor]);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    const row = input.current?.closest<HTMLElement>(".search-input-row");
+    if (!modal || !row) return;
+    const selector = movedFocus.current;
+    if (selector) modal.querySelector<HTMLElement>(selector)?.focus();
+    movedFocus.current = null;
+    const measure = () => {
+      const style = getComputedStyle(modal);
+      const screen = modal.dataset.layout === "screen";
+      const available = screen
+        ? modal.clientHeight -
+          parseFloat(style.paddingTop) -
+          parseFloat(style.paddingBottom)
+        : parseFloat(style.maxHeight);
+      const queryHeight = row.getBoundingClientRect().height;
+      modal.style.setProperty("--search-row-height", queryHeight + "px");
+      // Use the available space, independent of the content being rearranged.
+      // The fullscreen header can wrap onto two touch rows. Reserve a third
+      // for the query, and four em plus the form gaps for wrapped feedback.
+      const fontSize = parseFloat(style.fontSize);
+      const minimum = screen
+        ? 3 * Math.max(44, 2 * fontSize) + 4 * fontSize + 24
+        : Math.max(120, 7 * fontSize);
+      const inline = available < minimum;
+      if (inline === compact) return;
+      const active = document.activeElement;
+      movedFocus.current = active?.matches(".search-editor-close")
+        ? ".search-editor-close"
+        : active?.matches(".search-kind-switch button")
+          ? `.search-kind-switch [aria-pressed="${active.getAttribute("aria-pressed")}"]`
+          : null;
+      setCompact(inline);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(modal);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [compact]);
   function run(submitted: SearchDraft) {
     const value = submitted.terms.trim();
     if (pending || selected === undefined) return;
     if (!value) {
-      setNeedsTerms(true);
-      input.current?.focus();
+      setValidation({ message: text.enterTerms, caret: 0 });
+      return;
+    }
+    const empty = searchConditions(submitted.terms, true).find(
+      (condition) => condition.key !== "word" && !condition.value.trim(),
+    );
+    if (empty) {
+      const colonEnd = submitted.terms.indexOf(":", empty.start) + 1;
+      const quote = submitted.terms.slice(colonEnd, empty.end).indexOf('"');
+      setValidation({
+        message: text.fillFilter(submitted.terms.slice(empty.start, colonEnd)),
+        caret: colonEnd + quote + 1,
+      });
       return;
     }
     submit(
@@ -307,11 +368,63 @@ export function SearchDialog({
       submitted,
     );
   }
+  const typeSwitch = files && (
+    <fieldset className="search-kind-switch" aria-label={text.open}>
+      {(["posts", "files"] as const).map((k) => (
+        <button
+          key={k}
+          type="button"
+          disabled={pending}
+          aria-pressed={k === kind}
+          tabIndex={k === kind ? 0 : -1}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            changeDraft({
+              terms,
+              scope,
+              kind: k === "posts" ? "files" : "posts",
+              removed,
+            });
+            const other =
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                'button[aria-pressed="false"]',
+              );
+            other?.focus();
+          }}
+          onClick={() => {
+            changeDraft({ terms, scope, kind: k, removed });
+            input.current?.focus();
+          }}
+        >
+          {text[k]}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const closeButton = (
+    <button
+      className="channels-icon-action search-editor-close"
+      type="button"
+      aria-label={text.close}
+      onClick={close}
+    >
+      ×
+    </button>
+  );
+  const header = (
+    <header>
+      <h2 id={title}>{files ? text.title : text.messageTitle}</h2>
+      {typeSwitch}
+      {!compact && closeButton}
+    </header>
+  );
   return (
     <WindowDialog
       presentation="screen"
       ref={dialog}
       className="channels-search-dialog search-query-editor modal-layout"
+      data-compact={compact || undefined}
       aria-labelledby={title}
       onBackdropDismiss={close}
       onCancel={(e) => {
@@ -319,53 +432,7 @@ export function SearchDialog({
         if (!closeChoices.current?.()) close();
       }}
     >
-      <header>
-        <h2 id={title}>{files ? text.title : text.messageTitle}</h2>
-        {files && (
-          <fieldset className="search-kind-switch" aria-label={text.open}>
-            {(["posts", "files"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                disabled={pending}
-                aria-pressed={k === kind}
-                tabIndex={k === kind ? 0 : -1}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-                    return;
-                  event.preventDefault();
-                  changeDraft({
-                    terms,
-                    scope,
-                    kind: k === "posts" ? "files" : "posts",
-                    removed,
-                  });
-                  const other =
-                    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
-                      'button[aria-pressed="false"]',
-                    );
-                  other?.focus();
-                }}
-                onClick={() => {
-                  changeDraft({ terms, scope, kind: k, removed });
-                  input.current?.focus();
-                }}
-              >
-                {text[k]}
-              </button>
-            ))}
-          </fieldset>
-        )}
-
-        <button
-          className="channels-icon-action"
-          type="button"
-          aria-label={text.close}
-          onClick={close}
-        >
-          ×
-        </button>
-      </header>
+      {!compact && header}
       <div className="modal-scroll">
         <search>
           <form
@@ -404,9 +471,12 @@ export function SearchDialog({
               nameFormat={nameFormat}
               roomName={roomName}
               close={close}
+              inlineClose={compact && closeButton}
+              validation={validation?.message}
               recent={() => recents.current?.querySelector("button")?.focus()}
               change={(value) => changeDraft({ terms: value, scope, kind })}
             >
+              {compact && header}
               {selected && (
                 <RecentTerms
                   key={selected.id}
@@ -437,7 +507,6 @@ export function SearchDialog({
                 {text.teamUnavailableChoose}
               </p>
             )}
-            {needsTerms && <p role="status">{text.enterTerms}</p>}
             {issue && <p role="alert">{issue}</p>}
           </form>
         </search>

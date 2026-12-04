@@ -7,6 +7,66 @@ use std::{
     time::Duration,
 };
 
+#[tokio::test]
+async fn requested_notifications_share_the_sequence_with_the_existing_writer() {
+    let (wire, mut observed) = mpsc::channel(4);
+    let sink = Box::pin(futures_util::sink::unfold(
+        wire,
+        |wire, message| async move {
+            wire.send(message).await.unwrap();
+            Ok::<_, EventConnectionError>(wire)
+        },
+    ));
+    let (requests, outgoing) = mpsc::channel(2);
+    let slot = TypingSlot::default();
+    let writer =
+        tokio::spawn(async move { slot.write(EventWriter::new(sink), true, outgoing).await });
+    let next = async |observed: &mut mpsc::Receiver<Message>| {
+        let Some(Message::Text(raw)) = observed.recv().await else {
+            panic!("expected text action")
+        };
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()
+    };
+    assert_eq!(
+        next(&mut observed).await,
+        serde_json::json!({"seq":1,"action":"ping"})
+    );
+    for (seq, status, reason, label) in [
+        (2, NotificationStatus::Success, None, "success"),
+        (
+            3,
+            NotificationStatus::NotSent,
+            Some("too_many_posts".to_owned()),
+            "not_sent",
+        ),
+    ] {
+        let (sent, confirmed) = oneshot::channel();
+        requests
+            .send((
+                NotificationReceipt {
+                    post_id: "p".repeat(26),
+                    status,
+                    reason: reason.clone(),
+                    user_agent: "Ummka (macOS)",
+                },
+                sent,
+            ))
+            .await
+            .unwrap();
+        confirmed.await.unwrap();
+        let mut data = serde_json::json!({"status":label,"post_id":"p".repeat(26),"user_agent":"Ummka (macOS)"});
+        if let Some(reason) = reason {
+            data["reason"] = reason.into();
+        }
+        assert_eq!(
+            next(&mut observed).await,
+            serde_json::json!({"seq":seq,"action":"posted_notify_ack","data":data})
+        );
+    }
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+}
+
 struct GatedSocket {
     started: Option<oneshot::Sender<()>>,
     release: oneshot::Receiver<()>,
@@ -107,7 +167,7 @@ async fn an_already_revoked_request_never_enters_the_sink_or_retires_the_socket(
             reader.next().await;
             Ok(())
         },
-        typing.write(EventWriter::new(writer), false),
+        typing.write(EventWriter::new(writer), false, mpsc::channel(1).1),
     );
     let exercise = async {
         let cancelled = CancellationToken::new();
@@ -170,7 +230,7 @@ pub(crate) async fn check_blocked_typing(
             }
             Ok(())
         },
-        typing.write(EventWriter::new(writer), false),
+        typing.write(EventWriter::new(writer), false, mpsc::channel(1).1),
     );
     let exercise = async {
         let pending = offer();
@@ -217,7 +277,7 @@ async fn write_failure_ends_idle_attempt(resume: bool) {
             reader.next().await;
             Ok(())
         },
-        typing.write(EventWriter::new(writer), resume),
+        typing.write(EventWriter::new(writer), resume, mpsc::channel(1).1),
     ));
     assert!(futures_util::poll!(&mut attempt).is_pending());
     let ack = (!resume).then(|| {

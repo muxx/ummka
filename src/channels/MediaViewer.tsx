@@ -171,13 +171,16 @@ export type GalleryStep = {
 export function ImageStage({
   children,
   step,
+  close,
   language,
 }: {
   children: ReactNode;
   step?: GalleryStep;
+  close: () => void;
   language: EntryLanguage;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
     const change = step?.[direction];
     if (!change) return false;
@@ -203,8 +206,10 @@ export function ImageStage({
     };
     const clamp = (n: number, limit: number) =>
       Math.max(-limit, Math.min(limit, n));
+    const visibleImage = () =>
+      box.querySelector<HTMLImageElement>("img:not([hidden])");
     const paint = () => {
-      const img = box.querySelector("img");
+      const img = visibleImage();
       if (!img) return;
       x = clamp(
         x,
@@ -216,11 +221,29 @@ export function ImageStage({
       );
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
+    const outside = (x: number, y: number) => {
+      const bounds = visibleImage()?.getBoundingClientRect();
+      return (
+        bounds &&
+        (x < bounds.left ||
+          x > bounds.right ||
+          y < bounds.top ||
+          y > bounds.bottom)
+      );
+    };
+    let background = false;
+    let backgroundRelease: { x: number; y: number } | undefined;
     const down = (e: PointerEvent) => {
-      if (e.button !== 0 || !box.querySelector("img")) return;
+      backgroundRelease = undefined;
+      if (
+        e.button !== 0 ||
+        (e.target instanceof Element && e.target.closest("button, a"))
+      )
+        return;
       box.setPointerCapture(e.pointerId);
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 1) {
+        background = !visibleImage() || Boolean(outside(e.clientX, e.clientY));
         startX = e.clientX;
         startY = e.clientY;
         pinched = false;
@@ -234,6 +257,8 @@ export function ImageStage({
     const move = (e: PointerEvent) => {
       const last = points.get(e.pointerId);
       if (!last) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 10)
+        background = false;
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 2 && startDistance) {
         scale = Math.min(
@@ -254,6 +279,10 @@ export function ImageStage({
       if (scale === 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
         navigate(dx < 0 ? "next" : "previous");
       } else if (Math.hypot(dx, dy) < 10) {
+        if (background && (!visibleImage() || outside(e.clientX, e.clientY))) {
+          backgroundRelease = { x: e.clientX, y: e.clientY };
+          return;
+        }
         const now = performance.now();
         if (now - lastTap < 350) {
           scale = scale > 1 ? 1 : 2;
@@ -262,7 +291,23 @@ export function ImageStage({
         } else lastTap = now;
       }
     };
+    const click = (e: MouseEvent) => {
+      const release = backgroundRelease;
+      backgroundRelease = undefined;
+      if (
+        release &&
+        e.detail > 0 &&
+        e.button === 0 &&
+        !e.defaultPrevented &&
+        !(e.target instanceof Element && e.target.closest("button, a")) &&
+        Math.hypot(e.clientX - release.x, e.clientY - release.y) < 10
+      ) {
+        e.stopPropagation();
+        dismiss();
+      }
+    };
     const cancel = (e: PointerEvent) => {
+      backgroundRelease = undefined;
       points.delete(e.pointerId);
       pinched = true;
     };
@@ -270,18 +315,30 @@ export function ImageStage({
       if (e.key === "ArrowLeft" && navigate("previous")) e.preventDefault();
       else if (e.key === "ArrowRight" && navigate("next")) e.preventDefault();
     };
+    // The gallery may promote a sharper decoded image without changing photos.
+    const frames = new MutationObserver(() => {
+      if (scale > 1) paint();
+    });
+    frames.observe(box, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["hidden"],
+    });
     const dialog = box.closest("dialog");
     dialog?.addEventListener("keydown", key);
     box.addEventListener("pointerdown", down);
     box.addEventListener("pointermove", move);
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
+    box.addEventListener("click", click);
     return () => {
+      frames.disconnect();
       dialog?.removeEventListener("keydown", key);
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
+      box.removeEventListener("click", click);
     };
   }, []);
   return (

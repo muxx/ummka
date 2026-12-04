@@ -31,7 +31,10 @@ type Props = {
   download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
   fileId: string;
-  postId: string;
+  postId: string | null;
+  workspace?: number;
+  checkingAccess: boolean;
+  headerAction?: import("react").ReactNode;
   name: string;
   author: string;
   context: string;
@@ -77,6 +80,9 @@ export function PdfReader({
   online,
   fileId,
   postId,
+  headerAction,
+  checkingAccess,
+  workspace,
   name,
   author,
   context,
@@ -114,6 +120,10 @@ export function PdfReader({
     currentlyOnline.current = online;
   }, [online]);
   useEffect(() => {
+    if (workspace !== undefined) {
+      setState({ status: "ready" });
+      return;
+    }
     let live = true,
       initial = true;
     let handle: ReturnType<ReaderConnection["observeOriginal"]>;
@@ -150,7 +160,7 @@ export function PdfReader({
       controller.current?.abort();
       subscriber.current = null;
     };
-  }, [connection, fileId]);
+  }, [connection, fileId, workspace]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry opens a new native document for the same ready file.
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -158,7 +168,7 @@ export function PdfReader({
     let current: PdfDocument | undefined;
     setFailure(null);
     void connection
-      .openCachedPdf(fileId)
+      .openCachedPdf(fileId, workspace)
       .then(async (doc) => {
         if (!live) {
           await doc.close();
@@ -175,7 +185,7 @@ export function PdfReader({
       setOpened(null);
       if (current) void current.close().catch(() => {});
     };
-  }, [connection, fileId, state.status, attempt]);
+  }, [connection, fileId, state.status, attempt, workspace]);
   const failedPage = useCallback(
     (error: unknown) => setFailure(problem(error)),
     [],
@@ -183,9 +193,11 @@ export function PdfReader({
   useEffect(() => {
     if (state.status === "closed" || failure === "closed") closeSelection();
   }, [state.status, failure]);
-  const save = connection.saveCachedAttachment,
-    show = connection.openOriginalInViewer;
-  const hasAction = Boolean(save || show);
+  const save =
+      workspace === undefined ? connection.saveCachedAttachment : undefined,
+    show =
+      workspace === undefined ? connection.openOriginalInViewer : undefined;
+  const hasAction = !checkingAccess && Boolean(save || show);
   async function systemAction() {
     if (controller.current) return;
     setNotice(null);
@@ -262,8 +274,9 @@ export function PdfReader({
     state.status === "cancelled" ||
     state.status === "busy";
   const canObtain =
-    canRetry || state.status === "missing" || failure === "missing";
-  const unreadable = failure && failure !== "missing" && failure !== "closed";
+    workspace === undefined &&
+    (canRetry || state.status === "missing" || failure === "missing");
+  const unreadable = failure && !canObtain && failure !== "closed";
   const stateTitle = useId();
   const stateDetail = useId();
   const stateKey = visible ? "reading" : (failure ?? state.status);
@@ -283,7 +296,7 @@ export function PdfReader({
   let detail: string | undefined;
   if (unreadable) {
     title = text.unreadable;
-    detail = text[failure];
+    detail = failure === "missing" ? text.selectAgain : text[failure];
     if (failure === "invalid" && hasAction)
       detail += ` ${save ? text.saveDamaged : text.openDamaged}`;
   } else if (receiving) {
@@ -316,6 +329,7 @@ export function PdfReader({
       >
         <div className="pdf-title-row">
           <h2 id={heading}>{name}</h2>
+          {headerAction}
           {visible && systemButton(false)}
           {download && !save && (
             <MediaSave name={name} language={language} save={download} />

@@ -35,6 +35,7 @@ import type {
   ThreadInboxModel,
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./thread-inbox.css";
 
@@ -101,7 +102,9 @@ class ThreadInboxPosition extends Component<
     if (previous.rows === rows && previous.countsVisible === countsVisible)
       return null;
     const active = list.ownerDocument.activeElement;
-    const snapshot: PositionSnapshot = { place: listPlace(list) };
+    const snapshot: PositionSnapshot = {
+      place: list.scrollTop <= 0 ? { top: 0, offset: 0 } : listPlace(list),
+    };
     if (previous.rows !== rows && active && list.contains(active)) {
       const buttons = Array.from(
         list.querySelectorAll<HTMLButtonElement>("[data-inbox-id]"),
@@ -230,7 +233,7 @@ export function ThreadInboxPane({
   selected?: string;
   selectionOffset?: number;
   threadOpen?: boolean;
-  readCommands?: ThreadReadCommands;
+  readCommands?: ThreadReadCommands & { report: ReportWorkspaceFeedback };
   compact?: boolean;
   choose: (
     row: ThreadInboxRow,
@@ -262,15 +265,6 @@ export function ThreadInboxPane({
     refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
-  const [markStatus, setMarkStatus] = useState<Record<string, string>>({});
-  function rowStatus(id: string, value: string) {
-    setMarkStatus((old) => {
-      const next = { ...old };
-      if (value) next[id] = value;
-      else delete next[id];
-      return next;
-    });
-  }
   const hourCycle = useAccountHourCycle();
   const dates = useMemo(
     () => ({
@@ -736,6 +730,9 @@ export function ThreadInboxPane({
           <ul className="inbox-rows">
             {rows.map((row, index) => {
               const post = row.post;
+              const unread =
+                row.unreadReplies > 0 ||
+                Boolean(post && state.previewUnread.has(row.id));
               const time = new Date(row.lastReplyAt);
               const profile = post && author(post.userId);
               const name = profile?.name ?? text.person;
@@ -747,7 +744,7 @@ export function ThreadInboxPane({
                     className="inbox-entry"
                     data-inbox-id={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
-                    data-unread={row.unreadReplies > 0 || undefined}
+                    data-unread={unread || undefined}
                     onClick={() => openRow(row, index)}
                     onKeyDown={(event) => {
                       if (event.key !== "ArrowDown" && event.key !== "ArrowUp")
@@ -782,8 +779,7 @@ export function ThreadInboxPane({
                         </span>
                         <span className="inbox-row-heading">
                           <strong className="panel-text--author">{name}</strong>
-                          {(row.unreadMentions > 0 ||
-                            row.unreadReplies > 0) && (
+                          {(row.unreadMentions > 0 || unread) && (
                             <span className="inbox-row-indicator">
                               {row.unreadMentions > 0 ? (
                                 <span
@@ -822,16 +818,7 @@ export function ThreadInboxPane({
                               </time>
                             )}
                         </span>
-                        {markStatus[row.id] ? (
-                          <span
-                            className="inbox-excerpt panel-text--body"
-                            role="status"
-                          >
-                            {markStatus[row.id]}
-                          </span>
-                        ) : (
-                          <Summary post={post} locale={locale} />
-                        )}
+                        <Summary post={post} locale={locale} />
                         <span className="inbox-replies panel-text--secondary">
                           <span
                             className="timeline-participants"
@@ -888,7 +875,7 @@ export function ThreadInboxPane({
                       channelId={post.channelId}
                       online={online}
                       locale={locale}
-                      status={(value) => rowStatus(row.id, value)}
+                      status={readCommands.report}
                     />
                   )}
                 </li>

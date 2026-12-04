@@ -62,6 +62,13 @@ fn number(value: &Value) -> Result<u64, EventConnectionError> {
 }
 
 impl ServerEvent {
+    pub(crate) fn own_thread_follow_change(
+        &self,
+        user: &str,
+    ) -> Result<bool, EventConnectionError> {
+        Ok(self.name == "thread_follow_changed" && self.broadcast_address("user_id")? == user)
+    }
+
     pub fn own_read_change(
         &self,
         user: &str,

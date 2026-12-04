@@ -12,6 +12,25 @@ use std::task::{Context, Poll};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NotificationStatus {
+    Success,
+    NotSent,
+    Error,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct NotificationReceipt {
+    pub post_id: String,
+    pub status: NotificationStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub user_agent: &'static str,
+}
+
+pub(crate) type ReceiptWriter = mpsc::Sender<(NotificationReceipt, oneshot::Sender<()>)>;
+
 struct TypingRequest {
     channel_id: String,
     root_id: Option<String>,
@@ -74,16 +93,23 @@ impl TypingSlot {
         &self,
         mut writer: EventWriter<S>,
         probe_resume: bool,
+        mut receipts: mpsc::Receiver<(NotificationReceipt, oneshot::Sender<()>)>,
     ) -> Result<(), EventConnectionError> {
         if probe_resume {
             writer.send_ping().await?;
         }
         loop {
-            let (offer, receive) = oneshot::channel();
+            let (offer, mut receive) = oneshot::channel();
             self.0.lock().unwrap().waiting = Some(offer);
-            let request = receive
-                .await
-                .map_err(|_| EventConnectionError::ConsumerUnavailable)?;
+            let request = loop {
+                tokio::select! {
+                    request = &mut receive => break request.map_err(|_| EventConnectionError::ConsumerUnavailable)?,
+                    Some((receipt, sent)) = receipts.recv() => {
+                        writer.send_notification_receipt(&receipt).await?;
+                        let _ = sent.send(());
+                    }
+                }
+            };
             if request.generation.is_cancelled() {
                 continue;
             }
@@ -107,6 +133,7 @@ pub(crate) trait EventConsumer {
     type Item;
     const LIMIT: usize;
     const PROBE_RESUME: bool = false;
+    fn receipt_writer(&self, _sender: Option<ReceiptWriter>) {}
     fn connection_id(&self, _id: Option<&str>) {}
     fn socket(&self, _writer: Option<&TypingSlot>) {}
     fn fresh_queue(&self) -> Result<(), EventConnectionError> {
@@ -194,6 +221,7 @@ impl<C: EventConsumer> ActiveConsumer<'_, C> {
 
 impl<C: EventConsumer> Drop for ActiveConsumer<'_, C> {
     fn drop(&mut self) {
+        self.consumer.receipt_writer(None);
         if self.has_identity {
             self.consumer.connection_id(None);
         }
@@ -257,6 +285,7 @@ pub(super) async fn consume_groups<C: EventConsumer>(
             let writer = reader.take_writer();
             let typing = TypingSlot::default();
             let (decoded, mut waiting) = mpsc::channel(C::LIMIT);
+            let (receipts, outgoing) = mpsc::channel(C::LIMIT);
             let writer_slot = &typing;
             let read = async move {
                 let mut active = ActiveConsumer {
@@ -264,6 +293,9 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                     has_identity: false,
                     has_socket: false,
                 };
+                if settings.posted_ack {
+                    consumer.receipt_writer(Some(receipts));
+                }
                 let mut suspended = false;
                 loop {
                     let slot = match decoded.try_reserve() {
@@ -349,7 +381,7 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                 let (read, ()) = tokio::try_join!(async { Ok(read.await) }, acknowledge)?;
                 read
             };
-            consume_with_typing(events, typing.write(writer, probe_resume)).await
+            consume_with_typing(events, typing.write(writer, probe_resume, outgoing)).await
         })
         .await
 }

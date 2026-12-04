@@ -1,13 +1,19 @@
 {
   "identifier": "muxx.ummka",
   "build": {
-    "beforeBundleCommand": "sh scripts/build-macos-pdf.sh"
+    "beforeBundleCommand": "sh scripts/build-macos-resources.sh"
   },
   "bundle": {
     "macOS": {
       "signingIdentity": "-",
       "infoPlist": "native/ummka-url.plist",
       "files": {
+        "Resources/bing.caf": "target/mac-notification-sounds/bing.caf",
+        "Resources/crackle.caf": "target/mac-notification-sounds/crackle.caf",
+        "Resources/down.caf": "target/mac-notification-sounds/down.caf",
+        "Resources/hello.caf": "target/mac-notification-sounds/hello.caf",
+        "Resources/ripple.caf": "target/mac-notification-sounds/ripple.caf",
+        "Resources/upstairs.caf": "target/mac-notification-sounds/upstairs.caf",
         "XPCServices/Reader.xpc": "target/pdf-reader/Reader.xpc"
       }
     }

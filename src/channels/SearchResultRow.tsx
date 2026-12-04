@@ -5,7 +5,7 @@ import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
-  ChannelFileDetails,
+  ChannelFilePreview,
 } from "./PublishedAttachments.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import {
@@ -269,7 +269,7 @@ export function SearchFileResult({
         )}
       </button>
       {viewer && (
-        <ChannelFileDetails
+        <ChannelFilePreview
           previewContext={where}
           row={id}
           file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}

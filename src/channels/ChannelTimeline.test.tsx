@@ -13,9 +13,11 @@ import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { createLiveUnread } from "./live-unread.ts";
+import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
+import * as scrollRange from "./timeline-scroll-range.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -54,6 +56,106 @@ function post(
 function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
+
+test("a private response stays beside the channel composer until the reader returns to the end", () => {
+  const personal = privateMessages();
+  render(
+    <PrivateMessages value={personal}>
+      <ChannelTimeline {...base} page={page(post("visible", 1))} />
+    </PrivateMessages>,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 1000 },
+    clientHeight: { value: 500 },
+  });
+  pane.scrollTop = 100;
+  fireEvent.scroll(pane);
+  act(() => personal.add({ channelId: base.channelId }, "Images collapsed"));
+  expect(screen.getAllByText("Images collapsed")).toHaveLength(2);
+  expect(pane.scrollTop).toBe(100);
+  pane.scrollTop = 500;
+  fireEvent.scroll(pane);
+  expect(screen.getByText("Images collapsed").closest("section")).toBe(pane);
+});
+
+test.each([
+  "following",
+  "near append",
+  "near reflow",
+  "reader moved",
+  "historical",
+  "hidden",
+] as const)(
+  "a card grows and a post arrives before resize delivery: %s",
+  (scenario) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("timeline-frame")
+          ? new DOMRect(0, 0, 500, 320)
+          : new DOMRect();
+      },
+    );
+    const first = post("original", 1);
+    const window = (append: boolean) => ({
+      ...page(...(append ? [post("arrival", 2), first] : [first])),
+      newer:
+        scenario === "historical"
+          ? { kind: "more" as const, postId: first.id }
+          : end,
+    });
+    const view = render(<ChannelTimeline {...base} page={window(false)} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    let top = 480;
+    let height = 800;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 320 },
+      scrollHeight: {
+        get: () =>
+          height + (pane.querySelector('[data-post-id="arrival"]') ? 48 : 0),
+      },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, pane.scrollHeight - 320);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 500, 320),
+    );
+    const row = within(pane).getByRole("article");
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, -top, 500, height),
+    );
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (el, requested) => Math.min(requested, el.scrollHeight - el.clientHeight),
+    );
+    const near = scenario === "near append" || scenario === "near reflow";
+    if (near) top -= 9;
+    fireEvent.scroll(pane);
+    height += 120;
+    if (scenario === "reader moved") top -= 80;
+    if (scenario === "hidden")
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        offline
+        page={window(scenario !== "near reflow")}
+      />,
+    );
+    expect(top).toBe(
+      scenario === "following" || scenario === "near append"
+        ? 648
+        : scenario === "near reflow"
+          ? 471
+          : scenario === "reader moved"
+            ? 400
+            : 480,
+    );
+  },
+);
 
 test("opens a known discussion without inventing a count for cached replies", () => {
   const event = { ...post("rename", 1), type: "system_displayname_change" };

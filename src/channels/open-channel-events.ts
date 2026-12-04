@@ -15,7 +15,7 @@ import type {
 } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-import { temporaryHistoryFailure } from "./workspace-data.ts";
+import { channelPageSize, temporaryHistoryFailure } from "./workspace-data.ts";
 
 type Scope = {
   channelId: string;
@@ -193,6 +193,13 @@ export async function applyOpenChannelEvents(
     if (!(await readLatest())) return "forbidden";
   }
   if (notice.kind === "reconcile") {
+    if (!scope.threadOnly && notice.recoverUnreadChannel === channelId)
+      await refresh({
+        ...query,
+        kind: "unread",
+        older: channelPageSize / 2,
+        newer: channelPageSize / 2,
+      });
     const rows = page?.posts.filter((post) => visible.has(post.id)) ?? [];
     if (rows.length) {
       try {

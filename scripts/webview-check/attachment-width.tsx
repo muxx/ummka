@@ -9,9 +9,14 @@ import {
 
 const channelId = "c".repeat(26),
   fileId = "f".repeat(26);
-const name = "longfilename".repeat(32) + ".txt";
+const name = "longfilename".repeat(32) + ".md";
 const context = "UnbrokenChannelName".repeat(32);
 const connection = {
+  async readMessageDocument(_post: string | null, file: string) {
+    return file === fileId
+      ? "---\nstate: ready\n---\n# Sample document"
+      : "Name,State\nOne,Ready";
+  },
   async readPostFiles() {
     throw Error("Already known metadata");
   },
@@ -59,8 +64,16 @@ function Fixture() {
               messageSource: null,
               hashtags: "",
               attachments: {
-                fileIds: [fileId],
-                files: [{ id: fileId, name, size: 0 }],
+                fileIds: [fileId, "i".repeat(26), "t".repeat(26)],
+                files: [
+                  { id: fileId, name, size: 0 },
+                  {
+                    id: "i".repeat(26),
+                    name: "Screenshot.png",
+                    hasPreviewImage: true,
+                  },
+                  { id: "t".repeat(26), name: "Metrics.csv" },
+                ],
               },
             },
           ],
@@ -92,16 +105,57 @@ export async function checkAttachmentWidth() {
         pane.getBoundingClientRect().right + 1
     )
       throw Error("Long file name overflowed the 320px timeline");
+    const photo = within(host).getByRole("button", {
+      name: /Open attachment Screenshot.png/,
+    });
+    const thumb = photo
+      .querySelector(".file-image-thumbnail")
+      ?.getBoundingClientRect();
+    const label = photo
+      .querySelector(".post-file-label")
+      ?.getBoundingClientRect();
+    if (
+      !thumb ||
+      !label ||
+      thumb.width !== thumb.height ||
+      thumb.width < 32 ||
+      label.left <= thumb.right ||
+      label.top >= thumb.bottom
+    )
+      throw Error(
+        "The mixed attachment card must keep a square thumbnail beside the filename",
+      );
     flushSync(() => fireEvent.click(file));
     const dialog = await within(document.body).findByRole("dialog", { name });
-    const body = within(dialog).getByRole("region", { name: "File details" });
+    await within(dialog).findByRole("heading", { name: "Sample document" });
     if (
-      !body.textContent?.includes(context) ||
-      body.scrollWidth > body.clientWidth + 1
+      dialog.querySelector(".media-front-matter .yaml-key")?.textContent !==
+      "state"
     )
-      throw Error("The file details overflowed on a long channel name");
+      throw Error(
+        "The document viewer did not recognize the opening YAML block",
+      );
+    if (dialog.scrollWidth > dialog.clientWidth + 1)
+      throw Error("Long file name overflowed the document viewer");
     flushSync(() =>
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" })),
+    );
+    flushSync(() =>
+      fireEvent.click(
+        within(host).getByRole("button", {
+          name: /Open attachment Metrics.csv/,
+        }),
+      ),
+    );
+    const csv = await within(document.body).findByRole("dialog", {
+      name: "Metrics.csv",
+    });
+    const table = await within(csv).findByRole("table");
+    const width = csv.clientWidth;
+    if (table.getBoundingClientRect().width < width - 70)
+      throw Error("CSV did not use the available width");
+    flushSync(() =>
+      fireEvent.click(within(csv).getByRole("button", { name: "Close" })),
     );
   } finally {
     root.unmount();

@@ -160,7 +160,7 @@ async fn ordering(
 ) -> Check {
     let left = draft("c", Some("x"));
     let right = draft("c", Some("y"));
-    let (slow, _) = fixture.select(account, workspace, channel, "slow").await?;
+    let (slow, slow_source) = fixture.select(account, workspace, channel, "slow").await?;
     let (fast, source) = fixture.select(account, workspace, channel, "fast").await?;
     let (a, _) = fixture
         .select(account, workspace, &left, "thread-a")
@@ -205,6 +205,11 @@ async fn ordering(
             length: Some(4)
         }
     );
+    let PreviewSelection::Local(pinned, grant) =
+        preview_selection(account, workspace, slow).unwrap()
+    else {
+        panic!("expected local preview before receipt");
+    };
     fixture.stage("slow", "seen", "OK").await?;
     assert_eq!(
         start(account, workspace, channel, slow),
@@ -267,6 +272,17 @@ async fn ordering(
     assert!(
         matches!(finish(account, workspace, channel, slow).await, UploadState::Ready(file) if file.id == "s".repeat(26))
     );
+    assert!(
+        matches!(preview_selection(account, workspace, slow).unwrap(), PreviewSelection::Uploaded(id) if id == "s".repeat(26))
+    );
+    assert!(Arc::ptr_eq(&pinned, &slow_source.upgrade().unwrap()));
+    assert!(!grant.is_cancelled());
+    drop(pinned);
+    until(
+        || slow_source.upgrade().is_none().then_some(()),
+        "source release after active viewer closed",
+    )
+    .await;
     assert_eq!(snapshot(), selected);
     assert_eq!(
         list_workspace(account, workspace, channel)

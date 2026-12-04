@@ -4,6 +4,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 struct Descriptor {
     id: String,
+    #[serde(default)]
     post_id: String,
     channel_id: String,
     name: String,
@@ -15,6 +16,7 @@ struct Descriptor {
 }
 
 pub(crate) struct ViewerFile {
+    pub(crate) channel: String,
     pub(crate) name: String,
     pub(crate) mime: String,
     pub(crate) extension: Option<String>,
@@ -49,6 +51,7 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
         value.essence_str().to_owned()
     };
     Some(ViewerFile {
+        channel: parsed.channel_id,
         name: parsed.name,
         extension: parsed.extension,
         mime,

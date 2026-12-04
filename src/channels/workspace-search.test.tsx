@@ -1585,6 +1585,16 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   selected.scrollIntoView = vi.fn();
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(selected.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  const viewport = form.querySelector(".modal-scroll") as HTMLElement;
+  viewport.scrollTop = 90;
+  selected.scrollIntoView = () => {
+    viewport.scrollTop = 0;
+  };
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("from:");
+  expect(viewport.scrollTop).toBe(0);
+  fireEvent.keyDown(input, { key: "Enter", repeat: true });
+  expect(input.value).toBe("from:");
   fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("from:anya ");
   expect(fireEvent.keyDown(input, { key: "Enter", repeat: true })).toBe(false);
@@ -1618,6 +1628,95 @@ test("one backdrop click closes the editor with visible choices and restores its
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);
 });
+test("choosing a second filter replaces the unfinished chip before submission", async () => {
+  const account = fixture();
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id: channel,
+      teamId: team.id,
+      name: "general",
+      displayName: "General",
+      kind: "O",
+      deleteAt: 0,
+    },
+  ]);
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  fireEvent.click(ui.getByRole("button", { name: "from:" }));
+  fireEvent.click(ui.getByRole("button", { name: "in:" }));
+  fireEvent.click(await ui.findByRole("option", { name: /General/ }));
+  expect(input.value).toBe("in:general ");
+  fireEvent.click(ui.getByRole("button", { name: "Найти" }));
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe("in:general");
+});
+
+test("keeps a completed date quoted in the draft and history but sends its calendar value", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  const draft = 'release on:"2024-02-2" later';
+  fireEvent.change(input, { target: { value: draft } });
+  input.setSelectionRange(draft.indexOf('2"') + 1, draft.indexOf('2"') + 1);
+  fireEvent.select(input);
+  fireEvent.click(await ui.findByRole("option", { name: /2024-02-29/ }));
+  const completed = 'release on:"2024-02-29" later';
+  expect(input.value).toBe(completed);
+  fireEvent.click(ui.getByRole("button", { name: "Найти" }));
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.rememberTeamSearch).toHaveBeenCalledWith(team.id, completed);
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe(
+    "release on:2024-02-29 later",
+  );
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+  await waitFor(() =>
+    expect(account.readFileSearchPage.mock.calls[0]?.[0].terms).toBe(
+      "release on:2024-02-29 later",
+    ),
+  );
+});
+
+test("an assisted completion preserves and reports an earlier empty qualifier before sending", async () => {
+  const account = fixture();
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id: channel,
+      teamId: team.id,
+      name: "general",
+      displayName: "General",
+      kind: "O",
+      deleteAt: 0,
+    },
+  ]);
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  fireEvent.change(input, { target: { value: "from: in:gen" } });
+  fireEvent.click(await ui.findByRole("option", { name: /General/ }));
+  const submit = ui.getByRole("button", { name: "Найти" });
+  fireEvent.click(submit);
+  expect(input.value).toBe("from: in:general ");
+  expect(ui.getByRole("status").textContent).toBe("Заполните from:");
+  expect(input.selectionStart).toBe(5);
+  expect(document.activeElement).toBe(input);
+  expect(account.rememberTeamSearch).not.toHaveBeenCalled();
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "from:anna in:general" } });
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe(
+    "from:anna in:general",
+  );
+});
 test("a refine chip preserves the selected text and announces an empty async response", async () => {
   const account = fixture();
   const read =
@@ -1631,11 +1730,49 @@ test("a refine chip preserves the selected text and announces an empty async res
   expect(input.value).toBe('release "screens" from:');
   expect(input.selectionStart).toBe(input.value.length);
   const feedback = within(form).getByRole("status");
+  feedback.scrollIntoView = vi.fn();
   expect(feedback.textContent).toBe("");
   await act(async () => read.resolve([]));
   expect(within(form).getByRole("status")).toBe(feedback);
   expect(feedback.textContent).not.toBe("");
+  expect(feedback.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   expect(document.activeElement).toBe(input);
+});
+test("returning to a prefix waits for its fresh author lookup", async () => {
+  const account = fixture();
+  const second =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  const third =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  account.readSearchAuthors
+    .mockResolvedValueOnce([
+      {
+        id: "a".repeat(26),
+        username: "anna",
+        firstName: "Anna",
+        lastName: "",
+        nickname: "",
+        remoteUsername: "",
+      },
+    ])
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise);
+  render(<Window account={account} />);
+  const { input } = await open();
+  fireEvent.change(input, { target: { value: "from:a" } });
+  await screen.findByRole("option", { name: /anna/ });
+  fireEvent.change(input, { target: { value: "from:b" } });
+  fireEvent.change(input, { target: { value: "from:a" } });
+  expect(account.readSearchAuthors).toHaveBeenCalledTimes(3);
+  expect(account.readSearchAuthors.mock.calls[1][2]?.aborted).toBe(true);
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("from:a");
+  await act(async () => third.reject(Error("refused")));
+  expect(
+    await screen.findByText("Ошибка загрузки. Введите вручную."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("option")).toBeNull();
 });
 test("Escape closes the editor and aborts suggestions while the list is hidden", async () => {
   const account = fixture();
@@ -1669,7 +1806,7 @@ test("drops previous team replies, permits manual values after refusal and gives
   expect(input.value).toBe("");
   expect(account.readSearchChannels.mock.calls[0][2]?.aborted).toBe(true);
   fireEvent.change(input, { target: { value: "in:new" } });
-  await screen.findByText("Не удалось загрузить варианты. Введите вручную.");
+  await screen.findByText("Ошибка загрузки. Введите вручную.");
   await act(async () =>
     first.resolve([
       {
@@ -1685,7 +1822,7 @@ test("drops previous team replies, permits manual values after refusal and gives
   expect(screen.queryByRole("option", { name: /Old team/ })).toBeNull();
   await changeScope(within(form), "Все команды");
   fireEvent.change(input, { target: { value: "in:manual" } });
-  await screen.findByText("Во всех командах имя и канал вводятся вручную.");
+  await screen.findByText("Во всех командах вводите вручную.");
   expect(account.readSearchChannels).toHaveBeenCalledTimes(2);
   fireEvent.change(input, { target: { value: "before:2024-02-2" } });
   const day = await screen.findByRole("option", { name: /2024-02-29/ });

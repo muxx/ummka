@@ -23,8 +23,9 @@ async function forCurrentAccount(
 
 export async function routeChannelsLink(
   href: string,
+  recordedServer?: string,
 ): Promise<AccountChannelsLink | null> {
-  const target = await resolveChannelsLink(href);
+  const target = await resolveChannelsLink(href, recordedServer);
   return target === null ? null : forCurrentAccount(target);
 }
 

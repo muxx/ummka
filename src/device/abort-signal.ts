@@ -1,5 +1,9 @@
 const detach = new WeakMap<AbortSignal, () => void>();
 
+export function releaseAbortSignal(signal: AbortSignal) {
+  detach.get(signal)?.();
+}
+
 export async function withAbortSignals<T>(
   signals: AbortSignal[],
   operation: (active: AbortSignal) => Promise<T>,
@@ -9,7 +13,7 @@ export async function withAbortSignals<T>(
     active.throwIfAborted();
     return await operation(active);
   } finally {
-    detach.get(active)?.();
+    releaseAbortSignal(active);
   }
 }
 

@@ -151,6 +151,8 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
+import { prepareDesktopPost } from "./desktop-post.ts";
+import { accountDesktopUnread } from "./desktop-unread.ts";
 import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
 import {
@@ -967,7 +969,19 @@ export async function openAccountRestConnection(
     acquireOriginal,
   );
   const commands = new CommandsApi(config);
-  const followedThreads = accountFollowedThreads(config, readWhileOpen);
+  type LocalReadChanged = (
+    channels: readonly string[],
+    threads: boolean,
+    viewed?: Record<string, number>,
+  ) => void;
+  const readListeners = new Set<LocalReadChanged>();
+  const notifyDesktopReads: LocalReadChanged = (channels, threads, viewed) => {
+    for (const listener of readListeners) listener(channels, threads, viewed);
+  };
+  const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
+    notifyDesktopReads([], true),
+  );
+  const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
     query: Parameters<typeof followedThreads.readFollowedThreads>[0],
     signal?: AbortSignal,
@@ -1636,7 +1650,7 @@ export async function openAccountRestConnection(
     presence,
     ...(isAndroid && {
       openOriginalInViewer(
-        postId: string,
+        postId: string | null,
         fileId: string,
         signal?: AbortSignal,
       ) {
@@ -1664,6 +1678,8 @@ export async function openAccountRestConnection(
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
+      _viewChannel?: () => string | null,
+      postedAck?: boolean,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -1673,63 +1689,78 @@ export async function openAccountRestConnection(
       };
       document.addEventListener("visibilitychange", visibilityChanged);
       return readWhileOpen(() =>
-        channelEvents.observeChannelEvents(
-          (notice, delivery) => {
-            if (notice.kind === "collapsePreference") {
-              clearImageDisclosure(
-                disclosureScope(canonicalServerUrl(serverUrl), userId),
-                notice.collapsed,
-              );
-            } else if (notice.kind === "reconcile") {
-              historyChanges.reconcileSources(
-                notice.joinedTeams
-                  ? { kind: "roster", teams: new Set(notice.joinedTeams) }
-                  : { kind: "reconcile" },
-              );
-            } else if (notice.kind === "ownChannelMembership") {
-              historyChanges.sourceChanged(notice.channelId, {
-                kind: notice.change,
-              });
-            } else if (notice.kind === "posts") {
-              for (const change of notice.changes) {
-                if (change.kind === "deleted" || change.kind === "edited")
-                  historyChanges.sourceChanged(change.channelId, {
-                    kind: change.kind,
-                    postId: change.postId,
-                  });
+        withAbortSignals([signal, accountLifetime.signal], (active) =>
+          channelEvents.observeChannelEvents(
+            (notice, delivery) => {
+              if (
+                notice.kind === "threadModeChanged" ||
+                notice.kind === "reconcile" ||
+                notice.kind === "ownChannelMembership"
+              )
+                desktopUnread.invalidatePolicy();
+              if (notice.kind === "collapsePreference") {
+                clearImageDisclosure(
+                  disclosureScope(canonicalServerUrl(serverUrl), userId),
+                  notice.collapsed,
+                );
+              } else if (notice.kind === "reconcile") {
+                historyChanges.reconcileSources(
+                  notice.joinedTeams
+                    ? { kind: "roster", teams: new Set(notice.joinedTeams) }
+                    : { kind: "reconcile" },
+                );
+              } else if (notice.kind === "ownChannelMembership") {
+                historyChanges.sourceChanged(notice.channelId, {
+                  kind: notice.change,
+                });
+              } else if (notice.kind === "posts") {
+                for (const change of notice.changes) {
+                  if (change.kind === "deleted" || change.kind === "edited")
+                    historyChanges.sourceChanged(change.channelId, {
+                      kind: change.kind,
+                      postId: change.postId,
+                      rootId: change.rootId,
+                    });
+                }
               }
-            }
-            // The native reader drains old receipts before opening the next socket.
-            if (
-              notice.kind !== "typing" ||
-              (readerActive &&
-                document.visibilityState !== "hidden" &&
-                notice.ageMs <= performance.now() - foregroundSince)
-            )
-              incomingTyping.apply(
-                notice,
-                liveTyping?.enabled ? liveTyping.intervalMs : null,
-              );
-            return apply(notice, delivery);
-          },
-          accountSignal(signal),
-          onSocket,
-          (change) => {
-            if (change.kind === "policyChanged") {
-              if (change.policyGeneration < policyGeneration) return;
-              if (change.policyGeneration > policyGeneration) {
-                policyGeneration = change.policyGeneration;
-                liveTyping = null;
-                incomingTyping.clear();
+              // The native reader drains old receipts before opening the next socket.
+              if (
+                notice.kind !== "typing" ||
+                (readerActive &&
+                  document.visibilityState !== "hidden" &&
+                  notice.ageMs <= performance.now() - foregroundSince)
+              )
+                incomingTyping.apply(
+                  notice,
+                  liveTyping?.enabled ? liveTyping.intervalMs : null,
+                );
+              return apply(notice, delivery);
+            },
+            active,
+            onSocket,
+            (change) => {
+              if (change.kind === "policyChanged") {
+                if (change.policyGeneration < policyGeneration) return;
+                if (change.policyGeneration > policyGeneration) {
+                  policyGeneration = change.policyGeneration;
+                  liveTyping = null;
+                  incomingTyping.clear();
+                }
               }
-            }
-            onAudience?.(change);
-          },
-          (active) => {
-            readerActive = active;
-            onReader?.(active);
-            if (!active) incomingTyping.clear();
-          },
+              if (
+                change.kind === "policyChanged" ||
+                (change.kind === "teamDeparture" && change.own)
+              )
+                desktopUnread.invalidatePolicy();
+              onAudience?.(change);
+            },
+            (active) => {
+              readerActive = active;
+              onReader?.(active);
+              if (!active) incomingTyping.clear();
+            },
+            postedAck,
+          ),
         ),
       ).finally(() =>
         document.removeEventListener("visibilitychange", visibilityChanged),
@@ -1755,38 +1786,69 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    async openDraftPreview(
+      workspace: number,
+      file: string,
+      signal: AbortSignal,
+    ) {
+      signal.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      const target = await invoke<{ id: string; workspace?: number }>(
+        "open_draft_preview",
+        { rid, workspace, file },
+      );
+      const operation = target.workspace;
+      if (operation !== undefined) {
+        const close = () => {
+          void invoke("close_message_media", { rid, operation }).catch(
+            () => {},
+          );
+        };
+        if (signal.aborted) close();
+        else signal.addEventListener("abort", close, { once: true });
+      }
+      signal.throwIfAborted();
+      return target;
+    },
     readMessageDocument(
-      postId: string,
+      postId: string | null,
       fileId: string,
       online: boolean,
       signal: AbortSignal,
+      workspace?: number,
     ) {
       accountLifetime.signal.throwIfAborted();
       return withAbortSignals([signal, accountLifetime.signal], (active) =>
         messageMediaOperation<string>(
           rid,
           "read_message_document",
-          { postId, fileId, online },
+          { postId, fileId, online, workspace },
           active,
         ),
       );
     },
     saveMessageFile(
-      postId: string,
+      postId: string | null,
       fileId: string,
       name: string,
       online: boolean,
       signal?: AbortSignal,
+      workspace?: number,
     ) {
       const owners = signal
         ? [signal, accountLifetime.signal]
         : [accountLifetime.signal];
       return withAbortSignals(owners, async (active) => {
-        if (isAndroid)
+        if (isAndroid || workspace !== undefined)
           return messageMediaOperation<void>(
             rid,
             "save_message_media",
-            { source: { kind: "attachment", postId, fileId } },
+            {
+              source:
+                workspace === undefined
+                  ? { kind: "attachment", postId, fileId }
+                  : { kind: "selected", workspace, file: fileId },
+            },
             active,
           );
         return online
@@ -1829,6 +1891,43 @@ export async function openAccountRestConnection(
       },
     }),
     ...followedThreads,
+    prepareDesktopPost(
+      change: Parameters<typeof prepareDesktopPost>[2],
+      locale: Parameters<typeof prepareDesktopPost>[3],
+      signal: AbortSignal,
+    ) {
+      return withAbortSignals(
+        [signal, accountLifetime.signal],
+        async (active) =>
+          prepareDesktopPost(
+            config,
+            userId,
+            change,
+            locale,
+            await desktopUnread.context(change.channelId, active),
+            active,
+          ),
+      );
+    },
+    subscribeDesktopReads(listener: LocalReadChanged) {
+      readListeners.add(listener);
+      return () => {
+        readListeners.delete(listener);
+      };
+    },
+    readDesktopThreadMode(signal: AbortSignal) {
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.threadMode(active),
+      );
+    },
+    readDesktopUnread(
+      changes: Parameters<typeof desktopUnread.read>[0],
+      signal: AbortSignal,
+    ) {
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.read(changes, active),
+      );
+    },
     readFollowedThreads: readCheckedThreadPage,
     publishFollowedThreads: readCheckedThreadPage,
     ...accountPostCollections(config, userId, readWhileOpen, savedPosts),
@@ -2320,6 +2419,7 @@ export async function openAccountRestConnection(
           onNativeSend,
         );
         active.throwIfAborted();
+        notifyDesktopReads(channelIds, false, times);
         return { order, times };
       }, signal);
     },
@@ -2329,8 +2429,8 @@ export async function openAccountRestConnection(
       postId: string,
       collapsedThreads: boolean,
     ) {
-      return withAccountLifetime((signal) =>
-        loadChannelMember(teamId, channelId, signal, {
+      return withAccountLifetime(async (signal) => {
+        const result = await loadChannelMember(teamId, channelId, signal, {
           request: () =>
             channelReads.markPostUnread(
               channelId,
@@ -2338,8 +2438,10 @@ export async function openAccountRestConnection(
               signal,
               collapsedThreads,
             ),
-        }),
-      );
+        });
+        notifyDesktopReads([channelId], true);
+        return result;
+      });
     },
     checkChannelMember(teamId: string, channelId: string) {
       return withAccountLifetime((signal) =>
@@ -2350,7 +2452,8 @@ export async function openAccountRestConnection(
       return withAccountLifetime(async (signal) => {
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
-        await channelReads.viewChannel(channelId, signal);
+        const times = await channelReads.viewChannel(channelId, signal);
+        if (channelId) notifyDesktopReads([channelId], false, times);
         return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },
@@ -2366,10 +2469,16 @@ export async function openAccountRestConnection(
       changes: ChannelNotifyProps,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () => updateChannelNotifications(config, channelId, changes, signal),
-        signal,
-      );
+      return readWhileOpen(async () => {
+        const updated = await updateChannelNotifications(
+          config,
+          channelId,
+          changes,
+          signal,
+        );
+        notifyDesktopReads([channelId], false);
+        return updated;
+      }, signal);
     },
     ...accountMentionGroups(config, readWhileOpen),
     readOwnMentionGroups(signal?: AbortSignal) {
@@ -3149,6 +3258,12 @@ export async function openAccountRestConnection(
         signal,
       );
     },
+    async discardChannelHistory(channelId: string) {
+      await readWhileOpen(() =>
+        invoke<void>("discard_channel_history", { rid, channelId }),
+      );
+      historyChanges.notify(channelId);
+    },
     subscribeToChannelHistory: historyChanges.subscribe,
     notifyChannelHistoryChanged(channelId: string) {
       if (!retired) historyChanges.notify(channelId);
@@ -3199,8 +3314,8 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    openCachedPdf(fileId: string) {
-      return openCachedPdf(rid, fileId, readWhileOpen);
+    openCachedPdf(fileId: string, workspace?: number) {
+      return openCachedPdf(rid, fileId, readWhileOpen, workspace);
     },
     async readPermalinkPost(
       channelId: string,
