@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   createContext,
   Fragment,
   memo,
@@ -436,7 +437,15 @@ function blockNode(
       return block.start === null ? (
         <ul className={className}>{children}</ul>
       ) : (
-        <ol start={block.start} className={className}>
+        <ol
+          start={block.start}
+          className={className}
+          style={
+            {
+              "--post-list-digits": `${String(block.start + children.length - 1).length}ch`,
+            } as CSSProperties
+          }
+        >
           {children}
         </ol>
       );
