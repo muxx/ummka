@@ -605,14 +605,14 @@ test("keyboard navigation removes the selected recent term and restores focus af
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(document.activeElement).toBe(second);
-  const announcement = within(form).getByRole("status");
-  expect(announcement.textContent).toBe("");
+  const announcement = form.querySelector(".search-recent-status");
+  expect(announcement?.textContent).toBe("");
   fireEvent.keyDown(second, { key: "Backspace" });
   await waitFor(() => expect(document.activeElement).toBe(first));
   expect(
     await within(form).findByText("Убрали «ретро» из недавних."),
   ).toBeTruthy();
-  expect(within(form).getByRole("status")).toBe(announcement);
+  expect(form.querySelector(".search-recent-status")).toBe(announcement);
   fireEvent.keyDown(first, { key: "Delete" });
   await waitFor(() => expect(document.activeElement).toBe(input));
   expect(
@@ -1499,7 +1499,7 @@ test("a search draft in the open picker falls back to the sole team and restores
   expect(reopened.getByRole<HTMLInputElement>("combobox").value).toBe(
     "черновик after:2026-11-17",
   );
-  expect(reopened.getByRole("status").textContent).toContain(
+  expect(reopened.getByText(/Сняли in:design/).textContent).toContain(
     "Сняли in:design и from:egor",
   );
   expect(account.readPostSearchPage).toHaveBeenCalledOnce();
@@ -1573,6 +1573,25 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("a refine chip preserves the selected text and announces an empty async response", async () => {
+  const account = fixture();
+  const read =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  account.readSearchAuthors.mockReturnValue(read.promise);
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  fireEvent.change(input, { target: { value: 'release "screens"' } });
+  input.setSelectionRange(2, 9);
+  fireEvent.click(within(form).getByRole("button", { name: "from:" }));
+  expect(input.value).toBe('release "screens" from:');
+  expect(input.selectionStart).toBe(input.value.length);
+  const feedback = within(form).getByRole("status");
+  expect(feedback.textContent).toBe("");
+  await act(async () => read.resolve([]));
+  expect(within(form).getByRole("status")).toBe(feedback);
+  expect(feedback.textContent).not.toBe("");
+  expect(document.activeElement).toBe(input);
+});
 test("Escape closes the editor and aborts suggestions while the list is hidden", async () => {
   const account = fixture();
   const people =

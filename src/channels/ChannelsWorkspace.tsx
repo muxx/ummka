@@ -4058,7 +4058,7 @@ export function ChannelsWorkspace({
       event.code !== "KeyF"
     )
       return;
-    if (document.querySelector("dialog[open]:not(.channels-search-dialog)"))
+    if (document.querySelector("dialog[open]:not(.search-query-editor)"))
       return;
     event.preventDefault();
     if (event.repeat) return;

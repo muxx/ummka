@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
@@ -124,7 +125,11 @@ function RecentTerms({
   return (
     <>
       {error && <p role="alert">{text.recentError}</p>}
-      {visible && <span role="status">{removed && text.removed(removed)}</span>}
+      {visible && (
+        <span role="status" className="search-recent-status">
+          {removed && text.removed(removed)}
+        </span>
+      )}
       {visible && rows.length > 0 && (
         <section aria-label={text.recent} className="search-recent">
           <h3>
@@ -255,8 +260,10 @@ export function SearchDialog({
     input.current?.focus();
     const trigger = anchor.current;
     function place() {
-      if (!modal || !trigger) return;
-      if (window.innerWidth <= 740) {
+      if (!modal) return;
+      const screen = isMobile || window.innerWidth <= 740;
+      modal.dataset.layout = screen ? "screen" : "anchored";
+      if (screen || !trigger) {
         modal.style.removeProperty("inset");
         modal.style.removeProperty("width");
         return;
@@ -301,7 +308,7 @@ export function SearchDialog({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="channels-search-dialog modal-layout"
+      className="channels-search-dialog search-query-editor modal-layout"
       aria-labelledby={title}
       onCancel={(e) => {
         e.preventDefault();

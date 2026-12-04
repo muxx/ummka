@@ -16831,6 +16831,23 @@ test.skipIf(!usesMacOSOverlay)(
   },
 );
 
+test("the conversation shortcut leaves Quick Switch in control", async () => {
+  mount(true, true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Find a channel" }),
+  );
+  const chooser = await screen.findByRole("dialog", { name: "Find a channel" });
+  const field = within(chooser).getByRole("combobox");
+  fireEvent.keyDown(field, {
+    code: "KeyF",
+    key: "F",
+    shiftKey: true,
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  });
+  expect(screen.getAllByRole("dialog")).toEqual([chooser]);
+  expect(document.activeElement).toBe(field);
+});
 test.each([
   ["public", {}, "General"],
   ["private", { privateChannel: true }, "General"],

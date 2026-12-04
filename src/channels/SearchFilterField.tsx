@@ -229,15 +229,8 @@ export function SearchFilterField({
     replace(updated.terms, updated.caret);
   }
   function addFilter(filter: string) {
-    const start = input.current?.selectionStart ?? terms.length;
-    const end = input.current?.selectionEnd ?? start;
-    const before = terms.slice(0, start);
-    const left = before + (before && !/\s$/u.test(before) ? " " : "") + filter;
-    const after = terms.slice(end);
-    replace(
-      left + (after && !/^\s/u.test(after) ? " " : "") + after,
-      left.length,
-    );
+    const value = terms + (terms && !/\s$/u.test(terms) ? " " : "") + filter;
+    replace(value, value.length);
   }
   const filters = [
     "from:",
@@ -378,11 +371,9 @@ export function SearchFilterField({
           ))}
         <small>{text.keys}</small>
       </div>
-      {note && (
-        <p role="status" className="search-scope-note">
-          {note}
-        </p>
-      )}
+      <p role="status" className="search-scope-note search-suggestion-status">
+        {note}
+      </p>
     </>
   );
 }
