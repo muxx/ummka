@@ -66,6 +66,7 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
     >;
 };
 type Selection = {
+  draftWorkspace?: number;
   row: string;
   fileId: string;
   button: HTMLButtonElement;
@@ -153,8 +154,20 @@ export function useAttachmentWindow(
         return result;
       },
       close,
-      open(row: string, fileId: string, button: HTMLButtonElement) {
-        setSelected({ row, fileId, button, scope, owner: connection });
+      open(
+        row: string,
+        fileId: string,
+        button: HTMLButtonElement,
+        draftWorkspace?: number,
+      ) {
+        setSelected({
+          row,
+          fileId,
+          button,
+          scope,
+          owner: connection,
+          draftWorkspace,
+        });
       },
     }),
     [

@@ -158,5 +158,20 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   );
   expect(readMessageDocument).toHaveBeenCalledTimes(1);
   expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "notes.md" }),
+  );
+  await within(page.getByRole("dialog", { name: "notes.md" })).findByRole(
+    "heading",
+    { name: "Draft contents" },
+  );
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    null,
+    remote,
+    true,
+    expect.any(AbortSignal),
+    undefined,
+  );
   view.unmount();
 });

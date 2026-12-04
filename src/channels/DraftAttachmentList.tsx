@@ -347,8 +347,7 @@ export function DraftAttachmentList<File extends DraftAttachment>({
     selected && "upload" in selected && selected.upload.kind === "ready"
       ? selected.upload
       : undefined;
-  const workspace =
-    selected && "upload" in selected ? selected.workspace : undefined;
+  const workspace = detail?.draftWorkspace;
   const preview: PublishedFile | undefined = selected
     ? {
         id: workspace !== undefined ? selected.id : (ready?.id ?? selected.id),
@@ -392,7 +391,16 @@ export function DraftAttachmentList<File extends DraftAttachment>({
               online={online}
               disabled={disabled}
               holdId={holdId}
-              open={(button) => pane?.open(row, file.id, button)}
+              open={(button) =>
+                pane?.open(
+                  row,
+                  file.id,
+                  button,
+                  "upload" in file && file.upload.kind !== "ready"
+                    ? file.workspace
+                    : undefined,
+                )
+              }
               remove={async (trigger) => {
                 const input = field.current;
                 const restore = document.activeElement === trigger;
