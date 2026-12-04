@@ -12,7 +12,7 @@ import {
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { animateAndroidScreen } from "../appearance/android-screen-motion.ts";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
@@ -175,6 +175,17 @@ export function SearchResultsPanel({
       );
   }, []);
   const lastRow = useRef("");
+  function rememberRow(event: { target: EventTarget | null }) {
+    const row =
+      event.target instanceof Element &&
+      event.target.closest<HTMLElement>(
+        "[data-search-result], [data-search-place]",
+      );
+    if (row)
+      lastRow.current =
+        row.dataset.searchPlace ?? row.dataset.searchResult ?? "";
+  }
+  const dragRegion = (screen && usesMacOSOverlay) || undefined;
   useLayoutEffect(() => {
     place.current = () => {
       const pane = list.current;
@@ -321,22 +332,27 @@ export function SearchResultsPanel({
     <aside
       className="search-results-pane"
       aria-labelledby={id}
-      onFocusCapture={(event) => {
-        const row = event.target.closest<HTMLElement>(
-          "[data-search-result], [data-search-place]",
-        );
-        if (row)
-          lastRow.current =
-            row.dataset.searchPlace ?? row.dataset.searchResult ?? "";
-      }}
+      onFocusCapture={rememberRow}
+      onClickCapture={rememberRow}
     >
-      <header className="channels-pane-head">
+      <header
+        className="channels-pane-head"
+        data-tauri-drag-region={dragRegion}
+      >
         {screen && foldButton}
-        <div className="search-drawer-heading">
-          <h2 id={id} ref={heading} tabIndex={-1}>
+        <div
+          className="search-drawer-heading"
+          data-tauri-drag-region={dragRegion}
+        >
+          <h2
+            id={id}
+            ref={heading}
+            tabIndex={-1}
+            data-tauri-drag-region={dragRegion}
+          >
             {text.results}
           </h2>
-          <p>{terms}</p>
+          <p data-tauri-drag-region={dragRegion}>{terms}</p>
         </div>
         <button
           ref={editButton}

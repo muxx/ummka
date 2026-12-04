@@ -1481,7 +1481,22 @@ export function ChannelsWorkspace({
     },
   );
   const mentionItems = collections.mentionState?.items;
-  const resultItems = savedItems ?? mentionItems ?? search.rows;
+  const collectionItems = savedItems ?? mentionItems;
+  const resultItems = useMemo(
+    () =>
+      collectionItems && search.rows
+        ? [...collectionItems, ...search.rows]
+        : (collectionItems ?? search.rows),
+    [collectionItems, search.rows],
+  );
+  const collectionModel = collections.view?.model;
+  const resultOwner = useMemo(
+    () =>
+      collectionModel || search.session
+        ? { collectionModel, search: search.session }
+        : null,
+    [collectionModel, search.session],
+  );
   const resultChannelIds = useMemo(
     () =>
       new Set(resultItems?.map((row) => row.channelId).filter(isMattermostId)),
@@ -1495,7 +1510,7 @@ export function ChannelsWorkspace({
   }, [resultChannelIds, channels]);
   const extraRooms = useResultChannelIdentities(
     connection,
-    collections.view?.model ?? search.session,
+    resultOwner,
     missingRooms,
     online,
     sessionIssue,

@@ -3717,6 +3717,44 @@ test("search labels an outside channel and retains its result when another chann
   expect(account.readChannelIdentity).toHaveBeenCalledTimes(2);
 });
 
+test("resuming all-team results over Saved keeps the labels of both sets", async () => {
+  const { account } = fixture();
+  const foreign = "v".repeat(26);
+  account.readPostSearchPage.mockResolvedValue({
+    items: [
+      { id: root.id, channelId: foreign, message: "Release note", cards: [] },
+    ],
+    matches: null,
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+  });
+  account.readChannelIdentity.mockResolvedValue({
+    id: foreign,
+    kind: "O",
+    name: "release",
+    displayName: "Shared releases",
+    teamId: summer,
+    deleteAt: 0,
+  });
+  const first = await search(true);
+  await first.findByText("# Shared releases · Summer");
+  fireEvent.click(first.getByRole("button", { name: "Collapse results" }));
+  fireEvent.click(screen.getByRole("button", { name: "Saved messages" }));
+  const saved = within(
+    await screen.findByRole("complementary", { name: "Saved messages" }),
+  );
+  const savedRow = await saved.findByRole("button", {
+    name: /Saved root preview/,
+  });
+  const previous = savedRow.textContent;
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  await screen.findByText("# Shared releases · Summer");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse results" }));
+  expect(savedRow.isConnected).toBe(true);
+  expect(savedRow.textContent).toBe(previous);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
 test("steps between a saved channel post and reply, then Back opens the same selected row without rereading the list", async () => {
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
@@ -6363,7 +6401,6 @@ test.each(["Escape", "Collapse"])(
     const origin = await panel.findByRole("button", {
       name: "Search root snippet",
     });
-    origin.focus();
     fireEvent.click(origin);
     await waitFor(() => expect(request).toBeDefined());
     if (action === "Escape") fireEvent.keyDown(origin, { key: "Escape" });
