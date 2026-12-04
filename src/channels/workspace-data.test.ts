@@ -340,6 +340,7 @@ test("five older pages stay together through cached paging and a live refresh at
   expect(shown.posts.length).toBeGreaterThan(300);
   const oldest = shown.posts.at(-1)?.id;
   ids.splice(ids.indexOf(300), 1);
+  ids.splice(200, 0, 1000);
   const read = await readCommittedTimeline(
     native,
     scope,
@@ -348,6 +349,7 @@ test("five older pages stay together through cached paging and a live refresh at
     shown,
   );
   expect(read.page?.posts.at(-1)?.id).toBe(oldest);
+  expect(read.page?.posts[200]?.id).toBe(id(1000));
   expect(read.page?.posts.some((p) => p.id === id(300))).toBe(false);
   expect(read.page?.newer.kind).toBe("end");
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
@@ -367,15 +369,17 @@ test("paging from a disconnected visit keeps both blocks and moves the gap after
           rows.filter((id) => id >= 12),
           null,
         );
-      if (q.kind !== "around" || !q.includeGaps)
-        throw Error("Missing visited-block query");
-      const at = rows.indexOf(Number(q.postId));
+      if (q.kind !== "around") throw Error("Unexpected query");
+      const block = q.includeGaps
+        ? rows
+        : rows.filter((n) => n >= 12 === Number(q.postId) >= 12);
+      const at = block.indexOf(Number(q.postId));
       if (at < 0) return null;
       const start = Math.max(0, at - q.newer),
-        stop = Math.min(rows.length, at + q.older + 1);
-      const slice = page(rows.slice(start, stop), rows[stop] ?? null);
+        stop = Math.min(block.length, at + q.older + 1);
+      const slice = page(block.slice(start, stop), block[stop] ?? null);
       if (start > 0)
-        slice.newer = { kind: "more", postId: id(rows[start - 1]) };
+        slice.newer = { kind: "more", postId: id(block[start - 1]) };
       const gap = slice.posts.filter((p) => Number(p.id) >= 12).at(-1)?.id;
       if (gap && slice.posts.at(-1)?.id !== gap) slice.gapsBefore = [gap];
       return slice;
@@ -406,6 +410,48 @@ test("paging from a disconnected visit keeps both blocks and moves the gap after
   expect(updated.page?.posts.map((p) => Number(p.id))).toEqual(rows);
   expect(updated.page?.gapsBefore).toEqual([id(13)]);
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+test("paging the outer block fetches its missing neighbor before showing unrelated cached history", async () => {
+  const visited = { ...page([50, 49, 30, 29], 28), gapsBefore: [id(49)] };
+  let fetched = false;
+  const native = {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor: vi.fn(),
+    refreshChannelHistory: vi.fn(async () => {
+      fetched = true;
+      return { kind: "applied" as const };
+    }),
+    readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
+      if (query.kind !== "around") throw Error("Unexpected query");
+      if (query.includeGaps && !fetched)
+        return {
+          ...page([50, 49, 30, 29, 10, 9], null),
+          gapsBefore: [id(49), id(29)],
+        };
+      if (query.includeGaps)
+        return { ...page([50, 49, 30], 29), gapsBefore: [id(49)] };
+      return fetched ? page([30, 29, 28], 27) : page([30, 29], 28);
+    }),
+  };
+  const result = await readTimelineEdge(
+    native,
+    id(20),
+    true,
+    visited,
+    "older",
+    id(28),
+    true,
+    new AbortController().signal,
+  );
+  expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "before", postId: id(29) }),
+    expect.any(AbortSignal),
+  );
+  if (result.status !== "ready") throw Error("Missing edge");
+  expect(result.page.posts.map((p) => Number(p.id))).toEqual([
+    50, 49, 30, 29, 28,
+  ]);
+  expect(result.page.older).toEqual({ kind: "more", postId: id(27) });
 });
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {
   const current = page([12, 11], 10),

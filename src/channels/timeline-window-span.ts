@@ -15,46 +15,69 @@ export async function readVisitedSpan(
   signal: AbortSignal,
 ): Promise<LocalChannelWindow> {
   if (!previous?.posts.length || !page.posts.length) return page;
-  const prior = new Map(previous.posts.map((post, i) => [post.id, i]));
   const mounted = new Set(page.posts.map((post) => post.id));
+  const disjoint = Boolean(previous.gapsBefore?.length);
   let result = page;
   for (const direction of ["newer", "older"] as const) {
     const older = direction === "older";
-    const limit = previous.posts[older ? previous.posts.length - 1 : 0].id;
-    let remaining = previous.posts.length + 1;
-    for (;;) {
+    const limit = previous.posts[older ? previous.posts.length - 1 : 0];
+    const outside = previous[direction];
+    while (!mounted.has(limit.id)) {
       signal.throwIfAborted();
       const edge = result[direction];
-      if (edge.kind !== "more" || mounted.has(edge.postId)) break;
-      const index = prior.get(edge.postId);
-      if (index === undefined) break;
-      const count = older ? previous.posts.length - index : index + 1;
-      if (count >= remaining) break;
-      remaining = count;
       const boundary = older ? result.posts.at(-1) : result.posts[0];
-      if (!boundary) break;
-      const size = Math.min(count, localHistoryWindowLimit - 1);
+      if (
+        !boundary ||
+        (older
+          ? boundary.createAt < limit.createAt
+          : boundary.createAt > limit.createAt)
+      )
+        break;
+      if (!disjoint && (edge.kind !== "more" || mounted.has(edge.postId)))
+        break;
+      if (
+        edge.kind === "more" &&
+        outside.kind === "more" &&
+        edge.postId === outside.postId
+      )
+        break;
+      const size = localHistoryWindowLimit - 1;
       const slice = await account.readChannelWindow({
         ...scope,
         kind: "around",
-        ...(previous.gapsBefore?.length && { includeGaps: true }),
+        ...(disjoint && { includeGaps: true }),
         postId: boundary.id,
-        older: older ? size : 0,
         newer: older ? 0 : size,
+        older: older ? size : 0,
       });
       signal.throwIfAborted();
       if (!slice) break;
-      // SQLite can return an explicitly reconfirmed post below an existing
-      // cutoff. Only a *new* restriction invalidates rows read earlier.
+      // The old rows came from a read made before this new cutoff.
       if (slice.firstInaccessiblePostTime > page.firstInaccessiblePostTime)
         return restrictedPage(result, slice.firstInaccessiblePostTime);
       const ordered = older ? slice.posts : [...slice.posts].reverse();
-      if (ordered[0]?.id !== boundary.id || ordered[1]?.id !== edge.postId)
+      if (
+        ordered[0]?.id !== boundary.id ||
+        !ordered[1] ||
+        (!disjoint && edge.kind === "more" && ordered[1].id !== edge.postId)
+      )
         break;
-      const last = ordered.findIndex((post) => post.id === limit);
-      const next = last > 0 ? ordered.slice(1, last + 1) : ordered.slice(1);
-      const outside = last > 0 ? ordered[last + 1] : undefined;
-      if (next.some((post) => mounted.has(post.id))) break;
+      const next = [];
+      let after: LocalPost | undefined;
+      for (const post of ordered.slice(1)) {
+        if (
+          (outside.kind === "more" && post.id === outside.postId) ||
+          (older
+            ? post.createAt < limit.createAt
+            : post.createAt > limit.createAt) ||
+          next.at(-1)?.id === limit.id
+        ) {
+          after = post;
+          break;
+        }
+        next.push(post);
+      }
+      if (!next.length || next.some((post) => mounted.has(post.id))) break;
       for (const post of next) mounted.add(post.id);
       const posts = older
         ? result.posts.concat(next)
@@ -65,18 +88,18 @@ export async function readVisitedSpan(
       ]);
       result = {
         ...result,
+        posts,
         ...(gaps.size && {
           gapsBefore: posts
             .slice(0, -1)
             .filter((post) => gaps.has(post.id))
             .map((post) => post.id),
         }),
-        posts,
-        [direction]: outside
-          ? { kind: "more", postId: outside.id }
+        [direction]: after
+          ? { kind: "more", postId: after.id }
           : slice[direction],
       };
-      if (last > 0) break;
+      if (after || slice[direction].kind !== "more") break;
     }
   }
   return result;

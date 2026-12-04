@@ -1011,6 +1011,7 @@ test.each([true, false])(
   async (reversed) => {
     const native = account();
     const initial = page(newer, root);
+    initial.newer = { kind: "end" };
     const previous = page(root, old);
     native.readChannelWindow.mockResolvedValue(initial);
     const view = open(native, { request: focus() });
@@ -1735,6 +1736,49 @@ test("opens at the first stored foreign post and freezes the old visit across me
     ),
   ).toBe(true);
   expect(view.result.current.initialUnreadId).toBe(root.id);
+});
+
+test("two live-end updates preserve both blocks after paging away from the unread entry", async () => {
+  const native = account();
+  const gap = {
+    ...page(newer, root),
+    gapsBefore: [newer.id],
+    newer: { kind: "end" as const },
+  };
+  const full = {
+    ...gap,
+    posts: [newer, root, old],
+    older: { kind: "end" as const },
+  };
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "unread") return gap;
+    if (q.kind === "latest") return { ...full, posts: [newer] };
+    if (q.kind === "around" && q.includeGaps) {
+      const index = full.posts.findIndex((p) => p.id === q.postId);
+      return {
+        ...full,
+        posts: full.posts.slice(
+          Math.max(0, index - q.newer),
+          index + q.older + 1,
+        ),
+      };
+    }
+    return { ...full, posts: [root, old], newer: { kind: "unknown" } };
+  });
+  const view = open(native, {
+    visit: { userId: "m".repeat(26), lastViewedAt: 50 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  view.result.current.viewport.current = viewport([root.id]);
+  await act(async () => view.result.current.loadEdge("older", old.id));
+  expect(view.result.current.page?.posts).toEqual(full.posts);
+  view.result.current.viewport.current = viewport([newer.id], true);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => native.notify(channelId));
+    expect(view.result.current.page?.posts).toEqual(full.posts);
+    expect(view.result.current.page?.gapsBefore).toEqual([newer.id]);
+  }
 });
 
 test("an unavailable row moves the visit gap to the next visible row in its block", async () => {

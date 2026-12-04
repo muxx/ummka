@@ -365,7 +365,6 @@ export async function readTimelineEdge(
     ...scope,
     kind: "around" as const,
     postId: boundary.id,
-    ...(current.gapsBefore?.length && { includeGaps: true }),
     newer: direction === "newer" ? advance : overlap,
     older: direction === "older" ? advance : overlap,
   };

@@ -368,7 +368,7 @@ export function createTimelineReader(
         clearPage("positionLost");
       } else {
         const { page } = result;
-        paged = !keepsPlace && read !== "latest";
+        paged ||= !keepsPlace && read !== "latest";
         publish({
           ...state,
           page,
