@@ -541,106 +541,130 @@ test("snapshot recovery drains all same-channel deletions within the history wri
   }
 });
 
-test("history backoff ignores peer channel traffic and bounds active-channel recovery", async () => {
-  vi.useFakeTimers();
-  try {
-    let receive!: Parameters<Account["observeChannelEvents"]>[0];
-    const lifetime = new AbortController().signal;
-    const eviction = deferred<void>();
-    const discard = vi
-      .fn<(channelId: string) => Promise<void>>()
-      .mockImplementation(() => eviction.promise);
-    vi.mocked(openAccountRestConnection).mockResolvedValue({
-      lifetime,
-      close: async () => {},
-      discardChannelHistory: discard,
-      observeChannelEvents: (apply: typeof receive) => {
-        receive = apply;
-        return new Promise<void>(() => {});
-      },
-    } as unknown as Account);
-    const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
-    const pool = accountEventConnections(listener);
-    const lease = await pool.acquire("north", "u");
-    const mounted = new AbortController();
-    const apply = vi
-      .fn<typeof receive>()
-      .mockResolvedValue(undefined)
-      .mockRejectedValueOnce("network");
-    const watching = lease.observeChannelEvents(
-      apply,
-      mounted.signal,
-      undefined,
-      undefined,
-      undefined,
-      () => "open",
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 4096; i++)
+test.each([false, true])(
+  "history backoff bounds active-channel recovery across detach=%s",
+  async (detach) => {
+    vi.useFakeTimers();
+    try {
+      let receive!: Parameters<Account["observeChannelEvents"]>[0];
+      const lifetime = new AbortController().signal;
+      const eviction = deferred<void>();
+      const discard = vi
+        .fn<(channelId: string) => Promise<void>>()
+        .mockImplementation(() => eviction.promise);
+      vi.mocked(openAccountRestConnection).mockResolvedValue({
+        lifetime,
+        close: async () => {},
+        discardChannelHistory: discard,
+        observeChannelEvents: (apply: typeof receive) => {
+          receive = apply;
+          return new Promise<void>(() => {});
+        },
+      } as unknown as Account);
+      const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+      const pool = accountEventConnections(listener);
+      const lease = await pool.acquire("north", "u");
+      const mounted = new AbortController();
+      const apply = vi
+        .fn<typeof receive>()
+        .mockResolvedValue(undefined)
+        .mockRejectedValueOnce("network");
+      const watching = lease.observeChannelEvents(
+        apply,
+        mounted.signal,
+        undefined,
+        undefined,
+        undefined,
+        () => "open",
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 4096; i++)
+        await receive(
+          {
+            kind: "posts",
+            changes: [
+              {
+                kind: "edited",
+                channelId: "peer",
+                postId: String(i),
+                rootId: null,
+              },
+            ],
+          },
+          lifetime,
+        );
+      expect(discard).not.toHaveBeenCalled();
+      for (let i = 0; i < 400; i++)
+        await receive(
+          {
+            kind: "posts",
+            changes: [
+              {
+                kind: "edited",
+                channelId: "open",
+                postId: String(i),
+                rootId: null,
+              },
+            ],
+          },
+          lifetime,
+        );
       await receive(
         {
           kind: "posts",
           changes: [
-            {
-              kind: "edited",
-              channelId: "peer",
-              postId: String(i),
-              rootId: null,
-            },
+            { kind: "edited", channelId: "peer", postId: "next", rootId: null },
           ],
         },
         lifetime,
       );
-    expect(discard).not.toHaveBeenCalled();
-    for (let i = 0; i < 400; i++)
-      await receive(
-        {
-          kind: "posts",
-          changes: [
-            {
-              kind: "edited",
-              channelId: "open",
-              postId: String(i),
-              rootId: null,
-            },
-          ],
-        },
-        lifetime,
+      expect(listener.notice).toHaveBeenCalledTimes(4497);
+      expect(discard.mock.calls.every((args) => args[0] === "open")).toBe(true);
+      expect(discard).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(apply).toHaveBeenCalledOnce();
+      if (detach) {
+        mounted.abort();
+        await watching;
+        discard.mockResolvedValue(undefined);
+        eviction.reject("history_storage_unavailable");
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(discard.mock.calls.length).toBeGreaterThan(1);
+        const next = new AbortController();
+        const refreshed = vi.fn().mockResolvedValue(undefined);
+        const observing = lease.observeChannelEvents(refreshed, next.signal);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(refreshed).toHaveBeenCalledWith(
+          { kind: "reconcile" },
+          expect.anything(),
+        );
+        next.abort();
+        await observing;
+        await lease.close();
+        pool.close();
+        return;
+      }
+      eviction.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      const notices = apply.mock.calls.map(([notice]) => notice);
+      expect(notices.at(-1)).toEqual({
+        kind: "reconcile",
+        recoverUnreadChannel: "open",
+      });
+      const replay = notices.flatMap((notice) =>
+        notice.kind === "posts" ? notice.changes : [],
       );
-    await receive(
-      {
-        kind: "posts",
-        changes: [
-          { kind: "edited", channelId: "peer", postId: "next", rootId: null },
-        ],
-      },
-      lifetime,
-    );
-    expect(listener.notice).toHaveBeenCalledTimes(4497);
-    expect(discard.mock.calls.every((args) => args[0] === "open")).toBe(true);
-    expect(discard).toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(apply).toHaveBeenCalledOnce();
-    eviction.resolve();
-    await vi.advanceTimersByTimeAsync(0);
-    const notices = apply.mock.calls.map(([notice]) => notice);
-    expect(notices.at(-1)).toEqual({
-      kind: "reconcile",
-      recoverUnreadChannel: "open",
-    });
-    const replay = notices.flatMap((notice) =>
-      notice.kind === "posts" ? notice.changes : [],
-    );
-    expect(replay.length).toBeLessThanOrEqual(128);
-    expect(replay.every((change) => change.channelId === "open")).toBe(true);
-    mounted.abort();
-    await watching;
-    await lease.close();
-    pool.close();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+      expect(replay.length).toBeLessThanOrEqual(128);
+      expect(replay.every((change) => change.channelId === "open")).toBe(true);
+      mounted.abort();
+      await watching;
+      await lease.close();
+      pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("every retired reader and discovery removes its online callback explicitly", async () => {
   const adds = vi.spyOn(window, "addEventListener");

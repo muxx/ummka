@@ -3446,7 +3446,8 @@ export function ChannelsWorkspace({
       postId,
     }));
   });
-  const reactionViewportChanged = useRef<() => void>(undefined);
+  const reactionViewportChanged =
+    useRef<(recheckVisible?: boolean) => void>(undefined);
   useLayoutEffect(() => {
     if (timeline.page) reactionViewportChanged.current?.();
   }, [timeline.page]);
@@ -3574,6 +3575,7 @@ export function ChannelsWorkspace({
         unwatch?.();
       }
       signal.throwIfAborted();
+      if (reconcile && !outcome) reactionViewportChanged.current?.(true);
       if (!outcome && channelBaseline && (channelChanges.length || recovered))
         channelUnread.record(
           recovered ? { kind: "recovered-page" } : channelChanges,
@@ -3791,7 +3793,9 @@ export function ChannelsWorkspace({
       previous = new Set();
       schedule();
     }
-    reactionViewportChanged.current = schedule;
+    const checkViewport = (recheckVisible?: boolean) =>
+      recheckVisible ? foreground() : schedule();
+    reactionViewportChanged.current = checkViewport;
     pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
     window.addEventListener("online", foreground);
     document.addEventListener("visibilitychange", foreground);
@@ -3803,7 +3807,7 @@ export function ChannelsWorkspace({
       pane?.removeEventListener("scroll", scroll, true);
       window.removeEventListener("online", foreground);
       document.removeEventListener("visibilitychange", foreground);
-      if (reactionViewportChanged.current === schedule)
+      if (reactionViewportChanged.current === checkViewport)
         reactionViewportChanged.current = undefined;
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();

@@ -9,6 +9,7 @@ import { emojiCatalogPng } from "./emoji-catalog-fixture-data.ts";
 import { eventTextFrame, upgradeEventSocket } from "./event-socket.ts";
 
 const base = "/team/chat/secondary/api/v4/";
+const unreadBase = "/team/chat/secondary/unread/api/v4/";
 const backgroundBase = "/team/chat/background/api/v4/";
 const member = "b".repeat(26),
   peer = "p".repeat(26),
@@ -168,7 +169,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let isolatedUnread = false;
   const activeBase = () =>
     isolatedUnread
-      ? "/team/chat/secondary/unread/api/v4/"
+      ? unreadBase
       : scenario === "background"
         ? backgroundBase
         : base;
@@ -1255,7 +1256,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      const installation = [base, backgroundBase].find((prefix) =>
+      const installation = [base, unreadBase, backgroundBase].find((prefix) =>
         url.pathname.startsWith(prefix),
       );
       if (!installation) return false;
