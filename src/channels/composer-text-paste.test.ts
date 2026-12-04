@@ -8,7 +8,10 @@ import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { formatComposerSelection } from "./composer-format.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 
-import { publishedPostDocument } from "./published-post-document.ts";
+import {
+  type PublishedInline,
+  publishedPostDocument,
+} from "./published-post-document.ts";
 
 function clipboard(text: string, html = "", files = []) {
   return {
@@ -352,4 +355,39 @@ test("a literal entity in a spreadsheet cell is decoded exactly once", () => {
       ],
     },
   ]);
+});
+
+test("preformatted spacing and literal angle brackets survive table publication", () => {
+  const values = [
+    String.raw`a\|  b`,
+    "<user@example.org>",
+    "<https://example.org>",
+  ];
+  const cells = [
+    String.raw`<code style="white-space: pre">a\|  b</code>`,
+    "&lt;user@example.org&gt;",
+    "&lt;https://example.org&gt;",
+  ];
+  const html =
+    "<table><tr><th>Label</th><th>Count</th></tr>" +
+    cells.map((cell) => `<tr><td>${cell}</td><td>12</td></tr>`).join("") +
+    "</table>";
+  const message = composerPasteText(clipboard("", html), "", 0, 0);
+  if (!message) throw Error("No converted table");
+  const [table] = publishedPostDocument({ message });
+  if (table.kind !== "table") throw Error("No published table");
+  function visible(nodes: PublishedInline[]): string {
+    return nodes
+      .map((node) =>
+        "text" in node
+          ? node.text
+          : "children" in node
+            ? visible(node.children)
+            : "\n",
+      )
+      .join("");
+  }
+  expect(table.rows.map((row) => row.map(visible))).toEqual(
+    values.map((value) => [value, "12"]),
+  );
 });

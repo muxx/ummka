@@ -4,27 +4,30 @@ import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 // Use the same inline Markdown converter as Mattermost Web inside the expanded table grid.
-const cellFormat = new TurndownService({ emDelimiter: "*" }).addRule(
-  "published-link",
-  {
-    filter: "a",
-    replacement(content, element) {
-      const href = element.getAttribute("href")?.trim();
-      if (!href || !publishedLinkTarget(href.replaceAll("&", "&amp;")))
-        return content;
-      const title = element.getAttribute("title");
-      const suffix = title
-        ? ' "' + title.replace(/([\\"])/gu, "\\$1") + '"'
-        : "";
-      return `[${content}](${markdownDestination(href)}${suffix})`;
-    },
+const cellFormat = new TurndownService({
+  emDelimiter: "*",
+  preformattedCode: true,
+}).addRule("published-link", {
+  filter: "a",
+  replacement(content, element) {
+    const href = element.getAttribute("href")?.trim();
+    if (!href || !publishedLinkTarget(href.replaceAll("&", "&amp;")))
+      return content;
+    const title = element.getAttribute("title");
+    const suffix = title ? ' "' + title.replace(/([\\"])/gu, "\\$1") + '"' : "";
+    return `[${content}](${markdownDestination(href)}${suffix})`;
   },
-);
+});
 
 // Turndown targets CommonMark. Published posts also interpret GFM strike delimiters.
 const escapeText = cellFormat.escape.bind(cellFormat);
 cellFormat.escape = (value) =>
-  escapeText(value.replaceAll("&", "&amp;")).replaceAll("~", "\\~");
+  escapeText(
+    value
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;"),
+  ).replaceAll("~", "\\~");
 
 // The table grammar consumes one backslash before a literal pipe. Inside code,
 // an odd run of backslashes cannot be represented directly before that pipe.
