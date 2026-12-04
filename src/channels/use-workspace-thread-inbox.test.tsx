@@ -365,6 +365,9 @@ function ReturnScreen({ account }: { account: WorkspaceConnection }) {
       <button type="button" onClick={() => inbox.resume(root, place)}>
         Back
       </button>
+      <button type="button" onClick={inbox.closeThread}>
+        Back to list
+      </button>
       <ThreadInboxPane
         model={inbox.model}
         state={inbox.state}
@@ -448,17 +451,8 @@ test("choosing a visible row cancels the saved scroll while the return page is p
   }
 });
 
-test("retrying a temporary anchor-page failure completes the saved return position", async () => {
-  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
-  const read = vi
-    .fn<WorkspaceConnection["readFollowedThreads"]>()
-    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
-    .mockRejectedValueOnce(
-      new ResponseError(new Response(null, { status: 503 })),
-    )
-    .mockResolvedValueOnce({ items: [row], nextBefore: null });
-  const view = renderReturnScreen(read);
-  const bounds = vi
+function measureReturnAnchor() {
+  return vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: HTMLElement) {
       const list = this.closest<HTMLElement>('[role="tabpanel"]');
@@ -469,6 +463,19 @@ test("retrying a temporary anchor-page failure completes the saved return positi
         25,
       );
     });
+}
+
+test("retrying a temporary anchor-page failure completes the saved return position", async () => {
+  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValueOnce({ items: [row], nextBefore: null });
+  const view = renderReturnScreen(read);
+  const bounds = measureReturnAnchor();
   try {
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     const retry = await screen.findByRole("button", { name: "Try again" });
@@ -482,6 +489,57 @@ test("retrying a temporary anchor-page failure completes the saved return positi
       first.id,
     ]);
   } finally {
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Back from the thread reveals its list and finishes a pending three-page return", async () => {
+  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+  const middle = { ...row, id: "b".repeat(26), lastReplyAt: 3 };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(async () => {
+      await held;
+      return { items: [middle], nextBefore: middle.id };
+    })
+    .mockResolvedValueOnce({ items: [row], nextBefore: null });
+  const view = renderReturnScreen(read);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const list = screen.getByRole("tabpanel");
+    let top = 0;
+    Object.defineProperty(list, "scrollTop", {
+      get: () => top,
+      set: (value: number) => {
+        const limit = list.querySelector(`[data-inbox-id="${root.id}"]`)
+          ? 200
+          : 25;
+        top = Math.min(value, limit);
+      },
+    });
+    list.scrollTop = 12;
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    await act(async () => {
+      release();
+      await held;
+    });
+    await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+      undefined,
+      first.id,
+      middle.id,
+    ]);
+  } finally {
+    release();
     bounds.mockRestore();
     view.unmount();
     vi.unstubAllGlobals();

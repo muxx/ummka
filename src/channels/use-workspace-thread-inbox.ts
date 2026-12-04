@@ -247,7 +247,7 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
   }, []);
   const closeThread = useCallback(() => {
-    setListReturn(undefined);
+    // Revealing the list preserves the return that is seeking its anchor.
     reopeningRow.current = null;
     leaveThread();
     inbox?.select(null);
