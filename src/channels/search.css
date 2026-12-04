@@ -693,21 +693,21 @@ dialog.search-query-editor[data-layout="screen"] {
   display: none;
 }
 @container search-screen (width < calc(180px + 8em)) {
-  .search-query-editor[data-compact] .search-value > svg,
-  .search-query-editor[data-compact] button[type="submit"] span {
+  .search-query-editor .search-value > svg,
+  .search-query-editor button[type="submit"] span {
     display: none;
   }
-  .search-query-editor[data-compact] .search-value {
+  .search-query-editor .search-value {
     padding-inline: 6px;
     gap: 2px;
   }
-  .search-query-editor[data-compact] .search-input-row > button[type="submit"] {
+  .search-query-editor .search-input-row > button[type="submit"] {
     flex: 0 0 44px;
     display: grid;
     place-items: center;
     padding-inline: 0;
   }
-  .search-query-editor[data-compact] button[type="submit"] svg {
+  .search-query-editor button[type="submit"] svg {
     display: block;
   }
 }
