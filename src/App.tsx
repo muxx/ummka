@@ -129,12 +129,9 @@ function EntryRoute({
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
-    let registry:
-      | { serverUrl: string | null; installations: string[] }
-      | undefined;
     getDeviceLaunchContext((serverUrl, installations) => {
       if (active) {
-        registry = { serverUrl, installations };
+        accounts?.reconcile(installations, serverUrl);
         setPreparingServer(serverUrl);
       }
     }).then(
@@ -154,12 +151,6 @@ function EntryRoute({
       },
       () => {
         if (active) {
-          if (registry)
-            accounts?.reconcile(
-              registry.installations,
-              registry.serverUrl,
-              null,
-            );
           setPrepared({ launch: "failed", routed: false });
         }
       },
@@ -204,12 +195,8 @@ function EntryRoute({
   ]);
   const launch = prepared?.routed ? prepared.launch : "reading";
   useEffect(() => {
-    if (typeof launch === "object")
-      accounts?.reconcile(
-        "installations" in launch ? launch.installations : [],
-        "serverUrl" in launch ? launch.serverUrl : null,
-        launch.status === "ready",
-      );
+    if (typeof launch === "object" && launch.status === "sign_in_required")
+      accounts?.signedOut(launch.serverUrl);
   }, [accounts, launch]);
   const text = sessionText[language];
   const address =

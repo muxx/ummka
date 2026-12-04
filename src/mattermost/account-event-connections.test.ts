@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import { accountEventConnections } from "./account-event-connections.ts";
+import { applyPostEventHistory } from "./channel-post-event-history.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -46,7 +47,7 @@ test("the active view and background server each have one reader until sign-out 
   });
   const listener = { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() };
   const pool = accountEventConnections(listener);
-  pool.reconcile(["north", "south"], "north", true);
+  pool.reconcile(["north", "south"], "north");
   const north = await pool.acquire("north", "recipient");
   const owner = new AbortController();
   const view = vi.fn(async () => {});
@@ -63,7 +64,7 @@ test("the active view and background server each have one reader until sign-out 
   const south = await pool.acquire("south", "recipient");
   expect(openAccountRestConnection).toHaveBeenCalledTimes(2);
   expect(stops.get("north")).not.toHaveBeenCalled();
-  pool.reconcile(["south"], "south", true);
+  pool.reconcile(["south"], "south");
   expect(stops.get("north")).toHaveBeenCalledOnce();
   pool.close();
   await south.close();
@@ -160,7 +161,7 @@ test("online retries a failed background login and native retirement replaces th
     .mockResolvedValueOnce(next);
   const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
   const pool = accountEventConnections(listener);
-  pool.reconcile(["north", "south"], "north", true);
+  pool.reconcile(["north", "south"], "north");
   await vi.waitFor(() =>
     expect(openAccountRestConnection).toHaveBeenCalledTimes(1),
   );
@@ -222,7 +223,7 @@ test("a background stream recovers without a view or connectivity change and ret
       notice: vi.fn(),
     });
     vi.mocked(getCurrentAccountId).mockResolvedValue("user");
-    pool.reconcile(["north", "south"], "north", true);
+    pool.reconcile(["north", "south"], "north");
     await vi.advanceTimersByTimeAsync(0);
     expect(observeChannelEvents).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
@@ -294,7 +295,7 @@ test("foreground acquisition supersedes an earlier identity lookup on that serve
     closed: vi.fn(),
     notice: vi.fn(),
   });
-  pool.reconcile(["north", "south"], "north", true);
+  pool.reconcile(["north", "south"], "north");
   const current = await pool.acquire("south", "new");
   identity.resolve("old");
   await identity.promise;
@@ -472,6 +473,75 @@ test.each([false, true])(
   },
 );
 
+test("snapshot recovery drains all same-channel deletions within the history writer limit", async () => {
+  vi.useFakeTimers();
+  try {
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const lifetime = new AbortController().signal;
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime,
+      close: async () => {},
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const mounted = new AbortController();
+    const seen: string[] = [];
+    const channelId = "c".repeat(26);
+    const snapshots = vi
+      .fn()
+      .mockRejectedValueOnce("network")
+      .mockResolvedValue(undefined);
+    const watching = lease.observeChannelEvents(async (notice) => {
+      if (notice.kind === "reconcile") return snapshots();
+      if (notice.kind === "posts") {
+        await applyPostEventHistory(
+          { getPost: vi.fn() },
+          {
+            begin: async () => 1,
+            store: async (_load, changes) => {
+              seen.push(...changes.map((change) => change.id));
+              return { kind: "applied", changes: [], confirmed: [] };
+            },
+            cancel: async () => {},
+          },
+          channelId,
+          notice.changes,
+          mounted.signal,
+        );
+      }
+    }, mounted.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    const ids = Array.from({ length: 33 }, (_, n) =>
+      String(n).padStart(26, "a"),
+    );
+    for (const postId of ids)
+      await receive(
+        {
+          kind: "posts",
+          changes: [{ kind: "deleted", channelId, rootId: null, postId }],
+        },
+        lifetime,
+      );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seen).toEqual(ids);
+    expect(snapshots).toHaveBeenCalledTimes(2);
+    mounted.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("every retired reader and discovery removes its online callback explicitly", async () => {
   const adds = vi.spyOn(window, "addEventListener");
   const removes = vi.spyOn(window, "removeEventListener");
@@ -489,8 +559,8 @@ test("every retired reader and discovery removes its online callback explicitly"
       notice: vi.fn(),
     });
     const lease = await pool.acquire("north", "u");
-    pool.reconcile(["north", "south"], "north", true);
-    pool.reconcile(["north", "south"], "north", true);
+    pool.reconcile(["north", "south"], "north");
+    pool.reconcile(["north", "south"], "north");
     pool.close();
     await lease.close();
     const online = adds.mock.calls.filter(([name]) => name === "online");
@@ -580,7 +650,7 @@ test("background route retries release per-attempt listeners on the older WebVie
       observeChannelEvents: () => new Promise<void>(() => {}),
       close: async () => {},
     } as unknown as Account);
-    pool.reconcile(["north", "south"], "north", true);
+    pool.reconcile(["north", "south"], "north");
     await vi.advanceTimersByTimeAsync(0);
     const baseline = add.mock.calls.length - remove.mock.calls.length;
     await vi.advanceTimersByTimeAsync(15000);

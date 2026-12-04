@@ -1,4 +1,5 @@
 import { withAbortSignals } from "../device/abort-signal.ts";
+import { channelPostEventBatchSize } from "./account-channel-events.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import {
   getCurrentAccountId,
@@ -40,6 +41,15 @@ function channelViewDelivery(
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
   const removed = new Map<string, Post>();
+  function takeBatch(posts: Map<string, Post>): Notice {
+    const changes: Post[] = [];
+    for (const [id, change] of posts) {
+      changes.push(change);
+      posts.delete(id);
+      if (changes.length === channelPostEventBatchSize) break;
+    }
+    return { kind: "posts", changes };
+  }
   function preservePosts(notice: Notice | undefined) {
     if (notice?.kind !== "posts") return;
     for (const change of notice.changes) {
@@ -79,14 +89,12 @@ function channelViewDelivery(
     try {
       while (!stop.aborted) {
         if (removed.size) {
-          notice = { kind: "posts", changes: [...removed.values()] };
-          removed.clear();
+          notice = takeBatch(removed);
         } else if (snapshot) {
           notice = { kind: "reconcile" };
           snapshot = false;
         } else if (posted.size) {
-          notice = { kind: "posts", changes: [...posted.values()] };
-          posted.clear();
+          notice = takeBatch(posted);
         } else notice = backlog.shift();
         if (!notice) {
           delay = 1000;
@@ -346,20 +354,16 @@ export function accountEventConnections(listener: AccountEventListener) {
         },
       );
     },
-    reconcile(
-      servers: readonly string[],
-      selected: string | null,
-      signedIn: boolean | null,
-    ) {
+    signedOut(serverUrl: string) {
+      const entry = entries.get(serverUrl);
+      if (entry) remove(serverUrl, entry);
+    },
+    reconcile(servers: readonly string[], selected: string | null) {
       discovery.abort();
       discovery = new AbortController();
       background.clear();
       for (const [server, entry] of entries)
-        if (
-          !servers.includes(server) ||
-          (server === selected && signedIn === false)
-        )
-          remove(server, entry);
+        if (!servers.includes(server)) remove(server, entry);
       for (const server of servers) {
         if (server === selected) continue;
         const lookup = new AbortController();
