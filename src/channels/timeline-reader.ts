@@ -352,6 +352,7 @@ export function createTimelineReader(
           scope,
           read,
           operation.signal,
+          state.page ?? undefined,
         );
         if (operation.signal.aborted || changed) return;
       }

@@ -370,7 +370,7 @@ test("paging from a disconnected visit keeps both blocks and moves the gap after
           null,
         );
       if (q.kind !== "around") throw Error("Unexpected query");
-      const block = q.includeGaps
+      const block = q.visitedPosts
         ? rows
         : rows.filter((n) => n >= 12 === Number(q.postId) >= 12);
       const at = block.indexOf(Number(q.postId));
@@ -422,22 +422,42 @@ test("paging the outer block fetches its missing neighbor before showing unrelat
       return { kind: "applied" as const };
     }),
     readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
+      if (query.kind === "latest") return page([50], 49);
       if (query.kind !== "around") throw Error("Unexpected query");
-      if (query.includeGaps && !fetched)
+      if (query.visitedPosts && !fetched) {
+        if (
+          !query.visitedPosts.includes(id(10)) &&
+          !query.visitedPosts.includes(id(9))
+        )
+          return visited;
         return {
           ...page([50, 49, 30, 29, 10, 9], null),
           gapsBefore: [id(49), id(29)],
         };
-      if (query.includeGaps)
+      }
+      if (query.visitedPosts)
         return { ...page([50, 49, 30], 29), gapsBefore: [id(49)] };
       return fetched ? page([30, 29, 28], 27) : page([30, 29], 28);
     }),
   };
+  const signal = new AbortController().signal;
+  const refreshed = await readCommittedTimeline(
+    native,
+    { channelId: id(20), collapsedThreads: true },
+    "latest",
+    signal,
+    visited,
+  );
+  if (!refreshed.page) throw Error("Missing live reprojection");
+  expect(refreshed.page).toEqual(visited);
+  expect(native.readChannelWindow).toHaveBeenCalledWith(
+    expect.objectContaining({ visitedPosts: visited.posts.map((p) => p.id) }),
+  );
   const result = await readTimelineEdge(
     native,
     id(20),
     true,
-    visited,
+    refreshed.page,
     "older",
     id(28),
     true,

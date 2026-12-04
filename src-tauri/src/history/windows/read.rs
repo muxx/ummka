@@ -84,21 +84,16 @@ fn visit_side(
 
 fn visit_slice(
     tx: &Transaction<'_>,
-    channel: &str,
-    collapsed: bool,
+    windows: &[i64],
     anchor: Anchor,
     newer: u16,
     older: u16,
 ) -> rusqlite::Result<WindowSlice> {
-    let windows = tx
-        .prepare_cached("SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2")?
-        .query_map(params![channel, collapsed], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
     if windows.len() == 1 {
         return around(tx, anchor, newer, older);
     }
-    let (mut rows, top) = visit_side(tx, &windows, &anchor, true, newer)?;
-    let (bottom, end) = visit_side(tx, &windows, &anchor, false, older)?;
+    let (mut rows, top) = visit_side(tx, windows, &anchor, true, newer)?;
+    let (bottom, end) = visit_side(tx, windows, &anchor, false, older)?;
     rows.reverse();
     rows.push((anchor.2, anchor.3, anchor.0, anchor.1));
     rows.extend(bottom);
@@ -210,9 +205,26 @@ impl AccountHistory {
         post_id: &str,
         newer: u16,
         older: u16,
+        visited_posts: &[String],
     ) -> Result<Option<WindowSlice>, HistoryError> {
+        if visited_posts.iter().any(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
+        let encoded =
+            serde_json::to_string(visited_posts).map_err(|_| HistoryError::InvalidPost)?;
         self.read_anchored_window(channel, collapsed, post_id, |tx, anchor| {
-            visit_slice(tx, channel, collapsed, anchor, newer, older)
+            // Derive block membership from surviving rows in this transaction.
+            // A previously unseen block can have its own, unrelated server cursor.
+            let windows = tx
+                .prepare_cached(
+                    "SELECT ?1 UNION SELECT m.window_id FROM json_each(?2) v
+                 CROSS JOIN history_window_post m ON m.post_id=v.value AND m.collapsed=?3
+                 CROSS JOIN history_window w ON w.id=m.window_id AND w.channel_id=?4
+                 CROSS JOIN history_visible_post p ON p.id=m.post_id",
+                )?
+                .query_map(params![anchor.1, encoded, collapsed, channel], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            visit_slice(tx, &windows, anchor, newer, older)
         })
     }
 
@@ -256,7 +268,13 @@ impl AccountHistory {
             let Some(anchor) = anchor else {
                 return Ok(None);
             };
-            visit_slice(tx, channel, collapsed, anchor, newer, older).map(Some)
+            let windows = tx
+                .prepare_cached(
+                    "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2",
+                )?
+                .query_map(params![channel, collapsed], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            visit_slice(tx, &windows, anchor, newer, older).map(Some)
         })
     }
 

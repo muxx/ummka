@@ -18,7 +18,7 @@ export type ChannelWindowQuery = ChannelScope &
         postId: string;
         newer: number;
         older: number;
-        includeGaps?: boolean;
+        visitedPosts?: readonly string[];
       }
     | {
         kind: "aroundFirst";

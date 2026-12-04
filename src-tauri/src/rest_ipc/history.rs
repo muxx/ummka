@@ -34,7 +34,7 @@ pub(crate) enum ChannelWindowQuery {
     },
     Around {
         #[serde(default)]
-        include_gaps: bool,
+        visited_posts: Option<Vec<String>>,
         channel_id: String,
         collapsed_threads: bool,
         post_id: String,
@@ -68,20 +68,21 @@ impl ChannelWindowQuery {
                 history.read_latest_window(&channel_id, collapsed_threads, limit)
             }
             Self::Around {
-                include_gaps,
+                visited_posts,
                 channel_id,
                 collapsed_threads,
                 post_id,
                 newer,
                 older,
             } if 1 + u32::from(newer) + u32::from(older) <= MAX_POSTS => {
-                if include_gaps {
+                if let Some(posts) = visited_posts {
                     history.read_visited_window(
                         &channel_id,
                         collapsed_threads,
                         &post_id,
                         newer,
                         older,
+                        &posts,
                     )
                 } else {
                     history.read_window_around(

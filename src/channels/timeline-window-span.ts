@@ -5,6 +5,12 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 
+export function visitedBlockScope(previous?: LocalChannelWindow) {
+  return previous?.gapsBefore?.length
+    ? { visitedPosts: previous.posts.map((post) => post.id) }
+    : {};
+}
+
 // Each SQLite read stays bounded. A visible span grows only across neighbors
 // confirmed by SQLite, and uses the old window solely to identify its extent.
 export async function readVisitedSpan(
@@ -16,7 +22,8 @@ export async function readVisitedSpan(
 ): Promise<LocalChannelWindow> {
   if (!previous?.posts.length || !page.posts.length) return page;
   const mounted = new Set(page.posts.map((post) => post.id));
-  const disjoint = Boolean(previous.gapsBefore?.length);
+  const blocks = visitedBlockScope(previous);
+  const disjoint = Boolean(blocks.visitedPosts);
   let result = page;
   for (const direction of ["newer", "older"] as const) {
     const older = direction === "older";
@@ -45,7 +52,7 @@ export async function readVisitedSpan(
       const slice = await account.readChannelWindow({
         ...scope,
         kind: "around",
-        ...(disjoint && { includeGaps: true }),
+        ...blocks,
         postId: boundary.id,
         newer: older ? 0 : size,
         older: older ? size : 0,

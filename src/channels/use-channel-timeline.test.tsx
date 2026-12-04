@@ -1243,6 +1243,53 @@ test("an outgoing row anchors scrolling without being queried as a published pos
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
+test("a minimized live end keeps the 118 surviving visited posts after both visible anchors disappear", async () => {
+  const native = account();
+  const rows = Array.from({ length: 120 }, (_, i) => ({
+    ...root,
+    id: String(120 - i).padStart(26, "0"),
+    createAt: 200 - i,
+  }));
+  native.readChannelWindow.mockImplementation(async (q) => {
+    let first = 0,
+      last = rows.length;
+    if (q.kind === "latest") last = Math.min(rows.length, q.limit);
+    else if (q.kind === "around") {
+      const index = rows.findIndex((p) => p.id === q.postId);
+      if (index < 0) return null;
+      first = Math.max(0, index - q.newer);
+      last = Math.min(rows.length, index + 1 + q.older);
+    } else throw Error("Unexpected local query");
+    return {
+      ...end(...rows.slice(first, last)),
+      newer: first
+        ? { kind: "more", postId: rows[first - 1].id }
+        : { kind: "end" },
+      older: rows[last]
+        ? { kind: "more", postId: rows[last].id }
+        : { kind: "end" },
+    };
+  });
+  const reader = open(native, { online: false });
+  await waitFor(() =>
+    expect(reader.result.current.page?.posts).toHaveLength(60),
+  );
+  reader.result.current.viewport.current = viewport([rows[59].id]);
+  await act(async () => reader.result.current.loadEdge("older", rows[60].id));
+  expect(reader.result.current.page?.posts).toHaveLength(120);
+  const anchors = rows.splice(0, 2).map((p) => p.id);
+  reader.result.current.viewport.current = viewport(anchors, true);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    await act(async () => native.notify(channelId));
+    expect(reader.result.current.page?.posts).toEqual(rows);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 test("a message link at the latest edge projects the next committed arrival on restore", async () => {
   const native = account();
   const newerPosts = Array.from({ length: 260 }, (_, i) => ({
@@ -1753,7 +1800,7 @@ test("two live-end updates preserve both blocks after paging away from the unrea
   native.readChannelWindow.mockImplementation(async (q) => {
     if (q.kind === "unread") return gap;
     if (q.kind === "latest") return { ...full, posts: [newer] };
-    if (q.kind === "around" && q.includeGaps) {
+    if (q.kind === "around" && q.visitedPosts) {
       const index = full.posts.findIndex((p) => p.id === q.postId);
       return {
         ...full,

@@ -575,9 +575,19 @@ fn unread_by_view_time(root: &Path) -> Result<(), HistoryError> {
     let disconnected = view.read_unread_window(CHANNEL, false, 180, 4, 4)?.unwrap();
     assert_eq!(ids(&disconnected), [ROOT, A, B, C, D]);
     assert_eq!(disconnected.gaps_before, [ROOT]);
-    let visited = view.read_visited_window(CHANNEL, false, C, 4, 4)?.unwrap();
+    let visited = view
+        .read_visited_window(CHANNEL, false, C, 4, 4, &[ROOT.into()])?
+        .unwrap();
     assert_eq!(ids(&visited), [ROOT, A, B, C, D, E]);
     assert_eq!(visited.gaps_before, [ROOT]);
+    // The separately cached newer ROOT cannot replace this block's actual edge.
+    let scoped = view
+        .read_visited_window(CHANNEL, false, C, 4, 4, &[A.into(), E.into()])?
+        .unwrap();
+    assert_eq!(ids(&scoped), [A, B, C, D, E]);
+    assert!(scoped.gaps_before.is_empty());
+    assert_eq!(scoped.newer, WindowEdge::End);
+    assert_eq!(scoped.older, WindowEdge::More(F.into()));
     assert_eq!(
         ids(&view.read_latest_window(CHANNEL, false, 2)?.unwrap()),
         [A, B]
@@ -617,6 +627,29 @@ fn joined_visit_blocks(root: &Path) -> Result<(), HistoryError> {
         ids(&view.read_unread_window(CHANNEL, false, 105, 0, 0)?.unwrap()),
         [B]
     );
+    Ok(())
+}
+
+#[test]
+fn visited_projection_preserves_the_outer_cursor_after_a_separate_block_arrives()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut view, &page(WindowSource::Latest, &[(A, 50), (B, 49)]))?;
+    let mut middle = page(focus(C), &[(C, 30), (D, 29)]);
+    middle.prev_post_id = Some(ROOT.into());
+    apply(&mut view, &middle)?;
+    let known = [A.into(), B.into(), C.into(), D.into()];
+    let mut older = page(focus(E), &[(E, 10), (F, 9)]);
+    older.prev_post_id = Some(String::new());
+    apply(&mut view, &older)?;
+    let scope = view
+        .read_visited_window(CHANNEL, false, A, 0, 59, &known)?
+        .unwrap();
+    assert_eq!(ids(&scope), [A, B, C, D]);
+    assert_eq!(scope.gaps_before, [B]);
+    assert_eq!(scope.older, WindowEdge::More(ROOT.into()));
     Ok(())
 }
 

@@ -4,7 +4,7 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
-import { readVisitedSpan } from "./timeline-window-span.ts";
+import { readVisitedSpan, visitedBlockScope } from "./timeline-window-span.ts";
 import {
   channelPageSize,
   eventRootIds,
@@ -24,19 +24,19 @@ export async function readCommittedTimeline(
       localHistoryWindowLimit,
       Math.max(channelPageSize, previous?.posts.length ?? 0),
     );
-    const withGaps = Boolean(previous?.gapsBefore?.length);
+    const blocks = visitedBlockScope(previous);
     let page = await account.readChannelWindow({
       ...scope,
       kind: "latest",
-      limit: withGaps ? 1 : limit,
+      limit: blocks.visitedPosts ? 1 : limit,
     });
-    if (withGaps && page?.posts[0]) {
+    if (blocks.visitedPosts && page?.posts[0]) {
       signal.throwIfAborted();
       page = await account.readChannelWindow({
         ...scope,
         kind: "around",
         postId: page.posts[0].id,
-        includeGaps: true,
+        ...blocks,
         newer: 0,
         older: limit - 1,
       });
@@ -66,7 +66,7 @@ export async function readCommittedTimeline(
     const page = await account.readChannelWindow({
       ...scope,
       kind: "around",
-      ...(previous?.gapsBefore?.length && { includeGaps: true }),
+      ...visitedBlockScope(previous),
       postId,
       newer,
       older: Math.min(Math.max(half, mountedOlder), capacity - newer),
