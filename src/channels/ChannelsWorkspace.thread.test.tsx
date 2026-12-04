@@ -1984,6 +1984,7 @@ test.each([
       700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
     // jsdom has no layout engine. The fixture controls the native scroll limit.
     let fractionalEdge = false;
+    let integerOffsets = false;
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
       (element, requested) =>
         Math.min(
@@ -1997,7 +1998,10 @@ test.each([
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.min(value, scrollHeight() - pane.clientHeight);
+          top = Math.min(
+            integerOffsets ? Math.round(value) : value,
+            scrollHeight() - pane.clientHeight,
+          );
         },
       },
     });
@@ -2052,6 +2056,25 @@ test.each([
         ]),
       );
       expect(row.getBoundingClientRect().top).toBe(60);
+
+      integerOffsets = true;
+      quoteHeight = 137;
+      replyOffset = 180;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      replyOffset += 0.375;
+      for (let resize = 0; resize < 4; resize++) {
+        quoteHeight += 1;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
+      }
+      integerOffsets = false;
 
       // A card below the reading line can temporarily make that line unreachable.
       for (const [shrunkenEnd, move, restoredTop] of [

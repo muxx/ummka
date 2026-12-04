@@ -1614,16 +1614,11 @@ class ThreadFeed extends Component<FeedProps> {
     const part = visibleCardPart(pane, place.fragment);
     const anchor = part?.node ?? row;
     if (anchor) {
-      this.lastCorrection = restoreTimelineAnchor(
-        pane,
-        anchor,
-        {
-          top: place.top,
-          offset:
-            (part?.offset ?? place.offset ?? 0) + threadReplyEntranceY(anchor),
-        },
-        this.lastCorrection,
-      );
+      this.lastCorrection = restoreTimelineAnchor(pane, anchor, {
+        top: place.top,
+        offset:
+          (part?.offset ?? place.offset ?? 0) + threadReplyEntranceY(anchor),
+      });
       // A reopened thread uses the row offset after its card changed height.
       const offset =
         part && row
