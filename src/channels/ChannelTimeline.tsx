@@ -36,6 +36,11 @@ import {
   TimelinePost,
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
+import {
+  captureCardFragment,
+  type ReadingFragment,
+  visibleCardPart,
+} from "./timeline-card-fragment.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
@@ -146,10 +151,6 @@ type ScrollProps = {
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
   jump?: ReactNode;
-};
-type ReadingFragment = {
-  row: HTMLElement;
-  parts: { node: HTMLElement; offset: number }[];
 };
 type ReadingSnapshot = {
   place: TimelinePlace | null;
@@ -399,63 +400,7 @@ class TimelineScroller extends Component<ScrollProps> {
       `[data-post-id="${CSS.escape(first.id)}"]`,
     );
     if (!row) return;
-    const cards = row.querySelector(
-      ":scope > .timeline-post-body > .published-post-cards",
-    );
-    const firstCard = cards?.querySelector("[data-published-card]");
-    const { top, bottom } = pane.getBoundingClientRect();
-    // Before the first card, keep the post's own reading position.
-    if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
-      return;
-    const parts: ReadingFragment["parts"] = [];
-    const includeVisible = (node: Element) => {
-      if (!(node instanceof HTMLElement)) return;
-      const bounds = node.getBoundingClientRect();
-      if (
-        bounds.height &&
-        bounds.bottom > top &&
-        bounds.top < bottom &&
-        getComputedStyle(node).visibility === "visible"
-      )
-        parts.push({ node, offset: bounds.top - top });
-    };
-    for (const child of cards.querySelectorAll(
-      ":scope > [data-published-card-origin] > *",
-    )) {
-      if (child.hasAttribute("data-published-card")) {
-        const bounds = child.getBoundingClientRect();
-        if (bounds.bottom <= top || bounds.top >= bottom) continue;
-        const start = parts.length;
-        for (const part of child.querySelectorAll(
-          "[data-published-card-part], [data-published-disclosure-action]",
-        ))
-          includeVisible(part);
-        // A floating thumbnail spans several lines. At the reading line,
-        // restore the adjacent text before falling back to the image.
-        const thumbnail = parts.findIndex(
-          ({ node, offset }, i) =>
-            i >= start &&
-            node.dataset.publishedCardPart === "thumbnail" &&
-            offset <= 0,
-        );
-        if (thumbnail >= 0) {
-          const adjacent = parts.findIndex(
-            ({ offset }, i) => i > thumbnail && offset <= 0,
-          );
-          if (adjacent > thumbnail)
-            parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
-        }
-      } else includeVisible(child);
-    }
-    // Attachments, reactions and any other sections following the cards
-    // participate in the same row's reading position.
-    for (
-      let next = cards.nextElementSibling;
-      next;
-      next = next.nextElementSibling
-    )
-      includeVisible(next);
-    if (parts.length) return { row, parts };
+    return captureCardFragment(pane, row);
   }
 
   private measureReading(
@@ -714,12 +659,7 @@ class TimelineScroller extends Component<ScrollProps> {
         reading = { node: row, offset: anchor.offset };
         break;
       }
-      reading = fragment.parts.find(
-        ({ node, offset }) =>
-          row.contains(node) &&
-          node.getBoundingClientRect().height > Math.max(0, -offset) &&
-          getComputedStyle(node).visibility === "visible",
-      );
+      reading = visibleCardPart(fragment);
       if (reading) break;
       // When the visible fragment is gone, preserve the next visible post.
       originalRow = { node: row, offset: anchor.offset };

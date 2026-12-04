@@ -65,6 +65,11 @@ import {
   playThreadSelectionMotion,
   threadReplyEntranceY,
 } from "./thread-selection-motion.ts";
+import {
+  captureCardFragment,
+  type ReadingFragment,
+  visibleCardPart,
+} from "./timeline-card-fragment.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -1281,14 +1286,15 @@ type FeedProps = {
   hour12: boolean;
   children: ReactNode;
 };
-type FeedSnapshot = { place: ThreadReadingPlace; edge?: Direction };
+type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
+type FeedSnapshot = { place: FeedPlace; edge?: Direction };
 
 class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
-  private readingPlace?: ThreadReadingPlace;
+  private readingPlace?: FeedPlace;
   private lastViewport?: ReturnType<typeof timelineScrollSample>;
 
   private rememberPlace = () => {
@@ -1309,10 +1315,7 @@ class ThreadFeed extends Component<FeedProps> {
         ".thread-reply, [data-published-card]",
       );
   }
-  private restoreLayout = (
-    size?: DOMRectReadOnly,
-    retained?: ThreadReadingPlace,
-  ) => {
+  private restoreLayout = (size?: DOMRectReadOnly, retained?: FeedPlace) => {
     const pane = this.pane.current;
     if (!pane) return;
     const place = retained ?? this.currentPlace();
@@ -1518,7 +1521,7 @@ class ThreadFeed extends Component<FeedProps> {
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
-  private currentPlace(preserveFirstReply = false): ThreadReadingPlace | null {
+  private currentPlace(preserveFirstReply = false): FeedPlace | null {
     const pane = this.pane.current;
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
@@ -1536,7 +1539,7 @@ class ThreadFeed extends Component<FeedProps> {
     return saved;
   }
 
-  private capturePlace(preserveFirstReply = false): ThreadReadingPlace | null {
+  private capturePlace(preserveFirstReply = false): FeedPlace | null {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
@@ -1566,11 +1569,18 @@ class ThreadFeed extends Component<FeedProps> {
         return {
           ...place,
           id: row.dataset.postId,
+          fragment:
+            top <= bounds.top
+              ? captureCardFragment(pane, row, shift)
+              : undefined,
           offset: top - bounds.top,
         };
       }
     }
-    return place;
+    const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
+    return root
+      ? { ...place, fragment: captureCardFragment(pane, root) }
+      : place;
   }
   isReadingAtEnd() {
     const pane = this.pane.current;
@@ -1579,13 +1589,13 @@ class ThreadFeed extends Component<FeedProps> {
     );
   }
   getReadingPlace(): ThreadReadingPlace | null {
-    return this.currentPlace();
+    const place = this.currentPlace();
+    if (!place) return null;
+    // Park only the logical position. Card nodes belong to this mount.
+    const { fragment: _fragment, ...parked } = place;
+    return parked;
   }
-  private restorePlace(
-    pane: HTMLElement,
-    place: ThreadReadingPlace,
-    followEnd = false,
-  ) {
+  private restorePlace(pane: HTMLElement, place: FeedPlace, followEnd = false) {
     if (followEnd) {
       this.lastCorrection = undefined;
       if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
@@ -1597,27 +1607,40 @@ class ThreadFeed extends Component<FeedProps> {
       pane.querySelector<HTMLElement>(
         `[data-post-id="${CSS.escape(place.id)}"],[data-local-id="${CSS.escape(place.id)}"]`,
       );
-    if (row) {
+    const part =
+      place.fragment && pane.contains(place.fragment.row)
+        ? visibleCardPart(place.fragment)
+        : undefined;
+    const anchor = part?.node ?? row;
+    if (anchor) {
       this.lastCorrection = restoreTimelineAnchor(
         pane,
-        row,
+        anchor,
         {
           top: place.top,
-          offset: (place.offset ?? 0) + threadReplyEntranceY(row),
+          offset:
+            (part?.offset ?? place.offset ?? 0) + threadReplyEntranceY(anchor),
         },
         this.lastCorrection,
       );
-      // Layout moved the viewport, but the reader is still reading the same reply.
-      this.readingPlace = { ...place, top: this.lastCorrection.top };
+      // A reopened thread uses the row offset after its card changed height.
+      const offset =
+        part && row
+          ? part.offset -
+            (part.node.getBoundingClientRect().top -
+              row.getBoundingClientRect().top)
+          : place.offset;
+      this.readingPlace = { ...place, offset, top: this.lastCorrection.top };
     } else {
       pane.scrollTop = place.top;
       // The root can occupy the entire viewport. Keep its requested offset
       // while a smaller range prevents the browser from applying it.
       this.lastCorrection = { top: pane.scrollTop, remainder: 0 };
       const visible = pane.scrollTop === place.top ? this.capturePlace() : null;
-      this.readingPlace = visible?.id
-        ? { ...visible, atEnd: place.atEnd }
-        : place;
+      this.readingPlace =
+        visible && (visible.id || visible.fragment)
+          ? { ...visible, atEnd: place.atEnd }
+          : place;
     }
   }
 

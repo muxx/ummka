@@ -2218,86 +2218,140 @@ test.each([
   },
 );
 
-test("removing a published image above the last thread reply keeps the clamped end", async () => {
-  const account = mount(true);
-  const bytes = deferred<null>();
-  const show = new Set<() => void>();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        show.add(() =>
-          this.callback(
-            [{ target, isIntersecting: true } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          ),
-        );
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
-  const readImage = vi.fn(() => bytes.promise);
-  account.openCardImageView.mockResolvedValue({
-    readImage,
-    readFrame: vi.fn(),
-    close: vi.fn(),
-  });
-  account.readThreadPage.mockResolvedValue({
-    ...page,
-    replies: [
-      {
-        ...reply,
-        cardRevision: { updateAt: reply.updateAt, dispatch: 1 },
-        cards: [
+test.each(["live end", "root", "reply"] as const)(
+  "removing a published image above the reading line preserves the %s",
+  async (reading) => {
+    const fits = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(node: Element) {
+          fits.set(node, this.callback);
+        }
+        unobserve(node: Element) {
+          fits.delete(node);
+        }
+        disconnect() {}
+      },
+    );
+    const account = mount(true);
+    const bytes = deferred<null>();
+    const show = new Set<() => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          show.add(() =>
+            this.callback(
+              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const readImage = vi.fn(() => bytes.promise);
+    account.openCardImageView.mockResolvedValue({
+      readImage,
+      readFrame: vi.fn(),
+      close: vi.fn(),
+    });
+    const card = {
+      cardRevision: { updateAt: reply.updateAt, dispatch: 1 },
+      cards: [
+        {
+          title: "Image under review",
+          footer: "Image footer",
+          image: { url: "https://example.invalid/thread.png" },
+          fields: [],
+        },
+      ],
+    };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: reading === "root" ? { ...root, ...card } : root,
+      replies: [reading === "root" ? reply : { ...reply, ...card }],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText("Image footer");
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const picture = pane.querySelector<HTMLElement>(".published-card-image");
+    if (!picture) throw Error("Missing image placeholder");
+    vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, -340, 640, 320),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 680, 400),
+    );
+    let top = reading === "live end" ? 1100 : 600;
+    const height = () => (picture.isConnected ? 1500 : 1172);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => (top = Math.min(top, height() - 400)),
+        set: (n: number) => {
+          top = Math.max(0, Math.min(n, height() - 400));
+        },
+      },
+    });
+    const cardElement = picture.closest<HTMLElement>("[data-published-card]");
+    const footer = pane.querySelector<HTMLElement>(
+      '[data-published-card-part="footer"]',
+    );
+    const replyRow = pane.querySelector<HTMLElement>(
+      ".thread-reply [data-post-id]",
+    );
+    if (!cardElement || !footer || !replyRow)
+      throw Error("Missing mounted card or reply");
+    const footerTop = () => (picture.isConnected ? 620 : 300) - pane.scrollTop;
+    vi.spyOn(footer, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, footerTop(), 400, 30),
+    );
+    vi.spyOn(cardElement, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(0, -pane.scrollTop, 400, footerTop() + pane.scrollTop + 40),
+    );
+    vi.spyOn(replyRow, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(0, reading === "root" ? 900 : -pane.scrollTop, 400, 1300),
+    );
+    fireEvent.scroll(pane);
+    act(() => {
+      for (const observer of show) observer();
+    });
+    await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
+    await act(async () => bytes.resolve(null));
+    expect(picture.isConnected).toBe(false);
+    const resized = fits.get(cardElement);
+    if (!resized) throw Error("Card should be observed");
+    act(() =>
+      resized(
+        [
           {
-            title: "Image under review",
-            footer: "Image footer",
-            image: { url: "https://example.invalid/thread.png" },
-            fields: [],
+            target: cardElement,
+            contentRect: cardElement.getBoundingClientRect(),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
           },
         ],
-      },
-    ],
-  });
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
-  );
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await thread.findByText("Image footer");
-  const pane = thread.getByRole("region", { name: "Replies" });
-  const picture = pane.querySelector<HTMLElement>(".published-card-image");
-  if (!picture) throw Error("Missing image placeholder");
-  vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, -340, 640, 320),
-  );
-  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 680, 400),
-  );
-  let top = 1100;
-  const height = () => (picture.isConnected ? 1500 : 1172);
-  Object.defineProperties(pane, {
-    clientHeight: { value: 400 },
-    scrollHeight: { get: height },
-    scrollTop: {
-      get: () => (top = Math.min(top, height() - 400)),
-      set: (n: number) => {
-        top = Math.max(0, Math.min(n, height() - 400));
-      },
-    },
-  });
-  fireEvent.scroll(pane);
-  act(() => {
-    for (const observer of show) observer();
-  });
-  await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
-  await act(async () => bytes.resolve(null));
-  expect(picture.isConnected).toBe(false);
-  expect(pane.scrollTop).toBe(772);
-});
+        {} as ResizeObserver,
+      ),
+    );
+    if (reading === "live end") expect(pane.scrollTop).toBe(772);
+    else expect(footerTop()).toBe(20);
+  },
+);
 
 test.each(["receipt", "outbox"] as const)(
   "brings an accepted reply into view when the %s arrives first",

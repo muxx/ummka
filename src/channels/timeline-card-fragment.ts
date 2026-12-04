@@ -1,0 +1,79 @@
+export type ReadingFragment = {
+  row: HTMLElement;
+  parts: { node: HTMLElement; offset: number }[];
+};
+
+export function captureCardFragment(
+  pane: HTMLElement,
+  row: HTMLElement,
+  entranceY = 0,
+): ReadingFragment | undefined {
+  const cards = row.querySelector(
+    ":scope > .timeline-post-body > .published-post-cards",
+  );
+  const firstCard = cards?.querySelector("[data-published-card]");
+  if (!cards || !firstCard) return;
+  const bounds = pane.getBoundingClientRect();
+  const top = bounds.top + entranceY,
+    bottom = bounds.bottom + entranceY;
+  // Before the first card, keep the post's own reading position.
+  if (firstCard.getBoundingClientRect().top > top) return;
+  const parts: ReadingFragment["parts"] = [];
+  const includeVisible = (node: Element) => {
+    if (!(node instanceof HTMLElement)) return;
+    const bounds = node.getBoundingClientRect();
+    if (
+      bounds.height &&
+      bounds.bottom > top &&
+      bounds.top < bottom &&
+      getComputedStyle(node).visibility === "visible"
+    )
+      parts.push({ node, offset: bounds.top - top });
+  };
+  for (const child of cards.querySelectorAll(
+    ":scope > [data-published-card-origin] > *",
+  )) {
+    if (child.hasAttribute("data-published-card")) {
+      const bounds = child.getBoundingClientRect();
+      if (bounds.bottom <= top || bounds.top >= bottom) continue;
+      const start = parts.length;
+      for (const part of child.querySelectorAll(
+        "[data-published-card-part], [data-published-disclosure-action]",
+      ))
+        includeVisible(part);
+      // A floating thumbnail spans several lines. At the reading line,
+      // restore the adjacent text before falling back to the image.
+      const thumbnail = parts.findIndex(
+        ({ node, offset }, i) =>
+          i >= start &&
+          node.dataset.publishedCardPart === "thumbnail" &&
+          offset <= 0,
+      );
+      if (thumbnail >= 0) {
+        const adjacent = parts.findIndex(
+          ({ offset }, i) => i > thumbnail && offset <= 0,
+        );
+        if (adjacent > thumbnail)
+          parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
+      }
+    } else includeVisible(child);
+  }
+  // Attachments, reactions and any other sections following the cards
+  // participate in the same row's reading position.
+  for (
+    let next = cards.nextElementSibling;
+    next;
+    next = next.nextElementSibling
+  )
+    includeVisible(next);
+  if (parts.length) return { row, parts };
+}
+
+export function visibleCardPart(fragment: ReadingFragment) {
+  return fragment.parts.find(
+    ({ node, offset }) =>
+      fragment.row.contains(node) &&
+      node.getBoundingClientRect().height > Math.max(0, -offset) &&
+      getComputedStyle(node).visibility === "visible",
+  );
+}
