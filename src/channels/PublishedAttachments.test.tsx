@@ -642,6 +642,7 @@ function FilesPanel({
         language="en"
         file={{ id: a, name: "sky.png", hasPreviewImage: true }}
         index={0}
+        showMessage={() => {}}
         read={read}
       />
     </AttachmentWindow>
@@ -780,7 +781,13 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   const dialog = await screen.findByRole("dialog", { name: "sky.png" });
   const image = within(dialog).getByAltText("");
   fireEvent.load(image);
+  within(dialog).getByRole("button", { name: "Go to message" }).focus();
   view.rerender(fixture(false));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("button", { name: "Close" }),
+    ),
+  );
   expect(dialog.querySelector("img:not([hidden])")).toBe(image);
   const candidate = dialog.querySelector("img[hidden]");
   if (!candidate) throw Error("Missing cache-only replacement");
@@ -804,6 +811,45 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   );
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+});
+
+test("Channel Files keeps an open signed document with a source post absent from local history", async () => {
+  const file = { id: a, name: "guide.md", mimeType: "text/markdown" };
+  const read = vi.fn().mockResolvedValue({ file, postId: b });
+  const readMessageDocument = vi
+    .fn()
+    .mockResolvedValueOnce("# Manual")
+    .mockRejectedValueOnce(Error("Access unavailable"));
+  const connection = {
+    readMessageDocument,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel online={online} connection={connection} read={read} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const h = await screen.findByRole("heading", { name: "Manual" });
+  const reader = screen.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 111;
+  view.rerender(fixture(false));
+  expect(screen.queryByRole("heading", { name: "Manual" })).toBe(h);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(reader.scrollTop).toBe(111);
+  view.rerender(fixture(true));
+  await screen.findByText("Preview unavailable.");
+  expect(screen.queryByRole("heading", { name: "Manual" })).toBeNull();
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    b,
+    a,
+    true,
+    expect.any(AbortSignal),
+    undefined,
+  );
 });
 
 test("retrying a failed signed read keeps the same gallery open", async () => {

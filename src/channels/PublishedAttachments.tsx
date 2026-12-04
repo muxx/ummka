@@ -204,13 +204,11 @@ function FileImage({
   compact = false,
   inlinePhoto,
   workspace,
-  onRetry,
 }: {
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
   authorized?: boolean;
-  onRetry?: () => void;
   compact?: boolean;
   inlinePhoto?: "single" | "grid";
   workspace?: number;
@@ -320,7 +318,6 @@ function FileImage({
             <button
               type="button"
               onClick={() => {
-                onRetry?.();
                 setPaintedUrl(undefined);
                 setRetry((count) => count + 1);
               }}
@@ -374,7 +371,6 @@ export function AttachmentPreview({
     )
       button.focus({ preventScroll: true });
   }, []);
-  const focusClose = () => closeButton.current?.focus({ preventScroll: true });
   const heading = useId();
   const [attempt, setAttempt] = useState(window.online ? 1 : 0);
   const [state, setState] = useState<DetailState>({ kind: "loading" });
@@ -486,7 +482,27 @@ export function AttachmentPreview({
         closeButton.current
       )?.focus({ preventScroll: true });
     }
+    // A signed refresh or retry can remove the focused action while the
+    // viewer stays mounted. Preserve focus only when that action disappears.
+    let focused = surface?.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const rememberFocus = (event: Event) => {
+      focused = event.target instanceof Element ? event.target : null;
+    };
+    const controls = new MutationObserver(() => {
+      if (!focused || surface?.contains(focused)) return;
+      focused = null;
+      if (document.activeElement === document.body && surface?.isConnected)
+        closeButton.current?.focus({ preventScroll: true });
+    });
+    if (surface) {
+      surface.addEventListener("focusin", rememberFocus);
+      controls.observe(surface, { subtree: true, childList: true });
+    }
     return () => {
+      controls.disconnect();
+      surface?.removeEventListener("focusin", rememberFocus);
       const ownedFocus =
         surface?.contains(document.activeElement) ||
         (!modal && button === document.activeElement) ||
@@ -598,10 +614,7 @@ export function AttachmentPreview({
             <button
               type="button"
               disabled={!online}
-              onClick={() => {
-                focusClose();
-                setAttempt((n) => n + 1);
-              }}
+              onClick={() => setAttempt((n) => n + 1)}
             >
               {status === "failure" ? text.retry : text.load}
             </button>
@@ -610,7 +623,6 @@ export function AttachmentPreview({
           <button
             type="button"
             onClick={() => {
-              focusClose();
               setState({ kind: "idle" });
               setAttempt(0);
             }}
@@ -624,7 +636,6 @@ export function AttachmentPreview({
             <button
               type="button"
               onClick={() => {
-                focusClose();
                 setDownloadError(false);
                 retryDownload((n) => (n ?? 0) + 1);
               }}
@@ -688,13 +699,7 @@ export function AttachmentPreview({
             {online && cachedImage && state.kind === "failure" ? (
               <span className="attachment-status">
                 <span role="status">{text.failure}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    focusClose();
-                    setAttempt((n) => n + 1);
-                  }}
-                >
+                <button type="button" onClick={() => setAttempt((n) => n + 1)}>
                   {text.retry}
                 </button>
               </span>
@@ -706,7 +711,6 @@ export function AttachmentPreview({
                 language={language}
                 workspace={workspace}
                 authorized={!cachedImage}
-                onRetry={focusClose}
               />
             )}
           </ImageStage>
@@ -747,6 +751,7 @@ export function AttachmentPreview({
             </div>
           </MediaHeader>
           <MediaDocument
+            signedDescriptor={!known}
             workspace={workspace}
             read={readDocument}
             postId={resolvedPost}

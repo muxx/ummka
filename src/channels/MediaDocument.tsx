@@ -154,6 +154,7 @@ function MarkdownDocument({
 
 export function MediaDocument({
   read,
+  signedDescriptor = false,
   postId,
   workspace,
   fileId,
@@ -162,6 +163,7 @@ export function MediaDocument({
   format,
   raw,
 }: {
+  signedDescriptor?: boolean;
   read: (
     postId: string | null,
     fileId: string,
@@ -180,9 +182,10 @@ export function MediaDocument({
   const obtain = workspace === undefined && online;
   const [result, setResult] = useState<{ text: string } | { error: true }>();
   useEffect(() => {
-    const needsSignedAccess = workspace === undefined && postId === null;
-    // A file without a post has no offline grant. Keep only the document already
-    // displayed by this open reader, and check signed access again on reconnect.
+    const needsSignedAccess =
+      workspace === undefined && (signedDescriptor || postId === null);
+    // A server descriptor can refer to a post absent from local history.
+    // The open reader keeps its confirmed text until signed access is rechecked.
     if (needsSignedAccess && !obtain) {
       setResult((current) => current ?? { error: true });
       return;
@@ -200,7 +203,7 @@ export function MediaDocument({
       },
     );
     return () => owner.abort();
-  }, [read, postId, fileId, obtain, workspace]);
+  }, [read, postId, fileId, obtain, workspace, signedDescriptor]);
   return (
     <section
       key={String(raw)}
