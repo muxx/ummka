@@ -290,12 +290,20 @@ export function ThreadInboxPane({
       });
   }, [selected, selectionOffset]);
   useLayoutEffect(() => {
-    if (place && restored.current !== place) {
+    if (place) origin.current = place;
+    restored.current = undefined;
+  }, [place]);
+  useLayoutEffect(() => {
+    if (
+      place &&
+      restored.current !== place &&
+      selected &&
+      tab === place.tab &&
+      page.status === "ready" &&
+      scroller.current
+    ) {
+      restoreList(scroller.current, place.position);
       restored.current = place;
-      origin.current = place;
-    }
-    if (place && selected && tab === place.tab && page.status === "ready") {
-      if (scroller.current) restoreList(scroller.current, place.position);
     }
   }, [place, selected, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {

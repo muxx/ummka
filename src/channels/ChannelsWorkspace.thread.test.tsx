@@ -753,6 +753,7 @@ function mount(
   if (options.typing)
     liveChannelAudience(workspace.connection).socketChanged("fixture");
   const context = {
+    catalog: { current: null },
     active: options.eventSlot ?? { current: null },
     retry: vi.fn(),
     scheduledPosts: createScheduledPostList(vi.fn()),
@@ -14889,6 +14890,9 @@ test.each([403, 404])(
     );
     expect(screen.queryByText(root.message)).toBeNull();
     expect(account.refreshJoinedTeams.mock.calls[0][0].aborted).toBe(false);
+    account.refreshTeamSidebar.mockResolvedValue(true);
+    await act(() => account.deliverAccountNotice({ kind: "reconcile" }));
+    expect(await screen.findByText(root.message)).toBeTruthy();
   },
 );
 

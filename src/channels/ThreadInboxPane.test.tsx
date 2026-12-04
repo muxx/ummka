@@ -14,6 +14,7 @@ import {
   publishFollowedThreads,
 } from "../mattermost/account-followed-threads.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
+import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { openThreadInbox } from "./thread-inbox.ts";
 import type {
   ThreadInboxModel,
@@ -50,11 +51,19 @@ function item(key: string, message: string): ThreadInboxRow {
     },
   };
 }
-function Harness({ model }: { model: ThreadInboxModel }) {
+function Harness({
+  model,
+  place,
+}: {
+  model: ThreadInboxModel;
+  place?: ThreadInboxPlace;
+}) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
   return (
     <ThreadInboxPane
       model={model}
+      selected={place?.id}
+      place={place}
       state={state}
       locale="en"
       author={() => ({ name: "River" })}
@@ -80,7 +89,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-function setup() {
+function setup(place?: ThreadInboxPlace) {
   const read = vi.fn<FollowedPageRead>();
   const model = openThreadInbox(
     {
@@ -96,7 +105,7 @@ function setup() {
     },
     team,
   );
-  render(<Harness model={model} />);
+  render(<Harness model={model} place={place} />);
   return { model, read };
 }
 
@@ -746,4 +755,24 @@ test("the header uses the full accessible mention count, an unread dot, or no ma
       .getByRole("button", { name: /Already read/ })
       .querySelector(".inbox-row-indicator"),
   ).toBeNull();
+});
+
+test("a signed read refresh preserves the reader's new position after returning to a saved link", async () => {
+  const thread = item("r", "Returned discussion");
+  const place: ThreadInboxPlace = {
+    tab: "followed",
+    id: thread.id,
+    index: 0,
+    restoreRowLimit: 1,
+    position: { top: 10, offset: 0 },
+  };
+  const { model, read } = setup(place);
+  read.mockResolvedValue({ items: [thread], nextBefore: null });
+  await act(async () => model.show("followed"));
+  const list = screen.getByRole("tabpanel");
+  expect(list.scrollTop).toBe(10);
+  list.scrollTop = 90;
+  await act(async () => model.refreshReadState());
+  expect(list.scrollTop).toBe(90);
+  act(() => model.close());
 });

@@ -466,6 +466,7 @@ export function ChannelsWorkspace({
   const events = useContext(ChannelEventTargetContext);
   const workingDrafts = events?.workingDrafts;
   const eventSlot = events?.active;
+  const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
   const eventThread = useRef<ReturnType<typeof openThreadReplyWindow> | null>(
     null,
@@ -3616,13 +3617,20 @@ export function ChannelsWorkspace({
     },
   );
   useLayoutEffect(() => {
+    if (!catalogSlot) return;
+    const target = {
+      teamId: team.id,
+      view: { begin: beginCatalog, denied: denyCatalog },
+    };
+    catalogSlot.current = target;
+    return () => {
+      if (catalogSlot.current === target) catalogSlot.current = null;
+    };
+  }, [catalogSlot, team.id]);
+  useLayoutEffect(() => {
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target = {
-      catalog: {
-        teamId: team.id,
-        view: { begin: beginCatalog, denied: denyCatalog },
-      },
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3674,14 +3682,7 @@ export function ChannelsWorkspace({
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [
-    eventSlot,
-    eventLocation,
-    retryEvents,
-    connection,
-    team.id,
-    timeline.viewport,
-  ]);
+  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
 
   const readingBackVisible =
     page === "conversation" &&

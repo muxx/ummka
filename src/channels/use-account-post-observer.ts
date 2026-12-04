@@ -38,13 +38,14 @@ function changedChannels(notice: WorkspaceNotice) {
   if (notice.scope === "channelUnread") return [notice.channelId];
 }
 
+type CatalogTarget = { teamId: string; view: ReadCatalogView };
 export type OpenEventTarget = {
-  catalog?: { teamId: string; view: ReadCatalogView };
   signal: AbortSignal;
   apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
+  catalog: RefObject<CatalogTarget | null>;
   retry: () => void;
   scheduledPosts: ReturnType<typeof createScheduledPostList>;
   workingDrafts: ReturnType<typeof createWorkingDraftList>;
@@ -60,6 +61,7 @@ export function useAccountPostObserver(
   },
 ) {
   const active = useRef<OpenEventTarget | null>(null);
+  const catalog = useRef<CatalogTarget | null>(null);
   const [scheduledPosts] = useState(() =>
     createScheduledPostList(sessionIssue),
   );
@@ -125,8 +127,8 @@ export function useAccountPostObserver(
                 visits.publishMany,
                 state.check,
                 (id) => {
-                  const catalog = active.current?.catalog;
-                  return catalog?.teamId === id ? catalog.view : undefined;
+                  const target = catalog.current;
+                  return target?.teamId === id ? target.view : undefined;
                 },
               );
             })
@@ -217,5 +219,5 @@ export function useAccountPostObserver(
       owner.abort();
     };
   }, [account, sessionIssue, retry, scheduledPosts, workingDrafts]);
-  return { active, retry, scheduledPosts, workingDrafts };
+  return { active, catalog, retry, scheduledPosts, workingDrafts };
 }
