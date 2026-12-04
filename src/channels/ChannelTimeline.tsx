@@ -51,18 +51,19 @@ import type {
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
 import {
+  appendedMessagePosition,
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
   measureTimeline,
   observeTimelineContent,
   observeTimelineOffset,
+  recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
-  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -152,7 +153,7 @@ type ScrollProps = {
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
   onAutoPage?: TimelineProps["onReadEdge"];
-  hasRows: boolean;
+  messages: readonly TimelineMessage[];
   restoredPosition?: TimelineProps["restoredPosition"];
   unread?: LiveUnread;
   jump?: ReactNode;
@@ -343,7 +344,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
   private readingPlace?: ReadingSnapshot &
-    ReturnType<typeof timelineScrollSample>;
+    ReturnType<typeof recordTimelineScroll>;
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -444,7 +445,7 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const place = this.place(pane, historical);
     return {
-      ...timelineScrollSample(pane),
+      ...recordTimelineScroll(pane),
       place,
       fragment: this.readingFragment(pane, place),
     };
@@ -457,7 +458,10 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection.top === pane.scrollTop &&
       this.readingPlace?.place
     ) {
-      Object.assign(this.readingPlace, timelineScrollSample(pane));
+      Object.assign(
+        this.readingPlace,
+        recordTimelineScroll(pane, this.readingPlace.withinFollowDistance),
+      );
       return;
     }
     this.readingPlace = this.measureReading(pane);
@@ -465,6 +469,15 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private beforeLayout(pane: HTMLElement, historical: boolean) {
     const saved = this.readingPlace;
+    // A row can grow before React appends a post and before ResizeObserver
+    // sees the growth. Keep the last live end unless the reader moved.
+    if (
+      saved?.place === null &&
+      !historical &&
+      isReadingVisible(pane) &&
+      isTimelineScrollPosition(pane, saved)
+    )
+      return saved;
     // Responsive rows can already have reflowed at the old pane width.
     if (saved && (this.viewportChanged() || this.lastCorrection?.clamped)) {
       const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
@@ -521,13 +534,28 @@ class TimelineScroller extends Component<ScrollProps> {
         : undefined;
     const gapId = focused?.dataset.historyGap;
     const direction = gapId ? "older" : focused?.dataset.channelEdge;
+    const historical =
+      previous.historical ||
+      this.props.historical ||
+      edgeLoading(previous.edgeReads) ||
+      edgeLoading(this.props.edgeReads);
+    const append =
+      !historical &&
+      previous.page?.newer.kind === "end" &&
+      this.props.page?.newer.kind === "end"
+        ? appendedMessagePosition(pane, previous.messages, this.props.messages)
+        : undefined;
+    let reading: ReadingSnapshot;
+    if (append === "end") reading = { place: null };
+    else if (append === "anchor") {
+      const saved = this.readingPlace;
+      reading =
+        saved?.place && isTimelineScrollPosition(pane, saved)
+          ? saved
+          : this.measureReading(pane, true);
+    } else reading = this.beforeLayout(pane, historical);
     return {
-      ...this.beforeLayout(
-        pane,
-        previous.historical ||
-          edgeLoading(previous.edgeReads) ||
-          edgeLoading(this.props.edgeReads),
-      ),
+      ...reading,
       // Post actions manage their own focus during local edits and reactions.
       focused:
         previous.page !== this.props.page ||
@@ -583,7 +611,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (reading) {
       this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { ...reading, ...timelineScrollSample(pane) };
+        this.readingPlace = { ...reading, ...recordTimelineScroll(pane) };
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -725,7 +753,8 @@ class TimelineScroller extends Component<ScrollProps> {
           {...this.postTouch}
           data-reading-end={this.props.page?.newer.kind === "end" || undefined}
           data-latest={
-            (!this.props.historical && this.props.hasRows) || undefined
+            (!this.props.historical && this.props.messages.length > 0) ||
+            undefined
           }
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
@@ -827,7 +856,13 @@ class TimelineScroller extends Component<ScrollProps> {
               this.readingPlace &&
               isTimelineRangeClamp(pane, this.readingPlace)
             ) {
-              Object.assign(this.readingPlace, timelineScrollSample(pane));
+              Object.assign(
+                this.readingPlace,
+                recordTimelineScroll(
+                  pane,
+                  this.readingPlace.withinFollowDistance,
+                ),
+              );
               return;
             }
             if (movement && this.focusFrame === undefined)
@@ -1037,7 +1072,7 @@ export function ChannelTimeline({
         page={page}
         edgeReads={edgeReads}
         onAutoPage={onReadEdge}
-        hasRows={ordered.length > 0}
+        messages={ordered}
         historical={!!page && page.newer.kind !== "end"}
         unread={unread}
         jump={
