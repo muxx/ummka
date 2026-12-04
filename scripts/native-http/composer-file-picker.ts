@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { arrayBuffer } from "node:stream/consumers";
 import { imageSize } from "image-size";
@@ -6,6 +7,7 @@ import { PNG } from "pngjs";
 
 export const composerFileIds = {
   "composer-gallery": "uploadgallery".padEnd(26, "0"),
+  "composer-video": "uploadvideo".padEnd(26, "0"),
   "composer-camera": "uploadcamera".padEnd(26, "0"),
   "composer-paste": "uploadclipboard".padEnd(26, "0"),
   "composer-slow": "uploadslow".padEnd(26, "0"),
@@ -113,7 +115,9 @@ export function composerFilePickerFixture(
         ? "composer-paste"
         : /\.jpe?g$/iu.test(file.name)
           ? "composer-camera"
-          : "composer-gallery";
+          : /\.mp4$/iu.test(file.name)
+            ? "composer-video"
+            : "composer-gallery";
     assert(Object.hasOwn(composerFileIds, name));
     const id = composerFileIds[name as keyof typeof composerFileIds];
     if (name === "composer-gallery" || name === "composer-camera") {
@@ -139,6 +143,14 @@ export function composerFilePickerFixture(
         bytes,
         type: name === "composer-gallery" ? "image/png" : "image/jpeg",
       });
+    } else if (name === "composer-video") {
+      const expected = await readFile(
+        new URL(
+          "../../src-tauri/gen/android/app/src/httpCheck/res/raw/ummka_gallery.mp4",
+          import.meta.url,
+        ),
+      );
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), expected);
     } else if (name === "composer-paste") {
       // WebKit can re-encode native PNG data and supplies the filename itself.
       assert.match(file.name, /\.png$/iu);

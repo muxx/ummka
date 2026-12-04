@@ -190,3 +190,7 @@
   inline-size: 21px;
   block-size: 21px;
 }
+
+.composer-tool-buttons[data-mobile-actions] > button[aria-disabled="true"] svg {
+  opacity: 0.48;
+}

@@ -57,15 +57,21 @@ export function mediaControls(adb: Adb) {
     if (media === "gallery") {
       await tapSystem(
         gallery,
-        /:id\/(icon_thumbnail|image_thumbnail|thumbnail)"|content-desc="Photo taken/iu,
+        /content-desc="Photo taken/iu,
         "seeded gallery photo",
       );
-      if (multiple)
+      if (multiple) {
+        await tapSystem(
+          gallery,
+          /content-desc="Video/iu,
+          "seeded gallery video",
+        );
         await tapSystem(
           gallery,
           /text="(?:add|select|done)(?:[^"]*)?"|:id\/(?:button_add|button_positive|action_add)"/iu,
           "confirm gallery selection",
         );
+      }
       return;
     }
     await tapSystem(

@@ -27,6 +27,18 @@ class DocumentPickerSignal : BroadcastReceiver() {
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 check(resolver.update(image, values, null, null) == 1)
+
+                values.clear()
+                values.put(MediaStore.Video.Media.DISPLAY_NAME, "ummka-gallery.mp4")
+                values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                values.put(MediaStore.Video.Media.IS_PENDING, 1)
+                val video = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
+                context.resources.openRawResource(R.raw.ummka_gallery).use { input ->
+                    checkNotNull(resolver.openOutputStream(video)).use { output -> input.copyTo(output) }
+                }
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                check(resolver.update(video, values, null, null) == 1)
             }
             START -> {
                 if (android.os.Build.VERSION.SDK_INT < 29) error("This fixture requires MediaStore Downloads")

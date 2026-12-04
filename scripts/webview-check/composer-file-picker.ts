@@ -210,12 +210,22 @@ async function acceptAndroidMedia(
       `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}`,
     );
     check(response.status === 204, "System media selection failed");
-    const ready = await ui.findByText(/Uploaded/, {}, { timeout: 10000 });
-    const row = ready.closest("li");
-    check(
-      row && before === field.value,
-      "Selected media did not reach its original draft",
+    const rows = await waitFor(
+      () => {
+        const uploaded = ui.queryAllByText(/Uploaded/);
+        check(
+          uploaded.length === (media === "gallery" ? 2 : 1),
+          "Selected media did not finish uploading in its original draft",
+        );
+        return uploaded.map((status) => {
+          const row = status.closest("li");
+          check(row, "Missing uploaded media row");
+          return row;
+        });
+      },
+      { timeout: 10000 },
     );
+    check(before === field.value, "Media selection changed draft text");
     const after = [
       ...document.querySelectorAll(".draft-attachment__remove"),
     ].filter((button) => !scope?.contains(button));
@@ -224,15 +234,17 @@ async function acceptAndroidMedia(
         others.every((button) => after.includes(button)),
       "Media changed the neighboring draft",
     );
-    within(row)
-      .getByRole("button", { name: /^Remove / })
-      .click();
-    await waitFor(() =>
-      check(
-        !row.isConnected && field.value === before,
-        "Removing media changed the draft",
-      ),
-    );
+    for (const row of rows) {
+      within(row)
+        .getByRole("button", { name: /^Remove / })
+        .click();
+      await waitFor(() =>
+        check(
+          !row.isConnected && field.value === before,
+          "Removing media changed the draft",
+        ),
+      );
+    }
   } finally {
     await control.close();
   }
