@@ -381,6 +381,28 @@ function ReturnScreen({ account }: { account: WorkspaceConnection }) {
   );
 }
 
+function renderReturnScreen(read: WorkspaceConnection["readFollowedThreads"]) {
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: async () => ({
+      total: 2,
+      totalUnreadThreads: 2,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    }),
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  return render(<ReturnScreen account={account} />);
+}
+
 test("choosing a visible row cancels the saved scroll while the return page is pending", async () => {
   const otherPost = {
     ...root,
@@ -399,17 +421,6 @@ test("choosing a visible row cancels the saved scroll while the return page is p
       await held;
       return { items: [row], nextBefore: null };
     });
-  const account = {
-    publishFollowedThreads,
-    readFollowedThreads: read,
-    readFollowedThreadTotals: async () => ({
-      total: 2,
-      totalUnreadThreads: 2,
-      totalUnreadMentions: 0,
-      totalUnreadUrgentMentions: 0,
-    }),
-    subscribeToChannelHistory: () => () => {},
-  } as unknown as WorkspaceConnection;
   vi.mocked(inspectPostTarget).mockResolvedValueOnce({
     kind: "ready",
     teamId: team,
@@ -418,14 +429,7 @@ test("choosing a visible row cancels the saved scroll while the return page is p
     rootId: null,
     post: otherPost,
   });
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  const view = render(<ReturnScreen account={account} />);
+  const view = renderReturnScreen(read);
   try {
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -439,6 +443,46 @@ test("choosing a visible row cancels the saved scroll while the return page is p
     expect(list.scrollTop).toBe(12);
   } finally {
     release();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("retrying a temporary anchor-page failure completes the saved return position", async () => {
+  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValueOnce({ items: [row], nextBefore: null });
+  const view = renderReturnScreen(read);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const list = this.closest<HTMLElement>('[role="tabpanel"]');
+      return new DOMRect(
+        0,
+        this.dataset.inboxId === root.id ? 100 - (list?.scrollTop ?? 0) : 0,
+        100,
+        25,
+      );
+    });
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    const list = screen.getByRole("tabpanel");
+    list.scrollTop = 12;
+    fireEvent.click(retry);
+    await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+      undefined,
+      first.id,
+      first.id,
+    ]);
+  } finally {
+    bounds.mockRestore();
     view.unmount();
     vi.unstubAllGlobals();
   }

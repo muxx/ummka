@@ -304,25 +304,22 @@ export function useWorkspaceThreadInbox(
   useEffect(() => {
     if (!restoring || !inbox || !state) return;
     const { tab, page } = state;
-    if (tab === restoring.tab) {
-      if (page.status === "idle" || page.status === "loading") return;
-      const rowCount = page.rows?.length ?? 0;
-      if (
-        page.status === "ready" &&
-        page.nextBefore &&
-        rowCount < restoring.restoreRowLimit &&
-        (!page.rows?.some((row) => row.id === restoring.id) ||
-          (restoring.position.id &&
-            !page.rows?.some((row) => row.id === restoring.position.id)))
-      ) {
-        // The model validates advancing server cursors. A signed refresh can
-        // replace an unfinished page without changing the visible row count.
-        void inbox.loadMore();
-        return;
-      }
-    }
-    if (tab !== restoring.tab || page.status !== "ready") {
+    if (tab !== restoring.tab) {
       setListReturn(undefined);
+      return;
+    }
+    // A retry or a signed refresh can still deliver the missing anchor. The
+    // access and navigation handlers cancel the return when it no longer applies.
+    if (page.status !== "ready") return;
+    const rowCount = page.rows?.length ?? 0;
+    if (
+      page.nextBefore &&
+      rowCount < restoring.restoreRowLimit &&
+      (!page.rows?.some((row) => row.id === restoring.id) ||
+        (restoring.position.id &&
+          !page.rows?.some((row) => row.id === restoring.position.id)))
+    ) {
+      void inbox.loadMore();
       return;
     }
     setListReturn((current) =>
