@@ -619,6 +619,8 @@ dialog.search-query-editor[data-layout="screen"] {
   min-height: 44px;
 }
 .search-query-editor[data-layout="screen"] header {
+  box-sizing: border-box;
+  min-height: 56px;
   flex-wrap: wrap;
   padding: 8px 8px 8px 14px;
   gap: 8px;
