@@ -55,6 +55,60 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
+test.each(["following", "reader moved", "historical", "hidden"] as const)(
+  "a card grows and a post arrives before resize delivery: %s",
+  (scenario) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return this.classList.contains("timeline-frame")
+          ? new DOMRect(0, 0, 500, 320)
+          : new DOMRect();
+      },
+    );
+    const first = post("original", 1);
+    const window = (append: boolean) => ({
+      ...page(...(append ? [post("arrival", 2), first] : [first])),
+      newer:
+        scenario === "historical"
+          ? { kind: "more" as const, postId: first.id }
+          : end,
+    });
+    const view = render(<ChannelTimeline {...base} page={window(false)} />);
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    let top = 480;
+    let height = 800;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 320 },
+      scrollHeight: {
+        get: () =>
+          height + (pane.querySelector('[data-post-id="arrival"]') ? 48 : 0),
+      },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, pane.scrollHeight - 320);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 500, 320),
+    );
+    const row = within(pane).getByRole("article");
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, -top, 500, height),
+    );
+    fireEvent.scroll(pane);
+    height += 120;
+    if (scenario === "reader moved") top -= 80;
+    if (scenario === "hidden")
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    view.rerender(<ChannelTimeline {...base} page={window(true)} />);
+    expect(top).toBe(
+      scenario === "following" ? 648 : scenario === "reader moved" ? 400 : 480,
+    );
+  },
+);
+
 test("opens a known discussion without inventing a count for cached replies", () => {
   const event = { ...post("rename", 1), type: "system_displayname_change" };
   const open = vi.fn();
