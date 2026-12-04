@@ -1,4 +1,10 @@
-import { type ReactNode, useContext, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { isAndroid } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -137,8 +143,12 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
-  // The row key can change when an older page extends an already revealed group.
-  const [revealedRoots, setRevealedRoots] = useState(() => new Set<string>());
+  const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
+  function remember(ids: readonly string[]) {
+    setRevealedIds((previous) => new Set([...previous, ...ids]));
+  }
+  const newlyVisible: string[] = [];
+
   const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
     null,
   );
@@ -172,7 +182,7 @@ export function TimelineDays({
       | {
           post: TimelineMessage;
           continuation: boolean;
-          members?: readonly GroupedMember[];
+          group?: MemberEventGroup;
         }
       | { node: ReactNode }
     )[];
@@ -244,10 +254,20 @@ export function TimelineDays({
         });
       }
       if (members.size >= (joined ? 2 : 3)) {
+        const participants = [...members.values()];
+        const ids = participants.map((member) => member.postId);
+        const expanded = ids.some((id) => revealedIds.has(id));
+        if (expanded) {
+          for (const id of ids) if (!revealedIds.has(id)) newlyVisible.push(id);
+        }
         day.rows.push({
           post,
           continuation: false,
-          members: [...members.values()],
+          group: {
+            members: participants,
+            expanded,
+            reveal: () => remember(ids),
+          },
         });
         index += members.size - 1;
         previous = undefined;
@@ -265,6 +285,11 @@ export function TimelineDays({
     });
     previous = valid ? member : undefined;
   }
+  // Pagination can expose new names in a revealed group. Remember them even
+  // if a reply or unread divider later splits them into a different row.
+  useLayoutEffect(() => {
+    if (newlyVisible.length) remember(newlyVisible);
+  });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
       <EventProfileFocus.Provider value={setProfileGroup}>
@@ -291,16 +316,7 @@ export function TimelineDays({
                 row.post,
                 row.continuation,
                 !!next && "continuation" in next && next.continuation,
-                row.members && {
-                  members: row.members,
-                  expanded: row.members.some((member) =>
-                    revealedRoots.has(member.postId),
-                  ),
-                  reveal: () =>
-                    setRevealedRoots((roots) =>
-                      new Set(roots).add(row.post.id),
-                    ),
-                },
+                row.group,
               );
             })}
           </div>

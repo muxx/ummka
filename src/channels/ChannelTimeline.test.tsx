@@ -189,6 +189,46 @@ test("older pages join consecutive members across hours and keep the first times
   expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
 });
 
+test("revealed joins stay visible when a reply separates the original first event", () => {
+  const members = Array.from({ length: 4 }, (_, i) =>
+    channelJoin("p" + i, 200 + i),
+  );
+  const earlier = Array.from({ length: 3 }, (_, i) =>
+    channelJoin("early" + i, 100 + i),
+  );
+  const show = (rows: ReturnType<typeof channelJoin>[]) => (
+    <ChannelTimeline
+      {...base}
+      onOpenThread={() => {}}
+      page={page(...[...rows].reverse())}
+    />
+  );
+  const view = render(show(members));
+  fireEvent.click(screen.getByRole("button", { name: "and 3 others" }));
+  view.rerender(show([...earlier, ...members]));
+  const discussed = {
+    ...members[0],
+    threadSummary: {
+      ...members[0].threadSummary,
+      replyCount: 1,
+      lastReplyAt: 300,
+    },
+  };
+  view.rerender(show([...earlier, discussed, ...members.slice(1)]));
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events).toHaveLength(3);
+  expect(events[0].textContent).toContain(
+    "@early0, @early1, and @early2 joined the channel.",
+  );
+  expect(
+    within(events[1]).getByRole("button", { name: /Open thread/ }),
+  ).toBeTruthy();
+  expect(events[2].textContent).toContain(
+    "@p1, @p2, and @p3 joined the channel.",
+  );
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+});
+
 test("joins preserve both names in a pair and separate conversations and discussed events", () => {
   const joins = Array.from({ length: 6 }, (_, i) =>
     channelJoin("p" + i, 100 + i),

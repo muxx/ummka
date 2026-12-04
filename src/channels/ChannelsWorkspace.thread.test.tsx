@@ -1447,15 +1447,9 @@ test.each(["third addition", "pin", "group split"] as const)(
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(document.activeElement).toBe(close);
     fireEvent.click(close);
-    if (split) {
+    if (change !== "third addition") {
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "and 2 others" }),
-      );
-      return;
-    }
-    if (change === "pin") {
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "@bob" }),
+        screen.getByRole("button", { name: `@${profile.username}` }),
       );
       return;
     }
