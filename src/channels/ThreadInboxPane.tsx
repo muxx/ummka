@@ -229,7 +229,11 @@ export function ThreadInboxPane({
   restoring?: boolean;
   readCommands?: ThreadReadCommands;
   compact?: boolean;
-  choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
+  choose: (
+    row: ThreadInboxRow,
+    selectionOffset: number | undefined,
+    onOpen: () => void,
+  ) => void;
   place?: ThreadInboxPlace;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
@@ -308,19 +312,6 @@ export function ThreadInboxPane({
     }
   }, [place, restoring, selected, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {
-    if (!origin.current || (place && place.id !== row.id)) {
-      const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
-      origin.current = {
-        tab,
-        id: row.id,
-        index,
-        // Include the next row so the old position still has a neighbor if the opener disappears.
-        restoreRowLimit: Math.max(index, rawIndex ?? index) + 2,
-        position: listPlace(scroller.current),
-      };
-    }
-    lastSelection.current = row.id;
-    capture?.(origin.current);
     const list = scroller.current;
     const previous =
       selected &&
@@ -333,7 +324,21 @@ export function ThreadInboxPane({
         ? previous.getBoundingClientRect().top -
           target.getBoundingClientRect().top
         : 0;
-    choose(row, selected === row.id ? undefined : offset);
+    choose(row, selected === row.id ? undefined : offset, () => {
+      if (!origin.current || place) {
+        const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
+        origin.current = {
+          tab,
+          id: row.id,
+          index,
+          // Include the next row so the old position still has a neighbor if the opener disappears.
+          restoreRowLimit: Math.max(index, rawIndex ?? index) + 2,
+          position: listPlace(scroller.current),
+        };
+      }
+      lastSelection.current = row.id;
+      capture?.(origin.current);
+    });
   }
   useLayoutEffect(() => {
     const place = origin.current;

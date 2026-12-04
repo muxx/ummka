@@ -407,7 +407,7 @@ export function useWorkspaceThreadInbox(
     },
     [inbox, teamId, connection, hideRoot, discardSelection, sessionIssue],
   );
-  function choose(row: ThreadInboxRow, offset?: number) {
+  function choose(row: ThreadInboxRow, offset?: number, onOpen?: () => void) {
     if (!inbox) return;
     const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
     const address = removedRoot ?? row.post;
@@ -418,6 +418,7 @@ export function useWorkspaceThreadInbox(
       (selection.row || selection.confirmedRoot)
     )
       return;
+    onOpen?.();
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();

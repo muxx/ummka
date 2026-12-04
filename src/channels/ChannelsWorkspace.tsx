@@ -6009,10 +6009,11 @@ export function ChannelsWorkspace({
               selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
               restoring={inbox.restoring}
-              choose={(row, offset) =>
+              choose={(row, offset, onOpen) =>
                 inbox.choose(
                   row,
                   compact && !inbox.selectedId ? undefined : offset,
+                  onOpen,
                 )
               }
               place={inbox.returnPlace}

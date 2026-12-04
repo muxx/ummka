@@ -346,13 +346,15 @@ const ignoreSessionIssue = () => {};
 function ReturnScreen({
   account,
   opener,
+  savedId,
 }: {
   account: WorkspaceConnection;
   opener: LocalPost;
+  savedId: string;
 }) {
   const place = {
     tab: "followed" as const,
-    id: opener.id,
+    id: savedId,
     index: 1,
     restoreRowLimit: 3,
     position: { id: root.id, top: 90, offset: 10 },
@@ -393,6 +395,7 @@ function ReturnScreen({
 function renderReturnScreen(
   read: WorkspaceConnection["readFollowedThreads"],
   opener: LocalPost = root,
+  savedId = opener.id,
 ) {
   const account = {
     publishFollowedThreads,
@@ -412,59 +415,70 @@ function renderReturnScreen(
       disconnect() {}
     },
   );
-  return render(<ReturnScreen account={account} opener={opener} />);
+  return render(
+    <ReturnScreen account={account} opener={opener} savedId={savedId} />,
+  );
 }
 
-test("choosing a visible row cancels the saved scroll while the return page is pending", async () => {
-  const otherPost = {
-    ...root,
-    id: "a".repeat(26),
-    message: "Another discussion",
-  };
-  const other = { ...row, id: otherPost.id, post: otherPost };
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const read = vi
-    .fn<WorkspaceConnection["readFollowedThreads"]>()
-    .mockResolvedValueOnce({ items: [other], nextBefore: other.id })
-    .mockImplementationOnce(async () => {
-      await held;
-      return { items: [row], nextBefore: null };
+test.each(["original row", "other row"])(
+  "choosing the %s from a different returned thread captures the new scroll for Back",
+  async (target) => {
+    const otherPost = {
+      ...root,
+      id: "a".repeat(26),
+      message: "Another discussion",
+    };
+    const other = { ...row, id: otherPost.id, post: otherPost };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
-  vi.mocked(inspectPostTarget).mockResolvedValueOnce({
-    kind: "ready",
-    teamId: team,
-    channelId: otherPost.channelId,
-    postId: other.id,
-    rootId: null,
-    post: otherPost,
-  });
-  const view = renderReturnScreen(read);
-  const bounds = measureReturnAnchor();
-  try {
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    const list = screen.getByRole("tabpanel");
-    list.scrollTop = 12;
-    fireEvent.click(screen.getByRole("button", { name: /Another discussion/ }));
-    await act(async () => {
+    const read = vi
+      .fn<WorkspaceConnection["readFollowedThreads"]>()
+      .mockResolvedValueOnce({ items: [other], nextBefore: other.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [row], nextBefore: null };
+      });
+    vi.mocked(inspectPostTarget).mockResolvedValueOnce({
+      kind: "ready",
+      teamId: team,
+      channelId: otherPost.channelId,
+      postId: other.id,
+      rootId: null,
+      post: otherPost,
+    });
+    const view = renderReturnScreen(
+      read,
+      root,
+      target === "original row" ? other.id : root.id,
+    );
+    const bounds = measureReturnAnchor();
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      const list = screen.getByRole("tabpanel");
+      list.scrollTop = 12;
+      fireEvent.click(
+        screen.getByRole("button", { name: /Another discussion/ }),
+      );
+      await act(async () => {
+        release();
+        await held;
+      });
+      expect(list.scrollTop).toBe(12);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      });
+      expect(list.scrollTop).toBe(12);
+    } finally {
       release();
-      await held;
-    });
-    expect(list.scrollTop).toBe(12);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
-    });
-    expect(list.scrollTop).toBe(12);
-  } finally {
-    release();
-    bounds.mockRestore();
-    view.unmount();
-    vi.unstubAllGlobals();
-  }
-});
+      bounds.mockRestore();
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 function measureReturnAnchor() {
   return vi
