@@ -24,7 +24,7 @@ gh secret set APPLE_API_PRIVATE_KEY --repo muxx/ummka < "$apple_notary_key"
 
 ## Verify the published ZIP
 
-Push a tag using the [release instructions](releasing-android.md#publish-a-version). When the run finishes, download and unpack `ummka-macos-arm64.zip` from GitHub Releases. From the directory containing the unpacked app, verify the signature and stapled ticket, then open the app.
+Follow the [release guide](releasing.md). After CI publishes the release, download and unpack `ummka-macos-arm64.zip` from GitHub Releases. From the directory containing the unpacked app, verify the signature and stapled ticket, then open the app.
 
 ```sh
 codesign --verify --deep --strict Ummka.app

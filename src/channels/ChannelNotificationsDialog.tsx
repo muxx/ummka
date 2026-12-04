@@ -166,6 +166,7 @@ function NotificationDialog({
       data-from-info={fromInfo || undefined}
       ref={dialog}
       aria-labelledby={id}
+      onBackdropDismiss={dismiss}
       onCancel={(event) => {
         event.preventDefault();
         back();

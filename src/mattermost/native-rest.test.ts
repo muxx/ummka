@@ -1556,6 +1556,8 @@ test("opens a native account by installation and user ID", async () => {
     "readSavedTeamRoles",
     "readScheduleAttempt",
     "readScheduledPosts",
+    "readSearchAuthors",
+    "readSearchChannels",
     "readSearchTimezone",
     "readStoredCommandCatalog",
     "readStoredScheduledPosts",

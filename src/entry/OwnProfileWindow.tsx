@@ -197,6 +197,7 @@ export function OwnProfileWindow({
       ref={dialog}
       className="directory-join-dialog own-profile-dialog modal-layout"
       aria-labelledby={title}
+      onBackdropDismiss={close}
       onCancel={(event) => {
         event.preventDefault();
         back();

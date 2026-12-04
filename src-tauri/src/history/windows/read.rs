@@ -9,12 +9,11 @@ pub(in crate::history) const NEWER: &str = "SELECT m.post_id FROM history_window
 pub(in crate::history) const RECENT_ID: &str =
     "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2 AND recent=1";
 
-pub(in crate::history) const FIRST_AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
+pub(in crate::history) const AMONG: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
     FROM json_each(?1) c
     CROSS JOIN history_window_post m ON m.post_id=c.value AND m.collapsed=?2
     CROSS JOIN history_window w ON w.id=m.window_id AND w.channel_id=?3
-    CROSS JOIN history_visible_post p ON p.id=m.post_id
-    ORDER BY m.created,m.tie,m.post_id LIMIT 1";
+    CROSS JOIN history_visible_post p ON p.id=m.post_id";
 
 /// Find at most one candidate per saved block before comparing disconnected blocks.
 pub(in crate::history) const FIRST_UNREAD: &str = "SELECT m.post_id,m.window_id,m.created,m.tie
@@ -84,21 +83,16 @@ fn visit_side(
 
 fn visit_slice(
     tx: &Transaction<'_>,
-    channel: &str,
-    collapsed: bool,
+    windows: &[i64],
     anchor: Anchor,
     newer: u16,
     older: u16,
 ) -> rusqlite::Result<WindowSlice> {
-    let windows = tx
-        .prepare_cached("SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2")?
-        .query_map(params![channel, collapsed], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<i64>>>()?;
     if windows.len() == 1 {
         return around(tx, anchor, newer, older);
     }
-    let (mut rows, top) = visit_side(tx, &windows, &anchor, true, newer)?;
-    let (bottom, end) = visit_side(tx, &windows, &anchor, false, older)?;
+    let (mut rows, top) = visit_side(tx, windows, &anchor, true, newer)?;
+    let (bottom, end) = visit_side(tx, windows, &anchor, false, older)?;
     rows.reverse();
     rows.push((anchor.2, anchor.3, anchor.0, anchor.1));
     rows.extend(bottom);
@@ -198,6 +192,48 @@ impl AccountHistory {
         newer: u16,
         older: u16,
     ) -> Result<Option<WindowSlice>, HistoryError> {
+        self.read_anchored_window(channel, collapsed, post_id, |tx, anchor| {
+            around(tx, anchor, newer, older)
+        })
+    }
+
+    pub fn read_visited_window(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        post_id: &str,
+        newer: u16,
+        older: u16,
+        visited_posts: &[String],
+    ) -> Result<Option<WindowSlice>, HistoryError> {
+        if visited_posts.iter().any(|id| !is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
+        let encoded =
+            serde_json::to_string(visited_posts).map_err(|_| HistoryError::InvalidPost)?;
+        self.read_anchored_window(channel, collapsed, post_id, |tx, anchor| {
+            // Derive block membership from surviving rows in this transaction.
+            // A previously unseen block can have its own, unrelated server cursor.
+            let windows = tx
+                .prepare_cached(
+                    "SELECT ?1 UNION SELECT m.window_id FROM json_each(?2) v
+                 CROSS JOIN history_window_post m ON m.post_id=v.value AND m.collapsed=?3
+                 CROSS JOIN history_window w ON w.id=m.window_id AND w.channel_id=?4
+                 CROSS JOIN history_visible_post p ON p.id=m.post_id",
+                )?
+                .query_map(params![anchor.1, encoded, collapsed, channel], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            visit_slice(tx, &windows, anchor, newer, older)
+        })
+    }
+
+    fn read_anchored_window(
+        &mut self,
+        channel: &str,
+        collapsed: bool,
+        post_id: &str,
+        project: impl FnOnce(&Transaction<'_>, Anchor) -> rusqlite::Result<WindowSlice>,
+    ) -> Result<Option<WindowSlice>, HistoryError> {
         if !is_mattermost_id(channel) || !is_mattermost_id(post_id) {
             return Err(HistoryError::InvalidPost);
         }
@@ -205,7 +241,7 @@ impl AccountHistory {
             let anchor: Option<Anchor> = tx.prepare_cached(
                 "SELECT m.post_id,m.window_id,m.created,m.tie FROM history_window_post m JOIN history_window w ON w.id=m.window_id JOIN history_visible_post p ON p.id=m.post_id WHERE m.post_id=?1 AND m.collapsed=?2 AND w.channel_id=?3")?
                 .query_row(params![post_id,collapsed,channel], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-            anchor.map(|row| around(tx,row,newer,older)).transpose()
+            anchor.map(|row| project(tx,row)).transpose()
         })
     }
 
@@ -231,7 +267,13 @@ impl AccountHistory {
             let Some(anchor) = anchor else {
                 return Ok(None);
             };
-            visit_slice(tx, channel, collapsed, anchor, newer, older).map(Some)
+            let windows = tx
+                .prepare_cached(
+                    "SELECT id FROM history_window WHERE channel_id=?1 AND collapsed=?2",
+                )?
+                .query_map(params![channel, collapsed], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            visit_slice(tx, &windows, anchor, newer, older).map(Some)
         })
     }
 
@@ -240,6 +282,7 @@ impl AccountHistory {
         channel: &str,
         collapsed: bool,
         candidates: &[String],
+        newest_first: bool,
         newer: u16,
         older: u16,
     ) -> Result<Option<WindowSlice>, HistoryError> {
@@ -251,8 +294,13 @@ impl AccountHistory {
         }
         let encoded = serde_json::to_string(candidates).map_err(|_| HistoryError::InvalidPost)?;
         self.read(|tx| {
+            let order = if newest_first {
+                "m.created DESC,m.tie DESC,m.post_id DESC"
+            } else {
+                "m.created,m.tie,m.post_id"
+            };
             let anchor: Option<Anchor> = tx
-                .prepare_cached(FIRST_AMONG)?
+                .prepare_cached(&format!("{AMONG} ORDER BY {order} LIMIT 1"))?
                 .query_row(params![encoded, collapsed, channel], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
                 })

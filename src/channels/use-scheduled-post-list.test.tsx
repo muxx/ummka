@@ -71,7 +71,11 @@ function EventProvider({
   const { active } = events;
   useLayoutEffect(() => {
     const owner = new AbortController();
-    active.current = { apply: history, signal: owner.signal };
+    active.current = {
+      apply: history,
+      signal: owner.signal,
+      suppressDesktopNotification: () => false,
+    };
     return () => {
       active.current = null;
       owner.abort();

@@ -165,7 +165,13 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let pendingRootDeletion = false;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
-  const activeBase = () => (scenario === "background" ? backgroundBase : base);
+  let isolatedUnread = false;
+  const activeBase = () =>
+    isolatedUnread
+      ? "/team/chat/secondary/unread/api/v4/"
+      : scenario === "background"
+        ? backgroundBase
+        : base;
   function assertReplacementRefresh() {
     const reads = typingConfigReads - configReadsBeforeChange;
     assert.equal(
@@ -391,6 +397,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         active = true;
         collapsed = op !== "flat" && op !== "unread";
         scenario = op === "begin" ? "crt" : op;
+        isolatedUnread = op === "unread" && detail === "isolated-unread";
         channel = op === "typing" ? typingChannel : liveChannel;
         rows.clear();
         removedAt.clear();

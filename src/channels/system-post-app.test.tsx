@@ -6560,7 +6560,10 @@ test("a sent request remains open through dismissal attempts and shows the confi
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
-  fireEvent.pointerDown(modal, { clientX: -1, clientY: -1 });
+  const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(modal, backdrop);
+  fireEvent.pointerUp(modal, backdrop);
+  fireEvent.click(modal, backdrop);
   fireEvent.keyDown(modal, { key: "Escape" });
   fireEvent(modal, new Event("cancel", { cancelable: true }));
   expect(screen.getByRole("dialog", { name: "Design" })).toBe(modal);
@@ -6701,7 +6704,10 @@ test("an unconfirmed withdrawal survives dismissal and rechecks the server once"
   expect(
     dialog.getByRole<HTMLButtonElement>("button", { name: "Close" }).disabled,
   ).toBe(true);
-  fireEvent.pointerDown(modal, { clientX: -1, clientY: -1 });
+  const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(modal, backdrop);
+  fireEvent.pointerUp(modal, backdrop);
+  fireEvent.click(modal, backdrop);
   fireEvent.keyDown(modal, { key: "Escape" });
   fireEvent(modal, new Event("cancel", { cancelable: true }));
   expect(acks).toEqual([]);

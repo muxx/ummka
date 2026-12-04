@@ -163,11 +163,17 @@ test("dismisses via a complete backdrop press and not when an inside press ends 
   );
   const picker = screen.getByRole("dialog", { name: "Insert emoji" });
   picker.getBoundingClientRect = () => new DOMRect(8, 50, 348, 370);
-  const outside = { clientX: 420, clientY: 120 };
+  const outside = { clientX: 420, clientY: 120, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(screen.getByRole("textbox"), {
     clientX: 30,
     clientY: 80,
+    isPrimary: true,
   });
+  fireEvent.pointerUp(picker, outside);
+  fireEvent.click(picker, outside);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.pointerDown(picker, outside);
+  fireEvent.pointerUp(picker, { ...outside, clientX: 30 });
   fireEvent.click(picker, outside);
   expect(close).not.toHaveBeenCalled();
   fireEvent.pointerDown(picker, outside);
@@ -175,6 +181,7 @@ test("dismisses via a complete backdrop press and not when an inside press ends 
   fireEvent.click(picker, outside);
   expect(close).not.toHaveBeenCalled();
   fireEvent.pointerDown(picker, outside);
+  fireEvent.pointerUp(picker, outside);
   fireEvent.click(picker, outside);
   expect(close).toHaveBeenCalledTimes(1);
 });

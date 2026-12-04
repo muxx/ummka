@@ -8,7 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
-import { isDialogBackdrop, WindowDialog } from "../controls/WindowDialog.tsx";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
@@ -156,7 +156,6 @@ export function ParticipantProfileDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
-  const pressedBackdrop = useRef(false);
   const register = scope.dialog;
   const sourceRef = source?.element;
   const fallback = source?.fallback;
@@ -228,20 +227,6 @@ export function ParticipantProfileDialog({
       className="directory-join-dialog reaction-profile-dialog"
       data-profile-anchor={anchor || undefined}
       aria-label={text.profile}
-      onPointerDown={(event) => {
-        pressedBackdrop.current = isDialogBackdrop(event);
-      }}
-      onPointerCancel={() => {
-        pressedBackdrop.current = false;
-      }}
-      onClick={(event) => {
-        const dismissOutside =
-          pressedBackdrop.current &&
-          event.detail > 0 &&
-          isDialogBackdrop(event);
-        pressedBackdrop.current = false;
-        if (dismissOutside) dismiss();
-      }}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();

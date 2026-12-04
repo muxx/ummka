@@ -204,7 +204,6 @@ import {
   confirmHistoryBodies,
   firstChannelUnread,
   type RetainedChannelWindow,
-  restrictedPage,
   type TimelineRequest,
 } from "./timeline-reader.ts";
 import {
@@ -212,6 +211,7 @@ import {
   setTimelineScrollTop,
   type TimelinePlace,
 } from "./timeline-viewport.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -3676,13 +3676,59 @@ export function ChannelsWorkspace({
       if (catalogSlot.current === target) catalogSlot.current = null;
     };
   }, [catalogSlot, team.id]);
+  const suppressDesktopNotification = useEffectEvent<
+    OpenEventTarget["suppressDesktopNotification"]
+  >(({ account, teamId, channelId, rootId, force }) => {
+    if (
+      force ||
+      isMobile ||
+      account !== connection ||
+      account.lifetime.aborted ||
+      teamId !== team.id ||
+      draftVisible ||
+      directoryOpen ||
+      document.visibilityState !== "visible" ||
+      document.querySelector("dialog[open]") ||
+      !document.hasFocus()
+    )
+      return false;
+    const scene = host.current;
+    if (!scene) return false;
+    const thread = rootId !== null && settings?.collapsedThreads !== false;
+    if (
+      thread &&
+      (settings?.collapsedThreads !== true ||
+        panePost?.channelId !== channelId ||
+        (panePost.rootId ?? panePost.id) !== rootId)
+    )
+      return false;
+    const feeds = scene.querySelectorAll<HTMLElement>(
+      thread
+        ? ".channels-thread .thread-feed"
+        : ".channels-conversation .timeline-scroll[data-channel-id]",
+    );
+    return Array.from(feeds).some((feed) => {
+      if (
+        (!thread && feed.dataset.channelId !== channelId) ||
+        feed.closest("[hidden], [inert]")
+      )
+        return false;
+      const bounds = feed.getBoundingClientRect();
+      return (
+        Math.min(window.innerWidth, bounds.right) > Math.max(0, bounds.left) &&
+        Math.min(window.innerHeight, bounds.bottom) > Math.max(0, bounds.top)
+      );
+    });
+  });
   useLayoutEffect(() => {
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
-    const target = {
+    const target: OpenEventTarget = {
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
+      suppressDesktopNotification: (address) =>
+        !owner.signal.aborted && suppressDesktopNotification(address),
     };
     eventSlot.current = target;
     retryEvents?.();

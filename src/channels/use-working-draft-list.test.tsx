@@ -180,7 +180,11 @@ function App({ input, probe }: { input: Props; probe: Probe }) {
   const account = input.signed.account;
   const observer = useAccountPostObserver(account, probe.sessionIssue);
   useLayoutEffect(() => {
-    observer.active.current = { signal: account.lifetime, apply: probe.apply };
+    observer.active.current = {
+      signal: account.lifetime,
+      apply: probe.apply,
+      suppressDesktopNotification: () => false,
+    };
     probe.keepCatalogOrder(observer.workingDrafts.beginCatalogRead);
   }, [observer.active, observer.workingDrafts, account, probe]);
   return (
