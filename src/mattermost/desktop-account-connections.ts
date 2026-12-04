@@ -196,6 +196,10 @@ export function desktopAccountConnections(listener: DesktopAccountListener) {
   }
 
   return {
+    retire(serverUrl: string, rid: number) {
+      const current = entries.get(serverUrl);
+      if (current?.raw?.rid === rid) remove(serverUrl, current);
+    },
     acquire(serverUrl: string, userId: string) {
       const entry = ensure(serverUrl, userId);
       const { ready } = entry;

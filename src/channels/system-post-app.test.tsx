@@ -139,7 +139,7 @@ function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
 function boot(options: Parameters<typeof fixture>[0] = {}) {
-  return fixture({
+  const setup = fixture({
     ...options,
     launch: async () =>
       sessions.has(selected)
@@ -155,6 +155,17 @@ function boot(options: Parameters<typeof fixture>[0] = {}) {
             installations: saved,
           },
   });
+  const peer = {
+    ...setup.account,
+    rid: 10,
+    lifetime: new AbortController().signal,
+  };
+  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+  vi.mocked(openAccountRestConnection).mockImplementation(
+    async (url) =>
+      (url === nested ? peer : setup.account) as unknown as Connection,
+  );
+  return setup;
 }
 function namedPostDestination(teamId: string, name: string) {
   return {
@@ -284,7 +295,7 @@ test("cold root waits until the focused row enters the actual viewport; the next
   ]);
 });
 test.each([false, true])(
-  "cold link switches accounts and closes the unused signed connection (resolved before switch: %s)",
+  "cold link switches accounts and releases connections at the platform boundary (resolved before switch: %s)",
   async (beforeSwitch) => {
     const releaseInbox = deferred();
     const releaseOld = deferred();
@@ -297,10 +308,11 @@ test.each([false, true])(
       return originalInvoke(cmd, args);
     });
     queue.push({ id: "cold-switch", href: href(root.id, nested) });
-    const { account } = boot();
+    const { account, view } = boot();
     const open = vi.mocked(openAccountRestConnection);
     type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
     const unused = {
+      ...account,
       readJoinedTeams: vi.fn(),
       refreshJoinedTeams: vi.fn(),
       readChannelWindow: vi.fn(),
@@ -334,11 +346,13 @@ test.each([false, true])(
       expect(unused.close).not.toHaveBeenCalled();
       await act(async () => releaseOld.resolve());
     }
-    expect(unused.close).toHaveBeenCalledOnce();
+    expect(unused.close).toHaveBeenCalledTimes(usesMacOSOverlay ? 0 : 1);
     expect(unused.readJoinedTeams).not.toHaveBeenCalled();
     expect(unused.refreshJoinedTeams).not.toHaveBeenCalled();
     expect(unused.readChannelWindow).not.toHaveBeenCalled();
     expect(account.close).not.toHaveBeenCalled();
+    view.unmount();
+    expect(unused.close).toHaveBeenCalledOnce();
   },
 );
 
@@ -361,6 +375,7 @@ test.each([
     });
     const delivery = "cold-link-under-lock";
     const destination = timing === "same account" ? base : nested;
+    if (destination === base) saved = [base];
     if (timing !== "arrives during preparation")
       queue.push({ id: delivery, href: href(root.id, destination) });
     const { account, view } = boot();
@@ -369,7 +384,10 @@ test.each([
     if (!originalLookup) throw Error("Missing account lookup");
     const open = vi.mocked(openAccountRestConnection);
     type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
-    const discarded = { close: vi.fn().mockResolvedValue(undefined) };
+    const discarded = {
+      ...account,
+      close: vi.fn().mockResolvedValue(undefined),
+    };
     const reopen = { ...account, close: vi.fn().mockResolvedValue(undefined) };
     let held = false,
       openedB = 0;
@@ -424,7 +442,10 @@ test.each([
       if (timing !== "same account") {
         render(<App language="en" />);
         await waitFor(() => expect(openedB).toBe(2));
-        expect(open.mock.calls.at(-1)).toEqual([nested, otherUser]);
+        expect(open.mock.calls.filter(([url]) => url === nested)).toEqual([
+          [nested, otherUser],
+          [nested, otherUser],
+        ]);
         expect(reopen.close).not.toHaveBeenCalled();
         expect(discarded.close).toHaveBeenCalledOnce();
       }
@@ -497,8 +518,12 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
     } finally {
       await act(async () => releaseLookup.resolve());
     }
-    if (outcome === "signed-out peer") expect(open).not.toHaveBeenCalled();
-    else expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser);
+    expect(open.mock.calls.filter(([url]) => url === nested)).toEqual(
+      outcome === "signed-out peer" ? [] : [[nested, otherUser]],
+    );
+    expect(open.mock.calls.filter(([url]) => url === base)).toEqual(
+      usesMacOSOverlay && outcome !== "old lookup failed" ? [[base, user]] : [],
+    );
     expect(account.close).not.toHaveBeenCalled();
   },
 );
@@ -510,6 +535,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     const replacedAgain = change === "replaced twice";
     const changedServer = change === "same user on another server";
     const latestServer = changedServer ? nested : base;
+    if (!changedServer) saved = [base];
     const latestUser = changedServer
       ? user
       : replacedAgain
@@ -558,7 +584,9 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       [base, user],
       [latestServer, latestUser],
     ]);
-    expect(retired.close).toHaveBeenCalledOnce();
+    expect(retired.close).toHaveBeenCalledTimes(
+      changedServer && usesMacOSOverlay ? 0 : 1,
+    );
     if (replacedAgain) {
       const notice = await screen.findByRole("complementary", {
         name: "Message link",
@@ -586,6 +614,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
 
 test("a cold link survives the retirement of a rotated credential for the same account", async () => {
   const inbox = holdSystemInbox();
+  saved = [base];
   const delivery = "cold-link-after-credential-rotation";
   queue.push({ id: delivery, href: href(root.id) });
   const { account } = boot();
@@ -627,6 +656,7 @@ test("a cold link stays pending when the history bind retires the captured user 
     }
     return originalInvoke(command, args);
   });
+  saved = [base];
   const delivery = "cold-link-after-history-retirement";
   queue.push({ id: delivery, href: href(root.id) });
   const { getDeviceLaunchContext } = await vi.importActual<
@@ -702,6 +732,7 @@ test.each([
       }
       return sessions.get(url) ?? null;
     });
+    saved = [base];
     const delivery = "cold-link-after-speculative-read-failure";
     queue.push({ id: delivery, href: href(root.id) });
     const { getDeviceLaunchContext } = await vi.importActual<
@@ -3786,11 +3817,6 @@ test("changing installations retires a held saved return with the old account", 
   );
   fireEvent.click(await savedReturn());
   expect(oldSignal?.aborted).toBe(false);
-  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
-  vi.mocked(openAccountRestConnection).mockResolvedValueOnce({
-    ...account,
-    rid: 10,
-  } as unknown as Connection);
   act(() => enqueue("1", href(reply.id, nested)));
   await waitFor(() =>
     expect(acks).toEqual([{ id: "1", row: reply.id, thread: true }]),
@@ -5338,12 +5364,6 @@ test.each([
         ...targetInfo,
         channel: { ...targetInfo.channel, joined: false, kind: "P" },
       });
-    } else if (path === "another account") {
-      type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
-      vi.mocked(openAccountRestConnection).mockResolvedValueOnce({
-        ...account,
-        rid: 10,
-      } as unknown as Connection);
     }
     if (path === "incoming") act(() => enqueue("1", href(root.id)));
     else fireEvent.click(link);
@@ -5782,6 +5802,7 @@ test("confirming a normal channel requires its own visible history pane", async 
 });
 
 test("a link to a channel archived after membership was lost preserves the original account and draft", async () => {
+  saved = [base];
   const { account, destination } = namedPost();
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Home…",

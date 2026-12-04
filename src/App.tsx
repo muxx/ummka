@@ -126,11 +126,6 @@ function EntryRoute({
     }).then(
       (result) => {
         if (!active) return;
-        desktop?.reconcile(
-          "installations" in result ? result.installations : [],
-          "serverUrl" in result ? result.serverUrl : null,
-          result.status === "ready",
-        );
         if (result.status === "ready") {
           preparation = prepareAccountConnection(
             result.serverUrl,
@@ -186,6 +181,14 @@ function EntryRoute({
     requestAtStart,
   ]);
   const launch = prepared?.routed ? prepared.launch : "reading";
+  useEffect(() => {
+    if (typeof launch === "object")
+      desktop?.reconcile(
+        "installations" in launch ? launch.installations : [],
+        "serverUrl" in launch ? launch.serverUrl : null,
+        launch.status === "ready",
+      );
+  }, [desktop, launch]);
   const text = sessionText[language];
   const address =
     typeof launch === "object" && "serverUrl" in launch
@@ -276,7 +279,10 @@ function EntryRoute({
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}
-            onSessionEnded={reopen}
+            onSessionEnded={(connection) => {
+              if (connection) desktop?.retire(launch.serverUrl, connection.rid);
+              reopen();
+            }}
             systemPost={request}
             opening={opening}
             linkNotice={notice}
