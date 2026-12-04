@@ -45,6 +45,7 @@ fn main() {
             .flag("-Wno-unguarded-availability-new")
             .compile("ummka_mac_notifications");
         println!("cargo:rerun-if-changed=native/notifications/MacNotifications.m");
+        println!("cargo:rerun-if-changed=native/notifications/NotificationFilter.h");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");
         println!("cargo:rerun-if-changed=native/pdf/macos/Reader.h");

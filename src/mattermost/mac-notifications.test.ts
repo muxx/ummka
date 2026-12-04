@@ -104,8 +104,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   a.listener.closed(north.login.serverUrl, "u", false);
 });
 
-test.each(["thread", "team"] as const)(
-  "startup clears delivered replies only through the thread read time, and an in-flight reply obeys remote %s reads",
+test.each(["thread", "team", "root deletion"] as const)(
+  "startup clears delivered replies only through the thread read time, and an in-flight reply obeys a remote %s event",
   async (scope) => {
     const thread = {
       postId: "reply",
@@ -130,7 +130,7 @@ test.each(["thread", "team"] as const)(
     });
     const card = {
       ...thread,
-      thread: "r",
+      thread: scope === "root deletion" ? "" : "r",
       postId: "p",
       createAt: 190,
       deliveryTeamId: "t",
@@ -198,7 +198,14 @@ test.each(["thread", "team"] as const)(
         teamId: "another",
         timestamp: null,
       });
-    } else
+    } else if (scope === "root deletion")
+      emit({
+        kind: "posts",
+        changes: [
+          { kind: "deleted", channelId: "c", postId: "r", rootId: null },
+        ],
+      });
+    else
       emit({
         kind: "ownReadChange",
         scope: "thread",
@@ -343,7 +350,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
         server: login.serverUrl,
         user: "u",
         channel: "dm",
-        thread: "root",
+        root: "root",
       },
     });
     a.listener.audience?.(login, { kind: "activeMembersChanged" });

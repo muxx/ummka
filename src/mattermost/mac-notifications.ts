@@ -37,6 +37,7 @@ const empty = (): Changes => ({
 type ClearFilter = {
   channel?: string;
   post?: string;
+  root?: string;
   through?: number;
   thread?: string;
   threadsOnly?: boolean;
@@ -75,6 +76,7 @@ function observeAccount(
             !card.force &&
             card.createAt <= (f.views[card.channelId] ?? -1))) &&
         (!f.post || f.post === card.postId) &&
+        (!f.root || f.root === card.rootId) &&
         (!f.channel || f.channel === card.channelId) &&
         (f.thread === undefined || f.thread === card.thread) &&
         (!f.threadsOnly || Boolean(card.thread)) &&
@@ -296,7 +298,7 @@ function observeAccount(
           if (change.kind === "deleted") {
             dismiss({ post: change.postId });
             if (!change.rootId)
-              dismiss({ channel: change.channelId, thread: change.postId });
+              dismiss({ channel: change.channelId, root: change.postId });
           }
         }
         break;

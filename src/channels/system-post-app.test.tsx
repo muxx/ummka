@@ -7249,10 +7249,11 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
-test("a Mac banner opens the post under the recorded login", async () => {
+test("a Mac banner opens the post under the recorded login when the team path is another saved installation", async () => {
+  saved = [base, base + "/winter"];
   queue.push({
     id: "notification",
-    href: href(root.id),
+    href: base + "/winter/pl/" + root.id,
     recipient: { serverUrl: base, userId: user },
   });
   const { account } = boot();

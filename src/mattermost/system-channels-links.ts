@@ -82,7 +82,10 @@ export async function watchSystemChannelsLinks(
             observedHead = id;
             if (waitingDirty) void refreshWaiting();
             else onWaiting?.(id, waiting);
-            const route = await routeChannelsLink(href);
+            const route = await routeChannelsLink(
+              href,
+              link.recipient?.serverUrl,
+            );
             if (signal.aborted) return;
             await navigate(
               {

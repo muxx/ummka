@@ -300,7 +300,7 @@ test("disposal during account resolution leaves the destination for the next vie
   const gate = deferred<null>();
   route.mockReturnValueOnce(gate.promise);
   await watchSystemChannelsLinks(navigate, errors, active.signal);
-  await vi.waitFor(() => expect(route).toHaveBeenCalledWith(url));
+  await vi.waitFor(() => expect(route).toHaveBeenCalledWith(url, undefined));
   active.abort();
   gate.resolve(null);
   await gate.promise;
