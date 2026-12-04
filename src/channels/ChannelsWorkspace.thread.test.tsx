@@ -10911,11 +10911,7 @@ async function invokeOwnAction(
   return opener;
 }
 
-test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
-  const overlay = vi
-    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-    .mockReturnValue(!isAndroid);
-  onTestFinished(() => overlay.mockRestore());
+function readyEditFiles(retainedFileIds: string[] = []) {
   const close = vi.fn(async () => {});
   const file = {
     id: "local-id",
@@ -10936,7 +10932,7 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       },
       read: async () => ({
         files: attached ? [file] : [],
-        retainedFileIds: [],
+        retainedFileIds,
         channelDenial: null,
       }),
       startUpload: async () => file,
@@ -10947,6 +10943,67 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       close,
     };
   });
+  return { openEdit, close };
+}
+
+test.each(["retained", "added"] as const)(
+  "Escape from a %s attachment returns to the unsaved message edit",
+  async (kind) => {
+    const overlay = vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!isAndroid);
+    onTestFinished(() => overlay.mockRestore());
+    const retained = kind === "retained" ? ["a".repeat(26)] : [];
+    const { openEdit } = readyEditFiles(retained);
+    const account = mount(true, true, {
+      contents: { message: root.message, attachments: { fileIds: retained } },
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readPostFiles"]>>>();
+    account.readPostFiles.mockReturnValue(pending.promise);
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(field, { target: { value: "Unfinished edit" } });
+    const form = field.form;
+    if (!form) throw Error("Missing message editor");
+    if (kind === "added")
+      fireEvent.click(
+        await within(form).findByRole("button", { name: "Attach a file" }),
+      );
+    const tile = await waitFor(() => {
+      const button = form.querySelector<HTMLButtonElement>(
+        ".draft-attachment__name",
+      );
+      if (!button) throw Error("Missing attachment tile");
+      return button;
+    });
+    vi.spyOn(tile, "getClientRects").mockReturnValue([
+      new DOMRect(0, 0, 80, 32),
+    ] as unknown as DOMRectList);
+    tile.focus();
+    fireEvent.click(tile);
+    const close = await within(form).findByRole("button", { name: "Close" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
+    expect(field.value).toBe("Unfinished edit");
+    expect(close.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(tile));
+    fireEvent.keyDown(tile, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  },
+);
+
+test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  onTestFinished(() => overlay.mockRestore());
+  const { openEdit, close } = readyEditFiles();
   const account = mount(true, true, {
     directoryPermissions: [...ownPostRights, "upload_file"],
     fileActions: { openEdit },

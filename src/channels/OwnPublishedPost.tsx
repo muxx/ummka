@@ -164,6 +164,7 @@ export function OwnPostInlineEditor({
   upload: Upload;
   readFiles: WorkspaceConnection["readPostFiles"];
 }) {
+  const attachment = useContext(AttachmentWindow)?.backOwner;
   const text = ownPublishedPostCopy[language];
   const fileText = composerFileCopy[language];
   const field = useRef<HTMLTextAreaElement>(null);
@@ -330,7 +331,13 @@ export function OwnPostInlineEditor({
         if (!tools.emoji) submit();
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented ||
+          (attachment && event.currentTarget.contains(attachment.opener))
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         actions.close();
