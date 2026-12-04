@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
 import {
@@ -674,6 +674,7 @@ export function WorkspaceSidebar({
         createPortal(
           <div
             className="sidebar-drag-ghost"
+            data-android={isAndroid || undefined}
             data-surface="navigation"
             aria-hidden="true"
             inert

@@ -145,6 +145,24 @@
   }
 }
 
+[data-android],
+[data-android] .thread-feed,
+.post-code-reader[data-platform="android"] {
+  --published-body-size: 1rem;
+}
+[data-android] :is(.draft-box, .own-post-editor) textarea {
+  font-size: var(--published-body-size);
+}
+[data-android]
+  :is(
+    .published-post,
+    .timeline-attempt-text,
+    .draft-box textarea,
+    .own-post-editor textarea
+  ) {
+  line-height: 1.5;
+}
+
 .published-post a:any-link {
   color: var(--message-link);
   text-decoration: none;

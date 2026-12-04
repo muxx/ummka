@@ -47,6 +47,9 @@
   line-height: inherit;
   letter-spacing: normal;
 }
+[data-android] .published-post .published-integration-card-title {
+  font-size: inherit;
+}
 .published-card-body {
   display: flow-root;
 }
