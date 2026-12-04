@@ -96,9 +96,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   expect(show).toHaveBeenCalledOnce();
   a.listener.closed(south.login.serverUrl, "u", true);
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
-  expect(invoke).toHaveBeenCalledWith(
-    "clear_mac_notifications",
-    expect.objectContaining({ server: south.login.serverUrl, user: "u" }),
-  );
+  expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+    filter: { server: south.login.serverUrl, user: "u" },
+  });
   a.listener.closed(north.login.serverUrl, "u", false);
 });

@@ -21,7 +21,6 @@ export async function prepareDesktopPost(
   userId: string,
   change: Extract<ChannelPostChange, { kind: "created" }>,
   locale: EntryLanguage,
-  since: number,
   context: ReturnType<ReturnType<typeof accountDesktopUnread>["context"]>,
   signal: AbortSignal,
 ) {
@@ -40,8 +39,12 @@ export async function prepareDesktopPost(
     (post.rootId || null) !== change.rootId ||
     post.deleteAt !== 0 ||
     !post.createAt ||
-    post.createAt < since ||
     !isMattermostId(post.userId)
+  )
+    return;
+  if (
+    (!collapsed || !change.rootId) &&
+    post.createAt <= (membership.lastViewedAt ?? 0)
   )
     return;
   const props: Record<string, unknown> = { ...post.props };
@@ -118,7 +121,9 @@ export async function prepareDesktopPost(
     siteName: context.siteName,
     createAt: post.createAt,
     team: context.team,
-    teamId: context.teamId,
+    teamId: channel.teamId || "",
+    deliveryTeamId: context.teamId,
+    thread: collapsed ? (change.rootId ?? "") : "",
     channelId: change.channelId,
     postId: change.postId,
     rootId: change.rootId,

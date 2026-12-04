@@ -105,7 +105,11 @@ const namedHref = (id: string, team: string, channel = "design") =>
   `${base}/${team}/channels/${channel}/${id}`;
 const foreign = "https://outside.example.test/private/path";
 const unsupported = `${base}/winter/threads/${"s".repeat(26)}`;
-type QueueItem = { id: string; href: string };
+type QueueItem = {
+  id: string;
+  href: string;
+  recipient?: { serverUrl: string; userId: string };
+};
 let queue: QueueItem[],
   acks: { id: string; row: string | undefined; thread: boolean }[],
   wake: (() => void) | undefined,
@@ -7243,4 +7247,31 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
     expect.any(AbortSignal),
   );
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
+});
+
+test("a Mac banner opens the post under the recorded login", async () => {
+  queue.push({
+    id: "notification",
+    href: href(root.id),
+    recipient: { serverUrl: base, userId: user },
+  });
+  const { account } = boot();
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "notification", row: root.id, thread: false }]),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledWith(
+    root.id,
+    expect.anything(),
+  );
+});
+test("a Mac banner for a former login is rejected before fetching a post", async () => {
+  queue.push({
+    id: "stale",
+    href: href(root.id),
+    recipient: { serverUrl: base, userId: "x".repeat(26) },
+  });
+  const { account } = boot();
+  await screen.findByText("This message is unavailable.");
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });

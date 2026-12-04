@@ -223,6 +223,13 @@ export function accountDesktopUnread(
       snapshot.collapsed,
     );
     return {
+      ...(changes === null && {
+        views: Object.fromEntries(
+          [...snapshot.rows]
+            .filter(([, row]) => row.channel.deleteAt === 0)
+            .map(([id, row]) => [id, row.membership.lastViewedAt ?? 0]),
+        ),
+      }),
       mentions: result.mentions + snapshot.thread.mentions,
       unread: result.unread || snapshot.thread.unread,
     };

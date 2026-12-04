@@ -6,6 +6,7 @@ import type {
   ChannelEventNotice,
   ChannelPostChange,
 } from "./account-channel-events.ts";
+import { directoryProblem } from "./account-directory-error.ts";
 import type {
   DesktopAccount,
   DesktopAccountListener,
@@ -28,26 +29,24 @@ const empty = (): Changes => ({
   full: false,
   posts: new Map(),
 });
-function clear(
-  server: string,
-  user: string,
-  channel?: string,
-  post?: string,
-  through?: number,
-) {
+type ClearFilter = {
+  channel?: string;
+  post?: string;
+  through?: number;
+  thread?: string;
+  team?: string;
+  threadsOnly?: boolean;
+  views?: Record<string, number>;
+};
+function clear(server: string, user: string, filter: ClearFilter = {}) {
   return invoke("clear_mac_notifications", {
-    server,
-    user,
-    channel,
-    post,
-    through,
+    filter: { server, user, ...filter },
   });
 }
 
 function observeAccount(
   account: DesktopAccount,
   locale: EntryLanguage,
-  started: number,
   publish: (value: DesktopUnread) => void,
   reading: Reading,
   authorize: () => Promise<boolean>,
@@ -77,13 +76,13 @@ function observeAccount(
           );
           signal.throwIfAborted();
           publish(value);
+          if (value.views) dismiss({ views: value.views });
           for (const change of batch.posts.values()) {
             if (seen.has(change.postId) || !(await authorize())) continue;
             try {
               const content = await account.connection.prepareDesktopPost(
                 change,
                 locale,
-                started,
                 signal,
               );
               signal.throwIfAborted();
@@ -96,7 +95,7 @@ function observeAccount(
                 },
               });
               if (delivered && signal.aborted) {
-                dismiss(undefined, change.postId);
+                dismiss({ post: change.postId });
                 return;
               }
               if (delivered) {
@@ -113,7 +112,11 @@ function observeAccount(
                 );
             }
           }
-        } catch {
+        } catch (error) {
+          if (!signal.aborted && typeof directoryProblem(error) === "string") {
+            publish({ mentions: 0, unread: false });
+            dismiss({});
+          }
           if (!signal.aborted)
             console.warn("Could not synchronize the desktop unread count");
         }
@@ -125,9 +128,9 @@ function observeAccount(
   function schedule() {
     if (!active) void flush();
   }
-  function dismiss(channel?: string, post?: string, through?: number) {
-    void clear(account.serverUrl, account.userId, channel, post, through).catch(
-      () => console.warn("Could not clear Mac notifications"),
+  function dismiss(filter: ClearFilter) {
+    void clear(account.serverUrl, account.userId, filter).catch(() =>
+      console.warn("Could not clear Mac notifications"),
     );
   }
   function notice(notice: ChannelEventNotice) {
@@ -145,7 +148,7 @@ function observeAccount(
           }
           if (change.kind === "deleted") {
             pending.posts.delete(change.postId);
-            dismiss(undefined, change.postId);
+            dismiss({ post: change.postId });
           }
         }
         break;
@@ -153,14 +156,38 @@ function observeAccount(
         if (notice.scope === "channelViews")
           for (const id of Object.keys(notice.channelTimes)) {
             pending.channels.add(id);
-            dismiss(id, undefined, notice.channelTimes[id]);
+            dismiss({
+              channel: id,
+              through: notice.channelTimes[id],
+              thread: "",
+            });
           }
         else if (notice.scope === "channelUnread")
           pending.channels.add(notice.channelId);
-        else pending.threads = true;
+        else {
+          pending.threads = true;
+          if (notice.scope === "thread")
+            dismiss({
+              channel: notice.channelId,
+              thread: notice.threadId,
+              through: notice.timestamp,
+            });
+          else if (notice.scope === "channelThreads")
+            dismiss({
+              channel: notice.channelId,
+              threadsOnly: true,
+              through: notice.timestamp,
+            });
+          else if (notice.timestamp !== null)
+            dismiss({
+              team: notice.teamId,
+              threadsOnly: true,
+              through: notice.timestamp,
+            });
+        }
         break;
       case "ownChannelMembership":
-        if (notice.change === "left") dismiss(notice.channelId);
+        if (notice.change === "left") dismiss({ channel: notice.channelId });
         pending.full = true;
         break;
       case "collapsePreference":
@@ -178,7 +205,7 @@ function observeAccount(
       pending.threads ||= threads;
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
-          dismiss(id, undefined, time);
+          dismiss({ channel: id, through: time, thread: "" });
       schedule();
     },
   );
@@ -192,7 +219,6 @@ function observeAccount(
 }
 
 export function macNotifications(locale: EntryLanguage) {
-  const started = Date.now();
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   const unread = new Map<string, DesktopUnread>();
   let focused: { server: string; user: string; reading: Reading } | undefined;
@@ -229,7 +255,6 @@ export function macNotifications(locale: EntryLanguage) {
       const session = observeAccount(
         account,
         locale,
-        started,
         (value) => {
           unread.set(account.serverUrl, value);
           update();

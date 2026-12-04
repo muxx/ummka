@@ -1824,7 +1824,6 @@ export async function openAccountRestConnection(
     prepareDesktopPost(
       change: Parameters<typeof prepareDesktopPost>[2],
       locale: Parameters<typeof prepareDesktopPost>[3],
-      since: number,
       signal: AbortSignal,
     ) {
       return withAccountLifetime(
@@ -1834,7 +1833,6 @@ export async function openAccountRestConnection(
             userId,
             change,
             locale,
-            since,
             desktopUnread.context(change.channelId),
             active,
           ),

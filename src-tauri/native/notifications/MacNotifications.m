@@ -58,7 +58,7 @@ void ummka_post_notification(const char *json, void *context, Reply reply) {
     content.body = data[@"body"];
     content.threadIdentifier = data[@"group"];
     content.userInfo = @{@"server":data[@"server"], @"user":data[@"user"], @"href":data[@"href"],
-                         @"channel":data[@"channel"], @"post":data[@"post"], @"at":data[@"at"]};
+                         @"channel":data[@"channel"], @"post":data[@"post"], @"at":data[@"at"], @"thread":data[@"thread"], @"team":data[@"team"]};
     NSString *sound = data[@"sound"];
     if (sound.length) content.sound = [UNNotificationSound soundNamed:[sound stringByAppendingPathExtension:@"caf"]];
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:data[@"id"] content:content trigger:nil];
@@ -74,12 +74,22 @@ void ummka_clear_notifications(const char *json, void *context, Reply reply) {
         NSMutableArray<NSString *> *remove = [NSMutableArray new];
         for (UNNotification *item in items) {
             NSDictionary *owner = item.request.content.userInfo;
+            NSDictionary *views=filter[@"views"];
+            if (views) {
+                if (![owner[@"server"] isEqual:filter[@"server"]]) continue;
+                NSNumber *through=views[owner[@"channel"]];
+                if (![owner[@"user"] isEqual:filter[@"user"]] || !through ||
+                    (![owner[@"thread"] length] && [owner[@"at"] compare:through] != NSOrderedDescending))
+                    [remove addObject:item.request.identifier];
+                continue;
+            }
             BOOL matches = YES;
             for (NSString *key in filter) {
                 if ([key isEqualToString:@"through"]) {
                     matches = [owner[@"at"] isKindOfClass:NSNumber.class] &&
                         [owner[@"at"] compare:filter[key]] != NSOrderedDescending;
-                } else matches = [filter[key] isEqual:owner[key]];
+                } else if ([key isEqualToString:@"threadsOnly"]) matches = [owner[@"thread"] length] > 0;
+                else matches = [filter[key] isEqual:owner[key]];
                 if (!matches) break;
             }
             if (matches) [remove addObject:item.request.identifier];

@@ -94,6 +94,8 @@ pub(crate) struct PostNotice {
     body: String,
     sound: Option<String>,
     create_at: u64,
+    delivery_team_id: String,
+    thread: String,
 }
 #[tauri::command]
 pub(crate) async fn post_mac_notification<R: Runtime>(
@@ -134,18 +136,36 @@ pub(crate) async fn post_mac_notification<R: Runtime>(
     );
     let id = json!([server, user, notice.post_id]).to_string();
     let group = json!([server, user, notice.channel_id]).to_string();
-    let data = json!({"at":notice.create_at,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":notice.sound.unwrap_or_default()});
+    let data = json!({"at":notice.create_at,"team":notice.delivery_team_id,"thread":notice.thread,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":notice.sound.unwrap_or_default()});
     let json = CString::new(data.to_string()).map_err(|_| "invalid_notification")?;
     result(|ctx, reply| unsafe { ummka_post_notification(json.as_ptr(), ctx, reply) }).await
 }
-#[tauri::command]
-pub(crate) async fn clear_mac_notifications(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClearFilter {
     server: String,
     user: String,
     channel: Option<String>,
     post: Option<String>,
     through: Option<u64>,
-) -> Result<bool, &'static str> {
+    thread: Option<String>,
+    team: Option<String>,
+    threads_only: Option<bool>,
+    views: Option<std::collections::BTreeMap<String, u64>>,
+}
+#[tauri::command]
+pub(crate) async fn clear_mac_notifications(filter: ClearFilter) -> Result<bool, &'static str> {
+    let ClearFilter {
+        server,
+        user,
+        channel,
+        post,
+        through,
+        thread,
+        team,
+        threads_only,
+        views,
+    } = filter;
     crate::sessions::Account::new(&server, &user).map_err(|_| "invalid_account")?;
     if APP.get().is_none() {
         return Ok(false);
@@ -158,6 +178,18 @@ pub(crate) async fn clear_mac_notifications(
             }
             filter[key] = Value::String(id);
         }
+    }
+    if let Some(thread) = thread {
+        filter["thread"] = Value::String(thread);
+    }
+    if let Some(team) = team {
+        filter["team"] = Value::String(team);
+    }
+    if let Some(true) = threads_only {
+        filter["threadsOnly"] = Value::Bool(true);
+    }
+    if let Some(views) = views {
+        filter["views"] = json!(views);
     }
     if let Some(time) = through {
         filter["through"] = Value::from(time);
