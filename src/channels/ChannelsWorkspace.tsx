@@ -3944,8 +3944,7 @@ export function ChannelsWorkspace({
       return () => {
         ownPublished.close();
       };
-    if ((directoryOpen || inbox.visible || draftVisible) && visibleSearchPanel)
-      return search.back;
+    if (visibleSearchPanel) return search.back;
     if (draftVisible && page === "conversation")
       return () => {
         if (cancelDraftChoice.current?.()) return;
@@ -3979,7 +3978,6 @@ export function ChannelsWorkspace({
     if (canReturnToResults) return returnToResults;
     if (collectionDestination) return returnToCollection;
     if (collections.view && !position) return () => collections.close();
-    if (visibleSearchPanel) return search.back;
     return activeThread ? closeThread : null;
   }
   function workingDraftTitle(row: WorkingDraftRow) {
@@ -5101,7 +5099,12 @@ export function ChannelsWorkspace({
           chooseTeam: text.switchTeam,
           closeThread: text.closeThread,
         }}
-        searchTrigger={search.trigger}
+        searchTrigger={
+          <>
+            {search.trigger}
+            {!position && !browser.handoff && search.returnTrigger}
+          </>
+        }
         toolbar={
           <>
             <button
@@ -5431,11 +5434,14 @@ export function ChannelsWorkspace({
                     )
                   : undefined
         }
+        searchDrawer={
+          visibleSearchPanel
+            ? { content: visibleSearchPanel, collapse: search.collapseOutside }
+            : undefined
+        }
         sidePanelHidden={fileDestination}
         sidePanel={
-          draftVisible ? (
-            visibleSearchPanel
-          ) : (infoOpen || fileDestination) &&
+          draftVisible ? null : (infoOpen || fileDestination) &&
             infoChannel?.stage === "files" &&
             channel ? (
             <ChannelFilesPanel
@@ -5628,9 +5634,7 @@ export function ChannelsWorkspace({
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />
-          ) : (
-            visibleSearchPanel
-          )
+          ) : null
         }
         threadReturn={readingInThread ? readingBar : undefined}
         resultReturn={

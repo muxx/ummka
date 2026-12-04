@@ -168,10 +168,15 @@ export function SearchPostResult({
           </ProfileAvatar>
         </span>
         <span className="search-result-main">
-          <span id={id}>
+          <span className="search-result-byline" id={id}>
             <strong>
               <bdi>{author || text.member}</bdi>
             </strong>
+            {date && (
+              <time id={`${id}-date`} dateTime={date.toISOString()}>
+                {shortDate[language].format(date)}
+              </time>
+            )}
             {where && (
               <small>
                 <bdi>{where}</bdi>
@@ -186,11 +191,6 @@ export function SearchPostResult({
             )}
           </span>
         </span>
-        {date && (
-          <time id={`${id}-date`} dateTime={date.toISOString()}>
-            {shortDate[language].format(date)}
-          </time>
-        )}
       </button>
     </li>
   );

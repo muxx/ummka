@@ -28,6 +28,7 @@ import {
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
@@ -86,6 +87,7 @@ type FrameProps = {
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
   ) => ReactNode;
+  searchDrawer?: { content: ReactNode; collapse: () => void };
   sidePanel?: ReactNode;
   standalonePanel?: boolean;
   language?: EntryLanguage;
@@ -205,6 +207,7 @@ export function ChannelsFrame({
   toolbar,
   channelHeading,
   sidePanel,
+  searchDrawer,
   standalonePanel,
   language = "en",
   sidePanelHidden,
@@ -935,6 +938,16 @@ export function ChannelsFrame({
           )}
         </PaneExpansion.Provider>
       </div>
+      {searchDrawer && (
+        <SearchDrawerLayer
+          thread={Boolean(thread && !showingPanel)}
+          collapse={searchDrawer.collapse}
+        >
+          <PublishedMentionProfiles value={mentions}>
+            {searchDrawer.content}
+          </PublishedMentionProfiles>
+        </SearchDrawerLayer>
+      )}
       {accountMenu?.(status)}
     </div>
   );

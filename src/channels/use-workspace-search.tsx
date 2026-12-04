@@ -270,6 +270,25 @@ export function useWorkspaceSearch(
     if (result.current) navigation.release(result.current);
   });
   const trigger = useRef<HTMLButtonElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const drawerPlace = useRef<(() => RestoredSearchRow | null) | null>(null);
+  const focusReturn = useRef(false);
+  useLayoutEffect(() => {
+    if (collapsed && focusReturn.current) {
+      focusReturn.current = false;
+      returnButton.current?.focus({ preventScroll: true });
+    }
+  }, [collapsed]);
+  function collapse(place: RestoredSearchRow | null, focus = false) {
+    if (!entry || collapsed) return;
+    setRestore(place);
+    focusReturn.current = focus;
+    setCollapsed(true);
+  }
+  function fold(focus: boolean) {
+    collapse(drawerPlace.current?.() ?? null, focus);
+  }
+
   const previousPolicy = useRef(policyKey);
   const restoreTrigger = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -495,11 +514,23 @@ export function useWorkspaceSearch(
     panelKey,
     restoring: Boolean(restore),
     rows: denied ? undefined : tab?.items,
-    collapse(place: RestoredSearchRow | null) {
-      if (!entry || collapsed) return;
-      setRestore(place);
-      setCollapsed(true);
-    },
+    collapse,
+    collapseOutside: () => fold(false),
+    returnTrigger: entry && entry.policyKey === policyKey && (
+      <button
+        ref={returnButton}
+        type="button"
+        className="search-drawer-return"
+        aria-expanded={!collapsed}
+        aria-label={`${text.back}, ${entry.query.terms}`}
+        onClick={() => {
+          if (collapsed) setCollapsed(false);
+          else fold(true);
+        }}
+      >
+        {text.back}
+      </button>
+    ),
     resume: collapsed && entry ? () => setCollapsed(false) : null,
     restoreSource(source: SearchSource, row: RestoredSearchRow) {
       if (source.policy !== policyKey) return false;
@@ -524,7 +555,7 @@ export function useWorkspaceSearch(
           if (!closeChoices.current?.()) closeDialog();
         }
       : !collapsed && entry && entry.policyKey === policyKey
-        ? dismiss
+        ? () => fold(true)
         : null,
     openInConversation(
       room: Parameters<typeof searchChannelValue>[0] | null,
@@ -606,6 +637,8 @@ export function useWorkspaceSearch(
         <SearchResultsPanel
           key={panelKey}
           session={session}
+          fold={() => fold(true)}
+          place={drawerPlace}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}

@@ -21,6 +21,7 @@ export const searchCopy = {
     keys: "Enter to search · Esc to close",
     conversation: "Search in this conversation",
 
+    fold: "Collapse results",
     back: "Back to results",
     filePost: (name: string) => `Show message with file ${name}`,
     open: "Search",
@@ -103,6 +104,7 @@ export const searchCopy = {
     keys: "Enter — найти · Esc — закрыть",
     conversation: "Искать в этой беседе",
 
+    fold: "Свернуть результаты",
     back: "К результатам",
     filePost: (name: string) => `Показать сообщение с файлом ${name}`,
     open: "Поиск",

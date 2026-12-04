@@ -510,7 +510,10 @@ export async function verifyWorkspaceBack(
       if (
         resultsNode.isConnected ||
         !restored.getClientRects().length ||
-        document.activeElement !== search ||
+        document.activeElement !==
+          ui.getByRole("button", {
+            name: /^Back to results, window fixture/,
+          }) ||
         restoredField.value !== threadText
       )
         throw Error(

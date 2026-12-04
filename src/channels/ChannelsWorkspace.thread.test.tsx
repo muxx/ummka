@@ -3152,7 +3152,9 @@ test("one return at a time preserves search, thread and channel, including each 
       })
     ).value,
   ).toBe("Unsent thread reply");
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^Back to results, winter/i }),
+  );
   step();
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
   expect(document.activeElement).toBe(opener);
@@ -3181,7 +3183,7 @@ test("one return at a time preserves search, thread and channel, including each 
 test("canceling a pending search edit and the account dialog leaves the channel search results intact", async () => {
   const { readSearchTimezone } = mount(true);
   await screen.findByRole("textbox", { name: "Message #General…" });
-  const { trigger, panel } = await enterSearch();
+  const { panel } = await enterSearch();
   const step = () =>
     androidBack ? act(() => androidBack?.()) : handleEscape();
   await within(panel).findByText("Found in search");
@@ -3212,7 +3214,9 @@ test("canceling a pending search edit and the account dialog leaves the channel 
   expect(within(panel).getByText("winter")).toBeTruthy();
   step();
   expect(panel.isConnected).toBe(false);
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^Back to results, winter/i }),
+  );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
@@ -16892,3 +16896,44 @@ test.each([
     expect(account.readPostSearchPage).not.toHaveBeenCalled();
   },
 );
+
+test("the results drawer retains the same thread editor and restores its own row without searching again", async () => {
+  const account = mount(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const reply = await within(thread).findByRole<HTMLTextAreaElement>(
+    "textbox",
+    { name: "Reply in thread…" },
+  );
+  fireEvent.change(reply, { target: { value: "still editing" } });
+  const { panel } = await enterSearch();
+  const row = await within(panel).findByRole("button", {
+    name: "Found in search",
+  });
+  expect(thread.isConnected).toBe(true);
+  expect(thread.inert).toBe(true);
+  row.focus();
+  const list = row.closest<HTMLElement>(".search-result-list");
+  if (!list) throw Error("No scroll container");
+  list.scrollTop = 31;
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Collapse results" }),
+  );
+  const back = screen.getByRole("button", {
+    name: /^Back to results, winter/i,
+  });
+  expect(document.activeElement).toBe(back);
+  expect(await screen.findByRole("complementary", { name: "Thread" })).toBe(
+    thread,
+  );
+  expect(reply.value).toBe("still editing");
+  fireEvent.click(back);
+  const restored = await screen.findByRole("button", {
+    name: "Found in search",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.closest(".search-result-list")?.scrollTop).toBe(31);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});

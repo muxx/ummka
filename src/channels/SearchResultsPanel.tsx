@@ -1,5 +1,6 @@
 import {
   type MouseEventHandler,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -13,7 +14,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
-import { PaneSizeToggle } from "./PaneWidthControls.tsx";
+
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { SearchFileResult, SearchPostResult } from "./SearchResultRow.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
@@ -81,7 +82,19 @@ export function SearchResultsPanel({
   authorProfile,
   activate,
   restore,
+  fold,
+  place,
 }: {
+  fold: () => void;
+  place: RefObject<
+    | (() => {
+        id: string;
+        index: number;
+        scroll: number;
+        reveal: boolean;
+      } | null)
+    | null
+  >;
   session: SearchSession | null;
   terms: string;
   kind: SearchKind;
@@ -138,6 +151,28 @@ export function SearchResultsPanel({
   const waitingFocus = useRef<{ kind: SearchKind; rowCount: number } | null>(
     null,
   );
+  const lastRow = useRef("");
+  useLayoutEffect(() => {
+    place.current = () => {
+      const pane = list.current;
+      if (!pane) return null;
+      const rows = Array.from(
+        pane.querySelectorAll<HTMLElement>("[data-search-result]"),
+      );
+      const index = rows.findIndex(
+        (row) => row.dataset.searchResult === lastRow.current,
+      );
+      return {
+        id: lastRow.current,
+        index,
+        scroll: pane.scrollTop,
+        reveal: false,
+      };
+    };
+    return () => {
+      place.current = null;
+    };
+  }, [place]);
   const [retrying, setRetrying] = useState(false);
   const opening = useRef({ restore, focus });
   const status =
@@ -165,6 +200,7 @@ export function SearchResultsPanel({
     const row =
       exact ??
       (destination &&
+        destination.index >= 0 &&
         options?.item(Math.min(destination.index, options.length - 1)));
     if (pane && destination && row) {
       pane.scrollTop = destination.scroll;
@@ -189,7 +225,10 @@ export function SearchResultsPanel({
             )
           : chips?.[Math.min(target.index, chips.length - 1)];
       (next ?? summary.current)?.focus({ preventScroll: true });
-    } else heading.current?.focus();
+    } else {
+      heading.current?.focus({ preventScroll: true });
+      if (pane && destination) pane.scrollTop = destination.scroll;
+    }
   }, []);
   useLayoutEffect(() => {
     if (!retrying || pending) return;
@@ -232,13 +271,60 @@ export function SearchResultsPanel({
   const patterns = useMemo(() => searchResultPatterns(terms), [terms]);
   const conditions = searchConditions(terms);
   return (
-    <aside className="search-results-pane" aria-labelledby={id}>
+    <aside
+      className="search-results-pane"
+      aria-labelledby={id}
+      onFocusCapture={(event) => {
+        const row = event.target.closest<HTMLElement>("[data-search-result]");
+        if (row?.dataset.searchResult)
+          lastRow.current = row.dataset.searchResult;
+      }}
+    >
       <header className="channels-pane-head">
-        <h2 id={id} ref={heading} tabIndex={-1}>
-          {text.results}
-        </h2>
+        <div className="search-drawer-heading">
+          <h2 id={id} ref={heading} tabIndex={-1}>
+            {text.results}
+          </h2>
+          <p>{terms}</p>
+        </div>
         <div className="pane-header-actions">
-          <PaneSizeToggle />
+          <button
+            ref={summary}
+            className="channels-icon-action"
+            type="button"
+            aria-label={terms ? text.edit + ", " + terms : text.edit}
+            onClick={edit}
+          >
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="M13 5H5v14h14v-8M10 14l1-4L19 2l3 3-8 8z" />
+            </svg>
+          </button>
+          <button
+            className="channels-icon-action"
+            type="button"
+            aria-label={text.fold}
+            onClick={fold}
+          >
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="m9 5 7 7-7 7" />
+            </svg>
+          </button>
           <button
             className="channels-icon-action pane-header-action"
             type="button"
@@ -249,76 +335,76 @@ export function SearchResultsPanel({
           </button>
         </div>
       </header>
-      <button
-        ref={summary}
-        type="button"
-        className="search-query-summary"
-        aria-label={terms ? text.edit + ", " + terms : text.edit}
-        onClick={edit}
-      >
-        {terms || text.open}
-      </button>
-      {filesAllowed && (
-        <fieldset className="search-kind-switch" aria-label={text.results}>
-          {(["posts", "files"] as const).map((kind) => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={selected === kind}
-              disabled={
-                !session || (!online && state?.[kind].status === "idle")
-              }
-              onClick={() => void session?.select(kind)}
-            >
-              {text[kind]}
-              {state &&
-                state[kind].items.length > 0 &&
-                " · " + state[kind].items.length}
-            </button>
-          ))}
-        </fieldset>
-      )}
-      <div className="search-result-conditions" ref={controls}>
-        {teams && (
-          <SearchScopeSelect
-            team={team}
-            teams={teams}
-            scope={scope}
-            language={language}
-            change={changeScope}
-            focusWhenRemoved={summary}
-          />
-        )}
-        {removed.length > 0 && (
-          <SearchScopeNote removed={removed} language={language} />
-        )}
-        {conditions.length > 0 && (
-          <fieldset className="search-conditions" aria-label={text.filters}>
-            <span aria-hidden="true">{text.filters}</span>
-            {conditions.map((condition, index) => {
-              const label = conditionLabel(condition, language, conditionName);
-              return (
-                <button
-                  key={condition.start}
-                  type="button"
-                  className="search-condition"
-                  aria-label={text.removeFilter(label)}
-                  onClick={() => removeCondition(condition, index)}
-                >
-                  <span>{label}</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              );
-            })}
-          </fieldset>
-        )}
-      </div>
       <div
         ref={list}
         data-update-content
         className="channels-pane-body search-result-list"
         aria-busy={loading}
       >
+        {filesAllowed && (
+          <fieldset
+            className="panel-tabs search-result-tabs"
+            aria-label={text.results}
+          >
+            {(["posts", "files"] as const).map((kind) => (
+              <button
+                type="button"
+                key={kind}
+                className="panel-tabs__tab"
+                aria-pressed={selected === kind}
+                disabled={
+                  !session || (!online && state?.[kind].status === "idle")
+                }
+                onClick={() => void session?.select(kind)}
+              >
+                {text[kind]}
+                {state &&
+                  state[kind].items.length > 0 &&
+                  " · " + state[kind].items.length}
+              </button>
+            ))}
+          </fieldset>
+        )}
+        <div className="search-result-conditions" ref={controls}>
+          {teams && (
+            <SearchScopeSelect
+              team={team}
+              teams={teams}
+              scope={scope}
+              language={language}
+              change={changeScope}
+              focusWhenRemoved={summary}
+            />
+          )}
+          {removed.length > 0 && (
+            <SearchScopeNote removed={removed} language={language} />
+          )}
+          {conditions.length > 0 && (
+            <fieldset className="search-conditions" aria-label={text.filters}>
+              <span aria-hidden="true">{text.filters}</span>
+              {conditions.map((condition, index) => {
+                const label = conditionLabel(
+                  condition,
+                  language,
+                  conditionName,
+                );
+                return (
+                  <button
+                    key={condition.start}
+                    type="button"
+                    className="search-condition"
+                    aria-label={text.removeFilter(label)}
+                    onClick={() => removeCondition(condition, index)}
+                  >
+                    <span>{label}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                );
+              })}
+            </fieldset>
+          )}
+        </div>
+
         {!online && (
           <p
             className="panel-text--secondary search-result-explanation"
