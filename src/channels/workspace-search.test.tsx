@@ -87,7 +87,7 @@ function Window({
   account,
   online = true,
   restricted = false,
-  command = false,
+  command,
   originTeam = team,
   drawerControls = false,
   membership = [team, other],
@@ -98,7 +98,7 @@ function Window({
   membership?: readonly (typeof team)[];
   online?: boolean;
   restricted?: boolean;
-  command?: boolean;
+  command?: string;
 }) {
   const search = useWorkspaceSearch(
     {
@@ -152,12 +152,12 @@ function Window({
           К результатам
         </button>
       )}
-      {command && (
+      {command !== undefined && (
         <button
           type="button"
           onClick={() =>
             void search.fromCommand(
-              "выпуск",
+              command,
               new AbortController().signal,
               () => {},
             )
@@ -324,11 +324,54 @@ test("result edits use the displayed query and preserve the independent header d
   await within(restored.form).findByRole("button", { name: /Где искать.*Юг/ });
 });
 
+test("a bare slash search opens the same retained team query as the header", async () => {
+  const account = fixture();
+  render(<Window account={account} command="" />);
+  const header = await open();
+  await changeScope(within(header.form), other.displayName);
+  fireEvent.change(header.input, { target: { value: "черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const editor = within(await screen.findByRole("dialog"));
+  const input = editor.getByRole<HTMLInputElement>("searchbox");
+  expect(input.value).toBe("черновик");
+  await editor.findByRole("button", { name: /Где искать.*Юг/ });
+  fireEvent.click(editor.getByRole("button", { name: "Файлы" }));
+  fireEvent.keyDown(input, { key: "Escape" });
+  const retained = await open();
+  expect(retained.input.value).toBe("черновик");
+  expect(
+    within(retained.form).getByRole("button", { name: "Файлы", pressed: true }),
+  ).toBeTruthy();
+  expect(account.readSearchTimezone).not.toHaveBeenCalled();
+});
+
+test("a pending slash command locks the submitted kind and preserves the header draft", async () => {
+  const account = fixture();
+  const zone = deferred<string>();
+  account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+  render(<Window account={account} command="выпуск" />);
+  const header = await open();
+  fireEvent.change(header.input, { target: { value: "черновик" } });
+  fireEvent.keyDown(header.input, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const files = dialog.getByRole<HTMLButtonElement>("button", {
+    name: "Файлы",
+  });
+  expect(files.disabled).toBe(true);
+  fireEvent.click(files);
+  await act(async () => zone.resolve("UTC"));
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  expect(account.readFileSearchPage).not.toHaveBeenCalled();
+  expect((await open()).input.value).toBe("черновик");
+});
+
 test("a successful slash search opens subsequent edits on the selected result tab", async () => {
   const account = fixture();
   const zone = deferred<string>();
   account.readSearchTimezone.mockReturnValueOnce(zone.promise);
-  render(<Window account={account} command />);
+  render(<Window account={account} command="выпуск" />);
   fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
   const form = await screen.findByRole("dialog");
   expect(within(form).getByRole<HTMLInputElement>("searchbox").value).toBe(
@@ -864,7 +907,7 @@ test("a slow directory response supplies the scope selector after command result
   const directory =
     deferred<Awaited<ReturnType<typeof account.readJoinedTeams>>>();
   account.readJoinedTeams.mockReturnValueOnce(directory.promise);
-  render(<Window account={account} command />);
+  render(<Window account={account} command="выпуск" />);
   fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
   expect(screen.queryByRole("button", { name: scopeName })).toBeNull();

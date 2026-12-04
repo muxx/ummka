@@ -281,6 +281,7 @@ export function SearchDialog({
                   <button
                     key={k}
                     type="button"
+                    disabled={pending}
                     aria-pressed={k === kind}
                     onClick={() => {
                       changeDraft({ terms, scope, kind: k, removed });

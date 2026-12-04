@@ -338,7 +338,7 @@ export function useWorkspaceSearch(
           : "posts",
     };
   }
-  function edit(slot: DraftSlot, opener: HTMLButtonElement) {
+  function edit(slot: DraftSlot, opener: HTMLElement | null) {
     navigation.beforeOpen?.();
     abandonDestination();
     setIssues((current) => ({ ...current, dialog: undefined }));
@@ -510,22 +510,22 @@ export function useWorkspaceSearch(
       onOpened: () => void,
     ) {
       if (request.current?.owner === "dialog" || origin.aborted) return false;
-      navigation.beforeOpen?.();
-      const query = { ...currentQuery(), terms: terms.trim() };
-      setIssues((current) => ({ ...current, dialog: undefined }));
       const active = document.activeElement;
-      if (!query.terms) onOpened();
-      setForm({
-        initial: query,
-        slot: retainedDraft,
-        opener:
-          active instanceof HTMLElement && active !== document.body
-            ? active
-            : trigger.current,
-      });
-      return query.terms
-        ? run(query, { owner: "dialog", origin, onOpened })
-        : true;
+      const opener =
+        active instanceof HTMLElement && active !== document.body
+          ? active
+          : trigger.current;
+      const argument = terms.trim();
+      if (!argument) {
+        edit(retainedDraft, opener);
+        onOpened();
+        return true;
+      }
+      navigation.beforeOpen?.();
+      const query = { ...currentQuery(), terms: argument };
+      setIssues((current) => ({ ...current, dialog: undefined }));
+      setForm({ initial: query, slot: { current: null }, opener });
+      return run(query, { owner: "dialog", origin, onOpened });
     },
     trigger: (
       <button
