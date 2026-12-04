@@ -350,3 +350,55 @@ test("replaying a failed receipt backs off until the view successfully applies o
     vi.useRealTimers();
   }
 });
+
+test.each([false, true])(
+  "a healthy reader holds its first receipt while the mounted view retries its snapshot (detach: %s)",
+  async (detach) => {
+    vi.useFakeTimers();
+    try {
+      let receive!: Parameters<Account["observeChannelEvents"]>[0];
+      const observeChannelEvents = vi.fn<Account["observeChannelEvents"]>(
+        (apply) => {
+          receive = apply;
+          return new Promise<void>(() => {});
+        },
+      );
+      vi.mocked(openAccountRestConnection).mockResolvedValue({
+        rid: 1,
+        lifetime: new AbortController().signal,
+        close: vi.fn(async () => {}),
+        observeChannelEvents,
+      } as unknown as Account);
+      const pool = accountEventConnections({
+        opened: vi.fn(),
+        closed: vi.fn(),
+        notice: vi.fn(),
+      });
+      const lease = await pool.acquire("north", "u");
+      const mounted = new AbortController();
+      const apply = vi.fn(async () => {}).mockRejectedValueOnce("network");
+      const watching = lease.observeChannelEvents(apply, mounted.signal);
+      const post = { kind: "posts", changes: [] } as const;
+      const delivery = receive(
+        { ...post, changes: [] },
+        new AbortController().signal,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      if (detach) mounted.abort();
+      await vi.advanceTimersByTimeAsync(1000);
+      await delivery;
+      if (detach) expect(apply).toHaveBeenCalledOnce();
+      else {
+        expect(apply).toHaveBeenCalledTimes(3);
+        expect(apply).toHaveBeenLastCalledWith(post, expect.any(AbortSignal));
+      }
+      expect(observeChannelEvents).toHaveBeenCalledOnce();
+      mounted.abort();
+      await watching;
+      await lease.close();
+      pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
