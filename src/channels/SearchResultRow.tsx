@@ -287,7 +287,9 @@ export function SearchFileResult({
           data-tooltip={text.filePost(name)}
           aria-disabled={!online}
           onClick={(event) => {
-            if (online) open(event.currentTarget);
+            if (!online) return;
+            viewer?.backOwner?.close();
+            open(event.currentTarget);
           }}
         >
           <ResultIcon name="jump" />

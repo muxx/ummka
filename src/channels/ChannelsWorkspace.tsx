@@ -3986,9 +3986,8 @@ export function ChannelsWorkspace({
           : channelMenuButton
         ).current?.focus();
       };
-    if (search.dialog) return search.back;
+    if (search.dialog || visibleSearchPanel) return search.back;
     if (drawerOpener) return dismissDrawer;
-    if (visibleSearchPanel) return search.back;
     if (ownPublished.form?.kind === "edit")
       return () => {
         ownPublished.close();
@@ -4020,7 +4019,7 @@ export function ChannelsWorkspace({
     if (readingBackVisible) return closeThread;
     if (browser.attempt && !browser.attempt.failure)
       return browser.cancelPending;
-    if (draftAddress && !visibleSearchPanel) return returnToDrafts;
+    if (draftAddress) return returnToDrafts;
     if (manualThread) return closeThread;
     if (savedSource) return returnToSaved;
     if (canReturnToResults) return returnToResults;

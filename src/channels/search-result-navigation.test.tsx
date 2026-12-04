@@ -504,6 +504,49 @@ test("opens a standalone file from search and returns to its name without fetchi
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
 });
 
+test.each(["first.pdf", "second.pdf"])(
+  "requesting the message for %s supersedes a pending file preview",
+  async (name) => {
+    const { account } = fixture();
+    const read = account.readChannelFile.getMockImplementation();
+    if (!read) throw Error("Missing file metadata fixture");
+    let release!: () => void;
+    let metadata: AbortSignal | undefined;
+    account.readChannelFile.mockImplementationOnce(
+      async (channel, id, request) => {
+        metadata = request;
+        await new Promise<void>((done) => {
+          release = done;
+        });
+        return read(channel, id, request);
+      },
+    );
+    let finish!: () => void;
+    account.readFileAnchor.mockImplementationOnce(async (fileId) => {
+      await new Promise<void>((done) => {
+        finish = done;
+      });
+      return { fileId, channelId: design, postId: root.id };
+    });
+    const pane = await search();
+    fireEvent.click(await pane.findByRole("button", { name: "Files" }));
+    if (name === "second.pdf") {
+      fireEvent.click(await pane.findByRole("button", { name: "Load more" }));
+      await pane.findByRole("button", { name });
+    }
+    fireEvent.click(await pane.findByRole("button", { name: "first.pdf" }));
+    await waitFor(() => expect(metadata).toBeDefined());
+    fireEvent.click(
+      pane.getByRole("button", { name: "Show message with file " + name }),
+    );
+    await waitFor(() => expect(account.readFileAnchor).toHaveBeenCalledOnce());
+    expect(metadata?.aborted).toBe(true);
+    await act(async () => release());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => finish());
+  },
+);
+
 test.each(["preview", "tab"])(
   "choosing another %s cancels a held file message jump",
   async (action) => {
@@ -6197,6 +6240,29 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
+
+test.skipIf(!isAndroid)(
+  "Back folds full-screen results above the open channel drawer",
+  async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    fixture();
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Collapse results" }),
+    );
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    await screen.findByRole("button", { name: "Search root snippet" });
+    await act(async () => nativeBack?.());
+    await screen.findByRole("button", { name: /^Back to results/ });
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => nativeBack?.());
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+  },
+);
 
 test("closing the toolbar editor after resizing returns focus to the visible results", async () => {
   vi.stubGlobal("innerWidth", 1180);
