@@ -695,7 +695,13 @@ export function ChannelsFrame({
         </div>
       </header>
       <UpdateNotice
-        covered={covered && !interactionLock.inert}
+        searchLayout={
+          searchDrawer && !interactionLock.inert
+            ? screenSearch
+              ? "screen"
+              : "anchored"
+            : undefined
+        }
         saveDrafts={saveDrafts}
         anchor={
           compact || isAndroid

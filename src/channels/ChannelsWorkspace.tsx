@@ -4158,7 +4158,7 @@ export function ChannelsWorkspace({
   }, [recipientDialog, activeRecipient]);
   const attachments = useAttachmentWindow(
     workspace,
-    presentationScope,
+    visibleSearchPanel ? "search:" + presentationScope : presentationScope,
     displayedTitle,
     browser.position ? position?.resultFile : undefined,
   );

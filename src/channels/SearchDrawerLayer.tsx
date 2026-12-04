@@ -112,7 +112,7 @@ export function SearchDrawerLayer({
       data-layout={screen ? "screen" : "anchored"}
       ref={layer}
       {...interactionLock}
-      hidden={screen && interactionLock.inert}
+      hidden={interactionLock.inert}
     >
       <SearchDrawerScreen value={screen}>{children}</SearchDrawerScreen>
     </div>

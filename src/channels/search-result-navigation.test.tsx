@@ -650,6 +650,45 @@ test.each(["pdf", "png"])(
     expect(account.readFileAnchor).not.toHaveBeenCalled();
   },
 );
+test("opening search results cancels a held attachment from the conversation", async () => {
+  const { account } = fixture();
+  const file = { id: firstFile, name: "first.pdf", extension: "pdf" };
+  const published = {
+    ...root,
+    attachments: { fileIds: [firstFile], files: [] },
+  };
+  account.readChannelWindow.mockImplementation(async (query) => ({
+    posts: query.channelId === design ? [published] : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  let request: AbortSignal | undefined;
+  let release!: () => void;
+  Object.assign(account, {
+    async readPostFiles(_channel: string, _post: string, signal: AbortSignal) {
+      request = signal;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return [file];
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open attachment/ }),
+  );
+  await waitFor(() => expect(request).toBeDefined());
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  expect(request?.aborted).toBe(true);
+  await act(async () => release());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(results.getByRole("heading", { name: "Search results" })).toBe(
+    document.activeElement,
+  );
+});
+
 test("opens the PDF on the published card addressed from file search and returns to the same result", async () => {
   const { account } = fixture();
   const published = {
