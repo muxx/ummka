@@ -18,7 +18,7 @@ import {
 } from "./SearchFilterField.tsx";
 import type { SearchKind } from "./SearchResultsPanel.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
-import { changeSearchScope } from "./search-conditions.ts";
+import { changeSearchScope, searchConditions } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -233,11 +233,19 @@ export function SearchDialog({
   const [draft, setDraft] = useState(initial);
   const [compact, setCompact] = useState(false);
   const movedFocus = useRef<string | null>(null);
-  const [needsTerms, setNeedsTerms] = useState(false);
+  const [validation, setValidation] = useState<{
+    message: string;
+    caret: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!validation) return;
+    input.current?.focus();
+    input.current?.setSelectionRange(validation.caret, validation.caret);
+  }, [validation]);
   const { terms, scope: chosenScope, removed = [] } = draft;
   const changeDraft = useCallback(
     (next: SearchDraft) => {
-      setNeedsTerms(false);
+      setValidation(null);
       retainedDraft.current = next;
       setDraft(next);
     },
@@ -334,8 +342,19 @@ export function SearchDialog({
     const value = submitted.terms.trim();
     if (pending || selected === undefined) return;
     if (!value) {
-      setNeedsTerms(true);
-      input.current?.focus();
+      setValidation({ message: text.enterTerms, caret: 0 });
+      return;
+    }
+    const empty = searchConditions(submitted.terms, true).find(
+      (condition) => condition.key !== "word" && !condition.value.trim(),
+    );
+    if (empty) {
+      const colonEnd = submitted.terms.indexOf(":", empty.start) + 1;
+      const quote = submitted.terms.slice(colonEnd, empty.end).indexOf('"');
+      setValidation({
+        message: text.fillFilter(submitted.terms.slice(empty.start, colonEnd)),
+        caret: colonEnd + quote + 1,
+      });
       return;
     }
     submit(
@@ -451,6 +470,7 @@ export function SearchDialog({
               roomName={roomName}
               close={close}
               inlineClose={compact && closeButton}
+              validation={validation?.message}
               recent={() => recents.current?.querySelector("button")?.focus()}
               change={(value) => changeDraft({ terms: value, scope, kind })}
             >
@@ -485,7 +505,6 @@ export function SearchDialog({
                 {text.teamUnavailableChoose}
               </p>
             )}
-            {needsTerms && <p role="status">{text.enterTerms}</p>}
             {issue && <p role="alert">{issue}</p>}
           </form>
         </search>

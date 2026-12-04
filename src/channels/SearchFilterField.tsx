@@ -54,6 +54,7 @@ type Props = {
   change: (terms: string) => void;
   close: () => void;
   recent: () => void;
+  validation?: string;
   inlineClose: ReactNode;
   children: ReactNode;
 };
@@ -79,6 +80,7 @@ export function SearchFilterField({
   close,
   recent,
   inlineClose,
+  validation,
   children,
 }: Props) {
   const text = searchCopy[language];
@@ -91,7 +93,7 @@ export function SearchFilterField({
   const nextCaret = useRef<number | null>(null);
   const token = searchFilterAt(terms, caret);
   const key =
-    !dismissed && !composing && !pending && teamId !== undefined
+    !validation && !dismissed && !composing && !pending && teamId !== undefined
       ? token?.key
       : undefined;
   const prefix = token?.prefix ?? "";
@@ -199,7 +201,7 @@ export function SearchFilterField({
       completeDate);
   const rows = exact ? [] : (current?.rows.slice(0, 6) ?? []);
   const activeOption = rows[index] ? id + "-" + index : undefined;
-  const note =
+  const lookupNote =
     directory && teamId === null
       ? text.manualScope
       : current?.failed
@@ -209,6 +211,7 @@ export function SearchFilterField({
             ? text.invalidDate
             : text.noSuggestions
           : "";
+  const note = validation || lookupNote;
   const feedbackId = activeOption ?? (note ? id + "-status" : undefined);
   useLayoutEffect(() => {
     if (!feedbackId) return;
@@ -224,7 +227,7 @@ export function SearchFilterField({
     observer.observe(feedback);
     return () => observer.disconnect();
   }, [feedbackId, input]);
-  const hasChoices = rows.length > 0 || Boolean(note);
+  const hasChoices = rows.length > 0 || Boolean(lookupNote);
   useLayoutEffect(() => {
     closeChoices.current = () => {
       if (!hasChoices) return false;
@@ -278,6 +281,8 @@ export function SearchFilterField({
             autoComplete="off"
             enterKeyHint="search"
             aria-label={placeholder}
+            aria-invalid={Boolean(validation) || undefined}
+            aria-describedby={validation ? id + "-status" : undefined}
             placeholder={placeholder}
             aria-expanded={rows.length > 0}
             aria-autocomplete="list"

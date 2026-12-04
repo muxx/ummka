@@ -1628,6 +1628,40 @@ test("choosing a second filter replaces the unfinished chip before submission", 
   expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe("in:general");
 });
 
+test("an assisted completion preserves and reports an earlier empty qualifier before sending", async () => {
+  const account = fixture();
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id: channel,
+      teamId: team.id,
+      name: "general",
+      displayName: "General",
+      kind: "O",
+      deleteAt: 0,
+    },
+  ]);
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  fireEvent.change(input, { target: { value: "from: in:gen" } });
+  fireEvent.click(await ui.findByRole("option", { name: /General/ }));
+  const submit = ui.getByRole("button", { name: "Найти" });
+  fireEvent.click(submit);
+  expect(input.value).toBe("from: in:general ");
+  expect(ui.getByRole("status").textContent).toBe("Заполните from:");
+  expect(input.selectionStart).toBe(5);
+  expect(document.activeElement).toBe(input);
+  expect(account.rememberTeamSearch).not.toHaveBeenCalled();
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "from:anna in:general" } });
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe(
+    "from:anna in:general",
+  );
+});
 test("a refine chip preserves the selected text and announces an empty async response", async () => {
   const account = fixture();
   const read =
