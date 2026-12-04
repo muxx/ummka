@@ -9,6 +9,7 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { imageDisclosure } from "../mattermost/image-disclosure.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { AttachmentWindow } from "./PublishedAttachments.tsx";
 import { cardFiles, isPicture } from "./post-attachment-cards.ts";
 
 export const MediaPreferences = createContext({
@@ -21,12 +22,14 @@ export function PostImageDisclosure({
   place,
   label,
   language,
+  addressed,
   children,
 }: {
   postId: string;
   place: string;
   label: string;
   language: EntryLanguage;
+  addressed?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -55,6 +58,7 @@ export function PostImageDisclosure({
         className="post-image-toggle"
         aria-label={action + " " + label}
         title={action + " " + label}
+        data-navigation-file={(!expanded && addressed) || undefined}
         aria-expanded={expanded}
         onClick={() => preference.toggle(!expanded)}
       >
@@ -85,6 +89,7 @@ export function MessageFilesDisclosure({
   language: EntryLanguage;
   children: ReactNode;
 }) {
+  const window = useContext(AttachmentWindow);
   const files = post.attachments ? cardFiles(post.attachments) : [];
   const item = files[0];
   if (files.length !== 1 || !item || !isPicture(item)) return children;
@@ -93,6 +98,7 @@ export function MessageFilesDisclosure({
       postId={post.id}
       language={language}
       place="files"
+      addressed={window?.resultFile === item.id}
       label={item.name || (language === "ru" ? "Изображение" : "Image")}
     >
       {children}

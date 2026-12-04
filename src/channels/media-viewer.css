@@ -6,7 +6,8 @@
   flex-direction: column;
   width: 100%;
   max-width: 100%;
-  height: var(--window-dialog-viewport-height, 100dvh);
+  height: 100vh;
+  height: 100dvh;
   max-height: none;
   margin: 0;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
@@ -125,9 +126,10 @@
   white-space: nowrap;
 }
 @media (pointer: coarse) {
-  .media-action {
-    width: 44px;
-    height: 44px;
+  .media-action,
+  .pdf-reader.media-viewer .pdf-title-row button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 .media-modes {

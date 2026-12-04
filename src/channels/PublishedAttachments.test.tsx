@@ -17,6 +17,7 @@ import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
+import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
   AttachmentWindow,
   ChannelFileCard,
@@ -1148,4 +1149,45 @@ test("one photo reserves its scaled dimensions before pixel data arrives", () =>
   expect(
     parseFloat(button.style.getPropertyValue("--photo-height")),
   ).toBeCloseTo(66.67);
+});
+
+test("file search marks the collapsed photo and transfers the mark on expansion", () => {
+  render(
+    <MediaPreferences
+      value={{
+        scope: "single-photo-search",
+        collapsed: true,
+        linkPreviews: true,
+      }}
+    >
+      <Timeline
+        rows={[
+          message({
+            files: [{ id: a, name: "photo.png", mimeType: "image/png" }],
+          }),
+        ]}
+        resultFile={a}
+        connected
+        scope="search"
+        language="en"
+        owner={{
+          connection: {
+            readPostFiles: vi.fn(),
+            observeOriginal: vi.fn(),
+            openCachedPdf: vi.fn(),
+          },
+          sessionIssue: vi.fn(),
+        }}
+      />
+    </MediaPreferences>,
+  );
+  const toggle = screen.getByRole("button", { name: "Expand photo.png" });
+  expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
+  fireEvent.click(toggle);
+  expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  expect(
+    screen
+      .getByRole("button", { name: /Open attachment photo.png/ })
+      .hasAttribute("data-navigation-file"),
+  ).toBe(true);
 });
