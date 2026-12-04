@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { arrayBuffer } from "node:stream/consumers";
+import { imageSize } from "image-size";
 import { PNG } from "pngjs";
 
 export const composerFileIds = {
@@ -124,7 +125,13 @@ export function composerFilePickerFixture(
         assert(image.data.every((byte) => byte === 0));
       } else {
         assert.match(file.name, /^IMG_.*\.jpg$/u);
-        assert(bytes.length > 1024);
+        const dimensions = imageSize(bytes);
+        assert.equal(dimensions.type, "jpg");
+        const sides = [dimensions.width, dimensions.height].sort(
+          (a, b) => a - b,
+        );
+        // AOSP Camera's full capture on the pinned emulator, in either orientation.
+        assert.deepEqual(sides, [1392, 1856]);
         assert.deepEqual([...bytes.subarray(0, 3)], [255, 216, 255]);
         assert.deepEqual([...bytes.subarray(-2)], [255, 217]);
       }

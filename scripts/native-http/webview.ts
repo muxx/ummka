@@ -5232,6 +5232,11 @@ export function webviewServers(
         ...Array<string>(memberReads).fill("channel-visit-member"),
       );
       if (platform === "android") {
+        const bareMentions = count(visits, "live-composer-mention-empty");
+        assert(bareMentions >= 1 && bareMentions <= 4);
+        expected.push(
+          ...Array<string>(bareMentions).fill("live-composer-mention-empty"),
+        );
         // Each external media activity resumes the app and refreshes the signed sidebar.
         for (let i = 0; i < 4; i++)
           expected.push("live-categories", "live-channels", "live-members");

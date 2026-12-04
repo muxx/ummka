@@ -183,11 +183,46 @@ export async function checkComposerTools({
   flushSync(() => fireEvent.input(reply, { target: { value: start } }));
 }
 
+export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
+  const box = field.closest<HTMLElement>(".draft-box");
+  if (!box) throw Error("Missing Android quick actions");
+  const ui = within(box);
+  const old = field.value;
+  flushSync(() =>
+    fireEvent.input(field, { target: { value: "pre old tail" } }),
+  );
+  field.setSelectionRange(4, 7);
+  const button = ui.getByRole("button", { name: "Mention someone" });
+  button.click();
+  await ui.findByRole("option", { name: /@fixture-author/ });
+  const current = () =>
+    field.value === "pre @ tail" &&
+    field.selectionStart === 5 &&
+    field.selectionEnd === 5 &&
+    document.activeElement === field;
+  if (!current())
+    throw Error(
+      "Replacing a mention selection changed neighboring text or caret",
+    );
+  flushSync(() => fireEvent.keyDown(field, { key: "Escape" }));
+  await waitFor(() => {
+    if (ui.queryByRole("listbox")) throw Error("Mention list did not dismiss");
+  });
+  button.click();
+  await ui.findByRole("option", { name: /@fixture-author/ });
+  if (!current())
+    throw Error(
+      "Repeating a mention action did not restore the list at the same caret",
+    );
+  flushSync(() => fireEvent.input(field, { target: { value: old } }));
+}
+
 export async function checkComposerMentionPicker(
   host: HTMLElement,
   field: HTMLTextAreaElement,
 ) {
   if (isAndroid) {
+    await checkAndroidMentionSelection(field);
     const box = field.closest<HTMLElement>(".draft-box");
     if (!box) throw Error("Missing Android quick actions");
     const toolbar = within(box);

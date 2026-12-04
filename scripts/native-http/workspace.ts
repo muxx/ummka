@@ -274,10 +274,12 @@ export async function respondToWorkspace(
     assert.equal(req.method, "GET");
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
+    const name = url.searchParams.get("name");
+    assert(name === "fixture" || name === "");
     assert.deepEqual(Object.fromEntries(url.searchParams), {
       in_team: team,
       in_channel: town,
-      name: "fixture",
+      name,
       limit: "25",
     });
     return json(
@@ -285,7 +287,7 @@ export async function respondToWorkspace(
         users: [{ id: member, username: "fixture-author" }],
         out_of_channel: [{ id: self, username: "fixture-peer" }],
       },
-      "live-composer-mention-people",
+      name ? "live-composer-mention-people" : "live-composer-mention-empty",
     );
   }
   if (
