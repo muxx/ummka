@@ -1863,7 +1863,8 @@ export async function openAccountRestConnection(
       locale: Parameters<typeof prepareDesktopPost>[3],
       signal: AbortSignal,
     ) {
-      return withAccountLifetime(
+      return withAbortSignals(
+        [signal, accountLifetime.signal],
         async (active) =>
           prepareDesktopPost(
             config,
@@ -1873,7 +1874,6 @@ export async function openAccountRestConnection(
             await desktopUnread.context(change.channelId, active),
             active,
           ),
-        signal,
       );
     },
     subscribeDesktopReads(listener: LocalReadChanged) {
@@ -1886,9 +1886,8 @@ export async function openAccountRestConnection(
       changes: Parameters<typeof desktopUnread.read>[0],
       signal: AbortSignal,
     ) {
-      return withAccountLifetime(
-        (active) => desktopUnread.read(changes, active),
-        signal,
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.read(changes, active),
       );
     },
     readFollowedThreads: readCheckedThreadPage,
