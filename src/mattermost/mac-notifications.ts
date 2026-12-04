@@ -49,12 +49,15 @@ function clear(server: string, user: string, filter: ClearFilter = {}) {
   });
 }
 
+type UpdateCenter = <T>(operation: () => Promise<T>) => Promise<T>;
+
 function observeAccount(
   account: AccountEventSource,
   locale: EntryLanguage,
   publish: (value: DesktopUnread) => void,
   reading: Reading,
   authorize: () => Promise<boolean>,
+  updateCenter: UpdateCenter,
 ) {
   const owner = new AbortController();
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
@@ -216,22 +219,36 @@ function observeAccount(
       const checked = post.bulkReads;
       if (
         (checked && (await readAfterBulk(content, post, 0))) ||
-        cleared(content, post.cleared) ||
-        reading(content)
+        cleared(content, post.cleared)
       )
         return;
       signal.throwIfAborted();
-      const delivered = await invoke<boolean>("post_mac_notification", {
-        rid: account.connection.rid,
-        notice: {
-          ...content,
-          title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
-        },
+      const delivered = await updateCenter(async () => {
+        if (
+          signal.aborted ||
+          cleared(content, post.cleared) ||
+          reading(content)
+        )
+          return false;
+        const accepted = await invoke<boolean>("post_mac_notification", {
+          rid: account.connection.rid,
+          notice: {
+            ...content,
+            title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
+          },
+        });
+        if (accepted && signal.aborted) {
+          await clear(account.serverUrl, account.userId, {
+            post: change.postId,
+          });
+          return false;
+        }
+        return accepted;
       });
       if (
         delivered &&
-        (signal.aborted ||
-          cleared(content, post.cleared) ||
+        !signal.aborted &&
+        (cleared(content, post.cleared) ||
           (post.bulkReads !== checked &&
             (await readAfterBulk(content, post, checked))))
       ) {
@@ -303,10 +320,11 @@ function observeAccount(
     if (!active) void flush();
   }
   function dismiss(filter: ClearFilter) {
+    if (signal.aborted) return;
     for (const post of evaluating) post.cleared.push(filter);
-    void clear(account.serverUrl, account.userId, filter).catch(() =>
-      console.warn("Could not clear Mac notifications"),
-    );
+    void updateCenter(() =>
+      clear(account.serverUrl, account.userId, filter),
+    ).catch(() => console.warn("Could not clear Mac notifications"));
   }
   function notice(notice: ChannelEventNotice) {
     if (signal.aborted) return;
@@ -404,6 +422,22 @@ function observeAccount(
 
 export function macNotifications(locale: EntryLanguage) {
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
+  // Keep old-login removals ahead of subsequent additions for the same recipient.
+  const centerWrites = new Map<string, Promise<void>>();
+  function writeCenter<T>(
+    server: string,
+    user: string,
+    operation: () => Promise<T>,
+  ) {
+    const key = JSON.stringify([server, user]);
+    const result = (centerWrites.get(key) ?? Promise.resolve()).then(operation);
+    const settled = result.then(release, release);
+    centerWrites.set(key, settled);
+    function release() {
+      if (centerWrites.get(key) === settled) centerWrites.delete(key);
+    }
+    return result;
+  }
   const unread = new Map<string, DesktopUnread>();
   let focused: { server: string; user: string; reading: Reading } | undefined;
   let permission: Promise<boolean> | undefined;
@@ -448,6 +482,8 @@ export function macNotifications(locale: EntryLanguage) {
           focused.user === account.userId &&
           focused.reading(address),
         authorize,
+        (operation) =>
+          writeCenter(account.serverUrl, account.userId, operation),
       );
       accounts.set(account.serverUrl, session);
       session.notice({ kind: "reconcile" });
@@ -470,7 +506,7 @@ export function macNotifications(locale: EntryLanguage) {
       unread.delete(server);
       update();
       if (removed)
-        void clear(server, user).catch(() =>
+        void writeCenter(server, user, () => clear(server, user)).catch(() =>
           console.warn("Could not remove the signed-out account notifications"),
         );
     },
