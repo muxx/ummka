@@ -4477,6 +4477,7 @@ test.each([false, true])(
     };
     fireEvent.pointerDown(dialog, backdrop);
     expect(dialog.isConnected).toBe(true);
+    fireEvent.pointerUp(dialog, backdrop);
     fireEvent.click(dialog, backdrop);
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(dialog.isConnected).toBe(false);

@@ -451,6 +451,7 @@ test("a permitted file rename stays available when the file itself is restricted
   expect(reopened.hasAttribute("open")).toBe(true);
   const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(reopened, backdrop);
+  fireEvent.pointerUp(reopened, backdrop);
   fireEvent.click(reopened, backdrop);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(row);

@@ -372,6 +372,7 @@ test("keeps input offline and restores the selection after cancelling discard", 
     if (!dialog) throw Error("Profile editor is closed");
     const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
     fireEvent.pointerDown(dialog, backdrop);
+    fireEvent.pointerUp(dialog, backdrop);
     fireEvent.click(dialog, backdrop);
   };
   for (const dismiss of [() => click("Cancel"), back, clickBackdrop]) {

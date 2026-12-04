@@ -169,16 +169,19 @@ test("dismisses via a complete backdrop press and not when an inside press ends 
     clientY: 80,
     isPrimary: true,
   });
+  fireEvent.pointerUp(picker, outside);
   fireEvent.click(picker, outside);
   expect(close).not.toHaveBeenCalled();
   fireEvent.pointerDown(picker, outside);
-  fireEvent.click(picker, { ...outside, clientX: 30 });
+  fireEvent.pointerUp(picker, { ...outside, clientX: 30 });
+  fireEvent.click(picker, outside);
   expect(close).not.toHaveBeenCalled();
   fireEvent.pointerDown(picker, outside);
   fireEvent.pointerCancel(picker, outside);
   fireEvent.click(picker, outside);
   expect(close).not.toHaveBeenCalled();
   fireEvent.pointerDown(picker, outside);
+  fireEvent.pointerUp(picker, outside);
   fireEvent.click(picker, outside);
   expect(close).toHaveBeenCalledTimes(1);
 });

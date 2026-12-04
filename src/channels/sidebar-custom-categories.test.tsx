@@ -2470,10 +2470,12 @@ test("the direct message picker dismisses from the backdrop and restores the dra
   dialog.getBoundingClientRect = () => new DOMRect(200, 200, 500, 500);
   const inside = { clientX: 220, clientY: 220, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(dialog, inside);
+  fireEvent.pointerUp(dialog, inside);
   fireEvent.click(dialog, inside);
   expect(dialog.hasAttribute("open")).toBe(true);
   const backdrop = { ...inside, clientX: 190 };
   fireEvent.pointerDown(dialog, backdrop);
+  fireEvent.pointerUp(dialog, backdrop);
   fireEvent.click(dialog, backdrop);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);

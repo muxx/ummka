@@ -39,13 +39,14 @@ export function WindowDialog({
   onCancel,
   onClick,
   onPointerDown,
+  onPointerUp,
   onPointerCancel,
   ...props
 }: DialogProps & {
   presentation: Presentation;
   onBackdropDismiss?: () => void;
 }) {
-  const pressedBackdrop = useRef(false);
+  const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
   useLayoutEffect(() => {
     if (!isAndroid || presentation !== "screen") return;
     // The parent opens the native dialog in its layout effect. Sample after both
@@ -62,26 +63,35 @@ export function WindowDialog({
       }}
       onPointerDown={(event) => {
         onPointerDown?.(event);
-        pressedBackdrop.current =
+        backdropPress.current =
           event.isPrimary &&
           event.button === 0 &&
           !event.defaultPrevented &&
-          isDialogBackdrop(event);
+          isDialogBackdrop(event)
+            ? { id: event.pointerId, released: false }
+            : null;
+      }}
+      onPointerUp={(event) => {
+        onPointerUp?.(event);
+        const press = backdropPress.current;
+        // A compatibility click can report the touch's starting coordinates.
+        if (press?.id === event.pointerId)
+          press.released = !event.defaultPrevented && isDialogBackdrop(event);
       }}
       onPointerCancel={(event) => {
-        pressedBackdrop.current = false;
+        backdropPress.current = null;
         onPointerCancel?.(event);
       }}
       onClick={(event) => {
         onClick?.(event);
         const dialog = event.currentTarget;
         const dismiss =
-          pressedBackdrop.current &&
+          backdropPress.current?.released &&
           dialog.open &&
           !event.defaultPrevented &&
           event.detail > 0 &&
-          isDialogBackdrop(event);
-        pressedBackdrop.current = false;
+          event.target === dialog;
+        backdropPress.current = null;
         if (!dismiss) return;
         event.stopPropagation();
         if (onBackdropDismiss) onBackdropDismiss();

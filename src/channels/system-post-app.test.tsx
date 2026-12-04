@@ -6562,6 +6562,7 @@ test("a sent request remains open through dismissal attempts and shows the confi
   fireEvent.click(dialog.getByRole("button", { name: "Back" }));
   const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(modal, backdrop);
+  fireEvent.pointerUp(modal, backdrop);
   fireEvent.click(modal, backdrop);
   fireEvent.keyDown(modal, { key: "Escape" });
   fireEvent(modal, new Event("cancel", { cancelable: true }));
@@ -6705,6 +6706,7 @@ test("an unconfirmed withdrawal survives dismissal and rechecks the server once"
   ).toBe(true);
   const backdrop = { clientX: -1, clientY: -1, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(modal, backdrop);
+  fireEvent.pointerUp(modal, backdrop);
   fireEvent.click(modal, backdrop);
   fireEvent.keyDown(modal, { key: "Escape" });
   fireEvent(modal, new Event("cancel", { cancelable: true }));

@@ -232,6 +232,7 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
   const choices = screen.getByRole("dialog", { name: "Sound" });
   const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
   fireEvent.pointerDown(choices, backdrop);
+  fireEvent.pointerUp(choices, backdrop);
   fireEvent.click(choices, backdrop);
   expect(screen.queryByRole("dialog", { name: "Sound" })).toBeNull();
   expect(sound.closest("dialog")?.open).toBe(true);
