@@ -1255,9 +1255,34 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      const base = activeBase();
-      if (!active || !url.pathname.startsWith(base)) return false;
-      const path = url.pathname.slice(base.length);
+      const installation = [base, backgroundBase].find((prefix) =>
+        url.pathname.startsWith(prefix),
+      );
+      if (!installation) return false;
+      const path = url.pathname.slice(installation.length);
+      if (!active || installation !== activeBase()) {
+        // A saved account can still be queried between window scenarios.
+        if (
+          ![
+            "config/client",
+            "license/client",
+            "users/me/teams",
+            "users/me/teams/members",
+            "users/me/preferences",
+          ].includes(path)
+        )
+          return false;
+        assert.equal(req.method, "GET");
+        assert.equal(
+          req.headers.authorization,
+          "Bearer fixture-second-session",
+        );
+        assert.equal(req.headers.cookie, undefined);
+        res
+          .writeHead(503, { "content-type": "application/json" })
+          .end(JSON.stringify({ status_code: 503 }));
+        return true;
+      }
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
       assert.equal(req.headers.cookie, undefined);
       if (path === "posts" && req.method === "POST") submitAttempts++;

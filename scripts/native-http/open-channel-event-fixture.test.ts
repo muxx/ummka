@@ -68,6 +68,8 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
   const reply = "q".repeat(26);
   const exact = `posts/${root}/thread?direction=down&collapsedThreads=false`;
 
+  assert.equal((await read("config/client?format=old")).status, 503);
+  assert.equal((await read("license/client?format=old")).status, 503);
   await step("flat");
   await step("first");
   const history = read(`channels/${"c".repeat(26)}/posts`);
