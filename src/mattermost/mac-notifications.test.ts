@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { afterEach, expect, test, vi } from "vitest";
-import type { DesktopAccount } from "./desktop-account-connections.ts";
+import type { AccountEventSource } from "./account-event-connections.ts";
 import { macNotifications } from "./mac-notifications.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -42,7 +42,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       serverUrl: server,
       userId: "u",
       connection,
-    } as unknown as DesktopAccount;
+    } as unknown as AccountEventSource;
     a.listener.opened(login);
     return { login, state, owner, connection };
   }

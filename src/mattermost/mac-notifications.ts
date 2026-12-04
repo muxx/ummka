@@ -8,9 +8,9 @@ import type {
 } from "./account-channel-events.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import type {
-  DesktopAccount,
-  DesktopAccountListener,
-} from "./desktop-account-connections.ts";
+  AccountEventSource,
+  AccountEventListener,
+} from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
 type Created = Extract<ChannelPostChange, { kind: "created" }>;
@@ -45,7 +45,7 @@ function clear(server: string, user: string, filter: ClearFilter = {}) {
 }
 
 function observeAccount(
-  account: DesktopAccount,
+  account: AccountEventSource,
   locale: EntryLanguage,
   publish: (value: DesktopUnread) => void,
   reading: Reading,
@@ -249,7 +249,7 @@ export function macNotifications(locale: EntryLanguage) {
         console.warn("Could not update the Mac Dock badge");
       });
   }
-  const listener: DesktopAccountListener = {
+  const listener: AccountEventListener = {
     opened(account) {
       void authorize();
       const session = observeAccount(
