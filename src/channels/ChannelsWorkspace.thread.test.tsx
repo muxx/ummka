@@ -15250,9 +15250,14 @@ test("a category reports partial receipts even if its first readback fails", asy
     await screen.findByRole("dialog", { name: "Mark this category as read?" }),
   );
   account.markChannelsRead.mockResolvedValueOnce({ [general]: 125 });
-  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  const held = deferred<boolean>();
+  account.refreshTeamSidebar.mockReturnValueOnce(held.promise);
   fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
   await screen.findByText("Confirmed 1 of 2 channels.");
+  expect(
+    screen.getAllByRole("button", { name: "Design Unread" }).length,
+  ).toBeGreaterThan(0);
+  await act(async () => held.resolve(false));
   fireEvent.click(button);
   const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
   const reads = account.refreshTeamSidebar.mock.calls.length;

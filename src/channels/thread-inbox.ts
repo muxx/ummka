@@ -891,6 +891,31 @@ export function openThreadInbox(
     );
   }
   return {
+    checkReadState(signal: AbortSignal) {
+      if (closed || signal.aborted) return Promise.resolve(false);
+      void refreshReadState();
+      return new Promise<boolean>((resolve) => {
+        function check() {
+          if (
+            !closed &&
+            !signal.aborted &&
+            (pending.has("totals") || (showing && pending.has(tab)))
+          )
+            return;
+          listeners.delete(check);
+          signal.removeEventListener("abort", check);
+          resolve(
+            !closed &&
+              !signal.aborted &&
+              counts.status === "ready" &&
+              (!showing || current.page.status === "ready"),
+          );
+        }
+        listeners.add(check);
+        signal.addEventListener("abort", check, { once: true });
+        check();
+      });
+    },
     getSnapshot: () => current,
     listPosition: (filter: ThreadInboxTab) => positions[filter],
     rememberListPosition(

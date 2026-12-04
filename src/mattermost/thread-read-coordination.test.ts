@@ -348,6 +348,27 @@ test("a definite permission refusal drops the waiting manual write", async () =>
   expect(proof.writes).toHaveLength(1);
 });
 
+test("waiting for a team write does not consume the next manual confirmation deadline", async () => {
+  const proof = fixture();
+  const visit = createThreadReadCoordination(5)
+    .bind(server, user, proof.connection)
+    .visit(target);
+  const held = deferred<Response>();
+  proof.request.mockReturnValueOnce(held.promise);
+  const all = proof.connection.markTeamThreadsRead(otherTeam);
+  await sent(proof, 1);
+  const manual = visit.manual(unreadCommand());
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  expect(proof.writes).toHaveLength(1);
+  held.resolve(Response.json({ status: "OK" }));
+  await all;
+  expect(await manual).toMatchObject({
+    kind: "confirmed",
+    mark: { unreadReplies: 1 },
+  });
+  expect(proof.writes.map((write) => write.method)).toEqual(["PUT", "POST"]);
+});
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);

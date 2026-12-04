@@ -1255,16 +1255,7 @@ export function ChannelsWorkspace({
     const run = () => {
       void bulk.run(
         (signal) => connection.markTeamThreadsRead(team.id, signal),
-        async (signal) => {
-          await model.refreshReadState();
-          signal.throwIfAborted();
-          const state = model.getSnapshot();
-          return (
-            !state.closed &&
-            state.totals.status === "ready" &&
-            (!inbox.visible || state.page.status === "ready")
-          );
-        },
+        model.checkReadState,
       );
     };
     if (checkThreads) run();
@@ -5075,7 +5066,7 @@ export function ChannelsWorkspace({
           inbox.visible ? (
             <button
               type="button"
-              className="channels-icon-action"
+              className="channels-icon-action pane-header-action"
               aria-label={checkThreads ? bulkText.check : bulkText.team}
               data-tooltip={checkThreads ? bulkText.check : bulkText.team}
               aria-haspopup={checkThreads ? undefined : "dialog"}

@@ -285,16 +285,21 @@ export function SidebarCommands({
   const readTarget = sharedRead ? "conversation" : "team";
   const readBlocked = !context.catalogReady || !online;
   function markRead() {
+    const selected = rooms.filter((row) => readIds.includes(row.id));
+    let preview = previewRead(selected);
     let confirmed: number | undefined;
     save({
       target: readTarget,
       keys: readKeys,
-      preview: previewRead(rooms.filter((row) => readIds.includes(row.id))),
+      preview: (data) => preview(data),
       write: (signal) =>
         channelVisitsFor(connection).enqueue(async () => {
           signal.throwIfAborted();
           const receipt = await connection.markChannelsRead(readIds, signal);
           confirmed = Object.keys(receipt).length;
+          preview = previewRead(
+            selected.filter((row) => Object.hasOwn(receipt, row.id)),
+          );
         }),
       async verify(signal, { catalog, report, language }) {
         if (category && confirmed !== undefined && confirmed < readIds.length) {

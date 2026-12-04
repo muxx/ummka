@@ -51,6 +51,30 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("bulk verification follows the signed refresh that replaces its held page", async () => {
+  const { account, view } = setup();
+  const page = { items: [row("a")], nextBefore: null };
+  account.readFollowedThreads.mockResolvedValue(page);
+  await view.show("followed");
+  const retired = deferred<Page>(),
+    fresh = deferred<Page>();
+  account.readFollowedThreads
+    .mockReturnValueOnce(retired.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const verified = view.checkReadState(new AbortController().signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2),
+  );
+  const other = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3),
+  );
+  fresh.resolve(page);
+  await other;
+  expect(await verified).toBe(true);
+  retired.resolve(page);
+});
+
 test("two deleted roots keep their own positions in Followed and Unread after both lists reopen", async () => {
   const { account, view } = setup();
   account.readFollowedThreads.mockImplementation(async ({ unread }) =>
