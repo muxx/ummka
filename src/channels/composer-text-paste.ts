@@ -23,7 +23,8 @@ const cellFormat = new TurndownService({ emDelimiter: "*" }).addRule(
 
 // Turndown targets CommonMark. Published posts also interpret GFM strike delimiters.
 const escapeText = cellFormat.escape.bind(cellFormat);
-cellFormat.escape = (value) => escapeText(value).replaceAll("~", "\\~");
+cellFormat.escape = (value) =>
+  escapeText(value.replaceAll("&", "&amp;")).replaceAll("~", "\\~");
 
 // The table grammar consumes one backslash before a literal pipe. Inside code,
 // an odd run of backslashes cannot be represented directly before that pipe.

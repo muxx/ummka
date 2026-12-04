@@ -329,3 +329,27 @@ test("literal HTML entities in pasted URLs retain their exact published destinat
     { kind: "table", rows: [[[link]]] },
   ]);
 });
+
+test("a literal entity in a spreadsheet cell is decoded exactly once", () => {
+  const message = composerPasteText(
+    clipboard(
+      "",
+      "<table><tr><th>Label</th><th>Other</th></tr><tr><td>A &amp;copy; B &amp;amp; C</td><td>12</td></tr></table>",
+    ),
+    "",
+    0,
+    0,
+  );
+  if (!message) throw Error("No converted table");
+  expect(publishedPostDocument({ message })).toMatchObject([
+    {
+      kind: "table",
+      rows: [
+        [
+          [{ kind: "text", text: "A &copy; B &amp; C" }],
+          [{ kind: "text", text: "12" }],
+        ],
+      ],
+    },
+  ]);
+});
