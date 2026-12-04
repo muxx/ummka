@@ -20,6 +20,7 @@ import {
   assembleFocusedHistory,
   readFocusedNeighbors,
 } from "../../../src/mattermost/focused-history.ts";
+import { receivedIntegrationCards } from "../../../src/mattermost/integration-cards.ts";
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
 import {
   readGroupLinkDestination,
@@ -452,6 +453,33 @@ const closedPost = await (
     token,
   )
 ).json();
+// Both viewers may read the parent DM. Only the author may read the private source.
+const permalinkParent = await new PostsApi(session).createPost({
+  createPostRequest: {
+    channelId: dm.id,
+    message: `${base}/${team.name}/pl/${closedPost.id}`,
+  },
+});
+assert.ok(permalinkParent.id);
+const authorizedParent = await new PostsApi(session).getPost({
+  postId: permalinkParent.id,
+});
+assert.equal(authorizedParent.metadata?.embeds?.[0]?.type, "permalink");
+assert.deepEqual(
+  receivedIntegrationCards(authorizedParent, "complete")[0].linkPreview,
+  {
+    kind: "permalink",
+    postId: closedPost.id,
+    channelId: closed.id,
+    team: team.name,
+    channelName: closed.display_name,
+    channelType: "P",
+  },
+);
+const privateParent = await readerPosts.getPost({ postId: permalinkParent.id });
+assert.ok(
+  !privateParent.metadata?.embeds?.some((embed) => embed.type === "permalink"),
+);
 const closedMember = await new ChannelsApi(session).getChannelMember({
   channelId: closed.id,
   userId: "me",

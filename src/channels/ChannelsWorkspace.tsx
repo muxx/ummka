@@ -34,6 +34,7 @@ import {
   indexChannelProfiles,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { disclosureScope } from "../mattermost/image-disclosure.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -121,11 +122,13 @@ import {
   unreadViewportPosition,
 } from "./live-unread.ts";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
+import { PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
+import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
 import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
@@ -3851,6 +3854,23 @@ export function ChannelsWorkspace({
     browser.position ? position?.resultFile : undefined,
   );
   const [cardViewer, setCardViewer] = useState<HTMLDialogElement | null>(null);
+  const permalinkAccount = useMemo(
+    () => ({
+      connection,
+      online,
+      nameFormat: settings?.nameFormat ?? ("username" as const),
+      team: team.name,
+    }),
+    [connection, online, settings?.nameFormat, team.name],
+  );
+  const mediaPreferences = useMemo(
+    () => ({
+      scope: disclosureScope(serverUrl, userId),
+      collapsed: settings?.display?.collapsePreviews ?? false,
+      linkPreviews: settings?.display?.linkPreviews ?? true,
+    }),
+    [serverUrl, userId, settings?.display],
+  );
   const cardImages = useMemo(
     () => ({ connection, modal: setCardViewer }),
     [connection],
@@ -6321,17 +6341,22 @@ export function ChannelsWorkspace({
                       <DisplayPreferences value={policy.user?.display}>
                         <OwnPublishedPost value={ownPublished}>
                           <PublishedReactions value={publishedReactions}>
-                            <CardImageConnection value={cardImages}>
-                              <PostActionScope value={actions}>
-                                <HideGuestTags
-                                  value={
-                                    policy.server.value?.hideGuestTags === true
-                                  }
-                                >
-                                  {content}
-                                </HideGuestTags>
-                              </PostActionScope>
-                            </CardImageConnection>
+                            <MediaPreferences value={mediaPreferences}>
+                              <PermalinkAccount value={permalinkAccount}>
+                                <CardImageConnection value={cardImages}>
+                                  <PostActionScope value={actions}>
+                                    <HideGuestTags
+                                      value={
+                                        policy.server.value?.hideGuestTags ===
+                                        true
+                                      }
+                                    >
+                                      {content}
+                                    </HideGuestTags>
+                                  </PostActionScope>
+                                </CardImageConnection>
+                              </PermalinkAccount>
+                            </MediaPreferences>
                             <div role="status">
                               {publishedReactions.notice && (
                                 <FeedbackNotice>

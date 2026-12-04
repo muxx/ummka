@@ -34,7 +34,7 @@ export type ChannelPostChange = {
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
-  | { kind: "reconcile" };
+  | { kind: "reconcile"; joinedTeams?: string[] };
 
 export type ChannelReactionNotice = {
   kind: "reactions";
@@ -88,6 +88,7 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
+  | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
       kind: "ownChannelMembership";

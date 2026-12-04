@@ -9,6 +9,7 @@ import {
   type PatchUserRequest,
   type Post,
   PostsApi,
+  ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -53,6 +54,7 @@ import {
 import { readManagedChannelCategories } from "./account-managed-channel-categories.ts";
 import {
   accountMembership,
+  checkPermalinkRejoin,
   observeChannelMembership,
   reconcileChannelMembership,
 } from "./account-membership.ts";
@@ -151,6 +153,11 @@ import {
   type CommandIntent,
   executeSavedCommand,
 } from "./execute-saved-command.ts";
+import {
+  clearImageDisclosure,
+  disclosureScope,
+  observeImageDefault,
+} from "./image-disclosure.ts";
 import type {
   CardRevision,
   CardSnapshot,
@@ -296,10 +303,11 @@ export async function forgetLocalAccount(
   serverUrl: string,
   userId: string,
 ): Promise<void> {
-  return invoke<void>("forget_local_account", {
+  await invoke<void>("forget_local_account", {
     serverUrl: canonicalServerUrl(serverUrl),
     userId,
   });
+  clearImageDisclosure(disclosureScope(canonicalServerUrl(serverUrl), userId));
 }
 
 export function openNativeRestConnection(serverUrl: string) {
@@ -356,6 +364,28 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
+  const permalinkMembership = new Map<string, Promise<boolean>>();
+  function verifySourceChannel(team: string, channelId: string) {
+    const key = JSON.stringify([team, channelId]);
+    const pending = permalinkMembership.get(key);
+    if (pending) return pending;
+    const signal = accountLifetime.signal;
+    const check = checkPermalinkRejoin(
+      rid,
+      team,
+      channelId,
+      signal,
+      async () => {
+        const member = await channels.getChannelMember(
+          { channelId, userId },
+          { signal },
+        );
+        return member.channelId === channelId && member.userId === userId;
+      },
+    ).finally(() => permalinkMembership.delete(key));
+    permalinkMembership.set(key, check);
+    return check;
+  }
   const { retireEmoji, ...imageSources } = accountImageSources(
     rid,
     accountLifetime.signal,
@@ -678,6 +708,7 @@ export async function openAccountRestConnection(
             channelId,
             "member",
             active,
+            historyChanges.sourceChanged,
           );
           if (state === "localPending") throw "history_storage_unavailable";
           if (state === "superseded")
@@ -1409,6 +1440,30 @@ export async function openAccountRestConnection(
       return readWhileOpen(() =>
         channelEvents.observeChannelEvents(
           (notice, delivery) => {
+            if (notice.kind === "collapsePreference") {
+              clearImageDisclosure(
+                disclosureScope(canonicalServerUrl(serverUrl), userId),
+                notice.collapsed,
+              );
+            } else if (notice.kind === "reconcile") {
+              historyChanges.reconcileSources(
+                notice.joinedTeams
+                  ? { kind: "roster", teams: new Set(notice.joinedTeams) }
+                  : { kind: "reconcile" },
+              );
+            } else if (notice.kind === "ownChannelMembership") {
+              historyChanges.sourceChanged(notice.channelId, {
+                kind: notice.change,
+              });
+            } else if (notice.kind === "posts") {
+              for (const change of notice.changes) {
+                if (change.kind === "deleted" || change.kind === "edited")
+                  historyChanges.sourceChanged(change.channelId, {
+                    kind: change.kind,
+                    postId: change.postId,
+                  });
+              }
+            }
             // The native reader drains old receipts before opening the next socket.
             if (
               notice.kind !== "typing" ||
@@ -2148,6 +2203,7 @@ export async function openAccountRestConnection(
             channelId,
             expected,
             active,
+            historyChanges.sourceChanged,
           ),
         signal,
       );
@@ -2158,6 +2214,7 @@ export async function openAccountRestConnection(
       userId,
       withAccountLifetime,
       membershipChanges,
+      historyChanges.sourceChanged,
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(
@@ -2288,7 +2345,11 @@ export async function openAccountRestConnection(
       );
     },
     async refreshJoinedTeams(signal?: AbortSignal) {
+      const finishImagePreferenceRead = observeImageDefault(
+        disclosureScope(canonicalServerUrl(serverUrl), userId),
+      );
       let ticket: number | undefined;
+      let sourceTeams = new Set<string>();
       let membership: SavedPostMembership | undefined;
       try {
         const active = accountSignal(signal);
@@ -2316,8 +2377,10 @@ export async function openAccountRestConnection(
                     userId,
                     directory.preferences,
                   );
+                  const teams = projectJoinedTeams(directory);
+                  sourceTeams = new Set(teams.map((team) => team.name));
                   return {
-                    teams: projectJoinedTeams(directory),
+                    teams,
                     ...(recoveryCheck !== undefined && { recoveryCheck }),
                     preferences: {
                       ...(await atDirectoryStep("sidebar", () =>
@@ -2346,8 +2409,13 @@ export async function openAccountRestConnection(
           ),
         );
         if (accepted) {
+          historyChanges.reconcileSources({
+            kind: "roster",
+            teams: sourceTeams,
+          });
           if (ticket !== undefined && membership && !signal?.aborted)
             savedPosts.publish(ticket, membership);
+          finishImagePreferenceRead();
           // The account can retain a committed update after its route is left.
           for (const listener of workspacePreferenceListeners) listener();
         }
@@ -2835,6 +2903,74 @@ export async function openAccountRestConnection(
     openCachedPdf(fileId: string) {
       return openCachedPdf(rid, fileId, readWhileOpen);
     },
+    async readPermalinkPost(
+      channelId: string,
+      postId: string,
+      online: boolean,
+      signal: AbortSignal,
+      sourceTeam?: string,
+    ) {
+      return withAccountLifetime(async (active) => {
+        const cached = () =>
+          invoke<LocalPost | null>("read_saved_post", {
+            rid,
+            channelId,
+            postId,
+            requireMembership: true,
+            sourceTeam,
+          });
+        if (!online) return cached();
+        if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
+          return null;
+        active.throwIfAborted();
+        const load = await historyWriter.begin(channelId);
+        const changes: ReturnType<typeof channelPostChange>[] = [];
+        let denied = false;
+        try {
+          const post = await posts.getPost({ postId }, { signal: active });
+          changes.push(
+            channelPostChange(channelId, postId, post, {
+              embeds: "complete",
+              acknowledgementCoverage: "complete",
+              reminderCoverage: "complete",
+            }),
+          );
+        } catch (error) {
+          if (
+            error instanceof ResponseError &&
+            [403, 404].includes(error.response.status)
+          ) {
+            denied = true;
+            await error.response.body?.cancel();
+          } else {
+            await historyWriter.cancel(load);
+            throw error;
+          }
+        }
+        return historyChanges.publishAfterCommit(async () => {
+          if (active.aborted) {
+            await historyWriter.cancel(load);
+            active.throwIfAborted();
+          }
+          const committed = await invoke<PostEventWrite>(
+            "store_channel_history_changes",
+            { rid, load, changes, archived: denied ? [postId] : [] },
+          );
+          if (committed.kind === "applied") {
+            historyChanges.notify(
+              channelId,
+              signal,
+              committed.changes,
+              undefined,
+              undefined,
+              withheldBodies(committed.archived),
+            );
+          }
+          if (denied) return null;
+          return cached();
+        });
+      }, signal);
+    },
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
@@ -2850,6 +2986,10 @@ export async function openAccountRestConnection(
     },
     async signOut() {
       const result = await invoke<AccountSignOut>("sign_out_account", { rid });
+      if (result.status !== "unconfirmed")
+        clearImageDisclosure(
+          disclosureScope(canonicalServerUrl(serverUrl), userId),
+        );
       if (result.status === "server_confirmed_local_removal_failed") {
         // The server ended this session. Keep the native handle for retrying device cleanup.
         retire(retired ?? "session_unavailable");
@@ -2862,6 +3002,9 @@ export async function openAccountRestConnection(
       const result = await invoke<"removed" | "superseded">(
         "sign_out_on_device",
         { rid },
+      );
+      clearImageDisclosure(
+        disclosureScope(canonicalServerUrl(serverUrl), userId),
       );
       retire(retired === "unknown_connection" ? retired : "cancelled");
       return result;

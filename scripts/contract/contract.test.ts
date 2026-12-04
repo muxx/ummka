@@ -1991,7 +1991,7 @@ test("changes only the confirmed history fields in the selected models", () => {
       "is_following",
     ],
     PostList: ["first_inaccessible_post_time"],
-    PostMetadata: ["images", "redacted_file_count"],
+    PostMetadata: ["embeds", "images", "redacted_file_count"],
   };
   for (const [name, fields] of Object.entries(additions)) {
     const path = ["components", "schemas", name];
@@ -2004,6 +2004,21 @@ test("changes only the confirmed history fields in the selected models", () => {
       assert.deepEqual(properties.hashtags, baseline.hashtag);
       properties.hashtag = properties.hashtags;
       delete properties.hashtags;
+    }
+    if (name === "PostMetadata") {
+      assert.deepEqual(
+        at(properties, ["embeds", "items", "properties", "type", "enum"]),
+        [
+          ...(at(baseline, [
+            "embeds",
+            "items",
+            "properties",
+            "type",
+            "enum",
+          ]) as string[]),
+          "permalink",
+        ],
+      );
     }
     for (const field of fields) {
       assert.ok(Object.hasOwn(properties, field), field);

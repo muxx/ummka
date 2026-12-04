@@ -14,6 +14,8 @@ pub struct CardSnapshot {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct IntegrationCard {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_preview: Option<LinkPreview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fallback: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +43,27 @@ pub(super) struct IntegrationCard {
     footer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     footer_icon: Option<CardImage>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum LinkPreview {
+    Image,
+    Opengraph {
+        href: String,
+    },
+    Permalink {
+        post_id: String,
+        channel_id: String,
+        team: String,
+        channel_name: String,
+        channel_type: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,24 +97,40 @@ struct ImageMetadata {
 
 fn valid_cards(cards: &[IntegrationCard]) -> bool {
     cards.iter().all(|card| {
-        [
-            &card.author_icon,
-            &card.image,
-            &card.thumbnail,
-            &card.footer_icon,
-        ]
-        .into_iter()
-        .flatten()
-        .all(|image| {
-            !image.url.is_empty()
-                && image.metadata.as_ref().is_none_or(|metadata| {
-                    (1..=MAX_SAFE_INTEGER).contains(&metadata.width)
-                        && (1..=MAX_SAFE_INTEGER).contains(&metadata.height)
-                        && metadata
-                            .frame_count
-                            .is_none_or(|count| count <= MAX_SAFE_INTEGER)
-                })
-        })
+        let valid = match &card.link_preview {
+            Some(LinkPreview::Permalink {
+                post_id,
+                channel_id,
+                team,
+                channel_type,
+                ..
+            }) => {
+                crate::rest::is_mattermost_id(post_id)
+                    && crate::rest::is_mattermost_id(channel_id)
+                    && (!team.is_empty() || matches!(channel_type.as_str(), "D" | "G"))
+            }
+            Some(LinkPreview::Opengraph { href }) => !href.is_empty(),
+            _ => true,
+        };
+        valid
+            && [
+                &card.author_icon,
+                &card.image,
+                &card.thumbnail,
+                &card.footer_icon,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|image| {
+                !image.url.is_empty()
+                    && image.metadata.as_ref().is_none_or(|metadata| {
+                        (1..=MAX_SAFE_INTEGER).contains(&metadata.width)
+                            && (1..=MAX_SAFE_INTEGER).contains(&metadata.height)
+                            && metadata
+                                .frame_count
+                                .is_none_or(|count| count <= MAX_SAFE_INTEGER)
+                    })
+            })
     })
 }
 

@@ -12,6 +12,11 @@ export type AccountMembershipTarget =
   | { kind: "team"; id: string }
   | { kind: "channel"; id: string; teamId: string };
 
+type SourceMembership = (
+  channelId: string,
+  change: { kind: "left" | "joined" },
+) => void;
+
 type DeviceResult = { kind: "applied" } | { kind: "superseded" } | LocalPending;
 
 export type LocalPending = {
@@ -25,7 +30,7 @@ function membershipReceipt(
   rid: number,
   receipt: number,
   signal: AbortSignal,
-  appliedJoin?: () => void,
+  committed?: (applied: boolean) => void,
 ) {
   const args = { rid, receipt };
   let released: Promise<void> | undefined;
@@ -54,7 +59,7 @@ function membershipReceipt(
         args,
       );
       signal.throwIfAborted();
-      appliedJoin?.();
+      committed?.(applied);
       return applied ? { kind: "applied" } : { kind: "superseded" };
     } catch (error) {
       signal.throwIfAborted();
@@ -91,6 +96,7 @@ export async function observeChannelMembership(
   channelId: string,
   expected: "member" | "absent",
   signal: AbortSignal,
+  notify?: SourceMembership,
 ) {
   signal.throwIfAborted();
   const receipt = await invoke<number | null>(
@@ -103,7 +109,14 @@ export async function observeChannelMembership(
     },
   );
   const local =
-    receipt === null ? undefined : membershipReceipt(rid, receipt, signal);
+    receipt === null
+      ? undefined
+      : membershipReceipt(rid, receipt, signal, (applied) => {
+          if (applied)
+            notify?.(channelId, {
+              kind: expected === "member" ? "joined" : "left",
+            });
+        });
   try {
     const state = await readOwnChannelMembership(
       config,
@@ -120,6 +133,34 @@ export async function observeChannelMembership(
   }
 }
 
+// A prior leave can outlive a closed client. Verify the exact membership under
+// the same ordered receipt used by local joins before reopening source history.
+export async function checkPermalinkRejoin(
+  rid: number,
+  permalinkTeam: string,
+  channelId: string,
+  signal: AbortSignal,
+  confirm: () => Promise<boolean>,
+) {
+  const receipt = await invoke<number | null>(
+    "begin_channel_membership_change",
+    {
+      rid,
+      channelId,
+      permalinkTeam,
+      change: "join",
+    },
+  );
+  if (receipt === null) return true;
+  const local = membershipReceipt(rid, receipt, signal);
+  try {
+    if (!(await confirm())) return false;
+    return (await local.retryLocal()).kind === "applied";
+  } finally {
+    await local.release();
+  }
+}
+
 export async function reconcileChannelMembership(
   config: Configuration,
   rid: number,
@@ -128,6 +169,7 @@ export async function reconcileChannelMembership(
   channelId: string,
   expected: "member" | "absent",
   signal: AbortSignal,
+  notify?: SourceMembership,
 ) {
   const observed = await observeChannelMembership(
     config,
@@ -137,6 +179,7 @@ export async function reconcileChannelMembership(
     channelId,
     expected,
     signal,
+    notify,
   );
   return observed === expected;
 }
@@ -150,6 +193,7 @@ export function accountMembership(
     signal?: AbortSignal,
   ) => Promise<T>,
   changes: ReturnType<typeof createChannelMembershipChanges>,
+  notify?: SourceMembership,
 ) {
   return (
     target: AccountMembershipTarget,
@@ -185,7 +229,13 @@ export function accountMembership(
         local =
           receipt === null
             ? undefined
-            : membershipReceipt(rid, receipt, active, appliedJoin);
+            : membershipReceipt(rid, receipt, active, (applied) => {
+                appliedJoin?.();
+                if (applied)
+                  notify?.(channel.id, {
+                    kind: change === "join" ? "joined" : "left",
+                  });
+              });
         active.throwIfAborted();
         const result = await changeOwnMembership(
           config,
@@ -202,6 +252,7 @@ export function accountMembership(
         }
         if (!local) {
           appliedJoin?.();
+          notify?.(channel.id, { kind: change === "join" ? "joined" : "left" });
           return { kind: "applied", local: "notTracked" } as const;
         }
         const completion = await local.retryLocal();

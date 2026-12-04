@@ -156,6 +156,53 @@ export function correctRedactedFileCount(
   });
 }
 
+// server/public/model/post_metadata.go and permalink.go include permalink on both compatibility tags.
+export function correctPermalinkEmbed(baseline: Fields, newer: Fields): Fields {
+  const shape = (schema: Fields) => {
+    const props = object(schema.properties, "PostMetadata");
+    const embeds = object(props.embeds, "embeds");
+    const items = object(embeds.items, "embed");
+    const fields = object(items.properties, "embed fields");
+    const type = object(fields.type, "embed type");
+    if (
+      !isDeepStrictEqual(type.enum, [
+        "image",
+        "message_attachment",
+        "opengraph",
+        "link",
+      ])
+    )
+      throw Error("Review post embed types against both tags");
+    return {
+      ...schema,
+      properties: {
+        ...props,
+        embeds: {
+          ...embeds,
+          items: {
+            ...items,
+            properties: {
+              ...fields,
+              type: {
+                ...type,
+                enum: [...(type.enum as string[]), "permalink"],
+              },
+            },
+          },
+        },
+      },
+    };
+  };
+  shape(
+    object(
+      object(object(newer.components, "components").schemas, "schemas")
+        .PostMetadata,
+      "PostMetadata",
+    ),
+  );
+  return shape(baseline);
+}
+
 // Both Post models serialize HasReactions with omitempty, independently of metadata.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/post.go#L107-L115
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L163-L171

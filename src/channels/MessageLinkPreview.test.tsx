@@ -1,0 +1,272 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import type { WorkspaceConnection } from "./use-workspace-read.ts";
+
+afterEach(cleanup);
+
+const post = { id: "p".repeat(26), channelId: "c".repeat(26), updateAt: 3 };
+const page = "https://site.test/releases";
+
+test("the Open Graph heading and its illustration open the same page", async () => {
+  const open = vi.fn();
+  render(
+    <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+      <MessageLinkPreview
+        post={post}
+        language="en"
+        card={{
+          linkPreview: { kind: "opengraph", href: page },
+          title: "New release",
+          fields: [],
+          image: { url: "https://site.test/logo" },
+        }}
+        images={{
+          revision: "1",
+          read: async () => ({
+            url: "/sample.png",
+            width: 32,
+            height: 32,
+            sourceWidth: 32,
+            sourceHeight: 32,
+            format: "image/png",
+          }),
+        }}
+      />
+    </PublishedLinkNavigation>,
+  );
+  const image = await screen.findByRole("img", { name: "New release" });
+  fireEvent.click(screen.getByText("New release"));
+  fireEvent.click(image);
+  expect(open.mock.calls.map((args) => args[0])).toEqual([page, page]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+const reference = {
+  kind: "permalink" as const,
+  postId: "s".repeat(26),
+  channelId: "c".repeat(26),
+  team: "sever",
+  channelType: "P",
+  channelName: "releases",
+};
+const source: LocalPost = {
+  ...post,
+  id: reference.postId,
+  userId: "u".repeat(26),
+  rootId: null,
+  createAt: 1,
+  editAt: 0,
+  type: "",
+  message: "**Private release**",
+  messageSource: null,
+  hashtags: "",
+  isPinned: false,
+};
+
+function renderQuote(
+  connection: NonNullable<
+    React.ContextType<typeof PermalinkAccount>
+  >["connection"],
+) {
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+    >
+      <PermalinkAccount
+        value={{
+          connection,
+          online: true,
+          nameFormat: "username",
+          team: "sever",
+        }}
+      >
+        <MessageLinkPreview
+          card={{ fields: [], linkPreview: reference }}
+          images={null}
+          language="en"
+          post={post}
+        />
+      </PermalinkAccount>
+    </PublishedLinkNavigation>,
+  );
+}
+
+test("a confirmed source denial removes the quote, including when a previous profile read finishes later", async () => {
+  const read = vi.fn().mockResolvedValueOnce(source).mockResolvedValue(null);
+  let onHistory: (() => void) | undefined;
+  const connection = {
+    readPermalinkPost: read,
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {}, unavailable: [] }),
+    readVisibleProfiles: vi.fn(),
+    subscribeToChannelHistory: (
+      _channel: string,
+      listener: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1],
+    ) => {
+      onHistory = () => listener(undefined);
+      return () => {
+        onHistory = undefined;
+      };
+    },
+  };
+  let resolve!: (p: unknown) => void;
+  connection.readVisibleProfiles.mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  renderQuote(connection);
+  expect(await screen.findByText("Private release")).toBeTruthy();
+  await act(async () => onHistory?.());
+  await waitFor(() => expect(screen.queryByText("Private release")).toBeNull());
+  await act(async () =>
+    resolve([channelProfile({ id: source.userId, username: "bear" })]),
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("a denial from the initiating signed read supersedes a concurrent cached projection", async () => {
+  let finish!: (post: null) => void;
+  let signal!: AbortSignal;
+  let publish!: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1];
+  const connection = {
+    readPermalinkPost: vi.fn(
+      async (
+        _channel: string,
+        _post: string,
+        online: boolean,
+        owner: AbortSignal,
+      ) => {
+        if (!online) return source;
+        signal = owner;
+        return new Promise<null>((r) => {
+          finish = r;
+        });
+      },
+    ),
+    readSavedProfiles: async () => ({
+      profiles: {},
+      usernames: {},
+      unavailable: [],
+    }),
+    readVisibleProfiles: async () => [],
+    subscribeToChannelHistory: (_channel: string, listener: typeof publish) => {
+      publish = listener;
+      return () => {};
+    },
+  };
+  renderQuote(connection);
+  await act(async () => publish(undefined));
+  expect(await screen.findByText("Private release")).toBeTruthy();
+  await act(async () => {
+    publish(signal, [], undefined, undefined, undefined, [
+      { kind: "body", postId: reference.postId },
+    ]);
+    finish(null);
+  });
+  expect(screen.queryByText("Private release")).toBeNull();
+});
+
+test.each(["server deletion", "local deletion", "team roster"])(
+  "a confirmed %s removes a mounted reply quote",
+  async (via) => {
+    let published!: Parameters<
+      WorkspaceConnection["subscribeToChannelHistory"]
+    >[1];
+    const parent = "r".repeat(26);
+    const read = vi.fn().mockResolvedValue({ ...source, rootId: parent });
+    let changed!: NonNullable<
+      Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
+    >;
+    renderQuote({
+      readPermalinkPost: read,
+      readSavedProfiles: vi
+        .fn()
+        .mockResolvedValue({ profiles: {}, usernames: {} }),
+      readVisibleProfiles: vi.fn().mockResolvedValue([]),
+      subscribeToChannelHistory: (
+        _channel,
+        listener,
+        _previews,
+        sourceChanged,
+      ) => {
+        if (!sourceChanged) throw Error("Missing source invalidation");
+        published = listener;
+        changed = sourceChanged;
+        return () => {};
+      },
+    });
+    expect(await screen.findByText("Private release")).toBeTruthy();
+    read.mockResolvedValue({
+      ...source,
+      rootId: parent,
+      message: "Edited source",
+    });
+    await act(async () =>
+      changed({ kind: "edited", postId: reference.postId }),
+    );
+    expect(await screen.findByText("Edited source")).toBeTruthy();
+    expect(read.mock.lastCall?.[2]).toBe(true);
+    await act(async () => {
+      if (via === "local deletion")
+        published(undefined, [
+          { kind: "remove", id: parent, channelId: reference.channelId },
+        ]);
+      else if (via === "team roster")
+        changed({ kind: "roster", teams: new Set() });
+      else changed({ kind: "deleted", postId: parent });
+    });
+    expect(screen.queryByText("Edited source")).toBeNull();
+  },
+);
+
+test("a root deletion before the first source response fences the captured reply", async () => {
+  const parent = "r".repeat(26);
+  let deliver!: (post: typeof source) => void;
+  let changed!: NonNullable<
+    Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
+  >;
+  const read = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          deliver = resolve;
+        }),
+    )
+    .mockResolvedValue(null);
+  renderQuote({
+    readPermalinkPost: read,
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {} }),
+    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    subscribeToChannelHistory: (
+      _channel,
+      _listener,
+      _previews,
+      invalidated,
+    ) => {
+      if (!invalidated) throw Error("Missing invalidation");
+      changed = invalidated;
+      return () => {};
+    },
+  });
+  await act(async () => changed({ kind: "deleted", postId: parent }));
+  await act(async () => deliver({ ...source, rootId: parent }));
+  expect(read.mock.calls.filter((call) => call[2] === true)).toHaveLength(2);
+  expect(screen.queryByText("Private release")).toBeNull();
+});

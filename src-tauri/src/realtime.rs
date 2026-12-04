@@ -85,6 +85,27 @@ pub enum ReplyStatus {
 }
 
 impl ServerEvent {
+    pub(crate) fn collapse_preference(
+        &self,
+        user: &str,
+    ) -> Result<Option<bool>, EventConnectionError> {
+        if self.name != "preference_changed" || !self.addressed_to(user)? {
+            return Ok(None);
+        }
+        let preference: Value = self.decode_object("preference")?;
+        if preference["user_id"] != user
+            || preference["category"] != "display_settings"
+            || preference["name"] != "collapse_previews"
+        {
+            return Ok(None);
+        }
+        Ok(match preference["value"].as_str() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        })
+    }
+
     pub(crate) fn workspace_policy_changed(&self) -> Result<bool, StreamError> {
         Ok(self.name == "config_changed"
             && self.data.get("config").is_some_and(Value::is_object)
