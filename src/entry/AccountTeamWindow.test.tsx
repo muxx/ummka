@@ -796,13 +796,17 @@ test("a signed roster verification outlives switching teams and publishes the re
   expect(screen.getByRole("button", { name: "Открыта Бета" })).toBeTruthy();
 });
 
-test("a reconnect while choosing a team verifies every retained catalog", async () => {
-  const account = fixture({ teams: [first, second], selectedTeam: null });
-  render(view());
+async function subscribed(account: ReturnType<typeof fixture>) {
   await waitFor(() =>
     expect(account.observeChannelEvents).toHaveBeenCalledOnce(),
   );
-  const [receive, signal] = account.observeChannelEvents.mock.calls[0];
+  return account.observeChannelEvents.mock.calls[0];
+}
+
+test("a reconnect while choosing a team verifies every retained catalog", async () => {
+  const account = fixture({ teams: [first, second], selectedTeam: null });
+  render(view());
+  const [receive, signal] = await subscribed(account);
   await act(async () => receive({ kind: "reconcile" }, signal));
   expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
     first.id,
@@ -825,7 +829,7 @@ test("a reconnect releases the next notice while a catalog is held and a late 40
   const held = deferred<void>(),
     acknowledged = vi.fn();
   db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
-  const [receive, signal] = db.observeChannelEvents.mock.calls[0];
+  const [receive, signal] = await subscribed(db);
   const delivery = receive({ kind: "reconcile" }, signal).then(acknowledged);
   try {
     await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
@@ -849,8 +853,7 @@ test("an acknowledged catalog survives typing permit rotation and resumes unfini
   await screen.findByRole("button", { name: "Открыта Альфа" });
   const held = deferred<void>();
   db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
-  const [receive, delivery, socket, audience, reader] =
-    db.observeChannelEvents.mock.calls[0];
+  const [receive, delivery, socket, audience, reader] = await subscribed(db);
   await act(async () => {
     reader?.(true);
     socket?.("first-permit");
@@ -890,8 +893,7 @@ test("a buffered reconciliation after retirement waits for the resumed connectio
   const db = fixture({ teams: [first, second], selectedTeam: first.id });
   render(view(vi.fn()));
   await screen.findByRole("button", { name: "Открыта Альфа" });
-  const [receive, delivery, socket, , reader] =
-    db.observeChannelEvents.mock.calls[0];
+  const [receive, delivery, socket, , reader] = await subscribed(db);
   await act(async () => {
     reader?.(true);
     socket?.("first");
