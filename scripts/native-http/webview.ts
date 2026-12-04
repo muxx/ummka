@@ -5229,6 +5229,9 @@ export function webviewServers(
           "composer-paste-1",
           "composer-paste-2",
           "composer-paste-3",
+          "composer-paste-4",
+          "composer-paste-5",
+          "composer-paste-6",
         );
         const thumbs = count(visits, "composer-paste-thumbnail");
         assert(thumbs <= 3);

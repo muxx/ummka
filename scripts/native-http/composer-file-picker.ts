@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { arrayBuffer } from "node:stream/consumers";
+import { PNG } from "pngjs";
 
 export const composerFileIds = {
   "composer-paste": "uploadclipboard".padEnd(26, "0"),
@@ -97,7 +98,13 @@ export function composerFilePickerFixture(
       // WebKit can re-encode native PNG data and supplies the filename itself.
       assert.match(file.name, /\.png$/iu);
       const png = Buffer.from(await file.arrayBuffer());
-      assert.deepEqual(png.subarray(0, 24), pixels.subarray(0, 24));
+      const decoded = PNG.sync.read(png);
+      assert.equal(decoded.width, 2);
+      assert.equal(decoded.height, 1);
+      assert.deepEqual(
+        decoded.data,
+        Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]),
+      );
     } else if (name === "composer-reply") assert.equal(await file.text(), name);
     else if (name === "composer-slow") {
       assert.equal(file.name, "composer-slow.bmp");
@@ -119,7 +126,10 @@ export function composerFilePickerFixture(
     const attempt = (attempts.get(name) ?? 0) + 1;
     attempts.set(name, attempt);
     const visit = `${name}-${attempt}`;
-    if (name === "composer-reply" && attempt === 1) {
+    if (
+      (name === "composer-reply" && attempt === 1) ||
+      (name === "composer-paste" && attempt % 2 === 1)
+    ) {
       res.destroy();
     } else if (name === "composer-slow") {
       res.once("close", () => signal(visit, "closed"));

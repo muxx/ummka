@@ -74,7 +74,10 @@ async function sent(
 }
 
 /** The shared macOS login session may contain personal clipboard data. Only a disposable Mac runs this test. */
-export async function checkSystemPaste(field: HTMLTextAreaElement) {
+export async function checkSystemPaste(
+  field: HTMLTextAreaElement,
+  checkSize = false,
+) {
   if (!import.meta.env.UMMKA_SYSTEM_PASTE) return;
   const form = field.closest<HTMLElement>(".own-post-editor, .draft-wrap");
   check(form, "No active composer for system paste");
@@ -100,9 +103,28 @@ export async function checkSystemPaste(field: HTMLTextAreaElement) {
       (button) => !form.contains(button),
     );
   const neighbors = outside();
+  if (checkSize) {
+    await invoke("prepare_draft_picker_fixture", {
+      choice: { composerPaste: { mixed: false, oversized: true } },
+    });
+    await ui.findByText(/exceeds the server’s .* limit/);
+    check(
+      !ui.queryByRole("list", { name: "Message files" }),
+      "Oversized paste attached a file",
+    );
+    check(
+      field.value === old &&
+        field.selectionStart === start &&
+        field.selectionEnd === end,
+      "Oversized paste changed the draft",
+    );
+    field.focus();
+  }
   await invoke("prepare_draft_picker_fixture", {
     choice: { composerPaste: { mixed: false } },
   });
+  const retry = await ui.findByRole("button", { name: /^Retry uploading / });
+  retry.click();
   const ready = await ui.findByText(/Uploaded/);
   const row = ready.closest("li");
   check(row, "System Paste produced no attachment in the focused editor");
@@ -142,7 +164,7 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
-    await checkSystemPaste(field);
+    await checkSystemPaste(field, true);
 
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");

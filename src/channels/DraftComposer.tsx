@@ -271,6 +271,7 @@ function DraftField({
   const retryButton = useRef<HTMLButtonElement>(null);
   const id = useId();
   const copy = draftCopy[language];
+  const [pasteError, setPasteError] = useState("");
   const [sendError, setSendError] = useState("");
   const limit = composerLimit(editing.maxPostSize);
   const sending = useDraftSend(
@@ -460,7 +461,7 @@ function DraftField({
       editor.getSnapshot().changingFiles
     ) {
       if (typeof source === "object")
-        setSendError(
+        setPasteError(
           files?.denied || upload?.kind === "denied"
             ? fileCopy.denied
             : !online
@@ -471,7 +472,7 @@ function DraftField({
         );
       return;
     }
-    setSendError("");
+    setPasteError("");
     setFileAnnouncement(null);
     void attachments.choose(upload, source);
   }
@@ -814,6 +815,11 @@ function DraftField({
             </button>
           )}
         </div>
+      )}
+      {pasteError && (
+        <p role="alert" className="draft-submit-error">
+          {pasteError}
+        </p>
       )}
       {sendError && (
         <p role="alert" className="draft-submit-error">
