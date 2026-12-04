@@ -43,6 +43,7 @@ function viewer(
     }
     if (args[2] === "broadcast") {
       assert.equal(args.at(-4), action);
+      assert.equal(args.includes("--async"), args.at(-1) === "stop");
       switch (args.at(-1)) {
         case "ready":
           return `Broadcast completed: result=-1, data="ready:${pid}"`;
@@ -56,8 +57,7 @@ function viewer(
         }
         case "stop":
           finish(stopResult);
-          // Instrumentation can stop its package during this broadcast.
-          return "Broadcast completed: result=0";
+          return "Broadcasting: Intent";
       }
     }
     switch (args.join(" ")) {

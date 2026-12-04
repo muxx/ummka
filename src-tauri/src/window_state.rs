@@ -21,15 +21,8 @@ pub(crate) fn restore<R: Runtime>(
         return Ok(());
     }
     let defaults = NSUserDefaults::standardUserDefaults();
-    let zoomed = defaults.boolForKey(ns_string!("MainWindowZoomed"));
     let fullscreen = defaults.boolForKey(ns_string!("MainWindowFullscreen"));
-    let frame = ns_string!("MainWindow");
-    if !native.setFrameUsingName(frame) {
-        native.saveFrameUsingName(frame);
-    }
-    if zoomed && !native.isZoomed() {
-        native.zoom(None);
-    }
+    restore_windowed(native, &defaults);
     if fullscreen {
         // AppKit can refuse the transition asynchronously. Only a completed
         // entry records fullscreen again.
@@ -46,6 +39,18 @@ pub(crate) fn restore<R: Runtime>(
         }
     });
     Ok(())
+}
+
+fn restore_windowed(native: &NSWindow, defaults: &NSUserDefaults) {
+    let zoomed = defaults.boolForKey(ns_string!("MainWindowZoomed"));
+    let frame = ns_string!("MainWindow");
+    if !native.setFrameUsingName(frame) {
+        native.saveFrameUsingName(frame);
+    }
+    // Zoom remembers the frame it starts from for the next unzoom.
+    if zoomed && !native.isZoomed() {
+        native.zoom(None);
+    }
 }
 
 fn save_windowed<R: Runtime>(window: &WebviewWindow<R>) {
@@ -85,10 +90,10 @@ pub(crate) fn save_before_fullscreen<R: Runtime>(app: &AppHandle<R>, native: &NS
     }
 }
 
-pub(crate) fn save_fullscreen<R: Runtime>(app: &AppHandle<R>, fullscreen: bool) {
+pub(crate) fn record_fullscreen_entry<R: Runtime>(app: &AppHandle<R>) {
     if enabled(app) {
         NSUserDefaults::standardUserDefaults()
-            .setBool_forKey(fullscreen, ns_string!("MainWindowFullscreen"));
+            .setBool_forKey(true, ns_string!("MainWindowFullscreen"));
     }
 }
 
@@ -97,13 +102,14 @@ pub(crate) fn begin_fullscreen_exit<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub(crate) fn finish_fullscreen_exit(native: &NSWindow) {
-    if EXITING_FULLSCREEN.get()
-        && !NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("MainWindowZoomed"))
-    {
-        // AppKit can leave the window at its startup geometry after a restored fullscreen session.
-        native.setFrameUsingName(ns_string!("MainWindow"));
+    if EXITING_FULLSCREEN.get() {
+        // AppKit can lose the ordinary frame behind a zoomed fullscreen window.
+        // Restore it before applying Zoom so the next native unzoom can recover it.
+        let defaults = NSUserDefaults::standardUserDefaults();
+        restore_windowed(native, &defaults);
+        defaults.setBool_forKey(false, ns_string!("MainWindowFullscreen"));
+        EXITING_FULLSCREEN.set(false);
     }
-    EXITING_FULLSCREEN.set(false);
 }
 
 pub(crate) fn save_before_exit<R: Runtime>(app: &AppHandle<R>) {

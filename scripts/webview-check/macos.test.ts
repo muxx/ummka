@@ -359,7 +359,11 @@ test("fullscreen pointer commands belong to the current native fixture", async (
         },
       ).on("error", reject);
     });
-  const steps = ["fullscreen-pointer-compact", "fullscreen-pointer-reveal"];
+  const steps = [
+    "fullscreen-pointer-compact",
+    "fullscreen-pointer-park",
+    "fullscreen-pointer-reveal",
+  ];
   for (const step of steps) assert.equal(await observe(step), 409);
   assert.throws(
     () => fixture.onMacFullscreenPointerReady(async () => {}),
