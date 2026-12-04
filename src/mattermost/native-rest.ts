@@ -2282,16 +2282,18 @@ export async function openAccountRestConnection(
       onNativeSend?: () => void,
     ) {
       return withAccountLifetime(async (active) => {
+        // A member GET started during the POST can already include a later
+        // remote mark-unread. Its signed counts stand until the next readback.
+        const order = await invoke<string>("reserve_channel_read_order", {
+          rid,
+        });
+        active.throwIfAborted();
         const times = await channelReads.markChannelsRead(
           channelIds,
           active,
           onNativeSend,
         );
         active.throwIfAborted();
-        // Catalogs started during the POST can still report pre-write counts.
-        const order = await invoke<string>("reserve_channel_read_order", {
-          rid,
-        });
         return { order, times };
       }, signal);
     },

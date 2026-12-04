@@ -15338,6 +15338,77 @@ test("a category reports partial receipts even if its first readback fails", asy
   expect(account.recordChannelsRead).toHaveBeenCalledTimes(1);
 });
 
+test("a signed focus read during a bulk POST preserves a remote unread through failed verification", async () => {
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  const sidebar = await account.readTeamSidebar();
+  const response =
+    deferred<Awaited<ReturnType<Connection["recordChannelsRead"]>>>();
+  account.recordChannelsRead.mockReturnValueOnce(response.promise);
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  );
+  fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  await waitFor(() =>
+    expect(account.recordChannelsRead).toHaveBeenCalledOnce(),
+  );
+  const focused = vi.spyOn(document, "hasFocus");
+  try {
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      account.readTeamSidebar.mockResolvedValue({
+        ...sidebar,
+        memberOrders: { ...sidebar.memberOrders, [general]: "42" },
+        data: {
+          ...sidebar.data,
+          channels: sidebar.data.channels.map(
+            (row: TeamSidebar["data"]["channels"][number]) =>
+              row.id === general
+                ? {
+                    ...row,
+                    lastViewedAt: 90,
+                    msgCountRoot: (row.totalMsgCountRoot ?? 1) - 1,
+                  }
+                : row,
+          ),
+        },
+      });
+      return true;
+    });
+    focused.mockReturnValue(false);
+    fireEvent(window, new Event("blur"));
+    focused.mockReturnValue(true);
+    await act(async () => {
+      fireEvent(window, new Event("focus"));
+    });
+    await screen.findAllByRole("button", { name: "General Unread" });
+    account.refreshTeamSidebar.mockResolvedValueOnce(false);
+    await act(async () =>
+      response.resolve({ order: "41", times: { [general]: 125 } }),
+    );
+    await screen.findByText("Confirmed 1 of 2 channels.");
+    fireEvent.click(button);
+    const menu = within(
+      await screen.findByRole("dialog", { name: "Channels" }),
+    );
+    await menu.findByRole("button", { name: "Check the list" });
+    expect(
+      screen.getAllByRole("button", { name: "General Unread" }).length,
+    ).toBeGreaterThan(0);
+    expect(account.recordChannelsRead).toHaveBeenCalledOnce();
+  } finally {
+    focused.mockRestore();
+  }
+});
+
 test("an earlier member GET published during a partial bulk write cannot override its signed receipt", async () => {
   const account = mount(true, true, {
     unreadCategory: true,

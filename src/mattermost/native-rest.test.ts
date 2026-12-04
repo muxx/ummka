@@ -2551,7 +2551,7 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
-test("reserves the bulk channel order after the signed receipt", async () => {
+test("orders bulk channel writes before concurrent member observations", async () => {
   const channel = "c".repeat(26);
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(
@@ -2575,14 +2575,18 @@ test("reserves the bulk channel order after the signed receipt", async () => {
       };
     });
   try {
+    let order = 40;
+    ipc.mockImplementation(async (command) =>
+      command === "reserve_channel_read_order" ? String(++order) : undefined,
+    );
     const written = account.recordChannelsRead([channel]);
     await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
-    expect(ipc).not.toHaveBeenCalledWith("reserve_channel_read_order", {
-      rid: 7,
-    });
-    ipc.mockResolvedValueOnce("43");
+    // Another device marks this channel unread while the POST response is held.
+    const memberReadOrder = ++order;
     release();
-    expect(await written).toEqual({ order: "43", times: { [channel]: 125 } });
+    const receipt = await written;
+    expect(receipt.times).toEqual({ [channel]: 125 });
+    expect(Number(receipt.order)).toBeLessThan(memberReadOrder);
     expect(ipc).toHaveBeenCalledWith("reserve_channel_read_order", { rid: 7 });
   } finally {
     release();

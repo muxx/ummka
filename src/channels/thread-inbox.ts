@@ -893,7 +893,7 @@ export function openThreadInbox(
   return {
     checkReadState(signal: AbortSignal) {
       if (closed || signal.aborted) return Promise.resolve(false);
-      void refreshReadState();
+      void refreshReadState(signal);
       return new Promise<boolean>((resolve) => {
         // A signed receipt can retire one read and schedule its replacement in the same turn.
         const afterPublish = () => queueMicrotask(check);
