@@ -1605,10 +1605,12 @@ test("a refine chip preserves the selected text and announces an empty async res
   expect(input.value).toBe('release "screens" from:');
   expect(input.selectionStart).toBe(input.value.length);
   const feedback = within(form).getByRole("status");
+  feedback.scrollIntoView = vi.fn();
   expect(feedback.textContent).toBe("");
   await act(async () => read.resolve([]));
   expect(within(form).getByRole("status")).toBe(feedback);
   expect(feedback.textContent).not.toBe("");
+  expect(feedback.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   expect(document.activeElement).toBe(input);
 });
 test("Escape closes the editor and aborts suggestions while the list is hidden", async () => {

@@ -191,17 +191,6 @@ export function SearchFilterField({
       completeDate);
   const rows = exact ? [] : (current?.rows.slice(0, 6) ?? []);
   const activeOption = rows[index] ? id + "-" + index : undefined;
-  useLayoutEffect(() => {
-    if (!activeOption) return;
-    const option = document.getElementById(activeOption);
-    const scroll = option?.closest(".modal-scroll");
-    if (!option || !scroll) return;
-    const reveal = () => option.scrollIntoView?.({ block: "nearest" });
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(scroll);
-    return () => observer.disconnect();
-  }, [activeOption]);
   const note =
     directory && teamId === null
       ? text.manualScope
@@ -212,6 +201,19 @@ export function SearchFilterField({
             ? text.invalidDate
             : text.noSuggestions
           : "";
+  const feedbackId = activeOption ?? (note ? id + "-status" : undefined);
+  useLayoutEffect(() => {
+    if (!feedbackId) return;
+    const feedback = document.getElementById(feedbackId);
+    const scroll = feedback?.closest(".modal-scroll");
+    if (!feedback || !scroll) return;
+    const reveal = () => feedback.scrollIntoView?.({ block: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(scroll);
+    observer.observe(feedback);
+    return () => observer.disconnect();
+  }, [feedbackId]);
   const hasChoices = rows.length > 0 || Boolean(note);
   useLayoutEffect(() => {
     closeChoices.current = () => {
@@ -363,7 +365,11 @@ export function SearchFilterField({
           </button>
         ))}
       </div>
-      <p role="status" className="search-scope-note search-suggestion-status">
+      <p
+        id={id + "-status"}
+        role="status"
+        className="search-scope-note search-suggestion-status"
+      >
         {note}
       </p>
       {children}
