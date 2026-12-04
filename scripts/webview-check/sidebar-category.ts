@@ -130,11 +130,12 @@ export async function checkSidebarCategory(
         "The signed sidebar did not read back the chosen predecessor",
       );
   } else {
-    await dragSidebarRow(
-      channels.getByRole("button", { name: "Town Square" }),
-      added.parentElement ?? added,
-      true,
-    );
+    const town = channels.getByRole("button", { name: "Town Square" });
+    const label = within(town).getByText("Town Square");
+    const style = getComputedStyle(label);
+    if (style.fontSize !== "15px" || style.lineHeight !== "22px")
+      throw Error("Android conversation labels must use 15/22 type");
+    await dragSidebarRow(town, added.parentElement ?? added, true);
     await category.findByRole("button", {
       name: "Town Square",
       current: "page",
