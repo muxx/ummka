@@ -1561,6 +1561,9 @@ class ThreadFeed extends Component<FeedProps> {
       !preserveFirstReply
     )
       return place;
+    const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
+    const fragment = root && captureCardFragment(pane, root);
+    if (fragment) return { ...place, fragment };
     const items = pane.querySelectorAll<HTMLElement>(
       ".thread-reply [data-post-id]",
     );
@@ -1581,10 +1584,7 @@ class ThreadFeed extends Component<FeedProps> {
         };
       }
     }
-    const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
-    return root
-      ? { ...place, fragment: captureCardFragment(pane, root) }
-      : place;
+    return place;
   }
   isReadingAtEnd() {
     const pane = this.pane.current;

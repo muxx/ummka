@@ -1983,13 +1983,13 @@ test.each([
     const scrollHeight = () =>
       700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
     // jsdom has no layout engine. The fixture controls the native scroll limit.
-    let fractionalEdge = false;
+    let edgeRounding = 0;
     let integerOffsets = false;
     vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
       (element, requested) =>
         Math.min(
           requested,
-          scrollHeight() - element.clientHeight - (fractionalEdge ? 0.5 : 0),
+          scrollHeight() - element.clientHeight - edgeRounding,
         ),
     );
     Object.defineProperties(pane, {
@@ -2224,8 +2224,35 @@ test.each([
         expect(pane.scrollTop).toBe(160);
       }
 
+      // Chromium at device scale 1.1 reports a rounded range of 132 px.
+      edgeRounding = 132 - 130.909;
+      for (const scrollFirst of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = 132 - 560;
+        pane.scrollTop = 130.909;
+        if (scrollFirst) fireEvent.scroll(pane);
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: nested.getBoundingClientRect() },
+          ]),
+        );
+        if (!scrollFirst) fireEvent.scroll(pane);
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: nested.getBoundingClientRect() },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
+      }
+
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
-      fractionalEdge = true;
+      edgeRounding = 0.5;
       for (const scrollFirst of [true, false]) {
         for (const nearEdge of [false, true]) {
           quoteHeight = 137;
@@ -2277,7 +2304,13 @@ test.each([
   },
 );
 
-test.each(["live end", "root", "reply", "root during count update"] as const)(
+test.each([
+  "live end",
+  "root",
+  "reply",
+  "root during count update",
+  "root with visible reply",
+] as const)(
   "removing a published image above the reading line preserves the %s",
   async (reading) => {
     const fits = new Map<Element, ResizeObserverCallback>();
@@ -2367,34 +2400,44 @@ test.each(["live end", "root", "reply", "root during count update"] as const)(
       },
     });
     const cardElement = picture.closest<HTMLElement>("[data-published-card]");
-    const footer = pane.querySelector<HTMLElement>(
-      '[data-published-card-part="footer"]',
+    const visibleReply = reading === "root with visible reply";
+    const caption = pane.querySelector<HTMLElement>(
+      visibleReply
+        ? '[data-published-card-part="title"]'
+        : '[data-published-card-part="footer"]',
     );
     const replyRow = pane.querySelector<HTMLElement>(
       ".thread-reply [data-post-id]",
     );
-    if (!cardElement || !footer || !replyRow)
+    if (!cardElement || !caption || !replyRow)
       throw Error("Missing mounted card or reply");
-    const footerTop = () => (picture.isConnected ? 620 : 300) - pane.scrollTop;
-    vi.spyOn(footer, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, footerTop(), 400, 30),
+    const captionTop = () =>
+      (picture.isConnected || visibleReply ? 620 : 300) - pane.scrollTop;
+    if (visibleReply) {
+      vi.mocked(picture.getBoundingClientRect).mockImplementation(
+        () => new DOMRect(0, 670 - pane.scrollTop, 400, 130),
+      );
+    }
+    vi.spyOn(caption, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, captionTop(), 400, 30),
     );
+    const cardHeight = () => {
+      if (visibleReply) return picture.isConnected ? 810 : 680;
+      return captionTop() + pane.scrollTop + 40;
+    };
     vi.spyOn(cardElement, "getBoundingClientRect").mockImplementation(
-      () =>
-        new DOMRect(0, -pane.scrollTop, 400, footerTop() + pane.scrollTop + 40),
+      () => new DOMRect(0, -pane.scrollTop, 400, cardHeight()),
     );
+    const replyTop = () => {
+      if (visibleReply)
+        return (picture.isConnected ? 900 : 770) - pane.scrollTop;
+      if (!inRoot) return -pane.scrollTop;
+      if (reading === "root during count update" && !picture.isConnected)
+        return 800 - pane.scrollTop;
+      return 900;
+    };
     vi.spyOn(replyRow, "getBoundingClientRect").mockImplementation(
-      () =>
-        new DOMRect(
-          0,
-          inRoot
-            ? reading === "root during count update" && !picture.isConnected
-              ? 800 - pane.scrollTop
-              : 900
-            : -pane.scrollTop,
-          400,
-          1300,
-        ),
+      () => new DOMRect(0, replyTop(), 400, 1300),
     );
     fireEvent.scroll(pane);
     act(() => {
@@ -2404,7 +2447,7 @@ test.each(["live end", "root", "reply", "root during count update"] as const)(
     await act(async () => bytes.resolve(null));
     expect(picture.isConnected).toBe(false);
     if (reading === "root during count update") {
-      expect(footerTop()).toBe(-300);
+      expect(captionTop()).toBe(-300);
       const next = {
         ...reply,
         id: liveReply.postId,
@@ -2442,7 +2485,7 @@ test.each(["live end", "root", "reply", "root during count update"] as const)(
       ),
     );
     if (reading === "live end") expect(pane.scrollTop).toBe(772);
-    else expect(footerTop()).toBe(20);
+    else expect(captionTop()).toBe(20);
   },
 );
 

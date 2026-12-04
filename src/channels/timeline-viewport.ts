@@ -16,13 +16,25 @@ function timelineExtent(pane: HTMLElement) {
   return last - first - pane.getBoundingClientRect().height;
 }
 
+// The two integer CSSOM heights may differ from their exact difference by
+// one CSS pixel. Clamping can additionally quantize to a device pixel.
+function scrollRangeRounding(pane: HTMLElement) {
+  const scale =
+    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
+    (pane.currentCSSZoom ?? 1);
+  return 1 + 1 / scale;
+}
+
 export function timelineScrollSample(pane: HTMLElement) {
   const top = pane.scrollTop;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
   return {
     top,
     maxTop,
-    extent: top >= maxTop - 1 ? timelineExtent(pane) : undefined,
+    extent:
+      top >= maxTop - scrollRangeRounding(pane)
+        ? timelineExtent(pane)
+        : undefined,
   };
 }
 
@@ -36,9 +48,10 @@ export function isTimelineRangeClamp(
   const top = pane.scrollTop;
   if (top >= previous.top) return false;
   const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  const rounding = scrollRangeRounding(pane);
   if (
-    previous.top < maxTop - 1 ||
-    Math.abs(top - Math.min(previous.top, maxTop)) > 1
+    previous.top < maxTop - rounding ||
+    Math.abs(top - Math.min(previous.top, maxTop)) > rounding
   )
     return false;
   const shrank =
