@@ -93,9 +93,10 @@ function shareAccountEvents(
       .catch((error: unknown) => {
         if (!signal.aborted) {
           failure = { error };
-          failView?.(error);
-          if (typeof directoryProblem(error) === "string") retired();
-          else {
+          if (typeof directoryProblem(error) === "string") {
+            failView?.(error);
+            retired();
+          } else {
             timer = setTimeout(start, delay);
             delay = Math.min(delay * 2, 60_000);
           }
@@ -235,14 +236,17 @@ export function accountEventConnections(listener: AccountEventListener) {
     reconcile(
       servers: readonly string[],
       selected: string | null,
-      signedIn: boolean,
+      signedIn: boolean | null,
     ) {
       discovery.abort();
       discovery = new AbortController();
       background.clear();
       const { signal } = discovery;
       for (const [server, entry] of entries)
-        if (!servers.includes(server) || (server === selected && !signedIn))
+        if (
+          !servers.includes(server) ||
+          (server === selected && signedIn === false)
+        )
           remove(server, entry);
       for (const server of servers) {
         if (server === selected) continue;
