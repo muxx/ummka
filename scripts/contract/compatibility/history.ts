@@ -89,13 +89,13 @@ import {
   checkRequestLink,
 } from "./join-post-target.ts";
 import { checkKnownConversationVisibility } from "./known-conversation-visibility.ts";
+import { checkMacNotifications } from "./mac-notifications.ts";
 import {
   checkChannelRoster,
   checkEmptyTeamDirectory,
   checkNavigationMemberships,
   checkOwnMembershipChanges,
 } from "./memberships.ts";
-import { checkMacNotifications } from "./mac-notifications.ts";
 import { checkMentionLimit } from "./mention-limit.ts";
 import { checkMentionText } from "./mention-text.ts";
 import { checkMobileFilePolicy } from "./mobile-file-policy.ts";

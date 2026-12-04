@@ -8,8 +8,8 @@ import type {
 } from "./account-channel-events.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import type {
-  AccountEventSource,
   AccountEventListener,
+  AccountEventSource,
 } from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
