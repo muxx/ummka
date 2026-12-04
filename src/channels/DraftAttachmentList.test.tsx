@@ -151,7 +151,7 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   expect(readMessageDocument).toHaveBeenLastCalledWith(
     null,
     local.id,
-    true,
+    false,
     expect.any(AbortSignal),
     99,
   );
