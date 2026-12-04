@@ -300,17 +300,21 @@ export function SearchDialog({
     movedFocus.current = null;
     const measure = () => {
       const style = getComputedStyle(modal);
-      const available =
-        modal.clientHeight -
-        parseFloat(style.paddingTop) -
-        parseFloat(style.paddingBottom);
+      const screen = modal.dataset.layout === "screen";
+      const available = screen
+        ? modal.clientHeight -
+          parseFloat(style.paddingTop) -
+          parseFloat(style.paddingBottom)
+        : parseFloat(style.maxHeight);
       const queryHeight = row.getBoundingClientRect().height;
       modal.style.setProperty("--search-row-height", queryHeight + "px");
-      // Three touch rows at normal size; allow more room for enlarged text.
-      // The breakpoint must stay independent of the row it rearranges.
-      const inline =
-        modal.dataset.layout === "screen" &&
-        available < Math.max(150, 8 * parseFloat(style.fontSize));
+      // Use the available space, independent of the content being rearranged.
+      // Desktop controls are smaller than fullscreen touch targets.
+      const fontSize = parseFloat(style.fontSize);
+      const minimum = screen
+        ? Math.max(150, 8 * fontSize)
+        : Math.max(120, 7 * fontSize);
+      const inline = available < minimum;
       if (inline === compact) return;
       const active = document.activeElement;
       movedFocus.current = active?.matches(".search-editor-close")
