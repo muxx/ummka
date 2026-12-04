@@ -259,7 +259,8 @@ function observeAccount(
       case "posts":
         for (const change of notice.changes) {
           pending.channels.add(change.channelId);
-          pending.threads ||= change.rootId !== null;
+          pending.threads ||=
+            change.rootId !== null || change.kind === "deleted";
           if (change.kind === "created") {
             const now = performance.now();
             if (now - lastPost >= 100) burst = 0;
@@ -268,6 +269,8 @@ function observeAccount(
           }
           if (change.kind === "deleted") {
             dismiss({ post: change.postId });
+            if (!change.rootId)
+              dismiss({ channel: change.channelId, thread: change.postId });
           }
         }
         break;

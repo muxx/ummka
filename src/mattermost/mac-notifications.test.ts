@@ -234,12 +234,16 @@ test("a failed startup snapshot retries without another post and remote bulk rea
       return true as never;
     });
     let count = 1;
+    let cached = 0;
     const connection = {
       rid: 4,
       lifetime: new AbortController().signal,
       subscribeDesktopReads: () => () => {},
       readDesktopUnread: vi
-        .fn(async () => ({ mentions: count, unread: count > 0 }))
+        .fn(async (changes: { threads: boolean } | null) => {
+          if (!changes || changes.threads) cached = count;
+          return { mentions: cached, unread: cached > 0 };
+        })
         .mockRejectedValueOnce("network"),
       readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 50 })),
     };
@@ -294,6 +298,35 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     );
     await vi.advanceTimersByTimeAsync(0);
     expect(badge).toHaveBeenLastCalledWith(undefined);
+    count = 1;
+    a.listener.notice(
+      login,
+      { kind: "followedThreadsChanged" },
+      connection.lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badge).toHaveBeenLastCalledWith("1");
+    count = 0;
+    a.listener.notice(
+      login,
+      {
+        kind: "posts",
+        changes: [
+          { kind: "deleted", channelId: "dm", postId: "root", rootId: null },
+        ],
+      },
+      connection.lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badge).toHaveBeenLastCalledWith(undefined);
+    expect(clear).toHaveBeenCalledWith({
+      filter: {
+        server: login.serverUrl,
+        user: "u",
+        channel: "dm",
+        thread: "root",
+      },
+    });
     a.listener.audience?.(login, { kind: "activeMembersChanged" });
     await vi.advanceTimersByTimeAsync(0);
     expect(connection.readDesktopUnread).toHaveBeenLastCalledWith(
