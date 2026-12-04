@@ -225,6 +225,7 @@ function FileImage({
         : compact
           ? 128
           : 620;
+  const canRead = workspace !== undefined || online;
   const obtain = workspace === undefined && online;
   const request = useMemo(
     () => ({
@@ -308,9 +309,9 @@ function FileImage({
       {variant === "preview" && failedPreview && (
         <span className="attachment-status">
           <span role="status">
-            {online ? text.previewFailure : text.previewOffline}
+            {canRead ? text.previewFailure : text.previewOffline}
           </span>
-          {online && !compact && (
+          {canRead && !compact && (
             <button
               type="button"
               onClick={() => {

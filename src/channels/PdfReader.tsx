@@ -272,8 +272,9 @@ export function PdfReader({
     state.status === "cancelled" ||
     state.status === "busy";
   const canObtain =
-    canRetry || state.status === "missing" || failure === "missing";
-  const unreadable = failure && failure !== "missing" && failure !== "closed";
+    workspace === undefined &&
+    (canRetry || state.status === "missing" || failure === "missing");
+  const unreadable = failure && !canObtain && failure !== "closed";
   const stateTitle = useId();
   const stateDetail = useId();
   const stateKey = visible ? "reading" : (failure ?? state.status);
@@ -293,7 +294,7 @@ export function PdfReader({
   let detail: string | undefined;
   if (unreadable) {
     title = text.unreadable;
-    detail = text[failure];
+    detail = failure === "missing" ? text.selectAgain : text[failure];
     if (failure === "invalid" && hasAction)
       detail += ` ${save ? text.saveDamaged : text.openDamaged}`;
   } else if (receiving) {

@@ -94,8 +94,8 @@ export function isPicture(file: PublishedFile) {
   if (type === "image/gif" || ext === "gif") return true;
   return (
     file.hasPreviewImage !== false &&
-    (/^(png|jpe?g|webp|avif|bmp|tiff?)$/.test(ext ?? "") ||
-      /^image\/(png|jpeg|webp|avif|bmp|tiff)$/.test(type ?? ""))
+    (/^(png|jpe?g|webp|avif|heic|heif|bmp|tiff?)$/.test(ext ?? "") ||
+      /^image\/(png|jpeg|webp|avif|heic|heif|bmp|tiff)$/.test(type ?? ""))
   );
 }
 

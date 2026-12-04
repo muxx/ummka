@@ -4,6 +4,7 @@ import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
 import "./workspace-dom.test-utils.ts";
@@ -123,7 +124,7 @@ test("a draft photo keeps its selected-file image grant when connectivity change
   const file: DraftFile = {
     id: "local",
     workspace: 9,
-    document: { name: "photo.png", mimeType: "image/png", size: "20" },
+    document: { name: "photo.heic", mimeType: "image/heic", size: "20" },
     upload: { kind: "selected" },
   };
   const address = {
@@ -145,10 +146,10 @@ test("a draft photo keeps its selected-file image grant when connectivity change
     <DraftPreviewFixture connection={connection} file={file} />,
   );
   fireEvent.click(
-    within(view.container).getByRole("button", { name: "photo.png" }),
+    within(view.container).getByRole("button", { name: "photo.heic" }),
   );
   const modal = await within(document.body).findByRole("dialog", {
-    name: "photo.png",
+    name: "photo.heic",
   });
   const frame = within(modal).getByAltText("");
   fireEvent.load(frame);
@@ -162,8 +163,47 @@ test("a draft photo keeps its selected-file image grant when connectivity change
   view.rerender(<DraftPreviewFixture connection={connection} file={file} />);
   expect(within(modal).getByAltText("")).toBe(frame);
   expect(grant?.aborted).toBe(false);
+  view.rerender(
+    <DraftPreviewFixture connection={connection} file={file} online={false} />,
+  );
+  fireEvent.error(frame);
+  fireEvent.click(within(modal).getByRole("button", { name: "Try again" }));
+  expect(within(modal).getByAltText("")).toBeTruthy();
+  expect(acquire).toHaveBeenLastCalledWith(
+    { kind: "draft", workspace: 99, file: "local", preview: true, retry: 1 },
+    expect.any(AbortSignal),
+  );
   view.unmount();
   expect(grant?.aborted).toBe(true);
+});
+
+test("a missing selected PDF asks for a new selection without fetching a server file", async () => {
+  const file: DraftFile = {
+    id: "local",
+    workspace: 9,
+    document: { name: "sample.pdf", mimeType: "application/pdf", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn().mockRejectedValue(new CachedPdfError("missing")),
+    observeOriginal: vi.fn(),
+    openDraftPreview: vi.fn().mockResolvedValue({ id: file.id, workspace: 99 }),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "sample.pdf" }),
+  );
+  const modal = within(
+    await within(document.body).findByRole("dialog", { name: "sample.pdf" }),
+  );
+  await modal.findByText("Select the PDF again to open it.");
+  expect(modal.queryByRole("button", { name: "Get file" })).toBeNull();
+  expect(connection.observeOriginal).not.toHaveBeenCalled();
+  fireEvent.click(modal.getByRole("button", { name: "Close" }));
+  expect(within(document.body).queryByRole("dialog")).toBeNull();
 });
 
 test("a draft Markdown attachment opens the same reader before and after upload", async () => {

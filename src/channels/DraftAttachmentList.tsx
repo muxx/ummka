@@ -30,7 +30,7 @@ import {
   AttachmentPreview,
   AttachmentWindow,
 } from "./PublishedAttachments.tsx";
-import type { PublishedFile } from "./post-attachment-cards.ts";
+import { isPicture, type PublishedFile } from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
@@ -193,9 +193,11 @@ function AttachmentTile({
         label.uploading +
         " · 100 %"
       : undefined;
-  const image =
-    selected?.document.mimeType?.startsWith("image/") ||
-    /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name);
+  const image = isPicture({
+    id: file.id,
+    name,
+    mimeType: selected?.document.mimeType ?? undefined,
+  });
   const content = (
     <>
       {imageAccount && image ? (
