@@ -1,4 +1,7 @@
+import { createContext } from "react";
 import { isMobile } from "../build-platform.ts";
+
+export const SearchDrawerScreen = createContext(false);
 
 export function fullScreenSearch() {
   const { innerWidth, innerHeight } = window;

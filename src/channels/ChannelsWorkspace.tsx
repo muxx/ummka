@@ -3988,11 +3988,11 @@ export function ChannelsWorkspace({
       };
     if (search.dialog) return search.back;
     if (drawerOpener) return dismissDrawer;
+    if (visibleSearchPanel) return search.back;
     if (ownPublished.form?.kind === "edit")
       return () => {
         ownPublished.close();
       };
-    if (visibleSearchPanel) return search.back;
     if (draftVisible && page === "conversation")
       return () => {
         if (cancelDraftChoice.current?.()) return;
@@ -4142,7 +4142,6 @@ export function ChannelsWorkspace({
     directoryOpen,
     historyDenied,
     collections.view?.key,
-    Boolean(search.panel),
   ]);
   const regroupChannel =
     manageableChannel?.kind === "G" && manageableChannel.deleteAt === 0

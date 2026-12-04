@@ -3,6 +3,7 @@ import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid } from "../build-platform.ts";
 import type { useUpdateInteractionLock } from "../updates/AppUpdates.tsx";
+import { SearchDrawerScreen } from "./search-layout.ts";
 
 // Follow the actual reading surface, including sidebar resizing, the thread
 // resizer and a composer that grows as its draft wraps.
@@ -113,7 +114,7 @@ export function SearchDrawerLayer({
       {...interactionLock}
       hidden={screen && interactionLock.inert}
     >
-      {children}
+      <SearchDrawerScreen value={screen}>{children}</SearchDrawerScreen>
     </div>
   );
 }

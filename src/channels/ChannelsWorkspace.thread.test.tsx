@@ -17592,6 +17592,59 @@ test.runIf(isAndroid)(
   },
 );
 
+test.each(["channel", "thread"])(
+  "resuming results preserves a covered %s edit through Back",
+  async (surface) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const post = (await screen.findByText(root.message)).closest("article");
+    if (!post) throw Error("Missing root row");
+    if (surface === "thread") {
+      fireEvent.click(
+        within(post).getByRole("button", { name: /Open thread/ }),
+      );
+      await screen.findByText(reply.message);
+    }
+    const { panel } = await enterSearch();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Collapse results" }),
+    );
+    const composer = screen.getByRole("textbox", {
+      name: surface === "thread" ? "Reply in thread…" : "Message #General…",
+    });
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(edit, { target: { value: "Keep my unsaved edit" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results,/ }));
+    const open = await screen.findByRole("complementary", {
+      name: "Search results",
+    });
+    const heading = within(open).getByRole("heading", {
+      name: "Search results",
+    });
+    const fold = within(open).getByRole("button", { name: "Collapse results" });
+    expect(
+      fold.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    if (isAndroid) {
+      expect(androidBack).toBeTypeOf("function");
+      await act(async () => androidBack?.());
+    } else fireEvent.keyDown(heading, { key: "Escape" });
+    expect(
+      screen.queryByRole("complementary", { name: "Search results" }),
+    ).toBeNull();
+    expect(await screen.findByRole("textbox", { name: "Edit message" })).toBe(
+      edit,
+    );
+    expect(edit.value).toBe("Keep my unsaved edit");
+    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  },
+);
+
 test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
   const support = vi
     .spyOn(buildPlatform, "updatesFromGitHub", "get")

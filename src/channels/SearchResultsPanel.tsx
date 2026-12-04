@@ -1,6 +1,7 @@
 import {
   type MouseEventHandler,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -22,7 +23,7 @@ import { SearchFileResult, SearchPostResult } from "./SearchResultRow.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { type SearchCondition, searchConditions } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
-import { fullScreenSearch } from "./search-layout.ts";
+import { fullScreenSearch, SearchDrawerScreen } from "./search-layout.ts";
 import { searchResultPatterns } from "./search-result-text.ts";
 import type { openSearchResults } from "./search-results-session.ts";
 
@@ -149,6 +150,7 @@ export function SearchResultsPanel({
   );
   const selected = state?.selected ?? kind;
   const tab = state?.[selected];
+  const screen = useContext(SearchDrawerScreen);
   const text = searchCopy[language];
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -292,6 +294,27 @@ export function SearchResultsPanel({
   }
   const patterns = useMemo(() => searchResultPatterns(terms), [terms]);
   const conditions = searchConditions(terms);
+  const foldButton = (
+    <button
+      key="fold"
+      className="channels-icon-action search-drawer-fold"
+      type="button"
+      aria-label={text.fold}
+      onClick={fold}
+    >
+      <svg
+        aria-hidden="true"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+      >
+        <path d={screen ? "M19 12H5m7-7-7 7 7 7" : "m9 5 7 7-7 7"} />
+      </svg>
+    </button>
+  );
   return (
     <aside
       className="search-results-pane"
@@ -306,59 +329,41 @@ export function SearchResultsPanel({
       }}
     >
       <header className="channels-pane-head">
+        {screen && foldButton}
         <div className="search-drawer-heading">
           <h2 id={id} ref={heading} tabIndex={-1}>
             {text.results}
           </h2>
           <p>{terms}</p>
         </div>
-        <div className="pane-header-actions">
-          <button
-            ref={summary}
-            className="channels-icon-action"
-            type="button"
-            aria-label={terms ? text.edit + ", " + terms : text.edit}
-            onClick={edit}
+        <button
+          ref={summary}
+          className="channels-icon-action"
+          type="button"
+          aria-label={terms ? text.edit + ", " + terms : text.edit}
+          onClick={edit}
+        >
+          <svg
+            aria-hidden="true"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
           >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-            >
-              <path d="M13 5H5v14h14v-8M10 14l1-4L19 2l3 3-8 8z" />
-            </svg>
-          </button>
-          <button
-            className="channels-icon-action search-drawer-fold"
-            type="button"
-            aria-label={text.fold}
-            onClick={fold}
-          >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-            >
-              <path d="m9 5 7 7-7 7" />
-            </svg>
-          </button>
-          <button
-            className="channels-icon-action pane-header-action"
-            type="button"
-            onClick={dismiss}
-            aria-label={text.close}
-          >
-            ×
-          </button>
-        </div>
+            <path d="M13 5H5v14h14v-8M10 14l1-4L19 2l3 3-8 8z" />
+          </svg>
+        </button>
+        {!screen && foldButton}
+        <button
+          className="channels-icon-action pane-header-action"
+          type="button"
+          onClick={dismiss}
+          aria-label={text.close}
+        >
+          ×
+        </button>
       </header>
       <div
         ref={list}

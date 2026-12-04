@@ -2,6 +2,26 @@
   min-width: 0;
 }
 
+.search-drawer-return {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--on-topbar);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.search-drawer-return svg {
+  display: var(--search-return-glyph, none);
+}
+.search-drawer-return span {
+  display: var(--search-return-label, inline);
+}
 .channels-bar .channels-search-trigger {
   display: flex;
   align-items: center;
@@ -776,14 +796,13 @@ dialog.search-query-editor[data-layout="screen"] {
   border: 0;
 }
 .search-results-pane .channels-pane-head {
+  gap: var(--pane-action-gap);
   min-height: 68px;
   padding-inline: 16px;
 }
 .search-drawer-layer[data-layout="screen"] .channels-pane-head {
+  gap: 8px;
   padding-inline-start: var(--compact-window-controls-inset, 16px);
-}
-.channels-frame[data-mobile] .search-drawer-return {
-  min-block-size: 44px;
 }
 .search-drawer-heading {
   flex: 1;
@@ -797,25 +816,8 @@ dialog.search-query-editor[data-layout="screen"] {
   color: var(--muted);
   font-size: 0.82rem;
 }
-.search-drawer-return {
-  display: inline-grid;
-  place-items: center;
-  min-inline-size: 44px;
-  flex: none;
-  padding: 4px 8px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--on-topbar);
-  font: inherit;
-  font-size: 0.8rem;
-}
-
-.search-drawer-return svg {
-  display: var(--search-return-glyph, none);
-}
-.search-drawer-return span {
-  display: var(--search-return-label, inline);
+.channels-frame[data-mobile] .search-drawer-return {
+  min-block-size: 44px;
 }
 /* Fixed toolbar controls, a 44px search opener, and the localized return label. */
 @container (width < calc(288px + 7rem)) {
@@ -873,16 +875,7 @@ dialog.search-query-editor[data-layout="screen"] {
 .channels-frame[data-android] .search-drawer-layer[data-layout="screen"] {
   animation: none;
 }
-.search-drawer-layer[data-layout="screen"] .pane-header-actions {
-  display: contents;
-}
-.search-drawer-layer[data-layout="screen"] .search-drawer-fold {
-  order: -1;
-}
-.search-drawer-layer[data-layout="screen"] .search-drawer-fold svg {
-  rotate: 180deg;
-}
-.search-drawer-layer[data-layout="screen"] .pane-header-actions button {
+.search-drawer-layer[data-layout="screen"] .channels-pane-head > button {
   min-width: 44px;
   min-height: 44px;
 }
