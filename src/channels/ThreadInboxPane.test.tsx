@@ -485,6 +485,78 @@ test.each(["retry", "another row", "tab"] as const)(
   },
 );
 
+test.each([
+  ["counts", false],
+  ["counts", true],
+  ["page", false],
+  ["page", true],
+] as const)(
+  "a passive refresh restores the %s retry focus unless the user moves it (moved: %s)",
+  async (kind, move) => {
+    const row = item("a", "Recovered discussion");
+    const page = { items: [row], nextBefore: null };
+    const counts = {
+      total: 1,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    };
+    const read = vi.fn<FollowedPageRead>().mockResolvedValue(page);
+    const totals = vi.fn(async () => counts);
+    const model = openThreadInbox(
+      {
+        publishFollowedThreads: publishFollowedThreads.bind({
+          readFollowedThreads: read,
+        }),
+        readFollowedThreadTotals: totals,
+      },
+      team,
+    );
+    render(<Harness model={model} />);
+    const request = kind === "counts" ? totals : read;
+    request.mockRejectedValueOnce(Error("offline"));
+    await act(() => model.show("followed"));
+    const retry = screen.getByRole("button", {
+      name: kind === "counts" ? "Retry loading counts" : "Try again",
+    });
+    retry.focus();
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    if (kind === "counts")
+      totals.mockImplementationOnce(async () => {
+        await held;
+        return counts;
+      });
+    else
+      read.mockImplementationOnce(async () => {
+        await held;
+        return page;
+      });
+    let refresh!: Promise<void>;
+    await act(async () => {
+      refresh = model.refreshReadState(new AbortController().signal);
+    });
+    expect(document.activeElement).toBe(
+      kind === "counts" ? retry : screen.getByRole("tabpanel"),
+    );
+    const other = screen.getByRole("tab", { name: "Unread" });
+    if (move) other.focus();
+    await act(async () => {
+      release();
+      await refresh;
+    });
+    const expected = move
+      ? other
+      : kind === "counts"
+        ? screen.getByRole("tab", { selected: true })
+        : screen.getByRole("button", { name: /Recovered discussion/ });
+    expect(document.activeElement).toBe(expected);
+    act(() => model.close());
+  },
+);
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },
