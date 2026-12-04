@@ -818,6 +818,7 @@ function ThreadContent({
           rootId: reader.rootId,
         })
       : outgoing.messages;
+  const messages = deletedRoot ? [] : [...liveRows, ...outgoing.afterGap];
   const query = {
     ids: inaccessible
       ? []
@@ -972,6 +973,7 @@ function ThreadContent({
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
           replyCount={replyCount}
+          messages={messages}
           state={state}
           label={text.replies}
           hour12={hour12}
@@ -1052,7 +1054,7 @@ function ThreadContent({
           {outgoing.localNotice}
           <TimelineDays
             surface="thread"
-            messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
+            messages={messages}
             locale={locale}
             author={resolve}
             unreadId={firstUnread ?? live.marker}
@@ -1265,6 +1267,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  messages: readonly TimelineMessage[];
   state: WindowState;
   focusedId?: string;
   arrivalRequest?: number;
@@ -1304,11 +1307,7 @@ class ThreadFeed extends Component<FeedProps> {
   private restoreLayout = (size?: DOMRectReadOnly) => {
     const pane = this.pane.current;
     if (!pane) return;
-    const saved = this.readingPlace;
-    const place =
-      saved && isTimelineScrollPosition(pane, saved.top)
-        ? saved
-        : this.capturePlace();
+    const place = this.currentPlace();
     if (size?.width && size.height) {
       pane.style.width = `${size.width}px`;
       pane.style.height = `${size.height}px`;
@@ -1325,13 +1324,8 @@ class ThreadFeed extends Component<FeedProps> {
   };
   private onVisibilityChange = () => {
     const pane = this.pane.current;
-    if (!pane) return;
-    if (isReadingVisible(pane)) {
+    if (pane && isReadingVisible(pane))
       this.restoreLayout(this.frame.current?.getBoundingClientRect());
-    } else if (this.readingPlace) {
-      // Replies received while away remain below the last visible reply.
-      this.readingPlace = { ...this.readingPlace, atEnd: false };
-    }
   };
   private readonly layoutScroll: TimelineLayoutScroll = {
     disclosure: (place) => {
@@ -1496,34 +1490,50 @@ class ThreadFeed extends Component<FeedProps> {
     }
   }
   getSnapshotBeforeUpdate(previous: FeedProps): Place | null {
-    return this.capturePlace(
-      previous.replyCount !== this.props.replyCount ||
+    const pane = this.pane.current;
+    const focused = document.activeElement;
+    const edge =
+      focused instanceof HTMLElement && pane?.contains(focused)
+        ? focused.closest<HTMLElement>("[data-thread-edge]")?.dataset.threadEdge
+        : undefined;
+    const place = this.currentPlace(
+      Boolean(edge) ||
+        previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
+    return place && (edge === "up" || edge === "down")
+      ? { ...place, edge }
+      : place;
+  }
+
+  // React commits and ResizeObserver can see the same layout change in either order.
+  private currentPlace(preserveFirstReply = false): Place | null {
+    const pane = this.pane.current;
+    const saved = this.readingPlace;
+    if (!pane || !saved || !isTimelineScrollPosition(pane, saved.top))
+      return this.capturePlace(preserveFirstReply);
+    if (preserveFirstReply && !saved.id) {
+      const first = this.capturePlace(true);
+      if (first?.id) return { ...first, atEnd: saved.atEnd };
+    }
+    return saved;
   }
 
   private capturePlace(preserveFirstReply = false): Place | null {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
-    const focused = document.activeElement;
-    const edge =
-      focused instanceof HTMLElement && pane.contains(focused)
-        ? focused.closest<HTMLElement>("[data-thread-edge]")?.dataset.threadEdge
-        : undefined;
     const place: Place = {
       top: pane.scrollTop,
       atEnd:
         isReadingVisible(pane) &&
         pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
-      edge: edge === "up" || edge === "down" ? edge : undefined,
     };
     if (
       pane.scrollTop === 0 &&
       !this.props.retainedPlace &&
       !this.props.focusedId &&
-      !preserveFirstReply &&
-      !edge
+      !preserveFirstReply
     )
       return place;
     const items = pane.querySelectorAll<HTMLElement>(
@@ -1545,7 +1555,7 @@ class ThreadFeed extends Component<FeedProps> {
     return place;
   }
   getReadingPlace(): ThreadReadingPlace | null {
-    const place = this.capturePlace();
+    const place = this.currentPlace();
     if (!place) return null;
     const { edge: _edge, ...reading } = place;
     return reading;
@@ -1595,7 +1605,21 @@ class ThreadFeed extends Component<FeedProps> {
       state.newReply &&
       state.newReply.id !== previous.state.newReply?.id &&
       place.atEnd;
-    this.restorePlace(pane, place, liveEnd || followsReply);
+    if (isReadingVisible(pane)) {
+      this.restorePlace(pane, place, liveEnd || followsReply);
+    } else if (place.atEnd) {
+      // Reflow while hidden keeps the end. A new tail remains below the reader.
+      const last = this.props.messages.at(-1);
+      const key = last?.localId ?? last?.id;
+      if (
+        last &&
+        last.id !== previous.messages.at(-1)?.id &&
+        !previous.messages.some(
+          (row) => (row.localId ?? row.id) === key || row.id === last.id,
+        )
+      )
+        this.readingPlace = { ...place, atEnd: false };
+    }
     if (
       this.props.arrivalRequest !== undefined &&
       this.lastArrival !== this.props.arrivalRequest

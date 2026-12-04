@@ -1839,17 +1839,21 @@ test.each([
     );
     expect(pane.scrollTop).toBe(resized);
 
+    // The card reflows before React commits the pending reply and before ResizeObserver runs.
+    quoteHeight = 137;
     connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
       rootId === root.id ? [pending] : [],
     );
     fireEvent.focus(window);
     await thread.findByText(pending.message);
-    expect(pane.scrollTop).toBe(delivered);
+    expect(pane.scrollTop).toBe(
+      before === 400 ? delivered + quoteHeight : delivered,
+    );
     const group = row.closest(".timeline-day-group");
     const resizeGroup = group && fits.get(group);
     if (!group || !resizeGroup) throw Error("Missing reply size observer");
     fireEvent.scroll(pane);
-    quoteHeight = 137;
+    quoteHeight += 37;
     act(() =>
       resizeGroup([
         { target: group, contentRect: new DOMRect(0, 0, 390, 337) },
@@ -1895,6 +1899,8 @@ test.each([
       .spyOn(document, "visibilityState", "get")
       .mockReturnValue("hidden");
     try {
+      fireEvent(document, new Event("visibilitychange"));
+      quoteHeight += 137;
       act(() =>
         fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 230) }]),
       );
@@ -1902,6 +1908,8 @@ test.each([
       visibility.mockReturnValue("visible");
       fireEvent(document, new Event("visibilitychange"));
       expect(pane.style.height).toBe("230px");
+      if (before === 400)
+        expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
     } finally {
       visibility.mockRestore();
     }
