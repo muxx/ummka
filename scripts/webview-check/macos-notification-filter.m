@@ -19,5 +19,11 @@ int main(void) {
         reply[@"thread"] = @"r";
         assert(ummka_matches_card(reply, deleted));
         assert(!ummka_matches_card(oldCard, deleted));
+        NSMutableDictionary *threadedRead = oldRead.mutableCopy;
+        threadedRead[@"thread"] = @"";
+        assert(!ummka_matches_card(reply, threadedRead));
+        assert(ummka_matches_card(reply, oldRead));
+        reply[@"at"] = @151;
+        assert(!ummka_matches_card(reply, oldRead));
     }
 }

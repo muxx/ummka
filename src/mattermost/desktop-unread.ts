@@ -264,6 +264,7 @@ export function accountDesktopUnread(
             .map(([id, row]) => [id, row.membership.lastViewedAt ?? 0]),
         ),
       }),
+      collapsed: snapshot.collapsed,
       mentions: result.mentions + snapshot.thread.mentions,
       unread: result.unread || snapshot.thread.unread,
     };

@@ -59,7 +59,7 @@ void ummka_post_notification(const char *json, void *context, Reply reply) {
     content.body = data[@"body"];
     content.threadIdentifier = data[@"group"];
     content.userInfo = @{@"server":data[@"server"], @"user":data[@"user"], @"href":data[@"href"],
-                         @"channel":data[@"channel"], @"post":data[@"post"], @"root":data[@"root"] ?: @"", @"at":data[@"at"], @"thread":data[@"thread"], @"team":data[@"team"]};
+                         @"channel":data[@"channel"], @"post":data[@"post"], @"root":data[@"root"] ?: @"", @"at":data[@"at"], @"team":data[@"team"]};
     NSString *sound = data[@"sound"];
     if (sound.length) content.sound = [UNNotificationSound soundNamed:[sound stringByAppendingPathExtension:@"caf"]];
     UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:data[@"id"] content:content trigger:nil];
@@ -83,7 +83,7 @@ void ummka_delivered_posts(const char *server, const char *user, void *context,
             if ([owner[@"server"] isEqual:installation] && [owner[@"user"] isEqual:recipient] &&
                 [owner[@"post"] length] && [owner[@"team"] length] && [owner[@"channel"] length]) {
                 [posts addObject:@{@"teamId":owner[@"team"], @"channelId":owner[@"channel"],
-                                   @"postId":owner[@"post"], @"rootId":owner[@"thread"] ?: @""}];
+                                   @"postId":owner[@"post"], @"rootId":owner[@"root"] ?: @""}];
             }
         }
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:(installation ? posts : recipients.allObjects) options:0 error:NULL];

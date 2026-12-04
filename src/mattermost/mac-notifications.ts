@@ -68,6 +68,8 @@ function observeAccount(
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
   const seen = new Set<string>();
   let pending = empty();
+  let collapsed = true;
+  let policyRevision = 0;
   type LivePost = { bulkReads: number; cleared: ClearFilter[] };
   const evaluating = new Set<LivePost>();
   let lastPost = -Infinity;
@@ -80,14 +82,12 @@ function observeAccount(
     return filters.some(
       (f) =>
         (!f.views ||
-          (!card.thread &&
-            !card.force &&
-            card.createAt <= (f.views[card.channelId] ?? -1))) &&
+          (!card.force && card.createAt <= (f.views[card.channelId] ?? -1))) &&
         (!f.post || f.post === card.postId) &&
         (!f.root || f.root === card.rootId) &&
         (!f.channel || f.channel === card.channelId) &&
-        (f.thread === undefined || f.thread === card.thread) &&
-        (!f.threadsOnly || Boolean(card.thread)) &&
+        (f.thread === undefined || f.thread === (card.rootId ?? "")) &&
+        (!f.threadsOnly || Boolean(card.rootId)) &&
         (f.through === undefined ||
           (!card.force && card.createAt <= f.through)),
     );
@@ -105,16 +105,16 @@ function observeAccount(
     }
   }
   async function readAfterBulk(card: Card, batch: LivePost, checked: number) {
-    if (!card.thread || card.force) return false;
+    if (!collapsed || !card.rootId || card.force) return false;
     while (checked !== batch.bulkReads) {
       checked = batch.bulkReads;
       const through = await threadReadTime({
-        rootId: card.thread,
+        rootId: card.rootId,
         teamId: card.deliveryTeamId,
         channelId: card.channelId,
       });
       signal.throwIfAborted();
-      if (through >= card.createAt) return true;
+      if (collapsed && through >= card.createAt) return true;
     }
     return false;
   }
@@ -126,6 +126,7 @@ function observeAccount(
     checkPosts: boolean,
     views: ClearFilter["views"],
   ) {
+    const revision = policyRevision;
     const delivered = await invoke<(Thread & { postId: string })[]>(
       "delivered_mac_posts",
       {
@@ -174,12 +175,14 @@ function observeAccount(
             continue;
           }
         }
-        if (!address.rootId || checkedThreads.has(address.rootId)) continue;
+        if (!collapsed || !address.rootId || checkedThreads.has(address.rootId))
+          continue;
         checkedThreads.add(address.rootId);
         scope = { channel: address.channelId, thread: address.rootId };
         const through = await threadReadTime(address);
         signal.throwIfAborted();
-        if (through > 0) dismiss({ ...scope, through });
+        if (revision === policyRevision && collapsed && through > 0)
+          dismiss({ ...scope, through });
       } catch (error) {
         if (error instanceof ResponseError) void releaseErrorBody(error);
         signal.throwIfAborted();
@@ -235,7 +238,12 @@ function observeAccount(
         delivered = await updateCenter(async () => {
           if (signal.aborted || cleared(content, post.cleared)) return false;
           // Release the native write queue before consulting the server.
-          if (content.thread && !content.force && checked !== post.bulkReads)
+          if (
+            collapsed &&
+            content.rootId &&
+            !content.force &&
+            checked !== post.bulkReads
+          )
             return "verify-read" as const;
           if (reading(content)) return false;
           const accepted = await invoke<boolean>("post_mac_notification", {
@@ -285,6 +293,7 @@ function observeAccount(
         const batch = pending;
         pending = empty();
         try {
+          const revision = policyRevision;
           const value = await account.connection.readDesktopUnread(
             batch.full
               ? null
@@ -296,8 +305,11 @@ function observeAccount(
             signal,
           );
           signal.throwIfAborted();
+          if (revision !== policyRevision) continue;
+          collapsed = value.collapsed;
           publish(value);
-          if (value.views) dismiss({ views: value.views });
+          if (value.views)
+            dismiss({ views: value.views, ...channelReadScope() });
           if (batch.full || batch.reconcileCards) {
             try {
               await reconcileCards(batch.full, value.views);
@@ -329,6 +341,15 @@ function observeAccount(
   }
   function schedule() {
     if (!active) void flush();
+  }
+  function channelReadScope(): ClearFilter {
+    return collapsed ? { thread: "" } : {};
+  }
+  function invalidatePolicy() {
+    policyRevision++;
+    collapsed = true;
+    pending.full = true;
+    schedule();
   }
   function dismiss(filter: ClearFilter) {
     if (signal.aborted) return;
@@ -365,12 +386,12 @@ function observeAccount(
             dismiss({
               channel: id,
               through: notice.channelTimes[id],
-              thread: "",
+              ...channelReadScope(),
             });
           }
         else if (notice.scope === "channelUnread")
           pending.channels.add(notice.channelId);
-        else {
+        else if (collapsed) {
           pending.threads = true;
           if (notice.scope === "thread")
             dismiss({
@@ -400,6 +421,8 @@ function observeAccount(
         pending.full = true;
         break;
       case "collapsePreference":
+        invalidatePolicy();
+        return;
       case "reconcile":
         pending.full = true;
         break;
@@ -412,15 +435,16 @@ function observeAccount(
     (channels, threads, viewed) => {
       for (const id of channels) pending.channels.add(id);
       pending.threads ||= threads;
-      if (threads) confirmThreadReads();
+      if (collapsed && threads) confirmThreadReads();
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
-          dismiss({ channel: id, through: time, thread: "" });
+          dismiss({ channel: id, through: time, ...channelReadScope() });
       schedule();
     },
   );
   return {
     notice,
+    invalidatePolicy,
     refreshPeers() {
       pending.peers = true;
       schedule();
@@ -506,10 +530,8 @@ export function macNotifications(locale: EntryLanguage) {
     audience(account, change) {
       const session = accounts.get(account.serverUrl);
       if (change.kind === "activeMembersChanged") session?.refreshPeers();
-      if (
-        change.kind === "policyChanged" ||
-        (change.kind === "teamDeparture" && change.own)
-      )
+      if (change.kind === "policyChanged") session?.invalidatePolicy();
+      if (change.kind === "teamDeparture" && change.own)
         session?.notice({ kind: "reconcile" });
     },
     closed(server, user, removed) {
@@ -526,17 +548,40 @@ export function macNotifications(locale: EntryLanguage) {
   return {
     listener,
     async reconcileRecipients(signal: AbortSignal) {
-      const owners = await invoke<{ server: string; user: string }[]>(
-        "delivered_mac_recipients",
+      async function retry<T>(operation: () => Promise<T>): Promise<T> {
+        let delay = 1000;
+        for (;;) {
+          signal.throwIfAborted();
+          try {
+            return await operation();
+          } catch {
+            signal.throwIfAborted();
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(finish, delay);
+              function finish() {
+                clearTimeout(timer);
+                signal.removeEventListener("abort", finish);
+                resolve();
+              }
+              signal.addEventListener("abort", finish, { once: true });
+            });
+            delay = Math.min(delay * 2, 60_000);
+          }
+        }
+      }
+      const owners = await retry(() =>
+        invoke<{ server: string; user: string }[]>("delivered_mac_recipients"),
       );
       await Promise.all(
         owners.map(({ server, user }) =>
-          writeCenter(server, user, async () => {
-            signal.throwIfAborted();
-            const current = await getCurrentAccountId(server);
-            signal.throwIfAborted();
-            if (current !== user) await clear(server, user);
-          }),
+          retry(() =>
+            writeCenter(server, user, async () => {
+              signal.throwIfAborted();
+              const current = await getCurrentAccountId(server);
+              signal.throwIfAborted();
+              if (current !== user) await clear(server, user);
+            }),
+          ),
         ),
       );
     },

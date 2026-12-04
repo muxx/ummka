@@ -126,7 +126,6 @@ export async function prepareDesktopPost(
     team: context.team,
     teamId: channel.teamId || "",
     deliveryTeamId: context.teamId,
-    thread: collapsed ? (change.rootId ?? "") : "",
     channelId: change.channelId,
     postId: change.postId,
     rootId: change.rootId,

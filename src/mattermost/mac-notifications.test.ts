@@ -22,7 +22,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   });
   const a = macNotifications("ru");
   function account(server: string, rid: number) {
-    const state = { mentions: 0, unread: false };
+    const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
     const connection = {
       rid,
@@ -141,7 +141,11 @@ test.each(["thread", "team", "root deletion", "archive"] as const)(
       rid: 1,
       lifetime: new AbortController().signal,
       subscribeDesktopReads: () => () => {},
-      readDesktopUnread: vi.fn(async () => ({ mentions: 0, unread: false })),
+      readDesktopUnread: vi.fn(async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      })),
       readPostAnchor: vi.fn(async () => ({
         post: {},
         channelId: thread.channelId,
@@ -273,7 +277,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
       readDesktopUnread: vi
         .fn(async (changes: { threads: boolean } | null) => {
           if (!changes || changes.threads) cached = count;
-          return { mentions: cached, unread: cached > 0 };
+          return { collapsed: true, mentions: cached, unread: cached > 0 };
         })
         .mockRejectedValueOnce("network"),
       readPostAnchor: vi.fn(async () => ({
@@ -562,6 +566,7 @@ test("reopening removes deleted cards and preserves unread replies without a thr
     lifetime: new AbortController().signal,
     subscribeDesktopReads: () => () => {},
     readDesktopUnread: vi.fn(async () => ({
+      collapsed: true,
       mentions: 1,
       unread: true,
       views: { c: 0 },
@@ -650,7 +655,11 @@ test.each([false, true])(
         lifetime: new AbortController().signal,
         subscribeDesktopReads: () => () => {},
         readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 200 })),
-        readDesktopUnread: async () => ({ mentions: 0, unread: false }),
+        readDesktopUnread: async () => ({
+          collapsed: true,
+          mentions: 0,
+          unread: false,
+        }),
         prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => ({
           postId,
           channelId: "c",
@@ -739,12 +748,15 @@ test("cold startup removes cards only for a confirmed missing or replaced recipi
     user: "old",
   }));
   const cleared: unknown[] = [];
+  let locked = true;
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "delivered_mac_recipients") return owners as never;
     if (name === "get_current_account_id") {
       const url = (args as { serverUrl: string }).serverUrl;
-      if (url === owners[3].server)
-        throw Error("credential storage unavailable");
+      if (url === owners[3].server) {
+        if (locked) throw Error("credential storage unavailable");
+        return null as never;
+      }
       return (
         url === owners[0].server
           ? null
@@ -758,10 +770,18 @@ test("cold startup removes cards only for a confirmed missing or replaced recipi
     return true as never;
   });
   const a = macNotifications("en");
-  await expect(
-    a.reconcileRecipients(new AbortController().signal),
-  ).rejects.toThrow("credential storage unavailable");
-  await vi.waitFor(() => expect(cleared).toEqual(owners.slice(0, 2)));
+  vi.useFakeTimers();
+  try {
+    const sweep = a.reconcileRecipients(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cleared).toEqual(owners.slice(0, 2));
+    locked = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    await sweep;
+    expect(cleared).toEqual([owners[0], owners[1], owners[3]]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the sixth post in a burst skips individual notification even if the first five were ineligible", async () => {
@@ -777,7 +797,11 @@ test("the sixth post in a burst skips individual notification even if the first 
       rid: 1,
       lifetime: new AbortController().signal,
       subscribeDesktopReads: () => () => {},
-      readDesktopUnread: async () => ({ mentions: 0, unread: false }),
+      readDesktopUnread: async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      }),
       prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) =>
         postId.startsWith("mention")
           ? {
@@ -838,4 +862,71 @@ test("the sixth post in a burst skips individual notification even if the first 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("flat history clears previously threaded replies through the channel read time", async () => {
+  const cutoff = 200;
+  let collapsed = true;
+  const clears = vi.fn();
+  const thread = { postId: "old", teamId: "t", channelId: "c", rootId: "r" };
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return [thread] as never;
+    if (name === "clear_mac_notifications") clears(args);
+    return true as never;
+  });
+  const connection = {
+    rid: 1,
+    lifetime: new AbortController().signal,
+    subscribeDesktopReads: () => () => {},
+    readDesktopUnread: async () => ({
+      collapsed,
+      mentions: 0,
+      unread: false,
+      views: { c: cutoff },
+    }),
+    readPostAnchor: async () => ({ post: {}, channelId: "c" }),
+    readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 0 })),
+  };
+  const server = "https://south.test",
+    user = "u";
+  const login = {
+    serverUrl: server,
+    userId: user,
+    connection,
+  } as unknown as AccountEventSource;
+  const { listener } = macNotifications("en");
+  listener.opened(login);
+  await vi.waitFor(() =>
+    expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
+  );
+  expect(clears).toHaveBeenCalledWith({
+    filter: { server, user, views: { c: cutoff }, thread: "" },
+  });
+  collapsed = false;
+  listener.notice(
+    login,
+    { kind: "collapsePreference", collapsed },
+    connection.lifetime,
+  );
+  await vi.waitFor(() =>
+    expect(clears).toHaveBeenCalledWith({
+      filter: { server, user, views: { c: cutoff } },
+    }),
+  );
+  listener.notice(
+    login,
+    {
+      kind: "ownReadChange",
+      scope: "channelViews",
+      channelTimes: { c: cutoff },
+    },
+    connection.lifetime,
+  );
+  await vi.waitFor(() =>
+    expect(clears).toHaveBeenCalledWith({
+      filter: { server, user, channel: "c", through: cutoff },
+    }),
+  );
+  expect(connection.readFollowedThreadState).toHaveBeenCalledOnce();
+  listener.closed(server, user, false);
 });

@@ -107,4 +107,4 @@ Use the same populated channel in both appearances. Include Cyrillic and Latin t
 
 ## macOS notifications
 
-When the window opens, verify the recipients of delivered cards against the saved login for each installation. Remove cards belonging to a confirmed missing or replaced login. If the credential store is unavailable, keep its cards. Order cleanup and delivery for the same installation and user so signing back in preserves new cards.
+When the window opens, verify the recipients of delivered cards against the saved login for each installation. Remove cards belonging to a confirmed missing or replaced login. If the credential store is unavailable, keep its cards and retry verification while the window is open. Order cleanup and delivery for the same installation and user so signing back in preserves new cards. Apply read times using the current thread preference. In flat history a channel read includes replies. With collapsed threads, use the channel read time for root posts and the thread read time for replies.
