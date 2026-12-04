@@ -361,6 +361,14 @@ test("searches members of the selected team and its joined conversations through
     type: "D",
     display_name: "zeta",
   };
+  const group = {
+    ...room,
+    id: inside,
+    name: "group-conversation",
+    team_id: "",
+    type: "G",
+    display_name: "zeta, beta",
+  };
   fixture((url) => {
     calls.push(url);
     return {
@@ -370,6 +378,7 @@ test("searches members of the selected team and its joined conversations through
             room,
             { ...room, id: remote, name: "release-notes", display_name: "" },
             dm,
+            group,
           ],
     };
   });
@@ -389,6 +398,7 @@ test("searches members of the selected team and its joined conversations through
       [channel, team, room.name, room.display_name],
       [remote, team, "release-notes", ""],
       [outside, "", dm.name, dm.display_name],
+      [inside, "", group.name, group.display_name],
     ]);
     expect(
       calls.map((url) => [
@@ -409,6 +419,42 @@ test("searches members of the selected team and its joined conversations through
       account.readSearchChannels(team, "rel", AbortSignal.abort()),
     ).rejects.toThrow();
     expect(calls).toHaveLength(3);
+  } finally {
+    await account.close();
+  }
+});
+
+test("checks empty, malformed and refused channel search responses through the signed account", async () => {
+  const names: (string | null)[] = [];
+  fixture((url) => {
+    const name = url.searchParams.get("name");
+    names.push(name);
+    if (name === "") return { body: [] };
+    if (name === "invalid")
+      return {
+        body: [
+          {
+            id: "broken",
+            type: "P",
+            team_id: team,
+            name: "invalid",
+            display_name: "Invalid",
+            delete_at: 0,
+          },
+        ],
+      };
+    return { status: 403, body: { message: "Forbidden" } };
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    await expect(account.readSearchChannels(team, "")).resolves.toEqual([]);
+    await expect(account.readSearchChannels(team, "invalid")).rejects.toThrow(
+      "Invalid Mattermost channel identity",
+    );
+    await expect(
+      account.readSearchChannels(team, "refused"),
+    ).rejects.toMatchObject({ response: { status: 403 } });
+    expect(names).toEqual(["", "invalid", "refused"]);
   } finally {
     await account.close();
   }
