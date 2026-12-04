@@ -17,7 +17,7 @@ import {
 } from "react";
 import type { ResponseError } from "../../vendor/mattermost/index.js";
 import { AppearanceMark } from "../appearance/AppearanceMark.tsx";
-import { isAndroid, isMobile } from "../build-platform.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -177,6 +177,7 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import { SearchMark } from "./SearchMark.tsx";
 import {
   SidebarActionIcon,
   SidebarActionMenu,
@@ -4032,6 +4033,43 @@ export function ChannelsWorkspace({
   const inboxRoom =
     selection && panePost ? inboxRooms?.get(panePost.channelId) : undefined;
   const displayedRoom = inbox.visible ? inboxRoom : channel;
+  const searchableRoom = inbox.visible
+    ? (inboxRoom ?? null)
+    : channelVisible && !directoryDenied && !historyDenied && !draftRoomHidden
+      ? channel
+      : null;
+  const searchShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      !event.shiftKey ||
+      event.ctrlKey === event.metaKey ||
+      !(usesMacOSOverlay ? event.metaKey : event.ctrlKey) ||
+      event.code !== "KeyF"
+    )
+      return;
+    if (document.querySelector("dialog[open]:not(.channels-search-dialog)"))
+      return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (search.dialog) {
+      search.back?.();
+      return;
+    }
+    search.openInConversation(
+      searchableRoom,
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null,
+    );
+  });
+  useEffect(() => {
+    const keyDown = (event: KeyboardEvent) => searchShortcut(event);
+    document.addEventListener("keydown", keyDown);
+    return () => document.removeEventListener("keydown", keyDown);
+  }, []);
   const displayedTitle = inbox.visible
     ? (inboxRoom && inboxRoomName(inboxRoom.id)) || ""
     : roomTitle;
@@ -5149,6 +5187,23 @@ export function ChannelsWorkspace({
                         );
                     }}
                   />
+                )}
+                {searchableRoom && (
+                  <button
+                    type="button"
+                    className="channels-icon-action pane-header-action"
+                    aria-haspopup="dialog"
+                    aria-label={searchCopy[language].conversation}
+                    data-tooltip={searchCopy[language].conversation}
+                    onClick={(event) =>
+                      search.openInConversation(
+                        searchableRoom,
+                        event.currentTarget,
+                      )
+                    }
+                  >
+                    <SearchMark />
+                  </button>
                 )}
                 <ChannelInformationButton
                   language={language}

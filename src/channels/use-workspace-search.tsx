@@ -26,6 +26,7 @@ import type { SearchPanelFocus, SearchSession } from "./SearchResultsPanel.tsx";
 import {
   changeSearchScope,
   removeSearchConditions,
+  searchChannelValue,
 } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
 import {
@@ -352,10 +353,14 @@ export function useWorkspaceSearch(
     setIssues((current) => ({ ...current, dialog: undefined }));
     setForm({ id: ++nextFormId.current, initial, slot, opener });
   }
-  function edit(slot: DraftSlot, opener: HTMLElement | null) {
+  function edit(
+    slot: DraftSlot,
+    opener: HTMLElement | null,
+    initial = slot.current ?? currentQuery(),
+  ) {
     navigation.beforeOpen?.();
     abandonDestination();
-    openForm(slot.current ?? currentQuery(), slot, opener);
+    openForm(initial, slot, opener);
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
@@ -519,6 +524,20 @@ export function useWorkspaceSearch(
       : !collapsed && entry && entry.policyKey === policyKey
         ? dismiss
         : null,
+    openInConversation(
+      room: Parameters<typeof searchChannelValue>[0] | null,
+      opener: HTMLElement | null,
+    ) {
+      if (!room) {
+        edit(retainedDraft, opener);
+        return;
+      }
+      edit({ current: null }, opener, {
+        scope: team,
+        kind: "posts",
+        terms: `in:${searchChannelValue(room)} `,
+      });
+    },
     async fromCommand(
       terms: string,
       origin: AbortSignal,

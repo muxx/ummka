@@ -4686,6 +4686,20 @@ test("global search returns to the same directory filter before leaving the cata
     name: "Find a channel",
   });
   fireEvent.change(field, { target: { value: "Des" } });
+  field.focus();
+  fireEvent.keyDown(field, {
+    code: "KeyF",
+    key: "F",
+    shiftKey: true,
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  });
+  const global = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search messages",
+  });
+  expect(global.value).toBe("");
+  fireEvent.keyDown(global, { key: "Escape" });
+  expect(document.activeElement).toBe(field);
   const search = screen.getByRole("button", { name: "Search" });
   fireEvent.click(search);
   const form = await screen.findByRole("dialog");
@@ -16782,5 +16796,50 @@ test.skipIf(!usesMacOSOverlay)(
         })
       ).value,
     ).toBe("A parked reply draft");
+  },
+);
+
+test.each([
+  ["public", {}, "General"],
+  ["private", { privateChannel: true }, "General"],
+  ["direct", { direct: "D" as const }, general],
+  ["group", { direct: "G" as const }, general],
+] as const)(
+  "the %s conversation opens the same scoped editor from its header and keyboard",
+  async (_kind, options, value) => {
+    const account = mount(true, true, options);
+    const opener = await screen.findByRole("button", {
+      name: "Search in this conversation",
+    });
+    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "local message draft" } });
+    opener.focus();
+    fireEvent.click(opener);
+    const terms = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(terms.value).toBe(`in:${value} `);
+    expect(document.activeElement).toBe(terms);
+    fireEvent.keyDown(terms, { key: "Escape" });
+    expect(document.activeElement).toBe(opener);
+    composer.focus();
+    const shortcut = {
+      code: "KeyF",
+      key: "F",
+      shiftKey: true,
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    };
+    fireEvent.keyDown(composer, { ...shortcut, isComposing: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(composer, shortcut);
+    const keyboard = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(keyboard.value).toBe(`in:${value} `);
+    fireEvent.keyDown(keyboard, { key: "Escape" });
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("local message draft");
+    expect(account.readPostSearchPage).not.toHaveBeenCalled();
   },
 );
