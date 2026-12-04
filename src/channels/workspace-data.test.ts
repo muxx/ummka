@@ -549,7 +549,7 @@ test("the live projection retains surviving blocks across recent-window replacem
     signal,
   );
   expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "before", postId: id(241) }),
+    expect.objectContaining({ kind: "latest" }),
     signal,
   );
   if (loaded.status !== "ready") throw Error("Unfilled gap");
@@ -561,6 +561,55 @@ test("the live projection retains surviving blocks across recent-window replacem
   ).page;
   expect(remaining?.posts.map((p) => Number(p.id))).toEqual(prior);
   expect(remaining?.older).toEqual({ kind: "more", postId: id(80) });
+});
+
+test("fills a split timestamp from a strictly newer cursor, and does not recheck an event already mounted below the gap", async () => {
+  const prior = page([51, 50, 30]);
+  prior.posts[0].createAt = 101;
+  prior.posts[2].type = "system_join_channel";
+  prior.gapsBefore = [id(50)];
+  const joined = page([51, 50, 40, 30]);
+  joined.posts[0] = prior.posts[0];
+  joined.posts[3] = prior.posts[2];
+  const upper = { ...prior, posts: prior.posts.slice(0, 2), gapsBefore: [] };
+  let stored: LocalChannelWindow = upper;
+  const refresh = vi.fn(async (q: { kind: string; postId?: string }) => {
+    if (q.kind === "before" && q.postId === id(51)) stored = joined;
+    return { kind: "applied" as const };
+  });
+  const account = {
+    readChannelWindow: vi.fn(async () => stored),
+    refreshChannelHistory: refresh,
+    readPostAnchor: vi.fn(),
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+  };
+  const signal = new AbortController().signal;
+  const load = () =>
+    readTimelineEdge(
+      account,
+      id(20),
+      true,
+      prior,
+      "older",
+      id(50),
+      true,
+      signal,
+    );
+  expect(await load()).toMatchObject({
+    status: "ready",
+    page: { posts: joined.posts },
+  });
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "before", postId: id(51) }),
+    signal,
+  );
+  refresh.mockClear();
+  expect(await load()).toMatchObject({
+    status: "ready",
+    page: { posts: joined.posts },
+  });
+  expect(refresh).not.toHaveBeenCalled();
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {

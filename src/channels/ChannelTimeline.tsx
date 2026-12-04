@@ -99,7 +99,7 @@ const copy = {
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
 const edgeLoading = (edges: TimelineEdgeReads) =>
-  edges.older?.status === "loading" || edges.newer?.status === "loading";
+  Object.values(edges).some((edge) => edge?.status === "loading");
 export type TimelineProps = {
   initialUnreadId?: string | null;
   manualUnreadId?: string | null;
@@ -216,34 +216,48 @@ class TimelineScroller extends Component<ScrollProps> {
       direction === "older"
         ? pane.scrollTop
         : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+    if (
+      edgeLoading(this.props.edgeReads) ||
+      (inputTarget && !chainsToChannel(pane, inputTarget, direction))
+    )
+      return;
+    const duplicate = (side: TimelineDirection, id: string) =>
+      !inputTarget &&
+      this.lastScrollEdge?.direction === side &&
+      this.lastScrollEdge.postId === id;
     const edge = this.props.page?.[direction];
-    let postId =
-      distance <= threshold && edge?.kind === "more" ? edge.postId : undefined;
+    let postId: string | undefined;
+    if (
+      distance <= threshold &&
+      edge?.kind === "more" &&
+      !this.props.edgeReads[direction] &&
+      !duplicate(direction, edge.postId)
+    )
+      postId = edge.postId;
     if (!postId && this.props.page?.gapsBefore?.length) {
       const frame = pane.getBoundingClientRect();
-      const markers = pane.querySelectorAll<HTMLElement>("[data-history-gap]");
-      for (const marker of markers) {
+      for (const marker of pane.querySelectorAll<HTMLElement>(
+        "[data-history-gap]",
+      )) {
+        const id = marker.dataset.historyGap;
+        if (!id || this.props.edgeReads[id] || duplicate("older", id)) continue;
         const rect = marker.getBoundingClientRect();
         if (rect.height && rect.bottom > frame.top && rect.top < frame.bottom) {
-          postId = marker.dataset.historyGap;
+          direction = "older";
+          postId = id;
           break;
         }
       }
     }
     if (!postId) {
-      if (!inputTarget) this.lastScrollEdge = undefined;
+      if (
+        !inputTarget &&
+        distance > threshold &&
+        !this.props.page?.gapsBefore?.length
+      )
+        this.lastScrollEdge = undefined;
       return;
     }
-    if (inputTarget && !chainsToChannel(pane, inputTarget, direction)) return;
-    if (this.props.page?.gapsBefore?.includes(postId)) direction = "older";
-    if (
-      this.props.edgeReads[direction]?.postId === postId ||
-      edgeLoading(this.props.edgeReads) ||
-      (!inputTarget &&
-        this.lastScrollEdge?.direction === direction &&
-        this.lastScrollEdge.postId === postId)
-    )
-      return;
     this.lastScrollEdge = { direction, postId };
     const focusedEdge = document.activeElement?.closest<HTMLElement>(
       `[data-channel-edge="${direction}"]`,
@@ -949,6 +963,33 @@ export function ChannelTimeline({
   const limited = Boolean(
     inaccessibleBefore || page?.firstInaccessiblePostTime,
   );
+  function gapMarker(postId: string) {
+    const read = edgeReads[postId];
+    return (
+      <div
+        className="timeline-gap"
+        data-history-gap={offline ? undefined : postId}
+      >
+        {!read ? (
+          text.gap
+        ) : read.status === "loading" ? (
+          text.loading
+        ) : (
+          <>
+            {historyPageError(locale, text.failed.older, read.reason)}{" "}
+            <button
+              type="button"
+              className="history-page-edge__action"
+              disabled={offline || edgeLoading(edgeReads)}
+              onClick={() => onReadEdge?.("older", postId)}
+            >
+              {workspaceCopy[locale].retry}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
   function boundary(direction: TimelineDirection) {
     const edge = page?.[direction];
     if (!edge || edge.kind === "end") return null;
@@ -1118,34 +1159,7 @@ export function ChannelTimeline({
         >
           {(post, continuation, hasContinuation, members) => (
             <Fragment key={post.localId ?? post.id}>
-              {page?.gapsBefore?.includes(post.id) && (
-                <div
-                  className="timeline-gap"
-                  data-history-gap={offline ? undefined : post.id}
-                >
-                  {edgeReads.older?.postId !== post.id ? (
-                    text.gap
-                  ) : edgeReads.older.status === "loading" ? (
-                    text.loading
-                  ) : (
-                    <>
-                      {historyPageError(
-                        locale,
-                        text.failed.older,
-                        edgeReads.older.reason,
-                      )}{" "}
-                      <button
-                        type="button"
-                        className="history-page-edge__action"
-                        disabled={offline || edgeLoading(edgeReads)}
-                        onClick={() => onReadEdge?.("older", post.id)}
-                      >
-                        {workspaceCopy[locale].retry}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
+              {page?.gapsBefore?.includes(post.id) && gapMarker(post.id)}
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
                 post={post}

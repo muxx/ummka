@@ -410,16 +410,39 @@ export async function readTimelineEdge(
       direction === "older"
         ? saved.posts.slice(index + 1)
         : saved.posts.slice(0, index);
-    events = eventRootIds(entered);
+    events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
     if (!online || !events.length) return { status: "ready", page: saved };
     observer?.showSaved(saved);
   }
   if (!online) return { status: "offline" };
+  // Mattermost's before/after comparison excludes the cursor's entire timestamp.
+  // For a split timestamp, fetch across it from the closest strictly later row.
+  const splitTime =
+    gap && current.posts[gapIndex + 1]?.createAt === boundary.createAt;
+  const above = splitTime
+    ? current.posts
+        .slice(0, gapIndex)
+        .reverse()
+        .find((post) => post.createAt > boundary.createAt)
+    : undefined;
+  const below =
+    splitTime && !above
+      ? current.posts
+          .slice(gapIndex + 1)
+          .find((post) => post.createAt < boundary.createAt)
+      : undefined;
   const request = {
     ...scope,
-    kind: direction === "older" ? ("before" as const) : ("after" as const),
-    postId: boundary.id,
-    perPage: channelPageSize,
+    ...(splitTime && !above && !below
+      ? { kind: "latest" as const }
+      : {
+          kind:
+            below || direction === "newer"
+              ? ("after" as const)
+              : ("before" as const),
+          postId: (above ?? below ?? boundary).id,
+        }),
+    perPage: splitTime ? localHistoryWindowLimit : channelPageSize,
   };
   const write = saved
     ? await refreshRevisitedHistory(

@@ -113,7 +113,7 @@ type EdgeRead = { postId: string } & (
   | { status: "loading" }
   | { status: "error"; reason: HistoryPageFailure }
 );
-export type TimelineEdgeReads = Partial<Record<TimelineDirection, EdgeRead>>;
+export type TimelineEdgeReads = Partial<Record<string, EdgeRead>>;
 type Status =
   | WorkspaceRead<LocalChannelWindow>["status"]
   | "unavailable"
@@ -369,7 +369,9 @@ export function createTimelineReader(
         clearPage("positionLost");
       } else {
         const { page } = result;
-        paged ||= !keepsPlace && read !== "latest";
+        paged ||=
+          !keepsPlace &&
+          (read !== "latest" || Boolean(page?.gapsBefore?.length));
         publish({
           ...state,
           page,
@@ -464,17 +466,12 @@ export function createTimelineReader(
     }
     // A publication can replace a boundary even when this reader did not request it.
     const edges = { ...next.edges };
-    for (const direction of ["older", "newer"] as const) {
-      const boundary = next.page?.[direction];
-      if (
-        (boundary?.kind !== "more" ||
-          boundary.postId !== edges[direction]?.postId) &&
-        !(
-          direction === "older" &&
-          next.page?.gapsBefore?.includes(edges[direction]?.postId ?? "")
-        )
-      )
-        delete edges[direction];
+    for (const [key, read] of Object.entries(edges)) {
+      if (key === "older" || key === "newer") {
+        const boundary = next.page?.[key];
+        if (boundary?.kind !== "more" || boundary.postId !== read?.postId)
+          delete edges[key];
+      } else if (!next.page?.gapsBefore?.includes(key)) delete edges[key];
     }
     state = { ...next, edges };
     for (const listener of listeners) listener();
@@ -534,12 +531,15 @@ export function createTimelineReader(
     });
   }
 
-  function failEdge({ direction, postId }: Edge, reason: HistoryPageFailure) {
+  function edgeKey({ direction, postId }: Edge) {
+    return state.page?.gapsBefore?.includes(postId) ? postId : direction;
+  }
+  function failEdge(edge: Edge, reason: HistoryPageFailure) {
     publish({
       ...state,
       edges: {
         ...state.edges,
-        [direction]: { postId, status: "error", reason },
+        [edgeKey(edge)]: { postId: edge.postId, status: "error", reason },
       },
     });
   }
@@ -573,7 +573,7 @@ export function createTimelineReader(
         )
           return;
         const edges = { ...state.edges };
-        if (edge) delete edges[edge.direction];
+        if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
         pending = undefined;
         checkingSavedCounts = operation;
@@ -603,7 +603,10 @@ export function createTimelineReader(
         const { direction, postId } = edge;
         publish({
           ...state,
-          edges: { ...state.edges, [direction]: { postId, status: "loading" } },
+          edges: {
+            ...state.edges,
+            [edgeKey(edge)]: { postId, status: "loading" },
+          },
         });
         const result = await readTimelineEdge(
           account,
@@ -621,7 +624,7 @@ export function createTimelineReader(
         if (result.status === "ready") {
           if (reprojectVisiblePage()) return;
           const edges = { ...state.edges };
-          delete edges[direction];
+          delete edges[edgeKey(edge)];
           if (!canShowEdge(result.page, before)) {
             // SQLite already has the requested page. Reproject the current
             // reading position instead of installing a window that evicts it.
@@ -1007,7 +1010,7 @@ export function createTimelineReader(
       projection?.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };
-        delete edges[interrupted.direction];
+        delete edges[edgeKey(interrupted)];
         publish({ ...state, edges });
       }
       try {

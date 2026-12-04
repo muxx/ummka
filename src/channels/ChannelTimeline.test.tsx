@@ -1459,6 +1459,39 @@ test("scrolling across a visible interior gap pages online and keeps offline his
   fireEvent.scroll(pane);
   expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
 });
+test("a failed visible gap keeps Retry while a second visible gap loads", () => {
+  const history = {
+    ...page(post("upper", 30), post("middle", 20), post("bottom", 10)),
+    gapsBefore: ["middle", "upper"],
+  };
+  const load = vi.fn();
+  const { container } = render(
+    <ChannelTimeline
+      {...base}
+      page={history}
+      onReadEdge={load}
+      edgeReads={{
+        middle: { postId: "middle", status: "error", reason: "server" },
+      }}
+    />,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 200),
+  );
+  for (const gap of container.querySelectorAll("[data-history-gap]"))
+    vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 80, 500, 25),
+    );
+  expect(pane.querySelector("[data-history-gap=middle] button")).toBeTruthy();
+  pane.scrollTop = 150;
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+});
 test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
   const history = page(post("first", 10), post("last", 20));
   history.older = { kind: "more", postId: "before" };

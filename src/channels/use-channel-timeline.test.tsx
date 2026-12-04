@@ -1828,6 +1828,33 @@ test("two live-end updates preserve both blocks after paging away from the unrea
   }
 });
 
+test("two live-end updates preserve an unread entry expanded by a disjoint newest page", async () => {
+  const native = account();
+  const prior = { ...page(root, old), newer: { kind: "end" as const } };
+  const current = { ...page(newer), newer: { kind: "end" as const } };
+  const both = {
+    ...page(newer, root, old),
+    newer: { kind: "end" as const },
+    gapsBefore: [newer.id],
+  };
+  native.readChannelWindow.mockImplementation(async (q) => {
+    if (q.kind === "unread") return prior;
+    if (q.kind === "latest") return current;
+    return both;
+  });
+  const view = open(native, {
+    visit: { userId: "m".repeat(26), lastViewedAt: 50 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  expect(view.result.current.page?.posts).toEqual(prior.posts);
+  view.result.current.viewport.current = viewport([root.id], true);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => native.notify(channelId));
+    expect(view.result.current.page?.posts).toEqual(both.posts);
+  }
+});
+
 test("an unavailable row moves the visit gap to the next visible row in its block", async () => {
   const local = { ...page(newer, root, old), gapsBefore: [root.id] };
   const native = account();
