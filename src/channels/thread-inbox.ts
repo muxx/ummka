@@ -142,7 +142,13 @@ export function openThreadInbox(
     Record<ThreadInboxTab, ThreadInboxPlace["position"]>
   > = {};
   const refreshNeeded = new Set<ThreadInboxTab>();
-  const requestedEarlier = new Set<ThreadInboxTab>();
+  const requestedEarlier = new Map<
+    ThreadInboxTab,
+    {
+      beforeTime: number;
+      visibleIds: Set<string>;
+    }
+  >();
   const cursors = {
     followed: new Map<string, number>(),
     unread: new Map<string, number>(),
@@ -662,46 +668,51 @@ export function openThreadInbox(
     filter: ThreadInboxTab,
     before?: string,
     refreshing = false,
+    transferFocus = false,
   ) {
     if (closed) return Promise.resolve();
     if (
       filter === "unread" &&
       !before &&
       !refreshing &&
+      !requestedEarlier.has(filter) &&
       pages.unread.status === "idle" &&
       noUnreads()
     )
       return Promise.resolve();
-    if (before) requestedEarlier.add(filter);
+    if (transferFocus && before && !requestedEarlier.has(filter)) {
+      const beforeTime = cursors[filter].get(before);
+      if (beforeTime === undefined)
+        throw Error("Unknown Mattermost thread list cursor.");
+      requestedEarlier.set(filter, {
+        beforeTime,
+        visibleIds: new Set(
+          pages[filter].rows
+            ?.filter((row) => row.post || row.removedRoot)
+            .map((row) => row.id),
+        ),
+      });
+    }
     return run(
       filter,
       async (signal) => {
         // Revalidate the entire loaded portion before replacing the visible list.
-        const extend = refreshing && requestedEarlier.has(filter);
-        const depth = refreshing
-          ? Math.max(
-              1,
-              cursors[filter].size + Number(!pages[filter].nextBefore),
-            ) + Number(extend)
-          : 1;
+        const earlier = before ? undefined : requestedEarlier.get(filter);
+        const depth =
+          refreshing || earlier
+            ? Math.max(
+                1,
+                cursors[filter].size + Number(!pages[filter].nextBefore),
+              ) + Number(Boolean(earlier))
+            : 1;
         const nextCursors = before
           ? new Map(cursors[filter])
           : new Map<string, number>();
         const observed = new Map<string, Row>();
         // Mattermost applies Before to LastReplyAt before limiting the page.
         // A remote read can move an older unread row into a refreshed page.
-        const cursor = pages[filter].nextBefore;
-        const earlierThan =
-          extend && cursor ? cursors[filter].get(cursor) : undefined;
-        const originalRows =
-          earlierThan === undefined
-            ? undefined
-            : new Set(
-                pages[filter].rows
-                  ?.filter((row) => row.post || row.removedRoot)
-                  .map((row) => row.id),
-              );
-        let reachedEarlier = earlierThan === undefined;
+        const earlierThan = earlier?.beforeTime;
+        let reachedEarlier = !earlier;
         let nextBefore = before;
         for (
           let index = 0;
@@ -723,12 +734,12 @@ export function openThreadInbox(
             },
           );
           if (signal.aborted) return;
-          if (!reachedEarlier && earlierThan !== undefined)
+          if (!reachedEarlier && earlier)
             reachedEarlier = withObservedRoots(page.items, filter).some(
               (row) =>
                 (row.post || row.removedRoot) &&
-                row.lastReplyAt < earlierThan &&
-                !originalRows?.has(row.id),
+                row.lastReplyAt < earlier.beforeTime &&
+                !earlier.visibleIds.has(row.id),
             );
           nextBefore = page.nextBefore ?? undefined;
           if (!nextBefore) break;
@@ -783,7 +794,7 @@ export function openThreadInbox(
       pending.get(filter)?.request ??
       (refreshNeeded.delete(filter)
         ? fetchPage(filter, undefined, true)
-        : page.status === "idle"
+        : page.status === "idle" || requestedEarlier.has(filter)
           ? fetchPage(filter)
           : undefined);
     const totals =
@@ -994,7 +1005,7 @@ export function openThreadInbox(
       pruneRoots();
       if (changed) publish();
     },
-    loadMore() {
+    loadMore(transferFocus = false) {
       if (!showing) return Promise.resolve();
       const page = pages[tab];
       const active = pending.get(tab);
@@ -1002,10 +1013,10 @@ export function openThreadInbox(
       if (requestedEarlier.has(tab) && refreshNeeded.delete(tab))
         return fetchPage(tab, undefined, true);
       return page.status === "ready" && page.nextBefore
-        ? fetchPage(tab, page.nextBefore)
+        ? fetchPage(tab, page.nextBefore, false, transferFocus)
         : Promise.resolve();
     },
-    retryPage() {
+    retryPage(transferFocus = false) {
       if (!showing) return Promise.resolve();
       const page = pages[tab];
       return page.status === "ready" ||
@@ -1016,6 +1027,7 @@ export function openThreadInbox(
             tab,
             page.refreshing ? undefined : (page.nextBefore ?? undefined),
             page.refreshing,
+            transferFocus,
           );
     },
     refreshTotals,

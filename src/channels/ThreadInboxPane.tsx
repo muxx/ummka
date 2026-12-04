@@ -450,7 +450,7 @@ export function ThreadInboxPane({
       !saved ||
       saved.tab !== tab ||
       page.status === "loading" ||
-      (page.status === "ready" && awaitingEarlier)
+      (!error && awaitingEarlier)
     )
       return;
     restore.current = null;
@@ -510,7 +510,8 @@ export function ThreadInboxPane({
   const showRefresh = useCollectionRefreshVisibility(refreshing);
   const offline = page.status === "network" && !online;
   function readPage(event: MouseEvent<HTMLButtonElement>) {
-    if (document.activeElement === event.currentTarget) {
+    const transferFocus = document.activeElement === event.currentTarget;
+    if (transferFocus) {
       restore.current = {
         tab,
         existing: new Set(rows.map((row) => row.id)),
@@ -519,8 +520,8 @@ export function ThreadInboxPane({
       };
       edge.current?.focus({ preventScroll: true });
     }
-    if (error) void model.retryPage();
-    else void model.loadMore();
+    if (error) void model.retryPage(transferFocus);
+    else void model.loadMore(transferFocus);
   }
   return (
     <div className="thread-inbox">

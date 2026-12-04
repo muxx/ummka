@@ -336,6 +336,51 @@ test("keyboard pagination retains the focus transfer when the refreshing socket 
   }
 });
 
+test.each(["read", "unfollow", "follow"] as const)(
+  "a local %s confirmation resumes the requested earlier page and its keyboard focus",
+  async (action) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "First"), lastReplyAt: 40 };
+    const denied = { ...item("r", "Unavailable discussion"), lastReplyAt: 45 };
+    const newer = { ...item("n", "Newer"), lastReplyAt: 50 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    read
+      .mockResolvedValueOnce({ items: [denied, first], nextBefore: first.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [], nextBefore: null };
+      })
+      .mockResolvedValueOnce({ items: [newer, denied], nextBefore: denied.id })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    await act(() => model.show("followed"));
+    act(() => model.revokeRoot(denied.id));
+    const button = screen.getByRole("button", {
+      name: "Show earlier discussions",
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    try {
+      await act(() => {
+        if (action === "follow") return model.confirmFollow();
+        if (action === "unfollow") return model.confirmUnfollow(first.id);
+        return model.confirmRead({ ...first, lastViewedAt: 50 });
+      });
+      const row = screen.getByRole("button", { name: /Earlier discussion/ });
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      expect(
+        screen.queryByRole("button", { name: /Unavailable discussion/ }),
+      ).toBeNull();
+    } finally {
+      await act(async () => release());
+    }
+  },
+);
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },
