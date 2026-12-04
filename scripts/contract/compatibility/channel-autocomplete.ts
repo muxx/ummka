@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
   type AutocompleteUsersRequest,
   Configuration,
+  PostsApi,
   ResponseError,
   type User,
   UsersApi,
@@ -183,7 +184,26 @@ export async function checkChannelAutocomplete(
   const anonymous = new UsersApi(new Configuration({ basePath }));
   await assert.rejects(anonymous.autocompleteUsers(query(open)), status(401));
 
+  const posts = new PostsApi(
+    new Configuration({ basePath, accessToken: signed }),
+  );
+  const marker = "ummkaconversationsearch";
+  const expected = new Map<string, string>();
+  for (const id of [direct, group]) {
+    const post = await posts.createPost({
+      createPostRequest: { channelId: id, message: marker },
+    });
+    assert.ok(post.id);
+    expected.set(id, post.id);
+  }
+  for (const [id, postId] of expected) {
+    const result = await posts.searchPosts({
+      teamId: currentTeam,
+      searchPostsRequest: { terms: `in:${id} ${marker}`, isOrSearch: false },
+    });
+    assert.deepEqual(result.order, [postId]);
+  }
   console.log(
-    `Mattermost ${version} verified signed scoped user autocomplete for open/private/D/G, ordered in/out buckets, absent and empty fields, per-bucket limit and denied access without posting.`,
+    `Mattermost ${version} verified signed scoped user autocomplete for open/private/D/G, ordered in/out buckets, absent and empty fields, per-bucket limit and denied access, plus searches scoped to the exact direct and group conversation IDs.`,
   );
 }

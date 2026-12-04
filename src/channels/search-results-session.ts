@@ -1,5 +1,6 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "../mattermost/account-search.ts";
+import { mattermostSearchTerms } from "./search-conditions.ts";
 
 type Account = ReturnType<typeof accountSearch>;
 type Query = Omit<Parameters<Account["readPostSearchPage"]>[0], "page">;
@@ -107,7 +108,7 @@ function resultTab<Row extends { id: string }>(
 }
 
 export function openSearchResults(account: Account, request: Query) {
-  const query = { ...request };
+  const query = { ...request, terms: mattermostSearchTerms(request.terms) };
   const listeners = new Set<() => void>();
   let selected: Kind = "posts",
     closed = false;

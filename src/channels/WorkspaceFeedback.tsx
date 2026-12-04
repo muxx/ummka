@@ -119,11 +119,7 @@ export function WorkspaceFeedback({
 }) {
   return (
     <>
-      <div
-        role="status"
-        aria-atomic="true"
-        className="post-action-announcement"
-      >
+      <div role="status" aria-atomic="true" className="workspace-announcement">
         {!hidden && announcement && (
           <span key={announcement.sequence}>{announcement.message}</span>
         )}

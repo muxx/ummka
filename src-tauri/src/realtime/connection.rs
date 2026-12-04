@@ -45,6 +45,7 @@ impl std::error::Error for EventConnectionError {}
 pub struct EventSettings<'a> {
     pub websocket_url: Option<&'a str>,
     pub secure_port: Option<u16>,
+    pub posted_ack: bool,
 }
 
 impl EventSettings<'_> {
@@ -91,6 +92,9 @@ impl EventSettings<'_> {
                 "sequence_number",
                 &applied.map_or(0, EventCursor::next_sequence).to_string(),
             );
+        if self.posted_ack {
+            endpoint.query_pairs_mut().append_pair("posted_ack", "true");
+        }
         let mut request = Request::new(Method::GET, endpoint);
         *request.version_mut() = reqwest::Version::HTTP_11;
         Ok(request)
@@ -196,6 +200,16 @@ impl<S: Sink<Message> + Unpin> EventWriter<S> {
         self.send_action(|seq| serde_json::json!({"seq": seq, "action": "ping"}))
             .await
     }
+    pub(super) async fn send_notification_receipt(
+        &mut self,
+        data: &super::NotificationReceipt,
+    ) -> Result<i64, EventConnectionError> {
+        self.send_action(
+            |seq| serde_json::json!({"seq":seq,"action":"posted_notify_ack","data":data}),
+        )
+        .await
+    }
+
     pub(super) async fn send_typing(
         &mut self,
         channel_id: &str,
@@ -284,6 +298,7 @@ mod tests {
             let request = EventSettings {
                 websocket_url: explicit,
                 secure_port: port,
+                ..Default::default()
             }
             .request(&base_url, None)
             .unwrap();
@@ -313,6 +328,7 @@ mod tests {
             let settings = EventSettings {
                 websocket_url: Some(other),
                 secure_port: None,
+                ..Default::default()
             };
             assert_eq!(
                 settings.request(&base, None).unwrap_err(),
@@ -322,7 +338,8 @@ mod tests {
         assert_eq!(
             EventSettings {
                 websocket_url: Some(""),
-                secure_port: Some(8443)
+                secure_port: Some(8443),
+                ..Default::default()
             }
             .request(&base, None)
             .unwrap_err(),

@@ -38,6 +38,7 @@ impl ClientEventAddress {
         let settings = EventSettings {
             websocket_url: Some(url),
             secure_port,
+            ..Default::default()
         };
         if settings.request(base, None).is_ok() {
             EventRoute::SameInstallation

@@ -414,6 +414,7 @@ function mount(
       }),
     readRecentTeamSearches: vi.fn(async () => []),
     rememberTeamSearch: vi.fn(async () => true),
+    readSearchChannels: vi.fn<Connection["readSearchChannels"]>(),
     readSearchTimezone: vi.fn(async () => "UTC"),
     readPostSearchPage: vi.fn<Connection["readPostSearchPage"]>(async () => ({
       items: [
@@ -1159,7 +1160,7 @@ test("search results keep the underlying thread selected until the user returns 
   expect(await within(pane).findByText(reply.message)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByRole("searchbox"), {
+  fireEvent.change(dialog.getByRole("combobox"), {
     target: { value: "fixture" },
   });
   fireEvent.click(dialog.getByRole("button", { name: "Search" }));
@@ -1210,14 +1211,14 @@ test.each(["/search", "/search fixture"])(
     if (command === "/search") {
       await act(async () => write.resolve());
       const editor = within(await screen.findByRole("dialog"));
-      fireEvent.keyDown(editor.getByRole("searchbox"), { key: "Escape" });
+      fireEvent.keyDown(editor.getByRole("combobox"), { key: "Escape" });
       expect(document.activeElement).toBe(reply);
       return;
     }
     fireEvent.click(header);
     const previous = within(await screen.findByRole("dialog"));
     fireEvent.click(previous.getByRole("button", { name: "Files" }));
-    fireEvent.change(previous.getByRole("searchbox"), {
+    fireEvent.change(previous.getByRole("combobox"), {
       target: { value: "separate header draft" },
     });
     await act(async () => write.resolve());
@@ -1225,7 +1226,7 @@ test.each(["/search", "/search fixture"])(
       expect(account.readSearchTimezone).toHaveBeenCalledOnce(),
     );
     const pending = within(screen.getByRole("dialog"));
-    expect(pending.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    expect(pending.getByRole<HTMLInputElement>("combobox").value).toBe(
       "fixture",
     );
     expect(
@@ -1238,7 +1239,7 @@ test.each(["/search", "/search fixture"])(
     await screen.findByText("Found in search");
     fireEvent.click(header);
     const restored = within(await screen.findByRole("dialog"));
-    expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    expect(restored.getByRole<HTMLInputElement>("combobox").value).toBe(
       "separate header draft",
     );
     expect(
@@ -3103,7 +3104,7 @@ async function enterSearch() {
   const trigger = screen.getByRole("button", { name: "Search" });
   fireEvent.click(trigger);
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByRole("searchbox"), {
+  fireEvent.change(dialog.getByRole("combobox"), {
     target: { value: "winter" },
   });
   fireEvent.click(dialog.getByRole("button", { name: "Search" }));
@@ -3144,7 +3145,7 @@ test("one return at a time preserves search, thread and channel, including each 
   });
   fireEvent.click(editQuery);
   const form = within(await screen.findByRole("dialog"));
-  fireEvent.change(form.getByRole("searchbox"), {
+  fireEvent.change(form.getByRole("combobox"), {
     target: { value: "unsubmitted" },
   });
   expect(androidBack).toBe(activeBack);
@@ -3213,7 +3214,7 @@ test("canceling a pending search edit and the account dialog leaves the channel 
         finish = resolve;
       }),
   );
-  fireEvent.change(form.getByRole("searchbox"), {
+  fireEvent.change(form.getByRole("combobox"), {
     target: { value: "pending" },
   });
   fireEvent.click(form.getByRole("button", { name: "Search" }));
@@ -4490,6 +4491,37 @@ test.each(["denied", "refused"] as const)(
   },
 );
 
+test("a direct search suggestion uses the known partner name before searching", async () => {
+  const partner = channelProfile({
+    id: "v".repeat(26),
+    username: "vera",
+    firstName: "Vera Visible",
+  });
+  const account = mount(true, true, {
+    directProfile: partner,
+    contents: { message: "Ask @vera" },
+  });
+  await screen.findByRole("button", { name: "@Vera Visible" });
+  const id = "d".repeat(26);
+  account.readSearchChannels.mockResolvedValue([
+    {
+      id,
+      teamId: "",
+      kind: "D",
+      name: userId + "__" + partner.id,
+      displayName: "vera",
+      deleteAt: 0,
+    },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const input = dialog.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(input, { target: { value: "in:v" } });
+  fireEvent.click(await dialog.findByRole("option", { name: "Vera Visible" }));
+  expect(input.value).toBe("in:" + id + " ");
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
 test("the search result keeps one action with the confirmed display name, and highlights the authored login", async () => {
   const vera = channelProfile({
     id: "v".repeat(26),
@@ -4744,6 +4776,20 @@ test("global search returns to the same directory filter before leaving the cata
     name: "Find a channel",
   });
   fireEvent.change(field, { target: { value: "Des" } });
+  field.focus();
+  fireEvent.keyDown(field, {
+    code: "KeyF",
+    key: "F",
+    shiftKey: true,
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  });
+  const global = await screen.findByRole<HTMLInputElement>("combobox", {
+    name: "Search messages",
+  });
+  expect(global.value).toBe("");
+  fireEvent.keyDown(global, { key: "Escape" });
+  expect(document.activeElement).toBe(field);
   const search = screen.getByRole("button", { name: "Search" });
   fireEvent.click(search);
   const form = await screen.findByRole("dialog");
@@ -6948,7 +6994,7 @@ test("a followed thread loaded behind the search dialog stays unread until the r
   );
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const search = await screen.findByRole("dialog");
-  await within(search).findByRole("searchbox");
+  await within(search).findByRole("combobox");
   await act(async () => {
     release();
   });
@@ -7359,7 +7405,7 @@ test.each([
       name: search ? "Search" : /^Team menu,/,
     });
     const dialog = {
-      name: search ? "What are you looking for?" : "Teams and servers",
+      name: search ? "Search messages" : "Teams and servers",
     };
     fireEvent.click(opener);
     if (!search)
@@ -15637,7 +15683,7 @@ test("a successful discussion mark preserves the visible error for another row",
   await act(async () => succeeded.resolve());
   expect(
     (await screen.findByText("Marked as unread.")).closest(
-      ".post-action-announcement",
+      ".workspace-announcement",
     ),
   ).toBeTruthy();
   expect(error.isConnected).toBe(true);
@@ -17407,5 +17453,70 @@ test.skipIf(!usesMacOSOverlay)(
         })
       ).value,
     ).toBe("A parked reply draft");
+  },
+);
+
+test("the conversation shortcut leaves Quick Switch in control", async () => {
+  mount(true, true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Find a channel" }),
+  );
+  const chooser = await screen.findByRole("dialog", { name: "Find a channel" });
+  const field = within(chooser).getByRole("combobox");
+  fireEvent.keyDown(field, {
+    code: "KeyF",
+    key: "F",
+    shiftKey: true,
+    metaKey: usesMacOSOverlay,
+    ctrlKey: !usesMacOSOverlay,
+  });
+  expect(screen.getAllByRole("dialog")).toEqual([chooser]);
+  expect(document.activeElement).toBe(field);
+});
+test.each([
+  ["public", {}, "General"],
+  ["private", { privateChannel: true }, "General"],
+  ["direct", { direct: "D" as const }, general],
+  ["group", { direct: "G" as const }, general],
+] as const)(
+  "the %s conversation opens the same scoped editor from its header and keyboard",
+  async (_kind, options, value) => {
+    const account = mount(true, true, options);
+    const opener = await screen.findByRole("button", {
+      name: "Search in this conversation",
+    });
+    const composer = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(composer, { target: { value: "local message draft" } });
+    opener.focus();
+    fireEvent.click(opener);
+    const terms = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(terms.value).toBe(`in:${value} `);
+    expect(document.activeElement).toBe(terms);
+    fireEvent.keyDown(terms, { key: "Escape" });
+    expect(document.activeElement).toBe(opener);
+    composer.focus();
+    const shortcut = {
+      code: "KeyF",
+      key: "F",
+      shiftKey: true,
+      metaKey: usesMacOSOverlay,
+      ctrlKey: !usesMacOSOverlay,
+    };
+    fireEvent.keyDown(composer, { ...shortcut, isComposing: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(composer, shortcut);
+    const keyboard = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(keyboard.value).toBe(`in:${value} `);
+    fireEvent.change(keyboard, { target: { value: "on:2024-02-2" } });
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(keyboard, shortcut);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("local message draft");
+    expect(account.readPostSearchPage).not.toHaveBeenCalled();
   },
 );

@@ -28,6 +28,7 @@ import { DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
+import { nextSuggestionIndex } from "./suggestion-index.ts";
 import {
   type ChannelChoice,
   channelChoiceCopy,
@@ -631,13 +632,10 @@ export function useComposerSuggestions({
       }
       return true;
     }
-    if (selected < 0 || !["ArrowDown", "ArrowUp"].includes(event.key))
-      return false;
-
+    if (selected < 0) return false;
+    const index = nextSuggestionIndex(event.key, selected, options.length);
+    if (index === null) return false;
     event.preventDefault();
-    const index =
-      (selected + (event.key === "ArrowDown" ? 1 : -1) + options.length) %
-      options.length;
     setCursor(optionCursor(options[index], index));
     return true;
   }

@@ -6,6 +6,15 @@ use tauri::{AppHandle, RunEvent, Runtime, State};
 pub(crate) struct Delivery {
     id: String,
     href: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipient: Option<Recipient>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Recipient {
+    server_url: String,
+    user_id: String,
 }
 
 #[derive(Serialize)]
@@ -62,6 +71,25 @@ fn canonical_link(url: &tauri::Url) -> Option<String> {
 impl ChannelsLinks {
     /// Accept only the address itself. Authentication callbacks with parameters never reach the view.
     fn offer(&self, url: &tauri::Url) -> Result<bool, ()> {
+        self.enqueue(url, None)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn offer_notification(
+        &self,
+        url: &tauri::Url,
+        account: &crate::sessions::Account,
+    ) -> Result<bool, ()> {
+        self.enqueue(
+            url,
+            Some(Recipient {
+                server_url: account.installation().to_string(),
+                user_id: account.user_id().to_string(),
+            }),
+        )
+    }
+
+    fn enqueue(&self, url: &tauri::Url, recipient: Option<Recipient>) -> Result<bool, ()> {
         let Some(href) = canonical_link(url) else {
             return Ok(false);
         };
@@ -71,7 +99,11 @@ impl ChannelsLinks {
         }
         state.last_id = state.last_id.checked_add(1).ok_or(())?;
         let id = state.last_id.to_string();
-        state.links.push_back(Delivery { id, href });
+        state.links.push_back(Delivery {
+            id,
+            href,
+            recipient,
+        });
         Ok(true)
     }
 }

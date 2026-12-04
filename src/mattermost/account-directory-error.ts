@@ -39,6 +39,12 @@ export function releaseErrorBody(error: ResponseError) {
     return error.response.body?.cancel().catch(() => {});
 }
 
+/** For callers that inspect the status but do not consume the response body. */
+export function rethrowWithoutBody(error: unknown): never {
+  if (error instanceof ResponseError) void releaseErrorBody(error);
+  throw error;
+}
+
 export async function atDirectoryStep<T>(
   step: Step,
   operation: () => T | Promise<T>,

@@ -105,7 +105,11 @@ const namedHref = (id: string, team: string, channel = "design") =>
   `${base}/${team}/channels/${channel}/${id}`;
 const foreign = "https://outside.example.test/private/path";
 const unsupported = `${base}/winter/threads/${"s".repeat(26)}`;
-type QueueItem = { id: string; href: string };
+type QueueItem = {
+  id: string;
+  href: string;
+  recipient?: { serverUrl: string; userId: string };
+};
 let queue: QueueItem[],
   acks: { id: string; row: string | undefined; thread: boolean }[],
   wake: (() => void) | undefined,
@@ -217,6 +221,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === "read_desktop_window_chrome")
       return { mode: "windowed", revision: 1 };
+    if (cmd === "delivered_mac_recipients") return [];
     if (cmd === "list_installations") return [...saved];
     if (cmd === "read_installation_selection")
       return { selected, installations: [...saved] };
@@ -297,16 +302,8 @@ test("cold root waits until the focused row enters the actual viewport; the next
 test.each([false, true])(
   "cold link switches accounts and releases connections at the platform boundary (resolved before switch: %s)",
   async (beforeSwitch) => {
-    const releaseInbox = deferred();
+    const releaseInbox = holdSystemInbox();
     const releaseOld = deferred();
-    const native = vi.mocked(invoke);
-    const originalInvoke = native.getMockImplementation();
-    if (!originalInvoke) throw Error("Missing system-link fixture");
-    native.mockImplementationOnce(async (cmd, args) => {
-      expect(cmd).toBe("pending_channels_link");
-      await releaseInbox.promise;
-      return originalInvoke(cmd, args);
-    });
     queue.push({ id: "cold-switch", href: href(root.id, nested) });
     const { account, view } = boot();
     const open = vi.mocked(openAccountRestConnection);
@@ -363,16 +360,8 @@ test.each([
 ] as const)(
   "cold link uses the correct saved connection (%s)",
   async (timing) => {
-    const inbox = deferred();
+    const inbox = holdSystemInbox();
     const slowRead = deferred();
-    const native = vi.mocked(invoke);
-    const originalInvoke = native.getMockImplementation();
-    if (!originalInvoke) throw Error("Missing native inbox");
-    native.mockImplementationOnce(async (cmd, args) => {
-      expect(cmd).toBe("pending_channels_link");
-      await inbox.promise;
-      return originalInvoke(cmd, args);
-    });
     const delivery = "cold-link-under-lock";
     const destination = timing === "same account" ? base : nested;
     if (destination === base) saved = [base];
@@ -7264,6 +7253,33 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
+test("a Mac banner opens the post under the recorded login when the team path is another saved installation", async () => {
+  saved = [base, base + "/winter"];
+  queue.push({
+    id: "notification",
+    href: base + "/winter/pl/" + root.id,
+    recipient: { serverUrl: base, userId: user },
+  });
+  const { account } = boot();
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "notification", row: root.id, thread: false }]),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledWith(
+    root.id,
+    expect.anything(),
+  );
+});
+test("a Mac banner for a former login is rejected before fetching a post", async () => {
+  queue.push({
+    id: "stale",
+    href: href(root.id),
+    recipient: { serverUrl: base, userId: "x".repeat(26) },
+  });
+  const { account } = boot();
+  await screen.findByText("This message is unavailable.");
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+});
 test.skipIf(!usesMacOSOverlay)(
   "an unreadable selected login still opens the other signed server",
   async () => {

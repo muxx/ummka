@@ -565,6 +565,8 @@ export function fixture({
       firstInaccessiblePostTime: 0,
     })),
     refreshChannelHistory: vi.fn().mockResolvedValue({ kind: "applied" }),
+    subscribeDesktopReads: () => () => {},
+    readDesktopUnread: async () => ({ mentions: 0, unread: false }),
     observeChannelEvents: vi.fn<Account["observeChannelEvents"]>(
       async () => {},
     ),
@@ -607,7 +609,7 @@ export async function search(allTeams = false, terms = "window") {
     const list = await screen.findByRole("listbox", { name: "Search in" });
     fireEvent.click(within(list).getByRole("option", { name: "All teams" }));
   }
-  fireEvent.change(form.getByRole("searchbox"), {
+  fireEvent.change(form.getByRole("combobox"), {
     target: { value: terms },
   });
   fireEvent.click(form.getByRole("button", { name: "Search" }));

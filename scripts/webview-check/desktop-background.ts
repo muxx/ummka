@@ -67,6 +67,10 @@ export async function checkDesktopBackground(
   fireEvent.input(replyDraft, { target: { value: "Keep the reply draft" } });
   const offset = () =>
     previous.getBoundingClientRect().top - replies.getBoundingClientRect().top;
+  // Measure the reading position after WebKit has laid out the edited composer and the reply pane.
+  await new Promise<void>((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done())),
+  );
   const before = offset();
   if (
     before >= replies.clientHeight ||
@@ -80,9 +84,9 @@ export async function checkDesktopBackground(
     Object.defineProperty(navigator, "onLine", { configurable: true, value });
     window.dispatchEvent(new Event(value ? "online" : "offline"));
   }
-  function checkReading() {
+  function checkReading(phase: string) {
     if (!replies.contains(previous) || Math.abs(offset() - before) > 1)
-      throw Error(`The visible reply moved ${offset() - before}px`);
+      throw Error(`The visible reply moved ${offset() - before}px ${phase}`);
     if (
       draft.value !== "Keep the channel draft" ||
       replyDraft.value !== "Keep the reply draft"
@@ -103,7 +107,7 @@ export async function checkDesktopBackground(
     )
       throw Error("The hidden reply did not keep its unread boundary");
     await waitForNativeMinimize(native, true);
-    checkReading();
+    checkReading("while minimized");
     await control("background-hidden-applied");
     try {
       online(false);
@@ -122,7 +126,7 @@ export async function checkDesktopBackground(
     }
     return { newReply, divider };
   });
-  checkReading();
+  checkReading("after restore");
   if (
     thread.getByRole("separator", { name: "Unread replies" }) !== divider ||
     thread.getAllByText(/^Reply received while minimized/).length !== 1 ||

@@ -14,6 +14,7 @@ import {
 import {
   type atDirectoryStep,
   DirectoryValueError,
+  releaseErrorBody,
 } from "./account-directory-error.ts";
 import {
   assertAccountPreference,
@@ -39,6 +40,7 @@ export async function readDirectory<T>(
 ): Promise<T> {
   signal?.throwIfAborted();
   const pending = new Set<AbortController>();
+  let failed = false;
   function cancel(reason: unknown) {
     for (const controller of pending) controller.abort(reason);
   }
@@ -50,6 +52,12 @@ export async function readDirectory<T>(
     pending.add(controller);
     try {
       return await send({ signal: controller.signal });
+    } catch (error) {
+      // Promise.all propagates its first rejection. No caller receives the others.
+      if ((failed || signal?.aborted) && error instanceof ResponseError)
+        void releaseErrorBody(error);
+      failed = true;
+      throw error;
     } finally {
       pending.delete(controller);
     }
@@ -60,6 +68,8 @@ export async function readDirectory<T>(
     return result;
   } catch (error) {
     cancel(error);
+    if (signal?.aborted && error instanceof ResponseError)
+      void releaseErrorBody(error);
     throw signal?.aborted ? signal.reason : error;
   } finally {
     signal?.removeEventListener("abort", abort);
@@ -256,7 +266,10 @@ async function emptyChannelList(error: unknown): Promise<Channel[]> {
       .clone()
       .json()
       .catch(() => null);
-    if (body?.id === "app.channel.get_channels.not_found.app_error") return [];
+    if (body?.id === "app.channel.get_channels.not_found.app_error") {
+      void releaseErrorBody(error);
+      return [];
+    }
   }
   throw error;
 }

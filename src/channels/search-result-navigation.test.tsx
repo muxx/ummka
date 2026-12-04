@@ -600,7 +600,7 @@ test("empty messages and files keep the ordinary query editor available", async 
   fireEvent.click(edit);
   const field = within(
     await screen.findByRole("dialog"),
-  ).getByRole<HTMLInputElement>("searchbox");
+  ).getByRole<HTMLInputElement>("combobox");
   expect(field.value).toBe("window");
   await waitFor(() => expect(document.activeElement).toBe(field));
   const longQuery = "запросбезпробелов".repeat(14);
@@ -776,9 +776,7 @@ test("a result in another team keeps the all-team search and restores its exact 
     name: /Edit search, window/i,
   });
   fireEvent.click(edit);
-  const input = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
-  );
+  const input = within(await screen.findByRole("dialog")).getByRole("combobox");
   fireEvent.change(input, { target: { value: "refinement to retain" } });
   fireEvent.keyDown(input, { key: "Escape" });
   fireEvent.click(
@@ -832,7 +830,7 @@ test("a result in another team keeps the all-team search and restores its exact 
   ).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: /Edit search, window/i }));
   const editor = within(await screen.findByRole("dialog"));
-  expect(editor.getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(editor.getByRole<HTMLInputElement>("combobox").value).toBe(
     "refinement to retain",
   );
 });
@@ -849,9 +847,7 @@ test("finishing an all-team search in another team preserves that team's draft",
   }
   await switchTeam("Winter", "Summer");
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  const draft = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
-  );
+  const draft = within(await screen.findByRole("dialog")).getByRole("combobox");
   fireEvent.change(draft, { target: { value: "summer draft" } });
   fireEvent.keyDown(draft, { key: "Escape" });
   await switchTeam("Summer", "Winter");
@@ -866,7 +862,7 @@ test("finishing an all-team search in another team preserves that team's draft",
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const restored = within(
     await screen.findByRole("dialog"),
-  ).getByRole<HTMLInputElement>("searchbox");
+  ).getByRole<HTMLInputElement>("combobox");
   expect(restored.value).toBe("summer draft");
 });
 
@@ -1736,6 +1732,73 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
   await screen.findByText(root.message);
   expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
 });
+
+test("the header and shortcut scope a conversation reached from Saved messages", async () => {
+  fixture();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Saved root preview/ }),
+  );
+  await screen.findByRole("button", { name: "Back to saved messages" });
+  const opener = await screen.findByRole("button", {
+    name: "Search in this conversation",
+  });
+  for (const action of ["header", "shortcut"]) {
+    if (action === "header") fireEvent.click(opener);
+    else
+      fireEvent.keyDown(opener, {
+        key: "F",
+        code: "KeyF",
+        shiftKey: true,
+        metaKey: buildPlatform.usesMacOSOverlay,
+        ctrlKey: !buildPlatform.usesMacOSOverlay,
+      });
+    const field = await screen.findByRole<HTMLInputElement>("combobox", {
+      name: "Search messages",
+    });
+    expect(field.value).toBe("in:Design ");
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(
+      screen.getByRole("button", { name: "Back to saved messages" }),
+    ).toBeTruthy();
+  }
+});
+
+test.each(["cancel", "failure"])(
+  "retains the Saved return route when search preparation ends in %s",
+  async (outcome) => {
+    const { account } = fixture();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Saved root preview/ }),
+    );
+    const back = { name: "Back to saved messages" };
+    await screen.findByRole("button", back);
+    const opener = screen.getByRole("button", {
+      name: "Search in this conversation",
+    });
+    const pending = pendingResult<string>();
+    account.readSearchTimezone.mockReturnValueOnce(pending.promise);
+    fireEvent.click(opener);
+    const form = within(await screen.findByRole("dialog"));
+    fireEvent.click(form.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(account.readSearchTimezone).toHaveBeenCalled());
+    if (outcome === "failure") {
+      await act(async () => pending.reject(Error("unavailable")));
+      await form.findByRole("alert");
+    }
+    fireEvent.click(form.getByRole("button", { name: "Close search" }));
+    if (outcome === "cancel") await act(async () => pending.resolve("UTC"));
+    expect(document.activeElement).toBe(opener);
+    expect(account.readPostSearchPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", back));
+    await screen.findByRole("complementary", { name: "Saved messages" });
+  },
+);
 
 test.each([root, reply])(
   "opens a saved root or collapsed reply by ID, then returns to its scroll position and channel draft $id",

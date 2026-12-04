@@ -45,7 +45,19 @@ const captions = {
   },
 };
 
-export function channelUnreadCounts(c: Channel, crt: boolean) {
+export function channelUnreadCounts(
+  c: Pick<
+    Channel,
+    | "totalMsgCountRoot"
+    | "totalMsgCount"
+    | "msgCountRoot"
+    | "msgCount"
+    | "mentionCountRoot"
+    | "mentionCount"
+    | "muted"
+  >,
+  crt: boolean,
+) {
   const total = crt ? c.totalMsgCountRoot : c.totalMsgCount;
   const read = crt ? c.msgCountRoot : c.msgCount;
   const messages =

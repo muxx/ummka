@@ -1,0 +1,29 @@
+#import "../../src-tauri/native/notifications/NotificationFilter.h"
+#include <assert.h>
+
+int main(void) {
+    @autoreleasepool {
+        NSDictionary *oldRead = @{@"server":@"south", @"user":@"old", @"views":@{@"c":@150}};
+        NSDictionary *oldCard = @{@"server":@"south", @"user":@"old", @"channel":@"c", @"at":@100, @"thread":@""};
+        NSDictionary *newCard = @{@"server":@"south", @"user":@"new", @"channel":@"c", @"at":@90, @"thread":@""};
+        assert(ummka_matches_card(oldCard, oldRead));
+        assert(!ummka_matches_card(newCard, oldRead));
+        NSMutableDictionary *joined = oldCard.mutableCopy;
+        joined[@"channel"] = @"joined-after-snapshot";
+        assert(!ummka_matches_card(joined, oldRead));
+
+        NSDictionary *deleted = @{@"server":@"south", @"user":@"old", @"channel":@"c", @"root":@"r"};
+        NSMutableDictionary *reply = oldCard.mutableCopy;
+        reply[@"root"] = @"r";
+        assert(ummka_matches_card(reply, deleted));
+        reply[@"thread"] = @"r";
+        assert(ummka_matches_card(reply, deleted));
+        assert(!ummka_matches_card(oldCard, deleted));
+        NSMutableDictionary *threadedRead = oldRead.mutableCopy;
+        threadedRead[@"thread"] = @"";
+        assert(!ummka_matches_card(reply, threadedRead));
+        assert(ummka_matches_card(reply, oldRead));
+        reply[@"at"] = @151;
+        assert(!ummka_matches_card(reply, oldRead));
+    }
+}

@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 import { test } from "node:test";
+import { accountFollowedThreads } from "../../src/mattermost/account-followed-threads.ts";
 import { accountChannelAudience } from "../../src/mattermost/channel-audience.ts";
 import { parseChannelsLink } from "../../src/mattermost/channels-link.ts";
+import { accountDesktopUnread } from "../../src/mattermost/desktop-unread.ts";
 import {
   readGroupLinkDestination,
   readNamedChannelDestination,
@@ -28,7 +30,8 @@ import {
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
 import { respondToAccount } from "./account.ts";
 import { startFixture } from "./fixture.ts";
-import { respondToWorkspace } from "./workspace.ts";
+import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
+import { dockSnapshotVisits, respondToWorkspace } from "./workspace.ts";
 
 test("the signed WebView fixture distinguishes ID omission from exact refusal", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "ummka-fixture-profile-batches-"));
@@ -296,4 +299,71 @@ test("the native system-link fixture binds the signed named channel and its exac
   ];
   for (const headers of refusedHeaders)
     assert.equal((await fetch(nameRoute, { headers })).status, 400);
+});
+
+test("the thread inbox serves exact signed channel and member reads for the Dock", async (t) => {
+  const unexpected = async () => {
+    throw Error("Unexpected native input");
+  };
+  const serve = threadInboxWindowFixture(
+    () => false,
+    unexpected,
+    unexpected,
+    unexpected,
+    unexpected,
+    unexpected,
+  );
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!(await serve(req, res, url))) res.writeHead(404).end();
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/inbox-window/api/v4`;
+  const init = { headers: { Authorization: "Bearer fixture-browser-action" } };
+  const id = "c".repeat(26);
+  assert.equal(
+    (await (await fetch(`${base}/channels/${id}`, init)).json()).id,
+    id,
+  );
+  const member = await (
+    await fetch(`${base}/channels/${id}/members/me`, init)
+  ).json();
+  assert.equal(member.channel_id, id);
+  assert.equal(member.user_id, "f".repeat(26));
+});
+
+test("the Dock can read the other team advertised by the workspace Back fixture", async (t) => {
+  const who = "f".repeat(26);
+  const visits: string[] = [];
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    try {
+      const visit =
+        (await respondToWorkspace(req, res, url, who, false, {
+          visible: {},
+        })) ??
+        respondToAccount(req, res, url, who, () => {}, {
+          multipleBrowserTeams: true,
+        });
+      assert(visit);
+      visits.push(visit);
+    } catch (error) {
+      res.writeHead(400).end(String(error));
+    }
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  const basePath = `http://127.0.0.1:${(server.address() as AddressInfo).port}/browser-action-check`;
+  const api = new Configuration({
+    basePath,
+    accessToken: "fixture-browser-action",
+  });
+  const threads = accountFollowedThreads(api, (read) => read());
+  const unread = accountDesktopUnread(api, who, threads);
+  await unread.read(null, new AbortController().signal);
+  assert.deepEqual(
+    visits.sort(),
+    [...dockSnapshotVisits, "background-thread-totals"].sort(),
+  );
 });

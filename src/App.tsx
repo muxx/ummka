@@ -11,6 +11,7 @@ import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
+import { macNotifications } from "./mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
   createThreadReadCoordination,
@@ -26,6 +27,7 @@ type Launch =
     });
 
 type AccountConnections = ReturnType<typeof accountEventConnections>;
+type RegisterReading = ReturnType<typeof macNotifications>["registerReading"];
 
 function prepareAccountConnection(
   serverUrl: string,
@@ -54,16 +56,28 @@ function prepareAccountConnection(
 }
 
 export function App({ language }: { language: EntryLanguage }) {
-  const [accounts] = useState(() =>
-    targetPlatform === "darwin"
-      ? accountEventConnections({
-          opened: () => {},
-          notice: () => {},
-          closed: () => {},
-        })
-      : null,
+  const [notifications] = useState(() =>
+    targetPlatform === "darwin" ? macNotifications(language) : null,
+  );
+  const [accounts] = useState(
+    () => notifications && accountEventConnections(notifications.listener),
   );
   useEffect(() => () => accounts?.close(), [accounts]);
+  useEffect(() => {
+    if (!notifications) return;
+    const owner = new AbortController();
+    void notifications.reconcileRecipients(owner.signal).catch(() => {
+      if (!owner.signal.aborted)
+        console.warn(
+          "Could not verify the owners of delivered Mac notifications",
+        );
+    });
+    window.addEventListener("focus", notifications.windowFocused);
+    return () => {
+      owner.abort();
+      window.removeEventListener("focus", notifications.windowFocused);
+    };
+  }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -84,6 +98,7 @@ export function App({ language }: { language: EntryLanguage }) {
     <AppUpdates language={language}>
       <EntryRoute
         accounts={accounts}
+        registerReading={notifications?.registerReading}
         key={entry.attempt}
         language={language}
         reopen={reopen}
@@ -97,6 +112,7 @@ export function App({ language }: { language: EntryLanguage }) {
 }
 function EntryRoute({
   accounts,
+  registerReading,
   language,
   reopen,
   recheckPrepared,
@@ -105,6 +121,7 @@ function EntryRoute({
   threadReads,
 }: {
   accounts: AccountConnections | null;
+  registerReading?: RegisterReading;
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
@@ -277,6 +294,7 @@ function EntryRoute({
             serverUrl={launch.serverUrl}
             userId={launch.userId}
             openConnection={accounts?.acquire}
+            registerReading={registerReading}
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}

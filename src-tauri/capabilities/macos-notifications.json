@@ -1,0 +1,8 @@
+{
+  "identifier": "macos-notifications",
+  "description": "Deliver signed account notifications and update the app Dock tile.",
+  "local": true,
+  "webviews": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["allow-mac-badges-enabled", "allow-authorize-mac-notifications", "allow-post-mac-notification", "allow-report-post-notification", "allow-clear-mac-notifications", "allow-delivered-mac-posts", "allow-delivered-mac-recipients", "core:window:allow-set-badge-label"]
+}

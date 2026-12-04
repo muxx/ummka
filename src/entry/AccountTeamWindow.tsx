@@ -49,6 +49,7 @@ import {
   type JoinedTeams,
   orderJoinedTeams,
 } from "../mattermost/joined-teams";
+import type { macNotifications } from "../mattermost/mac-notifications.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest";
 import type {
   AccountThreadReads,
@@ -107,6 +108,7 @@ type Props = {
   serverUrl: string;
   userId: string;
   openConnection?: typeof openAccountRestConnection;
+  registerReading?: ReturnType<typeof macNotifications>["registerReading"];
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   siteName?: string;
@@ -162,6 +164,7 @@ function AccountWindow({
   userId,
   claimPreparedConnection,
   openConnection = openAccountRestConnection,
+  registerReading,
   threadReads,
   siteName,
   deviceServers,
@@ -272,7 +275,19 @@ function AccountWindow({
         }
       : undefined,
   );
-  const { scheduledPosts } = events;
+  const { active: activeReading, scheduledPosts } = events;
+  useLayoutEffect(() => {
+    if (!eventAccount || !registerReading) return;
+    return registerReading(
+      serverUrl,
+      userId,
+      (address) =>
+        activeReading.current?.suppressDesktopNotification({
+          ...address,
+          account: eventAccount,
+        }) ?? false,
+    );
+  }, [activeReading, eventAccount, registerReading, serverUrl, userId]);
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
   useLayoutEffect(() => {
     scheduledPosts.retainForSelection(

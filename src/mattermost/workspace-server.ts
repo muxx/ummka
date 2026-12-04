@@ -84,6 +84,9 @@ export function loadWorkspaceConfiguration(
           "LockTeammateNameDisplay",
         ] as const);
         return {
+          allowPostUsernameOverride: data.EnablePostUsernameOverride === "true",
+          siteName:
+            typeof data.SiteName === "string" ? data.SiteName.trim() : "",
           ownProfileConfig: response.raw.status === 200 ? data : undefined,
           syncedDraftsAllowed:
             response.raw.status === 200 &&
@@ -138,6 +141,12 @@ export function loadWorkspaceConfiguration(
     ]);
     return {
       server: workspaceServerPolicy(settings.policy, license, platform),
+      ...((settings.allowPostUsernameOverride || settings.siteName) && {
+        desktopPresentation: {
+          allowPostUsernameOverride: settings.allowPostUsernameOverride,
+          siteName: settings.siteName,
+        },
+      }),
       ...(settings.syncedDraftsAllowed !== undefined && {
         syncedDraftsAllowed: settings.syncedDraftsAllowed,
       }),

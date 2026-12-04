@@ -11,7 +11,7 @@ type Observe = Connection["observeChannelEvents"];
 type Listener = Parameters<Observe>;
 type Notice = Parameters<Listener[0]>[0];
 
-type AccountEventSource = {
+export type AccountEventSource = {
   serverUrl: string;
   userId: string;
   connection: Connection;
@@ -19,12 +19,16 @@ type AccountEventSource = {
 
 export type AccountEventListener = {
   opened: (account: AccountEventSource) => void;
+  audience?: (
+    account: AccountEventSource,
+    change: Parameters<NonNullable<Listener[3]>>[0],
+  ) => void;
   notice: (
     account: AccountEventSource,
     notice: Notice,
     delivery: AbortSignal,
   ) => void;
-  closed: (serverUrl: string, userId: string) => void;
+  closed: (serverUrl: string, userId: string, removed: boolean) => void;
 };
 
 // A failed SQLite eviction belongs to the login, even while Channels is detached.
@@ -272,12 +276,15 @@ function shareAccountEvents(
             policy = change;
             if (change.policyGeneration > previous) backgroundPolicyChanged();
           }
+          if (!signal.aborted) listener.audience?.(account, change);
           view?.[3]?.(change);
         },
         (value) => {
           reader = value;
           view?.[4]?.(value);
         },
+        undefined,
+        true,
       )
       .catch((error: unknown) => {
         if (!signal.aborted) {
@@ -366,11 +373,11 @@ export function accountEventConnections(listener: AccountEventListener) {
     { retry: () => void; lookup: AbortController }
   >();
 
-  function remove(serverUrl: string, entry: Entry) {
+  function remove(serverUrl: string, entry: Entry, removed = true) {
     if (entries.get(serverUrl) !== entry) return;
     entries.delete(serverUrl);
     entry.owner.abort();
-    listener.closed(serverUrl, entry.userId);
+    listener.closed(serverUrl, entry.userId, removed);
     if (entry.leases === 0 && entry.raw)
       void entry.raw
         .close()
@@ -408,7 +415,7 @@ export function accountEventConnections(listener: AccountEventListener) {
         );
       })
       .catch((error: unknown) => {
-        remove(serverUrl, entry);
+        remove(serverUrl, entry, typeof directoryProblem(error) === "string");
         throw error;
       });
     const entry: Entry = { userId, owner, ready, leases: 0 };
@@ -521,7 +528,7 @@ export function accountEventConnections(listener: AccountEventListener) {
     close() {
       discovery.abort();
       background.clear();
-      for (const [server, entry] of entries) remove(server, entry);
+      for (const [server, entry] of entries) remove(server, entry, false);
     },
   };
 }

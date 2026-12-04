@@ -25,6 +25,13 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
+    FollowedThreadsChanged,
+    ChannelStateChanged {
+        archived: bool,
+        #[serde(rename = "channelId")]
+        channel_id: String,
+    },
+    ThreadModeChanged,
     CollapsePreference {
         collapsed: bool,
     },
@@ -79,6 +86,7 @@ pub(crate) enum EventPacket {
 }
 
 struct Listener {
+    receipts: Option<crate::realtime::ReceiptWriter>,
     id: String,
     available: bool,
     generation: u32,
@@ -162,6 +170,7 @@ impl Listener {
     fn set_running(&mut self, active: bool) {
         self.switch.set_active(active);
         if !active {
+            self.receipts = None;
             self.connection_id = None;
             self.output = None;
             if let Some(receipt) = &mut self.pending {
@@ -236,6 +245,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
     let id = Uuid::new_v4().to_string();
     let (switch, receiver) = EventActivity::new(window.allowed && active);
     window.listener = Some(Listener {
+        receipts: None,
         id: id.clone(),
         available: active,
         generation: 0,
@@ -266,6 +276,44 @@ pub(crate) fn read_account_event_connection_id<R: Runtime>(
         .listener
         .as_ref()
         .and_then(|listener| listener.connection_id.clone()))
+}
+
+#[tauri::command]
+pub(crate) async fn report_post_notification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    post_id: String,
+    status: crate::realtime::NotificationStatus,
+    reason: Option<String>,
+) -> Result<bool, ExchangeError> {
+    if !crate::rest::is_mattermost_id(&post_id)
+        || reason.as_deref().is_some_and(|s| {
+            s.len() > 64 || !s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+    {
+        return Ok(false);
+    }
+    let owner = session(&webview, rid)?;
+    let writer = {
+        let _open = owner.open_resources()?;
+        let state = owner.events.lock().unwrap();
+        state
+            .listener
+            .as_ref()
+            .filter(|l| state.allowed && l.available)
+            .and_then(|l| l.receipts.clone())
+    };
+    let Some(writer) = writer else {
+        return Ok(false);
+    };
+    let (sent, completed) = oneshot::channel();
+    let receipt = crate::realtime::NotificationReceipt {
+        post_id,
+        status,
+        reason,
+        user_agent: "Ummka (macOS)",
+    };
+    Ok(writer.send((receipt, sent)).await.is_ok() && completed.await.is_ok())
 }
 
 #[tauri::command]
@@ -450,6 +498,9 @@ enum Address {
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
     TeamDeparture(String),
+    FollowedThreadsChanged,
+    ChannelStateChanged { channel_id: String, archived: bool },
+    ThreadModeChanged,
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -515,6 +566,11 @@ impl crate::realtime::EventConsumer for WindowSink {
     type Item = Address;
     const LIMIT: usize = 32;
     const PROBE_RESUME: bool = true;
+    fn receipt_writer(&self, sender: Option<crate::realtime::ReceiptWriter>) {
+        if let Some(listener) = self.owner.events.lock().unwrap().current(&self.observer) {
+            listener.receipts = sender;
+        }
+    }
     fn connection_id(&self, id: Option<&str>) {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
@@ -581,6 +637,30 @@ impl crate::realtime::EventConsumer for WindowSink {
     ) -> Result<Option<Address>, EventConnectionError> {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
+        }
+        if event.own_thread_follow_change(self.account.user_id())? {
+            return Ok(Some(Address::FollowedThreadsChanged));
+        }
+        if let Some(channel) = event
+            .archived_channel(self.account.user_id())
+            .map_err(EventConnectionError::Protocol)?
+        {
+            return Ok(Some(Address::ChannelStateChanged {
+                channel_id: channel,
+                archived: true,
+            }));
+        }
+        if let Some(channel) = event
+            .updated_member_channel(self.account.user_id())
+            .map_err(EventConnectionError::Protocol)?
+        {
+            return Ok(Some(Address::ChannelStateChanged {
+                channel_id: channel,
+                archived: false,
+            }));
+        }
+        if event.thread_mode_changed(self.account.user_id())? {
+            return Ok(Some(Address::ThreadModeChanged));
         }
         if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
             return Ok(Some(Address::CollapsePreference(collapsed)));
@@ -721,6 +801,15 @@ impl crate::realtime::EventConsumer for WindowSink {
                         joined_teams: Some(teams),
                     }
                 }
+                Address::FollowedThreadsChanged => Notice::FollowedThreadsChanged,
+                Address::ChannelStateChanged {
+                    channel_id,
+                    archived,
+                } => Notice::ChannelStateChanged {
+                    channel_id,
+                    archived,
+                },
+                Address::ThreadModeChanged => Notice::ThreadModeChanged,
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
@@ -749,6 +838,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
     rid: ResourceId,
     observer: String,
     events: Channel<EventPacket>,
+    posted_ack: Option<bool>,
 ) -> Result<(), ExchangeError> {
     let owner = session(&webview, rid)?;
     let active = owner
@@ -777,7 +867,10 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
             &owner.http,
             &mut applied,
             active,
-            EventSettings::default(),
+            EventSettings {
+                posted_ack: cfg!(target_os = "macos") && posted_ack == Some(true),
+                ..Default::default()
+            },
             sink,
             tokio::time::sleep,
         )

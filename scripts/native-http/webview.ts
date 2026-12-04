@@ -74,7 +74,12 @@ import { threadInboxWindowFixture } from "./thread-inbox-window.ts";
 import { respondToThreadList } from "./thread-list.ts";
 import { respondToThreadRead } from "./thread-read-state.ts";
 import { windowEventsFixture } from "./window-events.ts";
-import { respondToWorkspace, type WorkspaceFixtureState } from "./workspace.ts";
+import {
+  dockSnapshotVisits,
+  releaseChannelsVisit,
+  respondToWorkspace,
+  type WorkspaceFixtureState,
+} from "./workspace.ts";
 
 export function webviewServers(
   trusted: https.ServerOptions,
@@ -5180,6 +5185,26 @@ export function webviewServers(
       );
       const count = (rows: string[], name: string) =>
         rows.filter((row) => row === name).length;
+      if (platform === "macos") {
+        // The Dock reads both team directories on each full snapshot, independently of navigation.
+        const snapshots = count(visits, releaseChannelsVisit);
+        assert(
+          snapshots > 0,
+          "The Dock must include the unselected Release team",
+        );
+        for (let i = 0; i < snapshots; i++)
+          expected.push(...dockSnapshotVisits);
+        // Each per-channel Dock refresh reads the channel and its signed membership together.
+        const town = count(visits, "dock-town-channel");
+        const other = count(visits, "dock-other-channel");
+        assert(town > 0);
+        expected.push(
+          ...Array<string>(town).fill("dock-town-channel"),
+          ...Array<string>(town).fill("notification-member"),
+          ...Array<string>(other).fill("dock-other-channel"),
+          ...Array<string>(other).fill("dock-other-member"),
+        );
+      }
       const openings = count(visits, "channel-visit-open");
       const exits = count(visits, "channel-visit-clear");
       assert(
