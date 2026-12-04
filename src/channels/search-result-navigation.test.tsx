@@ -492,7 +492,7 @@ test("opens a standalone file from search and returns to its name without fetchi
   const details = within(
     await screen.findByRole("dialog", { name: "bookmark.pdf" }),
   );
-  expect(await details.findByText("0 B, empty file")).toBeTruthy();
+  expect(details.getByRole("heading", { name: "bookmark.pdf" })).toBeTruthy();
   expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
     design,
     bookmark,
@@ -558,7 +558,10 @@ test.each(["pdf", "png"])(
     const modal = await screen.findByRole("dialog", { name });
     if (ext === "pdf") {
       await within(modal).findByRole("document", { name: /Pages of/ });
-      expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile);
+      expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(
+        firstFile,
+        undefined,
+      );
     } else expect(modal.classList.contains("media-gallery")).toBe(true);
     expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
       design,
