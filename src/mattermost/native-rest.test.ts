@@ -4695,6 +4695,11 @@ test("the signed account observer publishes closed-channel revocations and confi
     await listener({ kind: "reconcile" }, account.lifetime);
     expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
+    await listener({ kind: "reconcile", joinedTeams: [] }, account.lifetime);
+    expect(sourceChanged).toHaveBeenLastCalledWith({
+      kind: "roster",
+      teams: new Set(),
+    });
     setting.toggle(true);
     await listener(
       { kind: "collapsePreference", collapsed: true },

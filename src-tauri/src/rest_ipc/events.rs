@@ -41,7 +41,10 @@ pub(crate) enum Notice {
         #[serde(rename = "decodedOffsetMs")]
         decoded_offset_ms: u64,
     },
-    Reconcile,
+    Reconcile {
+        #[serde(rename = "joinedTeams", skip_serializing_if = "Option::is_none")]
+        joined_teams: Option<Vec<String>>,
+    },
 }
 
 #[derive(Serialize)]
@@ -707,11 +710,14 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::OwnChannelMembership(change)
                 }
                 Address::TeamDeparture(team) => {
-                    self.owner
+                    let teams = self
+                        .owner
                         .with_history(&self.sessions, move |view| view.remove_departed_team(&team))
                         .await
                         .map_err(history_event_error)?;
-                    Notice::Reconcile
+                    Notice::Reconcile {
+                        joined_teams: Some(teams),
+                    }
                 }
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),
@@ -727,7 +733,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                     .unwrap_or(u64::MAX),
                     age_ms: u64::try_from(received.elapsed().as_millis()).unwrap_or(u64::MAX),
                 },
-                Address::Reconcile => Notice::Reconcile,
+                Address::Reconcile => Notice::Reconcile { joined_teams: None },
             };
             deliver(&self.owner, &self.observer, &self.events, notice).await?;
         }

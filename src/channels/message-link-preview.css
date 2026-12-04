@@ -97,3 +97,7 @@
   height: 100%;
   object-fit: contain;
 }
+
+.message-link-card > a > strong {
+  text-decoration: underline;
+}

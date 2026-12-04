@@ -67,51 +67,69 @@ function Permalink({
     let teamVisible = true;
     let signedRead: number | undefined;
     let sourceRoot: string | null | undefined;
-    async function read(remote: boolean) {
-      if (!teamVisible || (!remote && signedRead === revision)) return;
-      const version = ++revision;
-      if (remote) signedRead = version;
-      try {
-        const post = await connection.readPermalinkPost(
-          reference.channelId,
-          reference.postId,
-          remote,
+    function getPost(remote: boolean) {
+      return connection.readPermalinkPost(
+        reference.channelId,
+        reference.postId,
+        remote,
+        owner.signal,
+        ["O", "P"].includes(reference.channelType) ? reference.team : undefined,
+      );
+    }
+    async function project(
+      post: LocalPost | null,
+      remote: boolean,
+      current: () => boolean,
+    ) {
+      if (!current()) return;
+      if (!post) {
+        setQuoted(undefined);
+        return;
+      }
+      sourceRoot = post.rootId;
+      const query = { ids: [post.userId], usernames: [] };
+      const saved = await connection.readSavedProfiles(query);
+      if (!current()) return;
+      const author = saved.profiles[post.userId];
+      setQuoted({
+        post,
+        profile: author,
+        author: author ? teammateName(author, nameFormat) : "",
+      });
+      if (!author && remote) {
+        const profiles = await connection.readVisibleProfiles(
+          query,
           owner.signal,
-          ["O", "P"].includes(reference.channelType)
-            ? reference.team
-            : undefined,
         );
-        if (signedRead === version) signedRead = undefined;
-        if (version !== revision || owner.signal.aborted) return;
-        if (!post) {
-          setQuoted(undefined);
-          return;
-        }
-        sourceRoot = post.rootId;
-        const query = { ids: [post.userId], usernames: [] };
-        const saved = await connection.readSavedProfiles(query);
-        const author = saved.profiles[post.userId];
-        if (version === revision && !owner.signal.aborted)
+        const found = profiles.find((row) => row.id === post.userId);
+        if (found && current())
           setQuoted({
             post,
-            profile: author,
-            author: author ? teammateName(author, nameFormat) : "",
+            profile: found,
+            author: teammateName(found, nameFormat),
           });
-        if (!author && remote) {
-          const profiles = await connection.readVisibleProfiles(
-            query,
-            owner.signal,
-          );
-          const found = profiles.find((row) => row.id === post.userId);
-          if (found && version === revision && !owner.signal.aborted)
-            setQuoted({
-              post,
-              profile: found,
-              author: teammateName(found, nameFormat),
-            });
+      }
+    }
+    async function read(remote: boolean, warm = false) {
+      if (!teamVisible || (!remote && signedRead === revision)) return;
+      const version = ++revision;
+      const current = () => version === revision && !owner.signal.aborted;
+      if (remote) signedRead = version;
+      let confirmed = false;
+      try {
+        const result = getPost(remote);
+        if (warm && remote) {
+          void getPost(false)
+            .then((post) => project(post, false, () => current() && !confirmed))
+            .catch(() => {});
         }
+        const post = await result;
+        confirmed = true;
+        if (signedRead === version) signedRead = undefined;
+        await project(post, remote, current);
       } catch {
-        if (version === revision && !owner.signal.aborted) setQuoted(undefined);
+        confirmed = true;
+        if (current()) setQuoted(undefined);
       } finally {
         if (signedRead === version) signedRead = undefined;
       }
@@ -188,7 +206,7 @@ function Permalink({
         }
       },
     );
-    void read(online);
+    void read(online, true);
     return () => {
       unsubscribe();
       owner.abort();

@@ -517,7 +517,7 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
     assert!(view.finish_channel_membership_update(&rejoin, true)?);
     assert!(view.begin_permalink_rejoin("source", CHANNEL)?.is_none());
     let stale = view.begin_team_directory_load()?;
-    view.remove_departed_team(TEAM)?;
+    assert!(view.remove_departed_team(TEAM)?.is_empty());
     assert!(!view.store_team_directory(stale, &teams, None)?);
     drop(view);
     let mut reopened = AccountHistory::open(temp.path(), &identity)?;
