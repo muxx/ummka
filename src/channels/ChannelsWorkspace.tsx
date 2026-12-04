@@ -935,6 +935,7 @@ export function ChannelsWorkspace({
     access: storedDirectory.access,
     sessionIssue,
   });
+  const visited = useVisitedSidebar(connection, storedSnapshot);
   const sidebarActions = useSidebarActions(
     connection,
     team.id,
@@ -946,14 +947,10 @@ export function ChannelsWorkspace({
       language,
       reloadPreferences: policy.reloadUser,
     },
-    storedSnapshot,
+    visited,
   );
   const { available, departed } = sidebarActions;
-  const availableSnapshot = useMemo(
-    () => available(storedSnapshot),
-    [available, storedSnapshot],
-  );
-  const snapshot = useVisitedSidebar(connection, availableSnapshot);
+  const snapshot = useMemo(() => available(visited), [available, visited]);
   const published = useMemo(() => available(stored), [available, stored]);
   const directory = {
     ...storedDirectory,
@@ -998,7 +995,7 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const displaySidebar = useVisitedSidebar(connection, sidebarActions.display);
+  const displaySidebar = sidebarActions.display;
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,

@@ -52,6 +52,7 @@ import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { createSavedPostState } from "../mattermost/saved-post-state.ts";
 import { findStandardEmoji } from "../mattermost/standard-emoji.ts";
 import {
+  channelReadReceipt,
   personalReadReceipts,
   projectTeamSidebar,
   type TeamSidebar,
@@ -65,6 +66,7 @@ import * as updateClient from "../updates/client";
 import { compactScreenMotion } from "./android-screen-motion.test-utils.ts";
 import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
+import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
 import {
@@ -710,7 +712,7 @@ function mount(
     directoryNotice: null,
     checkPersonalRead: createReadStateChecks(
       connection.lifetime,
-      (run) => run(),
+      channelVisitsFor(connection as unknown as Connection).afterPending,
       vi.fn(),
       createAccountRosterCheck(
         connection.lifetime,
@@ -15248,10 +15250,38 @@ test("a confirmed team read keeps its account lifetime after switching teams", a
   }
 });
 test("a category reports partial receipts even if its first readback fails", async () => {
-  const account = mount(true, true, { unreadCategory: true });
+  const account = mount(true, true, {
+    unreadCategory: true,
+    accountEvents: true,
+  });
   const button = await screen.findByRole("button", {
     name: "Actions for Channels",
   });
+  const saved: TeamSidebar = await account.readTeamSidebar();
+  async function signedMember(order: string) {
+    account.refreshReadSidebars.mockImplementationOnce(
+      async (_team, _ids, _signal, publish) => {
+        const channel = saved.data.channels.find((row) => row.id === general);
+        if (!channel) throw Error("Missing General in the signed sidebar");
+        publish([channelReadReceipt({ channel, memberOrder: order })]);
+      },
+    );
+    await act(() =>
+      account.deliverAccountNotice({
+        kind: "ownReadChange",
+        scope: "channelUnread",
+        channelId: general,
+        postId: root.id,
+        lastViewedAt: 0,
+        msgCount: 0,
+        msgCountRoot: 0,
+        mentionCount: 0,
+        mentionCountRoot: 0,
+        urgentMentionCount: 0,
+      }),
+    );
+  }
+  await signedMember("40");
   fireEvent.click(button);
   fireEvent.click(
     await screen.findByRole("button", { name: "Mark all as read" }),
@@ -15278,6 +15308,13 @@ test("a category reports partial receipts even if its first readback fails", asy
     focused.mockRestore();
     await act(async () => held.resolve(false));
   }
+  expect(
+    screen.queryAllByRole("button", { name: "General Unread" }),
+  ).toHaveLength(0);
+  await signedMember("41");
+  expect(
+    screen.getAllByRole("button", { name: "General Unread" }).length,
+  ).toBeGreaterThan(0);
   fireEvent.click(button);
   const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
   const reads = account.refreshTeamSidebar.mock.calls.length;
@@ -15402,27 +15439,37 @@ test("a category confirmation keeps newly unread channels outside the original s
       ),
     );
     account.refreshReadSidebars.mockClear();
-    const delivery = account.deliverAccountNotice(
-      {
-        kind: "ownReadChange",
-        scope: "channelViews",
-        channelTimes: { [design]: 200 },
-      },
-      new AbortController().signal,
-    );
-    try {
-      await waitFor(() =>
-        expect(
-          account.refreshReadSidebars.mock.calls.some(([, ids]) =>
-            ids?.includes(design),
+    const readChannel = vi.fn(async (_id: string) => {});
+    account.refreshReadSidebars.mockImplementation(
+      async (_team, ids, signal, _publish, check) => {
+        await Promise.all(
+          (ids ?? []).map((id) =>
+            check(`channel/${id}`, () => readChannel(id), signal),
           ),
-        ).toBe(true),
-      );
+        );
+      },
+    );
+    const delivery = (async () => {
+      for (const id of [general, design]) {
+        await account.deliverAccountNotice(
+          {
+            kind: "ownReadChange",
+            scope: "channelViews",
+            channelTimes: { [id]: 200 },
+          },
+          new AbortController().signal,
+        );
+      }
+    })();
+    try {
+      await waitFor(() => expect(readChannel).toHaveBeenCalledWith(design));
+      expect(readChannel).not.toHaveBeenCalledWith(general);
     } finally {
       held.resolve({ [general]: 125 });
       await act(async () => {
         await delivery;
       });
+      await waitFor(() => expect(readChannel).toHaveBeenCalledWith(general));
     }
   } finally {
     focused.mockRestore();

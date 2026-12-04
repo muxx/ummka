@@ -98,7 +98,7 @@ export function createReadStateChecks(
           } finally {
             clearTimeout(timer);
           }
-          delay = Math.min(30_000, delay * 2);
+          if (pause > 0) delay = Math.min(30_000, delay * 2);
           await afterPending(
             async () => {
               next = await check(active, delay);
@@ -113,6 +113,12 @@ export function createReadStateChecks(
       } finally {
         finish();
       }
+    }
+    // The account owns this addressed check once the socket delivers it.
+    // Its write barrier must never hold the receipt for the next notice.
+    if (completion === "afterChannelWrites") {
+      void retry(0).catch(report);
+      return;
     }
     let next: number | null;
     try {

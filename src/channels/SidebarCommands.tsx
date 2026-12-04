@@ -286,25 +286,31 @@ export function SidebarCommands({
   const readBlocked = !context.catalogReady || !online;
   function markRead() {
     const selected = rooms.filter((row) => readIds.includes(row.id));
-    let preview = previewRead(selected);
+    const observed = context.snapshot?.memberOrders ?? {};
+    let preview = previewRead(selected, observed);
     let confirmed: number | undefined;
+    let partialReported = false;
     save({
       target: readTarget,
       keys: readKeys,
-      preview: (data) => preview(data),
+      preview: (data, snapshot) => preview(data, snapshot),
+      retainPreview: () => confirmed !== undefined && confirmed > 0,
       write: (signal) =>
         channelVisitsFor(connection).markChannels(readIds, async () => {
           signal.throwIfAborted();
           const receipt = await connection.markChannelsRead(readIds, signal);
           confirmed = Object.keys(receipt).length;
-          preview = previewRead(
-            selected.filter((row) => Object.hasOwn(receipt, row.id)),
-          );
+          preview = previewRead(selected, observed, receipt);
         }),
       async verify(signal, { catalog, report, language }) {
-        if (category && confirmed !== undefined && confirmed < readIds.length) {
+        if (
+          category &&
+          !partialReported &&
+          confirmed !== undefined &&
+          confirmed < readIds.length
+        ) {
           report(bulkReadCopy[language].partial(confirmed, readIds.length));
-          confirmed = undefined;
+          partialReported = true;
         }
         return channelVisitsFor(connection).afterPending(() => {
           signal.throwIfAborted();

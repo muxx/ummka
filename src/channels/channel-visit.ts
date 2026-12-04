@@ -169,6 +169,8 @@ export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
   const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   return useMemo(() => {
     if (!sidebar || !marks.size) return sidebar;
+    const memberOrders = { ...sidebar.memberOrders };
+    const totalOrders = { ...sidebar.totalOrders };
     let changed = false;
     const channels = sidebar.data.channels.map((channel) => {
       const mark = marks.get(channel.id);
@@ -184,11 +186,18 @@ export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
           ? mark.totals.counts
           : undefined;
       if (!member && !totals) return channel;
+      if (member) memberOrders[channel.id] = mark.order;
+      if (totals && mark.totals) totalOrders[channel.id] = mark.totals.order;
       changed = true;
       return { ...channel, ...member, ...totals };
     });
     return changed
-      ? { ...sidebar, data: { ...sidebar.data, channels } }
+      ? {
+          ...sidebar,
+          memberOrders,
+          totalOrders,
+          data: { ...sidebar.data, channels },
+        }
       : sidebar;
   }, [sidebar, marks]);
 }

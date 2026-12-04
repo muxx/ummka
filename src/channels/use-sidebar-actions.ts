@@ -10,7 +10,7 @@ import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 type Data = TeamSidebar["data"];
 type Category = Data["categories"][number];
 type Channel = Data["channels"][number];
-type Preview = (data: Data) => Data;
+type Preview = (data: Data, snapshot?: TeamSidebar) => Data;
 type Runtime = {
   captureFocus: () => void;
   catalog: SidebarCategoryCatalog;
@@ -22,6 +22,7 @@ type Action = {
   target: "team" | "conversation" | "preferences";
   keys: string[];
   preview?: Preview;
+  retainPreview?: () => boolean;
   departure?: { channelId: string; confirmed: () => boolean };
   limit?: number;
   write: (signal: AbortSignal) => Promise<unknown>;
@@ -74,13 +75,27 @@ function reachedReadBoundary(
 
 // Keep the read boundary captured at click time. Messages arriving during a
 // delayed write must still appear unread.
-export function previewRead(channels: Channel[]): Preview {
+export function previewRead(
+  channels: Channel[],
+  observedOrders?: TeamSidebar["memberOrders"],
+  receipt?: Record<string, number>,
+): Preview {
   const atClick = new Map(channels.map((room) => [room.id, room]));
-  return (data) => ({
+  return (data, snapshot) => ({
     ...data,
     channels: data.channels.map((row) => {
       const before = atClick.get(row.id);
-      if (!before) return row;
+      if (
+        !before ||
+        (observedOrders &&
+          (snapshot?.memberOrders?.[row.id] ?? "0") !==
+            (observedOrders[row.id] ?? "0"))
+      )
+        return row;
+      const at = receipt?.[row.id];
+      if (receipt && at === undefined) return row;
+      const allRead = at === undefined || at >= (before.lastPostAt ?? 0);
+      const rootsRead = at === undefined || at >= (before.lastRootPostAt ?? 0);
       const mentions = (root: boolean) => {
         const mention = root ? "mentionCountRoot" : "mentionCount";
         const read = root ? "msgCountRoot" : "msgCount";
@@ -100,13 +115,18 @@ export function previewRead(channels: Channel[]): Preview {
       };
       return {
         ...row,
-        msgCount: Math.max(row.msgCount ?? 0, before.totalMsgCount ?? 0),
-        msgCountRoot: Math.max(
-          row.msgCountRoot ?? 0,
-          before.totalMsgCountRoot ?? 0,
-        ),
-        mentionCount: mentions(false),
-        mentionCountRoot: mentions(true),
+        lastViewedAt:
+          at === undefined
+            ? row.lastViewedAt
+            : Math.max(row.lastViewedAt ?? 0, at),
+        msgCount: allRead
+          ? Math.max(row.msgCount ?? 0, before.totalMsgCount ?? 0)
+          : row.msgCount,
+        msgCountRoot: rootsRead
+          ? Math.max(row.msgCountRoot ?? 0, before.totalMsgCountRoot ?? 0)
+          : row.msgCountRoot,
+        mentionCount: allRead ? mentions(false) : row.mentionCount,
+        mentionCountRoot: rootsRead ? mentions(true) : row.mentionCountRoot,
       };
     }),
   });
@@ -172,7 +192,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
         return;
       }
       op.phase = "retry";
-      op.projected = op.departure?.confirmed() ?? false;
+      op.projected = op.retainPreview?.() ?? op.departure?.confirmed() ?? false;
       publish();
     }
   }
@@ -345,7 +365,7 @@ export function useSidebarActions(
     if (!current) return null;
     let data = current.data;
     for (const op of pending)
-      if (op.projected && op.preview) data = op.preview(data);
+      if (op.projected && op.preview) data = op.preview(data, current);
     return data === current.data ? current : { ...current, data };
   }, [available, sidebar, pending]);
   return {
