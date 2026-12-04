@@ -1,5 +1,9 @@
 import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from "react";
 
+import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
+import { isAndroid } from "../build-platform.ts";
+import { fullScreenSearch } from "./search-layout.ts";
+
 // Follow the actual reading surface, including sidebar resizing, the thread
 // resizer and a composer that grows as its draft wraps.
 export function SearchDrawerLayer({
@@ -37,7 +41,12 @@ export function SearchDrawerLayer({
     function place() {
       if (!cover || !panes || !top || !base) return;
       const rect = base.getBoundingClientRect();
-      const mobile = window.innerWidth <= 740;
+      const mobile = fullScreenSearch();
+      const layout = mobile ? "screen" : "anchored";
+      if (cover.dataset.layout !== layout) {
+        cover.dataset.layout = layout;
+        if (isAndroid) queueMicrotask(syncAndroidSystemBars);
+      }
       const width = mobile
         ? window.innerWidth
         : side || rect.width < 900
@@ -86,6 +95,7 @@ export function SearchDrawerLayer({
       panes.removeEventListener("pointerdown", outside, true);
       panes.removeEventListener("focusin", outside);
       uncover();
+      if (isAndroid) queueMicrotask(syncAndroidSystemBars);
     };
   }, [thread]);
   return (

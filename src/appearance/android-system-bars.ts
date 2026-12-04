@@ -31,10 +31,15 @@ export function syncAndroidSystemBars() {
       'dialog[open][data-platform="android"][data-presentation="screen"]',
     ),
   ).at(-1);
+  const drawer = document.querySelector<HTMLElement>(
+    '.search-drawer-layer[data-layout="screen"]',
+  );
+  const color = screen
+    ? headerColor(screen)
+    : drawer && getComputedStyle(drawer).backgroundColor;
   let dark = false;
-  if (screen) {
-    const color = headerColor(screen);
-    screen.style.setProperty("--status-bar-surface", color);
+  if (color) {
+    screen?.style.setProperty("--status-bar-surface", color);
     // Computed backgrounds of the opaque app palette serialize as rgb(r, g, b).
     const hex =
       "#" +
@@ -65,11 +70,10 @@ export function syncAndroidSystemBars() {
         if (child instanceof HTMLElement) animateAndroidScreen(child, "switch");
       }
     } else if (!screen && returnedToOpener) {
-      if (pane && pane.clientWidth <= 740) {
+      if (pane && (drawer || pane.clientWidth <= 740)) {
         const target =
-          pane.parentElement?.querySelector<HTMLElement>(
-            ".search-drawer-layer .search-results-pane",
-          ) ?? visibleAndroidPane(pane);
+          drawer?.querySelector<HTMLElement>(".search-results-pane") ??
+          visibleAndroidPane(pane);
         if (target) animateAndroidScreen(target, "back");
       }
     }

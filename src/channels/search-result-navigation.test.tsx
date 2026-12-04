@@ -6067,3 +6067,40 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
+
+test.each(["Escape", "Collapse"])(
+  "folding via %s cancels a held destination but keeps the result list",
+  async (action) => {
+    const { account } = fixture({});
+    const original = account.readPostAnchor.getMockImplementation();
+    if (!original) throw Error("Missing signed post fixture");
+    let release!: () => void;
+    let request: AbortSignal | undefined;
+    account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+      request = signal;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return original(id, signal);
+    });
+    const panel = await search();
+    const origin = await panel.findByRole("button", {
+      name: "Search root snippet",
+    });
+    origin.focus();
+    fireEvent.click(origin);
+    await waitFor(() => expect(request).toBeDefined());
+    if (action === "Escape") fireEvent.keyDown(origin, { key: "Escape" });
+    else
+      fireEvent.click(panel.getByRole("button", { name: "Collapse results" }));
+    expect(request?.aborted).toBe(true);
+    await act(async () => release());
+    const back = screen.getByRole("button", { name: /^Back to results,/ });
+    fireEvent.click(back);
+    const restored = await screen.findByRole("button", {
+      name: "Search root snippet",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  },
+);

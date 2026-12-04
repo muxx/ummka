@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { isMobile } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
@@ -20,6 +19,7 @@ import type { SearchKind } from "./SearchResultsPanel.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { changeSearchScope } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
+import { fullScreenSearch } from "./search-layout.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type SearchAccount = Pick<
@@ -262,7 +262,7 @@ export function SearchDialog({
     const trigger = anchor.current;
     function place() {
       if (!modal) return;
-      const screen = isMobile || window.innerWidth <= 740;
+      const screen = fullScreenSearch();
       modal.dataset.layout = screen ? "screen" : "anchored";
       if (screen || !trigger) {
         modal.style.removeProperty("--search-editor-top");

@@ -22,6 +22,7 @@ import { SearchFileResult, SearchPostResult } from "./SearchResultRow.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { type SearchCondition, searchConditions } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
+import { fullScreenSearch } from "./search-layout.ts";
 import { searchResultPatterns } from "./search-result-text.ts";
 import type { openSearchResults } from "./search-results-session.ts";
 
@@ -162,7 +163,7 @@ export function SearchResultsPanel({
   );
   useLayoutEffect(() => {
     const pane = heading.current?.closest("aside");
-    if (pane && isAndroid && window.innerWidth <= 740)
+    if (pane && isAndroid && fullScreenSearch())
       return animateAndroidScreen(
         pane,
         opening.current.restore ? "back" : "forward",

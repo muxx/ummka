@@ -286,17 +286,21 @@ export function useWorkspaceSearch(
     setCollapsed(true);
   }
   function fold(focus: boolean) {
+    navigation.cancelOpening();
     collapse(drawerPlace.current?.() ?? null, focus);
   }
 
   const previousPolicy = useRef(policyKey);
-  const restoreTrigger = useRef<HTMLElement | null>(null);
+  const restoreTrigger = useRef<{
+    layer: "editor" | "results";
+    opener: HTMLElement | null;
+  } | null>(null);
   useLayoutEffect(() => {
-    if (!open && restoreTrigger.current) {
-      const opener = restoreTrigger.current;
-      restoreTrigger.current = null;
-      (opener.isConnected ? opener : trigger.current)?.focus();
-    }
+    const restore = restoreTrigger.current;
+    if (!restore || (restore.layer === "editor" ? open : entry !== null))
+      return;
+    restoreTrigger.current = null;
+    (restore.opener?.isConnected ? restore.opener : trigger.current)?.focus();
   }, [open, entry]);
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
@@ -311,7 +315,8 @@ export function useWorkspaceSearch(
     if (result.current) {
       result.current.close();
       result.current = null;
-      if (!open) restoreTrigger.current = trigger.current;
+      if (!open)
+        restoreTrigger.current = { layer: "results", opener: trigger.current };
     }
     setEntry(null);
   }, [policyKey, open, stop]);
@@ -330,7 +335,9 @@ export function useWorkspaceSearch(
     }
     setIssues((current) => ({ ...current, dialog: undefined }));
     // The modal or compact drawer keeps its opener inert until dismissal commits.
-    restoreTrigger.current = form?.opener ?? trigger.current;
+    if (form) restoreTrigger.current = { layer: "editor", opener: form.opener };
+    else if (entry && !collapsed)
+      restoreTrigger.current = { layer: "results", opener: trigger.current };
     setForm(null);
   }
   function abandonDestination() {

@@ -353,6 +353,9 @@
   font-size: 0.87rem;
   font-weight: 620;
 }
+.search-result-byline > small {
+  grid-column: 1 / -1;
+}
 :is(.search-result-main, .search-result-byline) > small {
   margin-top: 1px;
   color: var(--muted);
@@ -685,9 +688,6 @@ dialog.search-query-editor[data-layout="screen"] {
   align-items: baseline;
   gap: 0 6px;
 }
-.search-result-byline > small {
-  grid-column: 1 / -1;
-}
 .search-result-byline > strong {
   grid-column: 1;
   grid-row: 1;
@@ -696,12 +696,10 @@ dialog.search-query-editor[data-layout="screen"] {
   grid-column: 2;
   grid-row: 1;
 }
-@media (max-width: 740px) {
-  .search-drawer-layer {
-    z-index: 32;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right)
-      env(safe-area-inset-bottom) env(safe-area-inset-left);
-  }
+.search-drawer-layer[data-layout="screen"] {
+  z-index: 32;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -719,26 +717,24 @@ dialog.search-query-editor[data-layout="screen"] {
     }
   }
 }
-@media (max-width: 740px) {
-  .channels-frame[data-android] .search-drawer-layer {
-    animation: none;
-  }
-  .search-results-pane .pane-header-actions {
-    display: contents;
-  }
-  .search-results-pane .search-drawer-fold {
-    order: -1;
-  }
-  .search-results-pane .search-drawer-fold svg {
-    rotate: 180deg;
-  }
-  .search-results-pane .pane-header-actions button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .search-results-pane button[aria-label] svg {
-    flex: none;
-  }
+.channels-frame[data-android] .search-drawer-layer[data-layout="screen"] {
+  animation: none;
+}
+.search-drawer-layer[data-layout="screen"] .pane-header-actions {
+  display: contents;
+}
+.search-drawer-layer[data-layout="screen"] .search-drawer-fold {
+  order: -1;
+}
+.search-drawer-layer[data-layout="screen"] .search-drawer-fold svg {
+  rotate: 180deg;
+}
+.search-drawer-layer[data-layout="screen"] .pane-header-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.search-drawer-layer[data-layout="screen"] button[aria-label] svg {
+  flex: none;
 }
 .search-count {
   margin-inline-start: 6px;

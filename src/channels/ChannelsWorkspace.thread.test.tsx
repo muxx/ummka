@@ -16937,3 +16937,29 @@ test("the results drawer retains the same thread editor and restores its own row
   expect(restored.closest(".search-result-list")?.scrollTop).toBe(31);
   expect(account.readPostSearchPage).toHaveBeenCalledOnce();
 });
+
+test.runIf(isAndroid)(
+  "rotating the open results keeps both the toolbar and the conversation covered",
+  async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    mount(true);
+    await screen.findByText(root.message);
+    const { panel, trigger } = await enterSearch();
+    const layer = panel.closest<HTMLElement>(".search-drawer-layer");
+    const toolbar = trigger.closest<HTMLElement>(".channels-bar");
+    expect(layer?.dataset.layout).toBe("screen");
+    expect(toolbar?.inert).toBe(true);
+    vi.stubGlobal("innerWidth", 840);
+    vi.stubGlobal("innerHeight", 360);
+    fireEvent.resize(window);
+    expect(layer?.dataset.layout).toBe("screen");
+    expect(toolbar?.inert).toBe(true);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Close search" }),
+    );
+    expect(toolbar?.inert).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  },
+);
