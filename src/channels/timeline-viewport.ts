@@ -21,7 +21,7 @@ export function isTimelineRangeClamp(
   return (
     previous !== undefined &&
     pane.scrollTop < previous &&
-    previous >= Math.max(0, pane.scrollHeight - pane.clientHeight) &&
+    previous >= Math.max(0, pane.scrollHeight - pane.clientHeight) - 1 &&
     isTimelineScrollPosition(pane, previous)
   );
 }

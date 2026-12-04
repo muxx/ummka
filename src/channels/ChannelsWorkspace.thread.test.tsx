@@ -1878,21 +1878,25 @@ test.each([
 
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
       for (const scrollFirst of [true, false]) {
-        quoteHeight = 137;
-        pane.scrollTop = pane.scrollHeight - pane.clientHeight - 20;
-        replyOffset = pane.scrollTop + 20;
-        fireEvent.scroll(pane);
-        quoteHeight -= 137;
-        replyOffset -= 137.5;
-        pane.scrollTop = pane.scrollHeight - pane.clientHeight - 0.5;
-        if (scrollFirst) fireEvent.scroll(pane);
-        act(() =>
-          resizeRow([
-            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
-          ]),
-        );
-        if (!scrollFirst) fireEvent.scroll(pane);
-        expect(row.getBoundingClientRect().top).toBe(20);
+        for (const nearEdge of [false, true]) {
+          quoteHeight = 137;
+          pane.scrollTop = nearEdge
+            ? 559.75
+            : pane.scrollHeight - pane.clientHeight - 20;
+          replyOffset = pane.scrollTop + 20;
+          fireEvent.scroll(pane);
+          quoteHeight -= 137;
+          replyOffset -= nearEdge ? 20 : 137.5;
+          pane.scrollTop = pane.scrollHeight - pane.clientHeight - 0.5;
+          if (scrollFirst) fireEvent.scroll(pane);
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+          if (!scrollFirst) fireEvent.scroll(pane);
+          expect(row.getBoundingClientRect().top).toBe(20);
+        }
       }
     }
     const visibility = vi
@@ -1900,7 +1904,15 @@ test.each([
       .mockReturnValue("hidden");
     try {
       fireEvent(document, new Event("visibilitychange"));
-      quoteHeight += 137;
+      if (before === 400) {
+        quoteHeight -= 100;
+        pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+        fireEvent.scroll(pane);
+        act(() =>
+          fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 180) }]),
+        );
+      }
+      quoteHeight += 277;
       act(() =>
         fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 230) }]),
       );
@@ -7263,6 +7275,22 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     updateAt: start.updateAt + 3,
     message: "Reply after the reader follows the end",
   };
+  const pending: PendingPost = {
+    pendingId: "later-local-reply",
+    channelId: design,
+    rootId: first.id,
+    sequence: 1,
+    createdAt: following.createAt + 100,
+    previousLogin: false,
+    attempt: 1,
+    refusal: null,
+    confirmedPostId: null,
+    files: [],
+    message: "Later local reply still pending",
+  };
+  account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+    rootId === first.id ? [pending] : [],
+  );
   let received = [start];
   account.readThreadPage.mockImplementation(async (query) => ({
     kind: "page",
@@ -7336,6 +7364,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
       postId: hidden.id,
     });
     await reopened.findByText(hidden.message);
+    expect(
+      feed
+        .querySelectorAll(".thread-reply [data-post-id]")
+        .item(feed.querySelectorAll(".thread-reply [data-post-id]").length - 1)
+        ?.getAttribute("data-post-id"),
+    ).toBe(pending.pendingId);
     expect(feed.scrollTop).toBe(600);
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));

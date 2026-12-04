@@ -1304,10 +1304,10 @@ class ThreadFeed extends Component<FeedProps> {
         ".thread-reply, [data-published-card]",
       );
   }
-  private restoreLayout = (size?: DOMRectReadOnly) => {
+  private restoreLayout = (size?: DOMRectReadOnly, retained?: Place) => {
     const pane = this.pane.current;
     if (!pane) return;
-    const place = this.currentPlace();
+    const place = retained ?? this.currentPlace();
     if (size?.width && size.height) {
       pane.style.width = `${size.width}px`;
       pane.style.height = `${size.height}px`;
@@ -1325,7 +1325,10 @@ class ThreadFeed extends Component<FeedProps> {
   private onVisibilityChange = () => {
     const pane = this.pane.current;
     if (pane && isReadingVisible(pane))
-      this.restoreLayout(this.frame.current?.getBoundingClientRect());
+      this.restoreLayout(
+        this.frame.current?.getBoundingClientRect(),
+        this.readingPlace,
+      );
   };
   private readonly layoutScroll: TimelineLayoutScroll = {
     disclosure: (place) => {
@@ -1510,6 +1513,7 @@ class ThreadFeed extends Component<FeedProps> {
   private currentPlace(preserveFirstReply = false): Place | null {
     const pane = this.pane.current;
     const saved = this.readingPlace;
+    if (pane && saved && !isReadingVisible(pane)) return saved;
     if (!pane || !saved || !isTimelineScrollPosition(pane, saved.top))
       return this.capturePlace(preserveFirstReply);
     if (preserveFirstReply && !saved.id) {
@@ -1609,16 +1613,23 @@ class ThreadFeed extends Component<FeedProps> {
       this.restorePlace(pane, place, liveEnd || followsReply);
     } else if (place.atEnd) {
       // Reflow while hidden keeps the end. A new tail remains below the reader.
-      const last = this.props.messages.at(-1);
-      const key = last?.localId ?? last?.id;
-      if (
-        last &&
-        last.id !== previous.messages.at(-1)?.id &&
-        !previous.messages.some(
-          (row) => (row.localId ?? row.id) === key || row.id === last.id,
-        )
-      )
-        this.readingPlace = { ...place, atEnd: false };
+      const rows = this.props.messages;
+      const previousRows = previous.messages;
+      const known = new Set(
+        previousRows.flatMap((row) =>
+          row.localId ? [row.id, row.localId] : [row.id],
+        ),
+      );
+      const anchor = rows.findIndex(
+        (row) => row.id === place.id || (place.id && row.localId === place.id),
+      );
+      const added = rows
+        .slice(anchor + 1)
+        .some(
+          (row) =>
+            !known.has(row.id) && !(row.localId && known.has(row.localId)),
+        );
+      if (added) this.readingPlace = { ...place, atEnd: false };
     }
     if (
       this.props.arrivalRequest !== undefined &&
