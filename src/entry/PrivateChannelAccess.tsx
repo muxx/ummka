@@ -320,16 +320,8 @@ export function PrivateChannelAccess({
         )
           event.preventDefault();
       }}
-      onPointerDown={(event) => {
-        if (event.target !== event.currentTarget || !dismissible) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        )
-          dismiss();
+      onBackdropDismiss={() => {
+        if (dismissible) dismiss();
       }}
     >
       <header>

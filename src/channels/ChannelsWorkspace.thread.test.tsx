@@ -4467,12 +4467,17 @@ test.each([false, true])(
     const dialog = screen.getByRole("dialog", { name: "Message actions" });
     expect(opener.getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector("[data-post-tools-open]")).toBe(opener);
-    fireEvent.pointerDown(dialog, {
+    const backdrop = {
       button: 0,
       pointerType: "mouse",
+      isPrimary: true,
       clientX: 12,
       clientY: 34,
-    });
+      detail: 1,
+    };
+    fireEvent.pointerDown(dialog, backdrop);
+    expect(dialog.isConnected).toBe(true);
+    fireEvent.click(dialog, backdrop);
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(dialog.isConnected).toBe(false);
     expect(opener.getAttribute("aria-expanded")).toBe("false");

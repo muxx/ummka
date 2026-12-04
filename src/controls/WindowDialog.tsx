@@ -9,8 +9,20 @@ import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import "./window-dialog.css";
 
-type Presentation = "task" | "actions" | "alert" | "screen";
+type Presentation = "task" | "actions" | "alert" | "screen" | "popover";
 type DialogProps = ComponentProps<"dialog">;
+
+function isDialogBackdrop(event: MouseEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false;
+  const { left, top, right, bottom } =
+    event.currentTarget.getBoundingClientRect();
+  return (
+    event.clientX < left ||
+    event.clientX > right ||
+    event.clientY < top ||
+    event.clientY > bottom
+  );
+}
 
 export function prefersActionSheet(compact = window.innerWidth <= 740) {
   return (
@@ -23,8 +35,17 @@ export function prefersActionSheet(compact = window.innerWidth <= 740) {
 export function WindowDialog({
   presentation,
   className,
+  onBackdropDismiss,
+  onCancel,
+  onClick,
+  onPointerDown,
+  onPointerCancel,
   ...props
-}: DialogProps & { presentation: Presentation }) {
+}: DialogProps & {
+  presentation: Presentation;
+  onBackdropDismiss?: () => void;
+}) {
+  const pressedBackdrop = useRef(false);
   useLayoutEffect(() => {
     if (!isAndroid || presentation !== "screen") return;
     // The parent opens the native dialog in its layout effect. Sample after both
@@ -33,8 +54,42 @@ export function WindowDialog({
     return () => queueMicrotask(syncAndroidSystemBars);
   }, [presentation]);
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users dismiss the dialog with Escape or its close controls.
     <dialog
       {...props}
+      onCancel={(event) => {
+        if (event.target === event.currentTarget) onCancel?.(event);
+      }}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        pressedBackdrop.current =
+          event.isPrimary &&
+          event.button === 0 &&
+          !event.defaultPrevented &&
+          isDialogBackdrop(event);
+      }}
+      onPointerCancel={(event) => {
+        pressedBackdrop.current = false;
+        onPointerCancel?.(event);
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        const dialog = event.currentTarget;
+        const dismiss =
+          pressedBackdrop.current &&
+          dialog.open &&
+          !event.defaultPrevented &&
+          event.detail > 0 &&
+          isDialogBackdrop(event);
+        pressedBackdrop.current = false;
+        if (!dismiss) return;
+        event.stopPropagation();
+        if (onBackdropDismiss) onBackdropDismiss();
+        else if (
+          dialog.dispatchEvent(new Event("cancel", { cancelable: true }))
+        )
+          dialog.close();
+      }}
       onToggle={(event) => {
         props.onToggle?.(event);
         if (isAndroid && presentation === "screen") syncAndroidSystemBars();
@@ -46,18 +101,6 @@ export function WindowDialog({
   );
 }
 
-export function isDialogBackdrop(event: MouseEvent<HTMLDialogElement>) {
-  if (event.target !== event.currentTarget) return false;
-  const { left, top, right, bottom } =
-    event.currentTarget.getBoundingClientRect();
-  return (
-    event.clientX < left ||
-    event.clientX > right ||
-    event.clientY < top ||
-    event.clientY > bottom
-  );
-}
-
 export function PromptDialog({
   presentation = "task",
   heading,
@@ -66,10 +109,7 @@ export function PromptDialog({
   action,
   className,
   children,
-  onClick,
   onKeyDown,
-  onPointerDown,
-  onPointerCancel,
   ...props
 }: DialogProps & {
   heading: ReactNode;
@@ -77,9 +117,9 @@ export function PromptDialog({
   close?: ReactNode;
   cancel?: ReactNode;
   action?: ReactNode;
+  onBackdropDismiss?: () => void;
 }) {
   const toolbar = presentation === "task" && isMobile && !isAndroid;
-  const pressedBackdrop = useRef(false);
   return (
     <WindowDialog
       {...props}
@@ -88,28 +128,6 @@ export function PromptDialog({
       onKeyDown={(event) => {
         onKeyDown?.(event);
         if (event.key === "Enter" && event.repeat) event.preventDefault();
-      }}
-      onPointerDown={(event) => {
-        onPointerDown?.(event);
-        pressedBackdrop.current =
-          !event.defaultPrevented && isDialogBackdrop(event);
-      }}
-      onPointerCancel={(event) => {
-        onPointerCancel?.(event);
-        pressedBackdrop.current = false;
-      }}
-      onClick={(event) => {
-        onClick?.(event);
-        const dismiss =
-          pressedBackdrop.current &&
-          !event.defaultPrevented &&
-          event.detail > 0 &&
-          isDialogBackdrop(event);
-        pressedBackdrop.current = false;
-        if (dismiss)
-          event.currentTarget.dispatchEvent(
-            new Event("cancel", { cancelable: true }),
-          );
       }}
     >
       <header

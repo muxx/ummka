@@ -303,6 +303,7 @@ export function OwnPresenceMenu({
       className="workspace-presence-menu modal-layout"
       data-step={step}
       aria-labelledby={title}
+      onBackdropDismiss={closeMenu}
       onFocusCapture={() => {
         if (
           automaticFocus.current &&

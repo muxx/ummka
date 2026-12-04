@@ -356,7 +356,7 @@ test.each([false, true])(
   },
 );
 
-test("keeps input offline and restores the selection when dismissing discard with Back or Escape", async () => {
+test("keeps input offline and restores the selection after cancelling discard", async () => {
   const f = fixture();
   await open();
   const last = textBox("Last name");
@@ -367,7 +367,14 @@ test("keeps input offline and restores the selection when dismissing discard wit
   expect(last.readOnly).toBe(false);
   click("Save");
   expect(f.write).not.toHaveBeenCalled();
-  for (const dismiss of [() => click("Cancel"), back]) {
+  const clickBackdrop = () => {
+    const dialog = last.closest("dialog");
+    if (!dialog) throw Error("Profile editor is closed");
+    const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
+    fireEvent.pointerDown(dialog, backdrop);
+    fireEvent.click(dialog, backdrop);
+  };
+  for (const dismiss of [() => click("Cancel"), back, clickBackdrop]) {
     dismiss();
     expect(document.activeElement).toBe(button("Keep editing"));
     back();
