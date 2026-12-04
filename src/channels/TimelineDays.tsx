@@ -151,6 +151,17 @@ export function TimelineDays({
     null,
   );
   const dialog = useEventProfileDialog(messages, setProfileGroup);
+  // Removing a focused button does not reliably dispatch blur. The dialog
+  // holds its own group while open; only a live profile control needs this hold.
+  useLayoutEffect(() => {
+    if (!focusGroup || dialog.group) return;
+    const profile = document.activeElement?.closest("[data-event-profile]");
+    if (
+      profile?.closest<HTMLElement>("article[data-system-event]")?.dataset
+        .postId !== focusGroup.id
+    )
+      setProfileGroup(null);
+  });
   const profileGroup = dialog.group ?? focusGroup;
   const formats = useMemo(
     () => ({
