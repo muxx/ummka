@@ -365,7 +365,7 @@
   border-radius: 6px;
 }
 @container (width > 740px) {
-  .channels-frame[data-mobile] .channels-pane-head .pane-header-action,
+  .channels-frame[data-mobile] .channels-pane-head .conversation-search-action,
   .channels-pane-head .channel-quick-actions {
     width: 44px;
     height: 44px;

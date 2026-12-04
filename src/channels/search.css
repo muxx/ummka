@@ -77,6 +77,21 @@
   margin: 0;
   padding: 0;
 }
+.search-query-editor .modal-scroll {
+  scroll-padding-top: 48px;
+}
+/* A short desktop window needs the header's space for the field and one choice. */
+@media (max-height: 240px) {
+  dialog.search-query-editor[open] {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-top: 48px;
+  }
+  .search-query-editor .modal-scroll {
+    overflow: visible;
+  }
+}
 .search-query-editor::backdrop {
   background: #06183926;
 }
@@ -86,6 +101,12 @@
   display: flex;
   align-items: center;
   gap: 0.65rem;
+}
+.search-query-editor .search-input-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--canvas);
 }
 .channels-search-dialog header {
   justify-content: space-between;
