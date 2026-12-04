@@ -113,17 +113,24 @@ export async function checkSystemPaste(
       "Oversized paste attached a file",
     );
     check(
-      field.value === old &&
+      document.activeElement === field &&
+        field.value === old &&
         field.selectionStart === start &&
         field.selectionEnd === end,
       "Oversized paste changed the draft",
     );
-    field.focus();
   }
   await invoke("prepare_draft_picker_fixture", {
     choice: { composerPaste: { mixed: false } },
   });
   const retry = await ui.findByRole("button", { name: /^Retry uploading / });
+  check(
+    document.activeElement === field &&
+      field.value === old &&
+      field.selectionStart === start &&
+      field.selectionEnd === end,
+    "System image paste lost the focused editor or its selection",
+  );
   retry.click();
   const ready = await ui.findByText(/Uploaded/);
   const row = ready.closest("li");
