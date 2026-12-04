@@ -9,13 +9,13 @@ import { SearchDrawerScreen } from "./search-layout.ts";
 // resizer and a composer that grows as its draft wraps.
 export function SearchDrawerLayer({
   children,
-  thread,
+  surface,
   screen,
   interactionLock,
   collapse,
 }: {
   children: ReactNode;
-  thread: boolean;
+  surface: "conversation" | "thread" | "details";
   screen: boolean;
   interactionLock: ReturnType<typeof useUpdateInteractionLock>;
   collapse: () => void;
@@ -27,13 +27,13 @@ export function SearchDrawerLayer({
     const frame = cover?.closest(".channels-frame");
     const panes = frame?.querySelector<HTMLElement>(".channels-panes");
     const top = frame?.querySelector<HTMLElement>(".channels-bar");
-    const feed = frame?.querySelector<HTMLElement>(
-      ".channels-conversation-body",
-    );
-    const side =
-      thread && panes?.querySelector<HTMLElement>(".channels-thread");
-    const base = side || feed;
-    if (!cover || !panes || !top || !base) return;
+    if (!cover || !panes || !top || screen) return;
+    const selector = {
+      conversation: ".channels-conversation-body",
+      thread: ".channels-thread",
+      details: ":scope > aside:not([hidden])",
+    }[surface];
+    let base: HTMLElement | null = null;
     let covered: {
       node: HTMLElement;
       previousAriaHidden: string | null;
@@ -49,17 +49,11 @@ export function SearchDrawerLayer({
     function place() {
       if (!cover || !panes || !top || !base) return;
       const rect = base.getBoundingClientRect();
-      const width = screen
-        ? window.innerWidth
-        : side || rect.width < 900
-          ? rect.width
-          : 420;
-      cover.style.inset = screen
-        ? "0"
-        : `${rect.top}px auto auto ${rect.right - width}px`;
-      cover.style.width = screen ? "auto" : width + "px";
-      cover.style.height = screen ? "auto" : rect.height + "px";
-      if (screen || width !== rect.width) uncover();
+      const width = surface === "thread" || rect.width < 900 ? rect.width : 420;
+      cover.style.inset = `${rect.top}px auto auto ${rect.right - width}px`;
+      cover.style.width = width + "px";
+      cover.style.height = rect.height + "px";
+      if (width !== rect.width) uncover();
       else if (!base.inert) {
         covered = {
           node: base,
@@ -87,20 +81,36 @@ export function SearchDrawerLayer({
       )
         leave();
     }
-    place();
     const observer = new ResizeObserver(place);
-    for (const node of [base, panes, top]) observer.observe(node);
+    function bind() {
+      const current = panes?.querySelector<HTMLElement>(selector) ?? null;
+      if (current === base) return;
+      uncover();
+      observer.disconnect();
+      if (panes) observer.observe(panes);
+      if (top) observer.observe(top);
+      base = current;
+      if (base) observer.observe(base);
+      place();
+    }
+    bind();
+    const mounting = new MutationObserver(bind);
+    mounting.observe(panes, { childList: true });
     window.addEventListener("resize", place);
     panes.addEventListener("pointerdown", outside, true);
     panes.addEventListener("focusin", outside);
     return () => {
+      mounting.disconnect();
       observer.disconnect();
+      cover.style.removeProperty("inset");
+      cover.style.removeProperty("width");
+      cover.style.removeProperty("height");
       window.removeEventListener("resize", place);
       panes.removeEventListener("pointerdown", outside, true);
       panes.removeEventListener("focusin", outside);
       uncover();
     };
-  }, [thread, screen]);
+  }, [surface, screen]);
   useLayoutEffect(() => {
     if (!isAndroid || !screen || interactionLock.inert) return;
     queueMicrotask(syncAndroidSystemBars);

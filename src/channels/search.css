@@ -787,6 +787,10 @@ dialog.search-query-editor[data-layout="screen"] {
   background: var(--canvas);
   box-shadow: -5px 0 20px #08152c15;
 }
+.search-drawer-layer[data-layout="screen"] {
+  position: absolute;
+  inset: 0;
+}
 .search-drawer-layer[hidden] {
   display: none;
 }

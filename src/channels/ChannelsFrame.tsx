@@ -969,7 +969,14 @@ export function ChannelsFrame({
         <SearchDrawerLayer
           screen={screenSearch}
           interactionLock={interactionLock}
-          thread={Boolean(thread && !showingPanel)}
+          surface={
+            showingPanel && standalonePanel
+              ? "details"
+              : !showingPanel &&
+                  (thread || (inboxSingle && !conversationVisible))
+                ? "thread"
+                : "conversation"
+          }
           collapse={searchDrawer.collapse}
         >
           <PublishedMentionProfiles value={mentions}>
