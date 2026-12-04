@@ -31,6 +31,7 @@ check-macos: .check-tools/installed check-macos-fullscreen-pointer
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck
 	.check-tools/shellcheck scripts/*.sh
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
+	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "the reading address follows a parked Threads view"
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
 	$(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),bash scripts/check-macos-window-state.sh src-tauri/target/release/bundle/macos/Ummka.app)
