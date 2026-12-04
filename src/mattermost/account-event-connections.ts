@@ -63,6 +63,7 @@ function shareAccountEvents(
     if (signal.aborted || running) return;
     clearTimeout(timer);
     failure = undefined;
+    const started = performance.now();
     running = connection
       .observeChannelEvents(
         async (notice, delivery) => {
@@ -75,7 +76,6 @@ function shareAccountEvents(
               if (view === target && !target[1].aborted && !delivery.aborted)
                 await target[0](notice, delivery);
             }
-            delay = 1000;
           } catch (error) {
             // Leaving a view cannot cancel the account's native receipt.
             if (!target?.[1].aborted) throw error;
@@ -103,6 +103,8 @@ function shareAccountEvents(
             failView?.(error);
             retired();
           } else {
+            // One cursor batch can replay several successful notices before failing.
+            if (performance.now() - started >= 60_000) delay = 1000;
             timer = setTimeout(start, delay);
             delay = Math.min(delay * 2, 60_000);
           }
@@ -124,12 +126,12 @@ function shareAccountEvents(
           throw error;
       }
       await new Promise<void>((resolve) => {
-        const finish = () => {
-          clearTimeout(timer);
+        const snapshotTimer = setTimeout(finish, delay);
+        function finish() {
+          clearTimeout(snapshotTimer);
           stop.removeEventListener("abort", finish);
           resolve();
-        };
-        const timer = setTimeout(finish, delay);
+        }
         stop.addEventListener("abort", finish, { once: true });
       });
       delay = Math.min(delay * 2, 60_000);
