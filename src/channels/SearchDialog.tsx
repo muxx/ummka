@@ -231,6 +231,8 @@ export function SearchDialog({
   const recents = useRef<HTMLUListElement>(null);
   const title = useId();
   const [draft, setDraft] = useState(initial);
+  const [compact, setCompact] = useState(false);
+  const movedFocus = useRef<string | null>(null);
   const [needsTerms, setNeedsTerms] = useState(false);
   const { terms, scope: chosenScope, removed = [] } = draft;
   const changeDraft = useCallback(
@@ -289,6 +291,44 @@ export function SearchDialog({
       modal?.close();
     };
   }, [anchor]);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    const row = input.current?.closest<HTMLElement>(".search-input-row");
+    if (!modal || !row) return;
+    const selector = movedFocus.current;
+    if (selector) modal.querySelector<HTMLElement>(selector)?.focus();
+    movedFocus.current = null;
+    const measure = () => {
+      const style = getComputedStyle(modal);
+      const available =
+        modal.clientHeight -
+        parseFloat(style.paddingTop) -
+        parseFloat(style.paddingBottom);
+      const queryHeight = row.getBoundingClientRect().height;
+      modal.style.setProperty("--search-row-height", queryHeight + "px");
+      // Allow room for the type switch, the query, and a complete touch target.
+      const inline =
+        modal.dataset.layout === "screen" &&
+        available <
+          Math.max(52, 3.25 * parseFloat(style.fontSize)) +
+            queryHeight +
+            44 +
+            8;
+      if (inline === compact) return;
+      const active = document.activeElement;
+      movedFocus.current = active?.matches(".search-editor-close")
+        ? ".search-editor-close"
+        : active?.matches(".search-kind-switch button")
+          ? `.search-kind-switch [aria-pressed="${active.getAttribute("aria-pressed")}"]`
+          : null;
+      setCompact(inline);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(modal);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [compact]);
   function run(submitted: SearchDraft) {
     const value = submitted.terms.trim();
     if (pending || selected === undefined) return;
@@ -306,11 +346,63 @@ export function SearchDialog({
       submitted,
     );
   }
+  const typeSwitch = files && (
+    <fieldset className="search-kind-switch" aria-label={text.open}>
+      {(["posts", "files"] as const).map((k) => (
+        <button
+          key={k}
+          type="button"
+          disabled={pending}
+          aria-pressed={k === kind}
+          tabIndex={k === kind ? 0 : -1}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            changeDraft({
+              terms,
+              scope,
+              kind: k === "posts" ? "files" : "posts",
+              removed,
+            });
+            const other =
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                'button[aria-pressed="false"]',
+              );
+            other?.focus();
+          }}
+          onClick={() => {
+            changeDraft({ terms, scope, kind: k, removed });
+            input.current?.focus();
+          }}
+        >
+          {text[k]}
+        </button>
+      ))}
+    </fieldset>
+  );
+  const closeButton = (
+    <button
+      className="channels-icon-action search-editor-close"
+      type="button"
+      aria-label={text.close}
+      onClick={close}
+    >
+      ×
+    </button>
+  );
+  const header = (
+    <header>
+      <h2 id={title}>{files ? text.title : text.messageTitle}</h2>
+      {typeSwitch}
+      {!compact && closeButton}
+    </header>
+  );
   return (
     <WindowDialog
       presentation="screen"
       ref={dialog}
       className="channels-search-dialog search-query-editor modal-layout"
+      data-compact={compact || undefined}
       aria-labelledby={title}
       onBackdropDismiss={close}
       onCancel={(e) => {
@@ -318,53 +410,7 @@ export function SearchDialog({
         if (!closeChoices.current?.()) close();
       }}
     >
-      <header>
-        <h2 id={title}>{files ? text.title : text.messageTitle}</h2>
-        {files && (
-          <fieldset className="search-kind-switch" aria-label={text.open}>
-            {(["posts", "files"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                disabled={pending}
-                aria-pressed={k === kind}
-                tabIndex={k === kind ? 0 : -1}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
-                    return;
-                  event.preventDefault();
-                  changeDraft({
-                    terms,
-                    scope,
-                    kind: k === "posts" ? "files" : "posts",
-                    removed,
-                  });
-                  const other =
-                    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
-                      'button[aria-pressed="false"]',
-                    );
-                  other?.focus();
-                }}
-                onClick={() => {
-                  changeDraft({ terms, scope, kind: k, removed });
-                  input.current?.focus();
-                }}
-              >
-                {text[k]}
-              </button>
-            ))}
-          </fieldset>
-        )}
-
-        <button
-          className="channels-icon-action"
-          type="button"
-          aria-label={text.close}
-          onClick={close}
-        >
-          ×
-        </button>
-      </header>
+      {!compact && header}
       <div className="modal-scroll">
         <search>
           <form
@@ -403,9 +449,11 @@ export function SearchDialog({
               nameFormat={nameFormat}
               roomName={roomName}
               close={close}
+              inlineClose={compact && closeButton}
               recent={() => recents.current?.querySelector("button")?.focus()}
               change={(value) => changeDraft({ terms: value, scope, kind })}
             >
+              {compact && header}
               {selected && (
                 <RecentTerms
                   key={selected.id}

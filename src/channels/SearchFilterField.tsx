@@ -53,6 +53,7 @@ type Props = {
   change: (terms: string) => void;
   close: () => void;
   recent: () => void;
+  inlineClose: ReactNode;
   children: ReactNode;
 };
 function revealFeedback(target: HTMLElement) {
@@ -76,6 +77,7 @@ export function SearchFilterField({
   change,
   close,
   recent,
+  inlineClose,
   children,
 }: Props) {
   const text = searchCopy[language];
@@ -212,13 +214,15 @@ export function SearchFilterField({
     const feedback = document.getElementById(feedbackId);
     const scroll = feedback?.closest(".modal-scroll");
     if (!feedback || !scroll) return;
-    const reveal = () => revealFeedback(feedback);
+    const reveal = () => {
+      if (document.activeElement === input.current) revealFeedback(feedback);
+    };
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(scroll);
     observer.observe(feedback);
     return () => observer.disconnect();
-  }, [feedbackId]);
+  }, [feedbackId, input]);
   const hasChoices = rows.length > 0 || Boolean(note);
   useLayoutEffect(() => {
     closeChoices.current = () => {
@@ -351,6 +355,7 @@ export function SearchFilterField({
         <button type="submit" disabled={pending || teamId === undefined}>
           {text.run}
         </button>
+        {inlineClose}
       </div>
       <div
         role="listbox"
