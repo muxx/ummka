@@ -155,11 +155,12 @@ function Window({
       {command !== undefined && (
         <button
           type="button"
-          onClick={() =>
+          onClick={(event) =>
             void search.fromCommand(
               command,
               new AbortController().signal,
               () => {},
+              event.currentTarget,
             )
           }
         >

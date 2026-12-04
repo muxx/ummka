@@ -51,6 +51,7 @@ const isAvailableScope = (
 
 type DraftSlot = SearchSource["draft"];
 type SearchForm = {
+  id: number;
   initial: SearchDraft;
   slot: DraftSlot;
   opener: HTMLElement | null;
@@ -136,6 +137,7 @@ export function useWorkspaceSearch(
     : "";
   const text = searchCopy[language];
   const [form, setForm] = useState<SearchForm | null>(null);
+  const nextFormId = useRef(0);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
   const [issues, setIssues] = useState<Partial<Record<SearchOwner, string>>>(
@@ -338,11 +340,18 @@ export function useWorkspaceSearch(
           : "posts",
     };
   }
+  function openForm(
+    initial: SearchDraft,
+    slot: DraftSlot,
+    opener: HTMLElement | null,
+  ) {
+    setIssues((current) => ({ ...current, dialog: undefined }));
+    setForm({ id: ++nextFormId.current, initial, slot, opener });
+  }
   function edit(slot: DraftSlot, opener: HTMLElement | null) {
     navigation.beforeOpen?.();
     abandonDestination();
-    setIssues((current) => ({ ...current, dialog: undefined }));
-    setForm({ initial: slot.current ?? currentQuery(), slot, opener });
+    openForm(slot.current ?? currentQuery(), slot, opener);
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
@@ -508,13 +517,9 @@ export function useWorkspaceSearch(
       terms: string,
       origin: AbortSignal,
       onOpened: () => void,
+      opener: HTMLElement | null,
     ) {
       if (request.current?.owner === "dialog" || origin.aborted) return false;
-      const active = document.activeElement;
-      const opener =
-        active instanceof HTMLElement && active !== document.body
-          ? active
-          : trigger.current;
       const argument = terms.trim();
       if (!argument) {
         edit(retainedDraft, opener);
@@ -523,8 +528,7 @@ export function useWorkspaceSearch(
       }
       navigation.beforeOpen?.();
       const query = { ...currentQuery(), terms: argument };
-      setIssues((current) => ({ ...current, dialog: undefined }));
-      setForm({ initial: query, slot: { current: null }, opener });
+      openForm(query, { current: null }, opener);
       return run(query, { owner: "dialog", origin, onOpened });
     },
     trigger: (
@@ -558,6 +562,7 @@ export function useWorkspaceSearch(
     dialog: form && (
       <Suspense fallback={null}>
         <SearchDialog
+          key={form.id}
           account={connection}
           team={team}
           initial={form.initial}
