@@ -91,7 +91,7 @@ export type ChannelEventNotice =
       ageMs: number;
     }
   | { kind: "followedThreadsChanged" }
-  | { kind: "channelStateChanged"; channelId: string }
+  | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {

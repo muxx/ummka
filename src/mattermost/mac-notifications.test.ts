@@ -104,7 +104,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   a.listener.closed(north.login.serverUrl, "u", false);
 });
 
-test.each(["thread", "team", "root deletion"] as const)(
+test.each(["thread", "team", "root deletion", "archive"] as const)(
   "startup clears delivered replies only through the thread read time, and an in-flight reply obeys a remote %s event",
   async (scope) => {
     const thread = {
@@ -198,7 +198,9 @@ test.each(["thread", "team", "root deletion"] as const)(
         teamId: "another",
         timestamp: null,
       });
-    } else if (scope === "root deletion")
+    } else if (scope === "archive")
+      emit({ kind: "channelStateChanged", channelId: "c", archived: true });
+    else if (scope === "root deletion")
       emit({
         kind: "posts",
         changes: [
@@ -223,13 +225,20 @@ test.each(["thread", "team", "root deletion"] as const)(
       expect(connection.readDesktopUnread).toHaveBeenCalledTimes(3),
     );
     expect(post).not.toHaveBeenCalled();
-    emit({ kind: "channelStateChanged", channelId: "m" });
+    if (scope === "archive")
+      expect(clear).toHaveBeenCalledWith({
+        filter: { server: login.serverUrl, user: "u", channel: "c" },
+      });
+    emit({ kind: "channelStateChanged", channelId: "m", archived: false });
     await vi.waitFor(() =>
       expect(connection.readDesktopUnread).toHaveBeenLastCalledWith(
         { channels: ["m"], threads: false },
         expect.any(AbortSignal),
       ),
     );
+    expect(clear).not.toHaveBeenCalledWith({
+      filter: { server: login.serverUrl, user: "u", channel: "m" },
+    });
     notifications.listener.closed(login.serverUrl, login.userId, false);
   },
 );

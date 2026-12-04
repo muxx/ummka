@@ -383,6 +383,7 @@ function observeAccount(
         pending.reconcileCards = true;
         break;
       case "channelStateChanged":
+        if (notice.archived) dismiss({ channel: notice.channelId });
         pending.channels.add(notice.channelId);
         break;
       case "ownChannelMembership":

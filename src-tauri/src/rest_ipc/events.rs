@@ -27,6 +27,7 @@ pub(crate) enum Notice {
     OwnChannelMembership(OwnChannelMembership),
     FollowedThreadsChanged,
     ChannelStateChanged {
+        archived: bool,
         #[serde(rename = "channelId")]
         channel_id: String,
     },
@@ -456,7 +457,7 @@ enum Address {
     Membership(OwnChannelMembership),
     TeamDeparture(String),
     FollowedThreadsChanged,
-    ChannelStateChanged(String),
+    ChannelStateChanged { channel_id: String, archived: bool },
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -596,13 +597,19 @@ impl crate::realtime::EventConsumer for WindowSink {
             .archived_channel(self.account.user_id())
             .map_err(EventConnectionError::Protocol)?
         {
-            return Ok(Some(Address::ChannelStateChanged(channel)));
+            return Ok(Some(Address::ChannelStateChanged {
+                channel_id: channel,
+                archived: true,
+            }));
         }
         if let Some(channel) = event
             .updated_member_channel(self.account.user_id())
             .map_err(EventConnectionError::Protocol)?
         {
-            return Ok(Some(Address::ChannelStateChanged(channel)));
+            return Ok(Some(Address::ChannelStateChanged {
+                channel_id: channel,
+                archived: false,
+            }));
         }
         if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
             return Ok(Some(Address::CollapsePreference(collapsed)));
@@ -744,9 +751,13 @@ impl crate::realtime::EventConsumer for WindowSink {
                     }
                 }
                 Address::FollowedThreadsChanged => Notice::FollowedThreadsChanged,
-                Address::ChannelStateChanged(channel_id) => {
-                    Notice::ChannelStateChanged { channel_id }
-                }
+                Address::ChannelStateChanged {
+                    channel_id,
+                    archived,
+                } => Notice::ChannelStateChanged {
+                    channel_id,
+                    archived,
+                },
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
