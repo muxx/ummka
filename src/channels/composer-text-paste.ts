@@ -55,9 +55,9 @@ export function composerPasteText(
   start: number,
   end: number,
 ): string | undefined {
-  if (data.files.length) return;
   const plain = data.getData("text/plain");
   const url = plain.trim();
+  if (data.files.length && !url) return;
   if (
     start !== end &&
     /^https?:\/\/[^\s]+$/iu.test(url) &&

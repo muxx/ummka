@@ -10,6 +10,8 @@ type UploadPolicy =
   | { kind: "allowed"; maxFileBytes: string }
   | { kind: "denied" | "unknown" };
 
+export type ComposerFileSource = string | { images: File[] };
+
 type Document = { name: string; size: string | null; mimeType: string | null };
 type Failure = {
   kind:
@@ -220,7 +222,59 @@ export async function openDraftFileWorkspace(
     return result;
   }
   const files = {
-    choose(draft: FileAddress, policy: UploadPolicy, dropToken?: string) {
+    async choose(
+      draft: FileAddress,
+      policy: UploadPolicy,
+      source?: ComposerFileSource,
+    ) {
+      if (typeof source === "object") {
+        if (policy.kind !== "allowed") throw "permission_denied";
+        const selected: Selection[] = [];
+        for (const file of source.images) {
+          const name = file.name || "image." + file.type.slice(6).split("+")[0];
+          const document = {
+            name,
+            mimeType: file.type,
+            size: String(file.size),
+          };
+          if (BigInt(file.size) > BigInt(policy.maxFileBytes)) {
+            selected.push({ kind: "tooLarge", document });
+            continue;
+          }
+          if (!file.size) {
+            selected.push({ kind: "empty", document });
+            continue;
+          }
+          try {
+            const metadata = {
+              rid,
+              workspace,
+              draft,
+              policy: uploadPolicy(policy),
+              name,
+              mimeType: file.type,
+            };
+            const body = await file.arrayBuffer();
+            selected.push(
+              ...(await whileOpen(() =>
+                invoke<Selection[]>("paste_draft_image", body, {
+                  headers: {
+                    "x-ummka-image": encodeURIComponent(
+                      JSON.stringify(metadata),
+                    ),
+                  },
+                }),
+              )),
+            );
+          } catch (error) {
+            if (error === "permission_denied" || error === "cancelled")
+              throw error;
+            selected.push({ kind: "unavailable" });
+          }
+        }
+        return selected;
+      }
+      const dropToken = source;
       return request<Selection[]>("choose_draft_files", {
         draft,
         ...(dropToken && { dropToken }),
@@ -319,8 +373,11 @@ export async function openDraftFileWorkspace(
       );
       return result.kind === "updated" ? bindFiles(result) : result;
     },
-    choose: (draft: DraftLocation, policy: UploadPolicy, token?: string) =>
-      files.choose(address(draft), policy, token),
+    choose: (
+      draft: DraftLocation,
+      policy: UploadPolicy,
+      token?: ComposerFileSource,
+    ) => files.choose(address(draft), policy, token),
     read: (draft: DraftLocation) => files.read(address(draft)),
     startUpload: (draft: DraftLocation, file: string, policy: UploadPolicy) =>
       files.startUpload(address(draft), file, policy),
@@ -342,7 +399,7 @@ export async function openDraftFileWorkspace(
       });
       const draft = { channelId, edit: { postId, owner } };
       return {
-        choose: (policy: UploadPolicy, token?: string) =>
+        choose: (policy: UploadPolicy, token?: ComposerFileSource) =>
           files.choose(draft, policy, token),
         read: () => files.read<EditSnapshot>(draft),
         startUpload: (file: string, policy: UploadPolicy) =>

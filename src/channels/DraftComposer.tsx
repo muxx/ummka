@@ -11,6 +11,7 @@ import {
 } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { useInstallingUpdate } from "../updates/AppUpdates";
@@ -451,16 +452,28 @@ function DraftField({
       !files?.busy &&
       !holdId,
   );
-  function chooseFiles(dropToken?: string) {
+  function chooseFiles(source?: ComposerFileSource) {
     if (
       !attachEnabled ||
       !attachments ||
       upload?.kind !== "allowed" ||
       editor.getSnapshot().changingFiles
-    )
+    ) {
+      if (typeof source === "object")
+        setSendError(
+          files?.denied || upload?.kind === "denied"
+            ? fileCopy.denied
+            : !online
+              ? copy.offline
+              : upload?.kind !== "allowed"
+                ? fileCopy.policy
+                : fileCopy.unavailable,
+        );
       return;
+    }
+    setSendError("");
     setFileAnnouncement(null);
-    void attachments.choose(upload, dropToken);
+    void attachments.choose(upload, source);
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();
@@ -841,7 +854,9 @@ function DraftField({
               .filter(Boolean)
               .join(" ") || undefined
           }
-          onPaste={tools.paste}
+          onPaste={(event) =>
+            tools.paste(event, (images) => chooseFiles({ images }))
+          }
           onKeyUp={tools.endPlainPaste}
           value={state.message}
           onKeyDown={(event) => {

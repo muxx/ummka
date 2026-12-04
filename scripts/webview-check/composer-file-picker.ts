@@ -90,6 +90,44 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
+    if (usesMacOSOverlay) {
+      field.focus();
+      field.setSelectionRange(2, 6);
+      const clipboard = new DataTransfer();
+      const png = Uint8Array.from(
+        atob(
+          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC",
+        ),
+        (c) => c.charCodeAt(0),
+      );
+      clipboard.items.add(
+        new File([png], "composer-ready.png", { type: "image/png" }),
+      );
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: clipboard });
+      field.dispatchEvent(paste);
+      check(
+        paste.defaultPrevented,
+        "Pasted image was not claimed by the editor",
+      );
+      const list = within(
+        await ui.findByRole("list", { name: "Message files" }),
+      );
+      await list.findByText(/Uploaded/);
+      check(
+        field.value === sentText &&
+          field.selectionStart === 2 &&
+          field.selectionEnd === 6,
+        "Pasting the image changed the selected draft text",
+      );
+      list.getByRole("button", { name: "Remove composer-ready.png" }).click();
+      await waitFor(() =>
+        check(
+          !ui.queryByRole("list"),
+          "Removed clipboard image still attached",
+        ),
+      );
+    }
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));

@@ -1,3 +1,4 @@
+import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -111,7 +112,7 @@ export function createComposerFileWorkspace(
       }
       return {
         read: () => workspace.read(place),
-        choose: (policy, token) => workspace.choose(place, policy, token),
+        choose: (policy, source) => workspace.choose(place, policy, source),
         startUpload: (id, policy) => workspace.startUpload(place, id, policy),
         remove: (id) => workspace.remove(place, id),
       };
@@ -283,9 +284,9 @@ export function createComposerFileWorkspace(
           publish({ busy: false });
         }
       },
-      choose(policy: Allowed, dropToken?: string) {
+      choose(policy: Allowed, source?: ComposerFileSource) {
         return change(async (workspace) => {
-          const choices = await workspace.choose(policy, dropToken);
+          const choices = await workspace.choose(policy, source);
           if (closed || retired) return;
           const refused: Refused[] = [];
           const added: DraftFile[] = [];

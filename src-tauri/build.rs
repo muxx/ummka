@@ -136,6 +136,7 @@ fn main() {
         "open_post_edit_files",
         "close_post_edit_files",
         "choose_draft_files",
+        "paste_draft_image",
         "read_draft_files",
         "start_draft_file_upload",
         "remove_draft_file",
