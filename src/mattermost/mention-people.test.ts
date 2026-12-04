@@ -436,10 +436,10 @@ test.each(["readSearchAuthors", "readSearchChannels"] as const)(
       const sent = ipc.mock.calls.find(
         ([operation]) => operation === "send_rest_request",
       );
-      expect(sent).toBeDefined();
+      expect.assert(sent !== undefined);
       expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
         connection: account.rid,
-        exchange: (sent?.[1] as { exchange: number }).exchange,
+        exchange: (sent[1] as { exchange: number }).exchange,
       });
     } finally {
       await account.close();
