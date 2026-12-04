@@ -171,7 +171,8 @@ int main(int argc, char **argv) {
             id zoomApp = app;
             wait_for(@"the zoomed window", ^BOOL{
                 zoomed = frame(attribute(zoomApp, kAXMainWindowAttribute));
-                return !CGRectIsNull(zoomed) && zoomed.size.width > ordinary.size.width;
+                return !CGRectIsNull(zoomed) && zoomed.size.width > ordinary.size.width &&
+                    saved_mode(domain, CFSTR("MainWindowZoomed"), NULL);
             });
             quit(process);
 
@@ -217,8 +218,8 @@ int main(int argc, char **argv) {
             app = accessibility_app(process);
             window = expect_fullscreen(app, domain, ordinary.size.width);
             set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
-            expect_frame(app, zoomed, @"Recovered the zoomed frame after restoring and leaving fullscreen");
             expect_fullscreen_exit(domain);
+            expect_frame(app, zoomed, @"Recovered the zoomed frame after restoring and leaving fullscreen");
             zoom(process, app);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after leaving fullscreen and unzooming");
             quit(process);

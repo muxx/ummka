@@ -127,7 +127,22 @@ export async function checkFullscreenChrome(
           revision = next;
         });
       };
-      await transition("enter", "fullscreen", () => window.setFullscreen(true));
+      await transition("enter", "fullscreen", async () => {
+        await window.setFullscreen(true);
+        await waitFor(
+          async () => {
+            const state = await snapshot();
+            if (
+              state.mode === "windowed" ||
+              state.revision <= revision ||
+              !(await window.isFullscreen())
+            )
+              throw Error("AppKit did not finish entering fullscreen");
+          },
+          { container: host, timeout: 8500, onTimeout: (error) => error },
+        );
+        await pointer("fullscreen-pointer-park");
+      });
       const layout = searchBox();
       const fullscreenScroll = pane.scrollTop;
       await transition("reveal", "fullscreenControls", () =>

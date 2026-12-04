@@ -55,6 +55,7 @@ async function withViewerAutomation<T>(
       "shell",
       "am",
       "broadcast",
+      ...(name === "stop" ? ["--async"] : []),
       "-p",
       receiver,
       "-a",
@@ -128,7 +129,7 @@ async function withViewerAutomation<T>(
     return await run(read);
   } finally {
     if (pid !== undefined) {
-      // Android can stop the broadcast receiver; the instrumentation watcher owns both receipts.
+      // Stop tears down the receiver process. Only the instrumentation stream acknowledges completion.
       await command("stop");
       const result = output(await completion);
       const lines = result.split(/\r?\n/u);

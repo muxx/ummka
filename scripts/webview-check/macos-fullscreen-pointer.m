@@ -105,6 +105,15 @@ int main(int argc, char **argv) {
         if (strcmp(argv[2], "compact") == 0 && argc == 3 && near(current, inside)) {
             return compact(pid, inside);
         }
+        if (strcmp(argv[2], "park") == 0 && argc == 3 && near(current, inside)) {
+            // Entering a Space can reveal the controls under a stationary cursor.
+            // Deliver movement inside the fullscreen window after the transition.
+            move(CGPointMake(inside.x - 24, inside.y));
+            usleep(40000);
+            if (!frontmost(pid)) return 3;
+            move(inside);
+            return 0;
+        }
         if (strcmp(argv[2], "reveal") == 0 && argc == 3 && near(current, inside)) {
             move(top);
             return 0;
