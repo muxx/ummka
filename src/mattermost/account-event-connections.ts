@@ -113,6 +113,29 @@ function shareAccountEvents(
       });
   }
 
+  async function reconcileView(apply: Listener[0], stop: AbortSignal) {
+    let delay = 1000;
+    while (!stop.aborted) {
+      try {
+        await apply({ kind: "reconcile" }, stop);
+        return;
+      } catch (error) {
+        if (stop.aborted || typeof directoryProblem(error) === "string")
+          throw error;
+      }
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          stop.removeEventListener("abort", finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, delay);
+        stop.addEventListener("abort", finish, { once: true });
+      });
+      delay = Math.min(delay * 2, 60_000);
+    }
+  }
+
   async function watch(...args: Listener): Promise<void> {
     const stop = AbortSignal.any([args[1], signal]);
     if (stop.aborted) {
@@ -134,8 +157,9 @@ function shareAccountEvents(
       args[4]?.(reader);
       if (policy) args[3]?.(policy);
       // The view may retire while its first snapshot is in flight.
-      attached = args[0]({ kind: "reconcile" }, stop);
-      await Promise.race([finished, attached.then(() => finished)]);
+      attached = Promise.race([finished, reconcileView(args[0], stop)]);
+      await attached;
+      await finished;
     } finally {
       stop.removeEventListener("abort", detach);
       if (view === args) {
