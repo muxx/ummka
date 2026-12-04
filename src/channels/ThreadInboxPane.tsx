@@ -332,7 +332,7 @@ export function ThreadInboxPane({
       if (selected || threadOpen) didRestoreViewport(place);
     }
     if (selected || threadOpen) return;
-    if (list.ownerDocument.activeElement === list) {
+    if (!restore.current && list.ownerDocument.activeElement === list) {
       const row =
         rows.find((row) => row.id === place.id) ??
         rows[Math.min(place.index, rows.length - 1)];
@@ -540,6 +540,19 @@ export function ThreadInboxPane({
       retry?.focus();
       return;
     }
+    if (place?.tab === tab && returnViewport !== "applied" && saved.existing) {
+      // A retry that finishes a link return has a different destination from
+      // ordinary pagination. Focusing a new page's first row would scroll again.
+      if (returnViewport === "waiting") return;
+      restore.current = null;
+      const anchor =
+        place.position.id &&
+        panel.querySelector<HTMLElement>(
+          `[data-inbox-id="${place.position.id}"]`,
+        );
+      (anchor || panel).focus({ preventScroll: true });
+      return;
+    }
     const existing = saved.existing;
     if (!existing) {
       const button = edge.current?.querySelector("button");
@@ -576,6 +589,8 @@ export function ThreadInboxPane({
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
   }, [
+    place,
+    returnViewport,
     page.status,
     page.nextBefore,
     page.earlierThan,

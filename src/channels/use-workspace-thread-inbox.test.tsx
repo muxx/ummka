@@ -511,13 +511,18 @@ function measureReturnAnchor() {
 
 test("retrying a temporary anchor-page failure completes the saved return position", async () => {
   const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+  const neighbor = {
+    ...row,
+    id: "b".repeat(26),
+    post: { ...root, id: "b".repeat(26), message: "Earlier neighbor" },
+  };
   const read = vi
     .fn<WorkspaceConnection["readFollowedThreads"]>()
     .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
     .mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 503 })),
     )
-    .mockResolvedValueOnce({ items: [row], nextBefore: null });
+    .mockResolvedValueOnce({ items: [neighbor, row], nextBefore: null });
   const view = renderReturnScreen(read);
   const bounds = measureReturnAnchor();
   try {
@@ -525,8 +530,12 @@ test("retrying a temporary anchor-page failure completes the saved return positi
     const retry = await screen.findByRole("button", { name: "Try again" });
     const list = screen.getByRole("tabpanel");
     list.scrollTop = 12;
+    retry.focus();
     fireEvent.click(retry);
     await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(document.activeElement).toBe(
+      list.querySelector(`[data-inbox-id="${root.id}"]`),
+    );
     expect(read.mock.calls.map(([q]) => q.before)).toEqual([
       undefined,
       first.id,
