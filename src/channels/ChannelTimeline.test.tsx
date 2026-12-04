@@ -1792,51 +1792,62 @@ test.each([false, true])(
   },
 );
 
-test("a failed visible gap keeps Retry while a second visible gap loads", () => {
-  const history = {
-    ...page(post("upper", 30), post("middle", 20), post("bottom", 10)),
-    gapsBefore: ["middle", "upper"],
-  };
-  const load = vi.fn();
-  const timeline = (busy: boolean) => (
-    <ChannelTimeline
-      {...base}
-      page={history}
-      onReadEdge={load}
-      edgeReads={{
-        middle: { postId: "middle", status: "error", reason: "server" },
-        ...(busy && { upper: { postId: "upper", status: "loading" as const } }),
-      }}
-    />
-  );
-  const { container, rerender } = render(timeline(false));
-  const pane = screen.getByRole("region", { name: "Channel messages" });
-  Object.defineProperties(pane, {
-    clientHeight: { value: 200 },
-    scrollHeight: { value: 1000 },
-  });
-  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 500, 200),
-  );
-  for (const gap of container.querySelectorAll("[data-history-gap]"))
-    vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(0, 80, 500, 25),
+test.each(["middle", "older", "newer"] as const)(
+  "the %s Retry keeps focus while a different gap loads",
+  (failed) => {
+    const history = {
+      ...page(post("upper", 30), post("middle", 20), post("bottom", 10)),
+      gapsBefore: failed === "middle" ? ["middle", "upper"] : ["upper"],
+      ...(failed !== "middle" && {
+        [failed]: { kind: "more" as const, postId: failed },
+      }),
+    };
+    const load = vi.fn();
+    const timeline = (busy: boolean) => (
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={load}
+        edgeReads={{
+          [failed]: { postId: failed, status: "error", reason: "server" },
+          ...(busy && {
+            upper: { postId: "upper", status: "loading" as const },
+          }),
+        }}
+      />
     );
-  const retry = screen.getByRole("button", { name: /Try again$/ });
-  retry.focus();
-  fireEvent.keyDown(retry, { key: "PageDown" });
-  pane.scrollTop = 150;
-  fireEvent.scroll(pane);
-  expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
-  rerender(timeline(true));
-  expect(document.activeElement).toBe(retry);
-  fireEvent.click(retry);
-  expect(load).toHaveBeenCalledTimes(1);
-  rerender(timeline(false));
-  expect(document.activeElement).toBe(retry);
-  fireEvent.click(retry);
-  expect(load).toHaveBeenLastCalledWith("older", "middle");
-});
+    const { container, rerender } = render(timeline(false));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1000 },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 200),
+    );
+    for (const gap of container.querySelectorAll("[data-history-gap]"))
+      vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 80, 500, 25),
+      );
+    const retry = screen.getByRole("button", { name: /Try again$/ });
+    retry.focus();
+    fireEvent.keyDown(retry, { key: "PageDown" });
+    pane.scrollTop = 150;
+    fireEvent.scroll(pane);
+    expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+    rerender(timeline(true));
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(load).toHaveBeenCalledTimes(1);
+    rerender(timeline(false));
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(load).toHaveBeenLastCalledWith(
+      failed === "newer" ? "newer" : "older",
+      failed,
+    );
+  },
+);
 test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
   const history = page(post("first", 10), post("last", 20));
   history.older = { kind: "more", postId: "before" };
@@ -2170,9 +2181,10 @@ test("paging from the opposite edge keeps a channel keyboard target while loadin
   fireEvent.keyDown(earlier, { key: "End" });
   expect(load.mock.calls).toEqual([["newer", "after"]]);
   rerender(view(true));
-  expect(document.activeElement).toBe(pane);
+  expect(document.activeElement).toBe(earlier);
+  expect(earlier.getAttribute("aria-disabled")).toBe("true");
   rerender(view(false));
-  fireEvent.keyDown(pane, { key: "Home" });
+  fireEvent.keyDown(earlier, { key: "Home" });
   expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
 });
 

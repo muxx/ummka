@@ -1,4 +1,4 @@
-import type { MouseEvent, Ref } from "react";
+import type { Ref } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { HistoryPageFailure } from "./workspace-data.ts";
@@ -26,9 +26,40 @@ export function historyPageError(
   return cause ? `${description}: ${cause}` : `${description}.`;
 }
 
-export function focusHistoryMarker(event: MouseEvent<HTMLButtonElement>) {
-  if (event.detail === 0 || event.currentTarget === document.activeElement)
-    event.currentTarget.parentElement?.focus({ preventScroll: true });
+type PageAction = {
+  label: string;
+  run: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+};
+
+export function HistoryPageAction({
+  label,
+  run,
+  busy,
+  disabled,
+  description,
+}: PageAction & { description?: string }) {
+  return (
+    <button
+      className="history-page-edge__action"
+      type="button"
+      aria-label={description ? `${description} ${label}` : undefined}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
+      onClick={(event) => {
+        if (busy) return;
+        if (
+          event.detail === 0 ||
+          event.currentTarget === document.activeElement
+        )
+          event.currentTarget.parentElement?.focus({ preventScroll: true });
+        run();
+      }}
+    >
+      {label}
+    </button>
+  );
 }
 
 export function HistoryPageEdge({
@@ -46,11 +77,10 @@ export function HistoryPageEdge({
   description?: string;
   loading?: boolean;
   failed?: boolean;
-  action?: { label: string; run: () => void; disabled?: boolean };
+  action?: PageAction;
 }) {
   const channel = direction === "older" || direction === "newer";
   const retry = workspaceCopy[locale].retry;
-  const label = failed ? retry : action?.label;
   return (
     <div
       ref={marker}
@@ -65,18 +95,11 @@ export function HistoryPageEdge({
         {description}
       </span>
       {action && !loading && (
-        <button
-          className="history-page-edge__action"
-          type="button"
-          aria-label={description ? `${description} ${label}` : undefined}
-          disabled={action.disabled}
-          onClick={(event) => {
-            focusHistoryMarker(event);
-            action.run();
-          }}
-        >
-          {label}
-        </button>
+        <HistoryPageAction
+          {...action}
+          description={description}
+          label={failed ? retry : action.label}
+        />
       )}
     </div>
   );

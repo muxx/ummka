@@ -15,7 +15,7 @@ import type {
 } from "../mattermost/local-history.ts";
 import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
 import {
-  focusHistoryMarker,
+  HistoryPageAction,
   HistoryPageEdge,
   historyPageError,
 } from "./HistoryPageEdge.tsx";
@@ -265,7 +265,9 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     this.lastScrollEdge = { direction, postId };
     const focusedEdge = document.activeElement?.closest<HTMLElement>(
-      `[data-channel-edge="${direction}"]`,
+      this.props.page?.gapsBefore?.includes(postId)
+        ? `[data-history-gap="${CSS.escape(postId)}"]`
+        : `[data-channel-edge="${direction}"]`,
     );
     if (focusedEdge && pane.contains(focusedEdge))
       focusedEdge.focus({ preventScroll: true });
@@ -977,20 +979,13 @@ export function ChannelTimeline({
       >
         <span role="status">{description}</span>{" "}
         {read?.status === "error" && (
-          <button
-            type="button"
-            className="history-page-edge__action"
-            aria-label={`${description} ${workspaceCopy[locale].retry}`}
+          <HistoryPageAction
+            label={workspaceCopy[locale].retry}
+            description={description}
             disabled={offline}
-            aria-disabled={busy || undefined}
-            onClick={(event) => {
-              if (busy) return;
-              focusHistoryMarker(event);
-              onReadEdge?.("older", postId);
-            }}
-          >
-            {workspaceCopy[locale].retry}
-          </button>
+            busy={busy}
+            run={() => onReadEdge?.("older", postId)}
+          />
         )}
       </div>
     );
@@ -1006,7 +1001,7 @@ export function ChannelTimeline({
       edge.kind === "more" && onReadEdge
         ? {
             label: direction === "older" ? text.readOlder : text.readNewer,
-            disabled: edgeLoading(edgeReads),
+            busy: edgeLoading(edgeReads),
             run: () => onReadEdge(direction, edge.postId),
           }
         : undefined;

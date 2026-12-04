@@ -328,7 +328,16 @@ export function createTimelineReader(
         read !== "latest" &&
         read.some((id) => entry.posts.some((post) => post.id === id));
       let result = keepsPlace
-        ? { page: entry, positionLost: false }
+        ? {
+            page: await readVisitedSpan(
+              account,
+              scope,
+              entry,
+              state.page ?? undefined,
+              operation.signal,
+            ),
+            positionLost: false,
+          }
         : await readCommittedTimeline(
             account,
             scope,

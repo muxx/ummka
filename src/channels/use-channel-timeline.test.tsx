@@ -1788,6 +1788,35 @@ test("opens at the first stored foreign post and freezes the old visit across me
   expect(view.result.current.initialUnreadId).toBe(root.id);
 });
 
+function visitedWindows(
+  combined: LocalChannelWindow,
+  windows: { latest?: LocalChannelWindow; unread?: LocalChannelWindow },
+): TimelineAccount["readChannelWindow"] {
+  const { posts, gapsBefore } = combined;
+  return async (query) => {
+    if (query.kind === "latest" && windows.latest) return windows.latest;
+    if (query.kind === "unread" && windows.unread) return windows.unread;
+    if (query.kind === "aroundFirst") {
+      const matching = posts.filter((p) => query.candidates.includes(p.id));
+      const match = query.newestFirst ? matching[0] : matching.at(-1);
+      return match ? end(match) : null;
+    }
+    if (query.kind === "around" && query.visitedPosts) {
+      const index = posts.findIndex((p) => p.id === query.postId);
+      if (index < 0) return null;
+      const slice = posts.slice(
+        Math.max(0, index - query.newer),
+        index + query.older + 1,
+      );
+      return {
+        ...end(...slice),
+        gapsBefore: gapsBefore?.filter((id) => slice.some((p) => p.id === id)),
+      };
+    }
+    throw Error("Unexpected channel window query");
+  };
+}
+
 test("the opening refresh retains the cached block shown before the request returns", async () => {
   const native = account();
   const cached = end({ ...root, createAt: 20 }, { ...old, createAt: 10 });
@@ -1805,25 +1834,49 @@ test("the opening refresh retains the cached block shown before the request retu
   const view = open(native);
   await waitFor(() => expect(view.result.current.status).toBe("refreshing"));
   expect(view.result.current.page?.posts).toEqual(cached.posts);
-  native.readChannelWindow.mockImplementation(async (q) => {
-    if (q.kind === "latest") return recent;
-    if (q.kind === "aroundFirst")
-      return end(q.newestFirst ? recent.posts[0] : cached.posts[1]);
-    if (q.kind === "around" && q.visitedPosts) {
-      const index = combined.posts.findIndex((p) => p.id === q.postId);
-      return {
-        ...combined,
-        posts: combined.posts.slice(
-          Math.max(0, index - q.newer),
-          index + q.older + 1,
-        ),
-      };
-    }
-    throw Error("Unexpected channel query");
-  });
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(combined, { latest: recent }),
+  );
   await act(async () => loading.resolve({ kind: "applied" }));
   expect(view.result.current.status).toBe("ready");
   expect(view.result.current.page).toEqual(combined);
+});
+
+test("an anchored unread notification retains the visited row outside the refreshed quota", async () => {
+  const native = account();
+  const values = (first: number, last: number) =>
+    Array.from({ length: first - last + 1 }, (_, i) => ({
+      ...root,
+      id: (first - i).toString(36).padStart(26, "0"),
+      createAt: first - i,
+    }));
+  const upper = values(110, 101);
+  const old = values(80, 51);
+  const arrived = values(81, 81);
+  const combined = {
+    ...end(...upper, ...arrived, ...old),
+    gapsBefore: [upper[9].id],
+  };
+  const initial = { ...end(...upper, ...old), gapsBefore: combined.gapsBefore };
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, {
+    visit: { userId: "me", lastViewedAt: 100 },
+    online: false,
+  });
+  await waitFor(() => expect(view.result.current.status).toBe("offline"));
+  view.result.current.viewport.current = viewport([upper[9].id]);
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(combined, {
+      unread: {
+        ...combined,
+        posts: combined.posts.slice(0, -1),
+        older: { kind: "more", postId: old[29].id },
+      },
+    }),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page).toEqual(combined);
+  expect(view.result.current.initialUnreadId).toBe(upper[9].id);
 });
 
 test("the live end keeps a full initial unread window when a newer block arrives", async () => {
@@ -1845,30 +1898,15 @@ test("the live end keeps a full initial unread window when a newer block arrives
   await waitFor(() => expect(view.result.current.status).toBe("offline"));
   expect(view.result.current.initialUnreadId).toBe(initial.at(-1)?.id);
   view.result.current.viewport.current = viewport([initial[0].id], true);
-  native.readChannelWindow.mockImplementation(async (q) => {
-    if (q.kind === "unread")
-      return { ...entry, newer: { kind: "more", postId: newGap } };
-    if (q.kind === "latest") return end(...posts.slice(0, q.limit));
-    if (q.kind === "aroundFirst") {
-      const candidates = posts.filter((p) => q.candidates.includes(p.id));
-      const match = q.newestFirst ? candidates[0] : candidates.at(-1);
-      return match ? end(match) : null;
-    }
-    if (q.kind === "around" && q.visitedPosts) {
-      const index = posts.findIndex((p) => p.id === q.postId);
-      const slice = posts.slice(
-        Math.max(0, index - q.newer),
-        index + q.older + 1,
-      );
-      return {
-        ...end(...slice),
-        gapsBefore: [newGap, oldGap].filter((id) =>
-          slice.some((p) => p.id === id),
-        ),
-      };
-    }
-    throw Error("Unexpected channel query");
-  });
+  native.readChannelWindow.mockImplementation(
+    visitedWindows(
+      { ...end(...posts), gapsBefore: [newGap, oldGap] },
+      {
+        latest: end(...posts.slice(0, 60)),
+        unread: { ...entry, newer: { kind: "more", postId: newGap } },
+      },
+    ),
+  );
   await act(async () => native.notify(channelId));
   expect(view.result.current.page?.posts).toHaveLength(91);
   expect(view.result.current.page?.posts).toEqual(posts);
