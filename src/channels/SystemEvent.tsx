@@ -55,6 +55,49 @@ export const PresentEventProfile = createContext<
   ((request: EventProfileRequest) => void) | null
 >(null);
 
+const disclosureSelector = ".system-event__link[aria-expanded]";
+
+function eventArticle(list: Element, id: string) {
+  return list
+    .querySelector(`[data-post-id="${CSS.escape(id)}"]`)
+    ?.closest<HTMLElement>("article");
+}
+
+function profileControl(list: Element, key: string) {
+  return list.querySelector<HTMLElement>(
+    `[data-event-profile="${CSS.escape(key)}"]`,
+  );
+}
+
+// A history update may move a participant or the disclosure into a new row.
+export function captureSystemEventFocus(control?: HTMLElement) {
+  const row = control?.closest<HTMLElement>("article[data-system-event]");
+  const postId = row?.dataset.postId;
+  if (!row || !postId || !control) return;
+  const profile = control.dataset.eventProfile;
+  const anchors = control.matches(disclosureSelector)
+    ? Array.from(
+        row.querySelectorAll<HTMLElement>(".system-event__anchor"),
+        (anchor) => anchor.getAttribute("data-post-id") ?? "",
+      )
+    : undefined;
+  return (list: Element) => {
+    const article = eventArticle(list, postId);
+    if (profile) return profileControl(list, profile) ?? article;
+    if (anchors) {
+      const current = article?.querySelector<HTMLElement>(disclosureSelector);
+      if (current) return current;
+      for (const id of anchors) {
+        const button = eventArticle(list, id)?.querySelector<HTMLElement>(
+          disclosureSelector,
+        );
+        if (button) return button;
+      }
+    }
+    return article;
+  };
+}
+
 export function useEventProfileDialog(
   messages: readonly Pick<LocalPost, "id" | "channelEvent" | "userId">[],
   holdFocus: (group: EventProfileGroup) => void,
@@ -85,17 +128,11 @@ export function useEventProfileDialog(
     setOpening({
       ...request,
       returnControl: () => {
-        const article = list
-          ?.querySelector(`[data-post-id="${CSS.escape(request.postId)}"]`)
-          ?.closest("article");
+        const article = list && eventArticle(list, request.postId);
         if (!article) return null;
         return (
-          article.querySelector<HTMLElement>(
-            `[data-event-profile="${CSS.escape(key)}"]`,
-          ) ??
-          article.querySelector<HTMLElement>(
-            ".system-event__link[aria-expanded]",
-          ) ??
+          profileControl(article, key) ??
+          article.querySelector<HTMLElement>(disclosureSelector) ??
           article
         );
       },

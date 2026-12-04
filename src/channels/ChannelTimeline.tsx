@@ -29,6 +29,7 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { captureSystemEventFocus } from "./SystemEvent.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   type TimelineAuthor,
@@ -152,8 +153,7 @@ type ReadingSnapshot = {
 };
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
-  focusedEventId?: string;
-  focusedEventProfile?: string;
+  eventFocus?: ReturnType<typeof captureSystemEventFocus>;
   edge?: TimelineDirection;
 };
 
@@ -553,10 +553,7 @@ class TimelineScroller extends Component<ScrollProps> {
         edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
           ? focused
           : undefined,
-      focusedEventProfile: focused?.dataset.eventProfile,
-      focusedEventId: focused?.closest<HTMLElement>(
-        "article[data-system-event]",
-      )?.dataset.postId,
+      eventFocus: captureSystemEventFocus(focused),
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -607,26 +604,8 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
-    if (
-      snapshot !== "hidden" &&
-      snapshot.focusedEventId &&
-      document.activeElement === document.body
-    ) {
-      const profile = snapshot.focusedEventProfile;
-      const person =
-        profile &&
-        pane.querySelector<HTMLElement>(
-          `[data-event-profile="${CSS.escape(profile)}"]`,
-        );
-      const target =
-        person ||
-        pane
-          .querySelector(
-            `[data-post-id="${CSS.escape(snapshot.focusedEventId)}"]`,
-          )
-          ?.closest<HTMLElement>("article");
-      target?.focus({ preventScroll: true });
-    }
+    if (snapshot !== "hidden" && document.activeElement === document.body)
+      snapshot.eventFocus?.(pane)?.focus({ preventScroll: true });
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
     else if (

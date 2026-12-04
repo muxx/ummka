@@ -6,6 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -187,6 +188,40 @@ test("older pages join consecutive members across hours and keep the first times
     "@member0, @member1, @member2, @member3, @member4, @member5, and @member6 joined the channel.",
   );
   expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+});
+
+test("the focused join disclosure follows its group through pagination and a new reply", async () => {
+  const user = userEvent.setup();
+  const joins = Array.from({ length: 5 }, (_, i) =>
+    channelJoin(`p${i}`, i + 1),
+  );
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline(joins.slice(1)));
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  screen.getByRole("button", { name: "and 3 others" }).focus();
+  view.rerender(timeline(joins));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "and 4 others" }),
+  );
+  view.rerender(
+    timeline([
+      {
+        ...joins[0],
+        threadSummary: { ...joins[0].threadSummary, replyCount: 1 },
+      },
+      ...joins.slice(1),
+    ]),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "and 3 others" }),
+  );
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+  expect(screen.getByText("@p4")).toBeTruthy();
 });
 
 test("revealed joins stay visible when a reply separates the original first event", () => {
