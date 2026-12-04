@@ -271,6 +271,7 @@ export function useWorkspaceSearch(
   });
   const trigger = useRef<HTMLButtonElement>(null);
   const returnButton = useRef<HTMLButtonElement>(null);
+  const drawerEdit = useRef<HTMLButtonElement>(null);
   const drawerPlace = useRef<(() => RestoredSearchRow | null) | null>(null);
   const focusReturn = useRef(false);
   useLayoutEffect(() => {
@@ -300,7 +301,10 @@ export function useWorkspaceSearch(
     if (!restore || (restore.layer === "editor" ? open : entry !== null))
       return;
     restoreTrigger.current = null;
-    (restore.opener?.isConnected ? restore.opener : trigger.current)?.focus();
+    const target = [restore.opener, drawerEdit.current, trigger.current].find(
+      (button) => button?.isConnected && !button.closest("[inert], [hidden]"),
+    );
+    target?.focus({ preventScroll: true });
   }, [open, entry]);
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
@@ -659,6 +663,7 @@ export function useWorkspaceSearch(
           session={session}
           fold={() => fold(true)}
           place={drawerPlace}
+          editButton={drawerEdit}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}

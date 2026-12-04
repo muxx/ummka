@@ -414,20 +414,23 @@
   color: var(--text);
 }
 .search-file-result {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
   border-radius: 7px;
 }
 .search-file-result .search-result-card {
   align-items: center;
+}
+.search-file-result > .attachment-status {
+  grid-column: 1 / -1;
 }
 .search-file-result small {
   margin-top: 2px;
   font-size: 0.76rem;
 }
 .search-file-jump {
-  flex: none;
+  margin-inline-start: 6px;
   display: grid;
   place-items: center;
   width: 32px;

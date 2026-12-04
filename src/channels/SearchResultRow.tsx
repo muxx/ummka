@@ -274,15 +274,6 @@ export function SearchFileResult({
           </time>
         )}
       </button>
-      {viewer && (
-        <ChannelFilePreview
-          previewContext={where}
-          row={id}
-          file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
-          language={language}
-          read={(signal) => readFile(row.channelId ?? null, row.id, signal)}
-        />
-      )}
       {row.postId && (
         <button
           type="button"
@@ -301,6 +292,15 @@ export function SearchFileResult({
         >
           <ResultIcon name="jump" />
         </button>
+      )}
+      {viewer && (
+        <ChannelFilePreview
+          previewContext={where}
+          row={id}
+          file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
+          language={language}
+          read={(signal) => readFile(row.channelId ?? null, row.id, signal)}
+        />
       )}
     </li>
   );

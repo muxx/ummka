@@ -6198,6 +6198,27 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
+test("closing the toolbar editor after resizing returns focus to the visible results", async () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerHeight", 840);
+  const { account } = fixture();
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  const trigger = screen.getByRole("button", { name: "Search" });
+  fireEvent.click(trigger);
+  const editor = await screen.findByRole("dialog");
+  vi.stubGlobal("innerWidth", 390);
+  fireEvent.resize(window);
+  expect(trigger.closest("[inert]")).toBeTruthy();
+  fireEvent.click(within(editor).getByRole("button", { name: "Close search" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      results.getByRole("button", { name: /^Edit search/ }),
+    ),
+  );
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
 test("moving focus from the toolbar into the reading pane folds results and keeps the query", async () => {
   vi.stubGlobal("innerWidth", 1560);
   vi.stubGlobal("innerHeight", 900);

@@ -85,6 +85,7 @@ export function SearchResultsPanel({
   online,
   language,
   edit,
+  editButton,
   dismiss,
   channelName,
   readFile,
@@ -127,6 +128,7 @@ export function SearchResultsPanel({
   filesAllowed: boolean;
   online: boolean;
   language: EntryLanguage;
+  editButton: RefObject<HTMLButtonElement | null>;
   edit: MouseEventHandler<HTMLButtonElement>;
   dismiss: () => void;
   cancelOpening: () => void;
@@ -156,7 +158,6 @@ export function SearchResultsPanel({
   const text = searchCopy[language];
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const summary = useRef<HTMLButtonElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
@@ -250,17 +251,17 @@ export function SearchResultsPanel({
               ".search-scope .window-select__trigger",
             )
           : chips?.[Math.min(target.index, chips.length - 1)];
-      (next ?? summary.current)?.focus({ preventScroll: true });
+      (next ?? editButton.current)?.focus({ preventScroll: true });
     } else {
       heading.current?.focus({ preventScroll: true });
     }
-  }, []);
+  }, [editButton]);
   useLayoutEffect(() => {
     if (!retrying || pending) return;
     if (!issue && document.activeElement === retryControl.current)
-      summary.current?.focus({ preventScroll: true });
+      editButton.current?.focus({ preventScroll: true });
     setRetrying(false);
-  }, [issue, pending, retrying]);
+  }, [issue, pending, retrying, editButton]);
   useLayoutEffect(() => {
     const waiting = waitingFocus.current;
     if (!waiting) return;
@@ -280,8 +281,8 @@ export function SearchResultsPanel({
     );
     const result =
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);
-    (tabAction.current ?? result ?? summary.current)?.focus();
-  }, [loading, selected]);
+    (tabAction.current ?? result ?? editButton.current)?.focus();
+  }, [loading, selected, editButton]);
   function requestTab(action: "more" | "retry") {
     if (!session || loading) return;
     if (document.activeElement === tabAction.current)
@@ -338,7 +339,7 @@ export function SearchResultsPanel({
           <p>{terms}</p>
         </div>
         <button
-          ref={summary}
+          ref={editButton}
           className="channels-icon-action"
           type="button"
           aria-label={terms ? text.edit + ", " + terms : text.edit}
@@ -418,7 +419,7 @@ export function SearchResultsPanel({
               scope={scope}
               language={language}
               change={changeScope}
-              focusWhenRemoved={summary}
+              focusWhenRemoved={editButton}
             />
           )}
           {removed.length > 0 && (
