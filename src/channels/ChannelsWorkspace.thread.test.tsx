@@ -1899,7 +1899,7 @@ test.each([
       700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
     Object.defineProperties(pane, {
       clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
-      scrollHeight: { get: scrollHeight },
+      scrollHeight: { get: () => Math.round(scrollHeight()) },
       scrollTop: {
         get: () => top,
         set: (value: number) => {
@@ -2022,6 +2022,43 @@ test.each([
         expect(pane.scrollTop, rootOnly ? "long root" : "second scroll").toBe(
           rootOnly ? 160 : 697,
         );
+      }
+
+      const startMarker = pane.firstElementChild,
+        endMarker = pane.lastElementChild;
+      if (!startMarker || !endMarker) throw Error("Missing range markers");
+      vi.spyOn(startMarker, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, -pane.scrollTop, 0, 0),
+      );
+      vi.spyOn(endMarker, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, scrollHeight() - pane.scrollTop, 0, 0),
+      );
+      for (const scrollFirst of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        for (const end of [120, 119.75]) {
+          quoteHeight = end - 560;
+          pane.scrollTop = end;
+          expect(pane.scrollHeight - pane.clientHeight).toBe(120);
+          if (scrollFirst) fireEvent.scroll(pane);
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+          if (!scrollFirst) fireEvent.scroll(pane);
+        }
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
       }
 
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
@@ -2366,62 +2403,88 @@ test.each([0, 86400000])(
   },
 );
 
-test("retrying an earlier page keeps focus at the earlier edge while the other page arrives", async () => {
-  const connection = mount(false);
-  let finishEarlier!: (result: typeof page) => void;
-  let finishLater!: (result: typeof page) => void;
-  let attempts = 0;
-  connection.readThreadPage.mockImplementation(async ({ direction }) => {
-    if (direction === "down")
+test.each(["edge", "composer"] as const)(
+  "retrying an earlier page respects the current %s focus after the other page arrives",
+  async (target) => {
+    const connection = mount(false);
+    let finishEarlier!: (result: typeof page) => void;
+    let finishLater!: (result: typeof page) => void;
+    let attempts = 0;
+    connection.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === "down")
+        return new Promise((resolve) => {
+          finishLater = resolve;
+        });
+      if (!attempts++) throw Error("offline");
       return new Promise((resolve) => {
-        finishLater = resolve;
+        finishEarlier = resolve;
       });
-    if (!attempts++) throw Error("offline");
-    return new Promise((resolve) => {
-      finishEarlier = resolve;
     });
-  });
-  const channelRow = (await screen.findByText(reply.message)).closest(
-    "article",
-  );
-  if (!channelRow) throw Error("Missing flat reply");
-  fireEvent.click(
-    within(channelRow).getByRole("button", { name: "Open thread" }),
-  );
-  const pane = await screen.findByRole("complementary", { name: "Thread" });
-  const retry = await within(pane).findByRole("button", {
-    name: /earlier replies.*Try again/,
-  });
-  expect(document.activeElement).toBe(
-    within(pane).getByText(reply.message).closest("article"),
-  );
-  retry.focus();
-  fireEvent.click(retry, { detail: 0 });
-  await waitFor(() => expect(finishEarlier).toBeTypeOf("function"));
-  const newer = {
-    ...reply,
-    id: "n".repeat(26),
-    createAt: 300,
-    message: "Later reply",
-  };
-  await act(async () => finishLater({ ...page, replies: [newer] }));
-  expect(document.activeElement?.getAttribute("data-thread-edge")).toBe("up");
-  const older = {
-    ...reply,
-    id: "o".repeat(26),
-    createAt: 150,
-    message: "Earlier reply",
-  };
-  await act(async () => finishEarlier({ ...page, replies: [older] }));
-  expect(document.activeElement).toBe(
-    within(pane).getByText(older.message).closest("article"),
-  );
-  expect(
-    within(pane)
-      .getAllByRole("article")
-      .map((row) => row.getAttribute("data-post-id")),
-  ).toEqual([root.id, older.id, reply.id, newer.id]);
-});
+    const channelRow = (await screen.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!channelRow) throw Error("Missing flat reply");
+    fireEvent.click(
+      within(channelRow).getByRole("button", { name: "Open thread" }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const retry = await within(pane).findByRole("button", {
+      name: /earlier replies.*Try again/,
+    });
+    expect(document.activeElement).toBe(
+      within(pane).getByText(reply.message).closest("article"),
+    );
+    const feed = within(pane).getByRole("region", { name: "Replies" });
+    const visibleReply = within(pane)
+      .getByText(reply.message)
+      .closest("article");
+    if (!visibleReply) throw Error("Missing mounted reply");
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => 200 },
+      scrollHeight: { get: () => 800 },
+    });
+    vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(visibleReply, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 20, 390, 40),
+    );
+    feed.scrollTop = 40;
+    fireEvent.scroll(feed);
+    retry.focus();
+    fireEvent.click(retry, { detail: 0 });
+    await waitFor(() => expect(finishEarlier).toBeTypeOf("function"));
+    const newer = {
+      ...reply,
+      id: "n".repeat(26),
+      createAt: 300,
+      message: "Later reply",
+    };
+    await act(async () => finishLater({ ...page, replies: [newer] }));
+    expect(document.activeElement?.getAttribute("data-thread-edge")).toBe("up");
+    const composer = within(pane).getByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    if (target === "composer") composer.focus();
+    const older = {
+      ...reply,
+      id: "o".repeat(26),
+      createAt: 150,
+      message: "Earlier reply",
+    };
+    await act(async () => finishEarlier({ ...page, replies: [older] }));
+    expect(document.activeElement).toBe(
+      target === "composer"
+        ? composer
+        : within(pane).getByText(older.message).closest("article"),
+    );
+    expect(
+      within(pane)
+        .getAllByRole("article")
+        .map((row) => row.getAttribute("data-post-id")),
+    ).toEqual([root.id, older.id, reply.id, newer.id]);
+  },
+);
 
 test("archiving one root leaves its readable replies in the flat channel", async () => {
   const account = mount(false);

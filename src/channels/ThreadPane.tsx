@@ -1281,14 +1281,14 @@ type FeedProps = {
   hour12: boolean;
   children: ReactNode;
 };
-type Place = ThreadReadingPlace & { edge?: Direction };
+type FeedSnapshot = { place: ThreadReadingPlace; edge?: Direction };
 
 class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
-  private readingPlace?: Place;
+  private readingPlace?: ThreadReadingPlace;
   private lastViewport?: ReturnType<typeof timelineScrollSample>;
 
   private rememberPlace = () => {
@@ -1309,7 +1309,10 @@ class ThreadFeed extends Component<FeedProps> {
         ".thread-reply, [data-published-card]",
       );
   }
-  private restoreLayout = (size?: DOMRectReadOnly, retained?: Place) => {
+  private restoreLayout = (
+    size?: DOMRectReadOnly,
+    retained?: ThreadReadingPlace,
+  ) => {
     const pane = this.pane.current;
     if (!pane) return;
     const place = retained ?? this.currentPlace();
@@ -1497,7 +1500,7 @@ class ThreadFeed extends Component<FeedProps> {
       }
     }
   }
-  getSnapshotBeforeUpdate(previous: FeedProps): Place | null {
+  getSnapshotBeforeUpdate(previous: FeedProps): FeedSnapshot | null {
     const pane = this.pane.current;
     const focused = document.activeElement;
     const edge =
@@ -1509,13 +1512,13 @@ class ThreadFeed extends Component<FeedProps> {
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
-    return place && (edge === "up" || edge === "down")
-      ? { ...place, edge }
-      : place;
+    return place
+      ? { place, edge: edge === "up" || edge === "down" ? edge : undefined }
+      : null;
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
-  private currentPlace(preserveFirstReply = false): Place | null {
+  private currentPlace(preserveFirstReply = false): ThreadReadingPlace | null {
     const pane = this.pane.current;
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
@@ -1533,11 +1536,11 @@ class ThreadFeed extends Component<FeedProps> {
     return saved;
   }
 
-  private capturePlace(preserveFirstReply = false): Place | null {
+  private capturePlace(preserveFirstReply = false): ThreadReadingPlace | null {
     const pane = this.pane.current;
     if (!pane) return null;
     const bounds = pane.getBoundingClientRect();
-    const place: Place = {
+    const place: ThreadReadingPlace = {
       top: pane.scrollTop,
       atEnd:
         pane.hasAttribute("data-reading-end") &&
@@ -1576,12 +1579,13 @@ class ThreadFeed extends Component<FeedProps> {
     );
   }
   getReadingPlace(): ThreadReadingPlace | null {
-    const place = this.currentPlace();
-    if (!place) return null;
-    const { edge: _edge, ...reading } = place;
-    return reading;
+    return this.currentPlace();
   }
-  private restorePlace(pane: HTMLElement, place: Place, followEnd = false) {
+  private restorePlace(
+    pane: HTMLElement,
+    place: ThreadReadingPlace,
+    followEnd = false,
+  ) {
     if (followEnd) {
       this.lastCorrection = undefined;
       if (pane.scrollTop < pane.scrollHeight - pane.clientHeight)
@@ -1617,10 +1621,11 @@ class ThreadFeed extends Component<FeedProps> {
   componentDidUpdate(
     previous: FeedProps,
     _state: unknown,
-    place: Place | null,
+    snapshot: FeedSnapshot | null,
   ) {
     const pane = this.pane.current;
-    if (!pane || !place) return;
+    if (!pane || !snapshot) return;
+    const { place, edge } = snapshot;
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
@@ -1678,7 +1683,6 @@ class ThreadFeed extends Component<FeedProps> {
     }
     this.rememberPlace();
     this.observeUnread();
-    const { edge } = place;
     if (
       !edge ||
       previous.state[edge].status !== "loading" ||
@@ -1738,7 +1742,9 @@ class ThreadFeed extends Component<FeedProps> {
           aria-label={this.props.label}
         >
           <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            <span aria-hidden="true" className="timeline-range-marker" />
             {this.props.children}
+            <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
       </div>

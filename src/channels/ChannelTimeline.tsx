@@ -305,7 +305,8 @@ class TimelineScroller extends Component<ScrollProps> {
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: ReadingSnapshot & { top: number; maxTop: number };
+  private readingPlace?: ReadingSnapshot &
+    ReturnType<typeof timelineScrollSample>;
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -873,7 +874,9 @@ class TimelineScroller extends Component<ScrollProps> {
           aria-label={this.props.label}
         >
           <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            <span aria-hidden="true" className="timeline-range-marker" />
             {this.props.children}
+            <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}

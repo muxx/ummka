@@ -7,10 +7,21 @@ type Anchor = { id: string; offset: number; published: boolean };
 // native scroll. Record the applied (possibly clamped) offset at each write.
 const scrollOffsets = new WeakMap<HTMLElement, number>();
 
+function timelineExtent(pane: HTMLElement) {
+  // The zero-height flex items move together on scroll. Their separation
+  // retains the subpixel range lost when scrollHeight is rounded.
+  const first = pane.firstElementChild?.getBoundingClientRect().top ?? 0;
+  const last = pane.lastElementChild?.getBoundingClientRect().top ?? 0;
+  return last - first - pane.getBoundingClientRect().height;
+}
+
 export function timelineScrollSample(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
   return {
-    top: pane.scrollTop,
-    maxTop: Math.max(0, pane.scrollHeight - pane.clientHeight),
+    top,
+    maxTop,
+    extent: top >= maxTop - 1 ? timelineExtent(pane) : undefined,
   };
 }
 
@@ -18,21 +29,28 @@ export function timelineScrollSample(pane: HTMLElement) {
 // Only a smaller scroll range can clamp an offset that the reader already chose.
 export function isTimelineRangeClamp(
   pane: HTMLElement,
-  previous?: { top: number; maxTop?: number },
+  previous?: ReturnType<typeof timelineScrollSample>,
 ) {
-  if (previous?.maxTop === undefined) return false;
-  const { top, maxTop } = timelineScrollSample(pane);
+  if (!previous) return false;
+  const top = pane.scrollTop;
+  if (top >= previous.top) return false;
+  const maxTop = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  if (
+    previous.top < maxTop - 1 ||
+    Math.abs(top - Math.min(previous.top, maxTop)) > 1
+  )
+    return false;
   return (
-    maxTop < previous.maxTop &&
-    top < previous.top &&
-    previous.top >= maxTop - 1 &&
-    Math.abs(top - Math.min(previous.top, maxTop)) <= 1
+    maxTop < previous.maxTop ||
+    (maxTop === previous.maxTop &&
+      previous.extent !== undefined &&
+      timelineExtent(pane) < previous.extent)
   );
 }
 
 export function isTimelineScrollPosition(
   pane: HTMLElement,
-  previous: { top: number; maxTop?: number },
+  previous: ReturnType<typeof timelineScrollSample>,
 ) {
   return (
     pane.scrollTop === previous.top || isTimelineRangeClamp(pane, previous)
@@ -127,7 +145,9 @@ export function restoreTimelineAnchor(
     row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
   const current = pane.scrollTop;
   if (offset === place.offset) return { top: current, remainder };
-  const desired = current + offset - place.offset + remainder;
+  // Client rects include CSS zoom, while scrollTop is in local CSS pixels.
+  const desired =
+    current + (offset - place.offset) / (pane.currentCSSZoom ?? 1) + remainder;
   const target = Math.min(
     Math.max(0, desired),
     pane.scrollHeight - pane.clientHeight,
@@ -136,7 +156,9 @@ export function restoreTimelineAnchor(
   const top = pane.scrollTop;
   return {
     top,
-    remainder: target - top,
+    // A clipped write ends at the physical boundary. Carry only quantization
+    // from a reachable target into the next layout correction.
+    remainder: target !== desired ? 0 : target - top,
     clamped: Math.abs(target - desired) > 1,
   };
 }
