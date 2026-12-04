@@ -1,5 +1,23 @@
 import { marked } from "marked";
+import TurndownService from "turndown";
 import { publishedLinkTarget } from "./published-link-target.ts";
+
+// Use the same inline Markdown converter as Mattermost Web inside the expanded table grid.
+const cellFormat = new TurndownService({ emDelimiter: "*" }).addRule(
+  "published-link",
+  {
+    filter: "a",
+    replacement(content, element) {
+      const href = element.getAttribute("href")?.trim();
+      if (!href || !publishedLinkTarget(href)) return content;
+      const title = element.getAttribute("title");
+      const suffix = title
+        ? ' "' + title.replace(/([\\"])/gu, "\\$1") + '"'
+        : "";
+      return `[${content}](${markdownDestination(href)}${suffix})`;
+    },
+  },
+);
 
 /** Plain text and binary paste stay with the native editor. */
 export function composerPasteText(
@@ -68,7 +86,10 @@ export function composerPasteText(
       for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
         for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
       }
-      rows[y][x] = cellMarkdown(cell).trim().replace(/\s+/gu, " ");
+      rows[y][x] = cellFormat
+        .turndown(cell)
+        .replace(/\s*\n\s*/gu, " ")
+        .replaceAll("|", "\\|");
       x += cell.colSpan;
     }
   }
@@ -100,18 +121,6 @@ export function composerPasteText(
 
 function markdownLabel(label: string) {
   return label.replace(/([\\[\]])/gu, "\\$1");
-}
-
-function cellMarkdown(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE)
-    return (node.textContent ?? "").replace(/([\\|])/gu, "\\$1");
-  const content = Array.from(node.childNodes, cellMarkdown).join("");
-  if (node instanceof HTMLAnchorElement) {
-    const href = node.getAttribute("href")?.trim();
-    if (href && publishedLinkTarget(href))
-      return `[${content.replace(/([[\]])/gu, "\\$1")}](${markdownDestination(href).replaceAll("|", "\\|")})`;
-  }
-  return content;
 }
 
 function markdownDestination(url: string) {

@@ -1,3 +1,4 @@
+import type { Tokens } from "marked";
 import { expect, test } from "vitest";
 import {
   composerTextHistory,
@@ -229,4 +230,25 @@ test("an explicit header span stops at tbody and email links use the published t
       ],
     ],
   });
+});
+
+test("pasted plain Markdown syntax and rich text stay distinct in a published table", () => {
+  const grid = composerPasteText(
+    clipboard(
+      "",
+      "<table><tr><th>Left</th><th>Right</th></tr><tr><td>**draft**</td><td><strong>Approved</strong></td></tr></table>",
+    ),
+    "",
+    0,
+    0,
+  );
+  if (!grid) throw Error("No converted table");
+  const [table] = lexPostMarkdown(grid);
+  if (table?.type !== "table") throw Error("No published table");
+  const [left, right] = (table as Tokens.Table).rows[0];
+  expect(left.tokens.some((token) => token.type === "strong")).toBe(false);
+  expect(
+    left.tokens.map((token) => ("text" in token ? token.text : "")).join(""),
+  ).toBe("**draft**");
+  expect(right.tokens).toMatchObject([{ type: "strong", text: "Approved" }]);
 });
