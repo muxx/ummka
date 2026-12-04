@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
+import { queueLiveReactionReads } from "../mattermost/live-post-reactions.ts";
 import { useAccountPostObserver } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -99,6 +100,43 @@ test("finished workspace deliveries detach their listener from a mounted target 
     unmount();
     if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
     else Reflect.deleteProperty(AbortSignal, "any");
+  }
+});
+
+test("leaving the target cancels reaction confirmation after its receipt finishes", async () => {
+  vi.useFakeTimers();
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const { observe, account } = observer();
+  const { result, unmount } = renderHook(() =>
+    useAccountPostObserver(account, session),
+  );
+  try {
+    const [receive, owner] = observe.mock.calls[0];
+    const target = new AbortController();
+    const read = vi.fn().mockResolvedValue(true);
+    const queue = queueLiveReactionReads(read, owner);
+    result.current.active.current = {
+      signal: target.signal,
+      apply: async (n, scope) => {
+        if (n.kind === "reactions") queue(n.addresses, scope, true);
+      },
+      suppressDesktopNotification: () => false,
+    };
+    const reaction = {
+      kind: "reactions",
+      addresses: [{ channelId: "c", postId: "p" }],
+    } as const;
+    await receive({ ...reaction, addresses: [...reaction.addresses] }, owner);
+    target.abort();
+    await vi.advanceTimersByTimeAsync(40);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    vi.useRealTimers();
   }
 });
 

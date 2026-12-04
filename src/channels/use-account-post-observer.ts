@@ -7,7 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { withAbortSignals } from "../device/abort-signal.ts";
+import {
+  releaseAbortSignal,
+  withAbortSignals,
+} from "../device/abort-signal.ts";
 import type {
   ChannelEventNotice,
   ChannelHistoryNotice,
@@ -140,7 +143,7 @@ export function useAccountPostObserver(
         })
         .finally(() => {
           if (!signal.aborted && unfinished === run) unfinished = undefined;
-          controller.abort();
+          releaseAbortSignal(signal);
         });
     }
     function connectionChanged(available: boolean) {
@@ -208,6 +211,13 @@ export function useAccountPostObserver(
         delivery.throwIfAborted();
         const target = active.current;
         try {
+          // Reaction confirmation is queued after this callback and belongs to the mounted target.
+          if (notice.kind === "reactions") {
+            await target.apply(notice, target.signal);
+            target.signal.throwIfAborted();
+            delivery.throwIfAborted();
+            return;
+          }
           await withAbortSignals(
             [owner.signal, delivery, target.signal],
             async (signal) => {

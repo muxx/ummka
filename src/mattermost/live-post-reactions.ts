@@ -1,4 +1,5 @@
 import type { Reaction } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
 
 export type PostReactionAddress = { channelId: string; postId: string };
 export type ReactionSnapshot = {
@@ -42,8 +43,9 @@ export function queueLiveReactionReads(
             (document.visibilityState === "hidden" || !navigator.onLine))
         )
           return;
-        const signal = AbortSignal.any([lifetime, next.scope]);
-        return Boolean(await read(next.address, signal, next.exact));
+        return withAbortSignals([lifetime, next.scope], async (signal) =>
+          Boolean(await read(next.address, signal, next.exact)),
+        );
       })()
         .catch(() => {
           // A failed confirmation leaves the durable marker for the next
