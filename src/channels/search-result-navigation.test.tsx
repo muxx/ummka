@@ -596,7 +596,7 @@ test("empty messages and files keep the ordinary query editor available", async 
   fireEvent.click(edit);
   const field = within(
     await screen.findByRole("dialog"),
-  ).getByRole<HTMLInputElement>("searchbox");
+  ).getByRole<HTMLInputElement>("combobox");
   expect(field.value).toBe("window");
   await waitFor(() => expect(document.activeElement).toBe(field));
   const longQuery = "запросбезпробелов".repeat(14);
@@ -772,9 +772,7 @@ test("a result in another team keeps the all-team search and restores its exact 
     name: /Edit search, window/i,
   });
   fireEvent.click(edit);
-  const input = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
-  );
+  const input = within(await screen.findByRole("dialog")).getByRole("combobox");
   fireEvent.change(input, { target: { value: "refinement to retain" } });
   fireEvent.keyDown(input, { key: "Escape" });
   fireEvent.click(
@@ -828,7 +826,7 @@ test("a result in another team keeps the all-team search and restores its exact 
   ).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: /Edit search, window/i }));
   const editor = within(await screen.findByRole("dialog"));
-  expect(editor.getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(editor.getByRole<HTMLInputElement>("combobox").value).toBe(
     "refinement to retain",
   );
 });
@@ -845,9 +843,7 @@ test("finishing an all-team search in another team preserves that team's draft",
   }
   await switchTeam("Winter", "Summer");
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  const draft = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
-  );
+  const draft = within(await screen.findByRole("dialog")).getByRole("combobox");
   fireEvent.change(draft, { target: { value: "summer draft" } });
   fireEvent.keyDown(draft, { key: "Escape" });
   await switchTeam("Summer", "Winter");
@@ -862,7 +858,7 @@ test("finishing an all-team search in another team preserves that team's draft",
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const restored = within(
     await screen.findByRole("dialog"),
-  ).getByRole<HTMLInputElement>("searchbox");
+  ).getByRole<HTMLInputElement>("combobox");
   expect(restored.value).toBe("summer draft");
 });
 

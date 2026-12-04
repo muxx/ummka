@@ -37,6 +37,12 @@ const post = "p".repeat(26);
 function fixture() {
   let rows = ["from:anya выпуск", "ретро"];
   return {
+    readSearchAuthors: vi
+      .fn<SearchAccount["readSearchAuthors"]>()
+      .mockResolvedValue([]),
+    readSearchChannels: vi
+      .fn<SearchAccount["readSearchChannels"]>()
+      .mockResolvedValue([]),
     readJoinedTeams: vi.fn(async () => ({
       teams: [team, other],
       selectedTeam: team.id,
@@ -190,7 +196,7 @@ async function changeScope(ui: ReturnType<typeof within>, name: string) {
 async function open() {
   fireEvent.click(screen.getByRole("button", { name: "Поиск" }));
   const form = await screen.findByRole("dialog");
-  return { form, input: within(form).getByRole<HTMLInputElement>("searchbox") };
+  return { form, input: within(form).getByRole<HTMLInputElement>("combobox") };
 }
 async function submitSearch(terms: string) {
   const { form, input } = await open();
@@ -207,6 +213,8 @@ test("keeps an unsubmitted search with the account and originating team across w
   await changeScope(within(first.form), other.displayName);
   fireEvent.change(first.input, { target: { value: "draft from:anya" } });
   expect(fireEvent.keyDown(first.input, { key: "Escape" })).toBe(false);
+  expect(screen.getByRole("dialog")).toBe(first.form);
+  fireEvent.keyDown(first.input, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   view.rerender(
     <Window key="other-team" account={account} originTeam={other} />,
@@ -282,9 +290,7 @@ test("cancelling the result editor restores focus to its opener", async () => {
   const opener = screen.getByRole("button", { name: /, выпуск$/ });
   opener.focus();
   fireEvent.click(opener);
-  const input = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
-  );
+  const input = within(await screen.findByRole("dialog")).getByRole("combobox");
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);
@@ -302,7 +308,7 @@ test("result edits use the displayed query and preserve the independent header d
   const resultEdit = screen.getByRole("button", { name: /, выпуск$/ });
   fireEvent.click(resultEdit);
   const result = within(await screen.findByRole("dialog"));
-  const input = result.getByRole<HTMLInputElement>("searchbox");
+  const input = result.getByRole<HTMLInputElement>("combobox");
   expect(input.value).toBe("выпуск");
   expect(
     result.getByRole("button", { name: "Сообщения", pressed: true }),
@@ -312,7 +318,7 @@ test("result edits use the displayed query and preserve the independent header d
   fireEvent.keyDown(input, { key: "Escape" });
   fireEvent.click(resultEdit);
   const reopened = within(await screen.findByRole("dialog"));
-  expect(reopened.getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(reopened.getByRole<HTMLInputElement>("combobox").value).toBe(
     "уточнение",
   );
   fireEvent.click(reopened.getByRole("button", { name: "Найти" }));
@@ -334,7 +340,7 @@ test("a bare slash search opens the same retained team query as the header", asy
   fireEvent.keyDown(header.input, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
   const editor = within(await screen.findByRole("dialog"));
-  const input = editor.getByRole<HTMLInputElement>("searchbox");
+  const input = editor.getByRole<HTMLInputElement>("combobox");
   expect(input.value).toBe("черновик");
   await editor.findByRole("button", { name: /Где искать.*Юг/ });
   fireEvent.click(editor.getByRole("button", { name: "Файлы" }));
@@ -375,7 +381,7 @@ test("a successful slash search opens subsequent edits on the selected result ta
   render(<Window account={account} command="выпуск" />);
   fireEvent.click(screen.getByRole("button", { name: "Поиск командой" }));
   const form = await screen.findByRole("dialog");
-  expect(within(form).getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(within(form).getByRole<HTMLInputElement>("combobox").value).toBe(
     "выпуск",
   );
   await act(async () => zone.resolve("UTC"));
@@ -599,7 +605,7 @@ test("keyboard navigation removes the selected recent term and restores focus af
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(first, { key: "ArrowDown" });
   expect(document.activeElement).toBe(second);
-  fireEvent.keyDown(second, { key: "Delete" });
+  fireEvent.keyDown(second, { key: "Backspace" });
   await waitFor(() => expect(document.activeElement).toBe(first));
   expect(
     await within(form).findByText("Убрали «ретро» из недавних."),
@@ -761,7 +767,7 @@ test("the latest scope owns the results, and a late reply cannot close a newly o
   );
   fireEvent.click(screen.getByRole("button", { name: "Поиск" }));
   const reopened = await screen.findByRole("dialog");
-  const edit = within(reopened).getByRole<HTMLInputElement>("searchbox");
+  const edit = within(reopened).getByRole<HTMLInputElement>("combobox");
   expect(edit.readOnly).toBe(false);
   fireEvent.change(edit, { target: { value: "другой запрос" } });
   await act(async () => {
@@ -825,7 +831,7 @@ test("cancelling a dialog submission leaves its interrupted results query recove
     panel().getByRole("button", { name: "Изменить запрос, выпуск" }),
   );
   const form = await screen.findByRole("dialog");
-  fireEvent.change(within(form).getByRole("searchbox"), {
+  fireEvent.change(within(form).getByRole("combobox"), {
     target: { value: "черновой запрос" },
   });
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
@@ -864,7 +870,7 @@ test("opening and closing the query editor preserves a results error", async () 
   );
   const form = await screen.findByRole("dialog");
   account.readSearchTimezone.mockRejectedValueOnce(new Error("profile failed"));
-  fireEvent.change(within(form).getByRole("searchbox"), {
+  fireEvent.change(within(form).getByRole("combobox"), {
     target: { value: "другой выпуск" },
   });
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
@@ -891,7 +897,7 @@ test("retrying the same results query keeps focus and the unsubmitted refinement
   const edit = screen.getByRole("button", { name: "Изменить запрос, выпуск" });
   fireEvent.click(edit);
   const refinement = within(await screen.findByRole("dialog")).getByRole(
-    "searchbox",
+    "combobox",
   );
   fireEvent.change(refinement, { target: { value: "уточнить выпуск" } });
   fireEvent.keyDown(refinement, { key: "Escape" });
@@ -908,7 +914,7 @@ test("retrying the same results query keeps focus and the unsubmitted refinement
   expect(document.activeElement).toBe(edit);
   await user.keyboard("{Enter}");
   const restored = within(await screen.findByRole("dialog"));
-  expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(restored.getByRole<HTMLInputElement>("combobox").value).toBe(
     "уточнить выпуск",
   );
 });
@@ -1074,7 +1080,7 @@ test("editing a file search keeps the displayed team and submitted scope while t
   );
   const edit = await screen.findByRole("dialog");
   expect(scopeButton(within(edit)).textContent).toContain(other.displayName);
-  const terms = within(edit).getByRole("searchbox");
+  const terms = within(edit).getByRole("combobox");
   fireEvent.change(terms, { target: { value: "release 2" } });
   const editedForm = terms.closest("form");
   if (!editedForm) throw Error("Missing search form");
@@ -1114,7 +1120,7 @@ test("each edited query reads the current profile timezone; both tabs and pagina
     screen.getByRole("button", { name: "Изменить запрос, on:2026-01-01" }),
   );
   const edit = await screen.findByRole("dialog");
-  fireEvent.change(within(edit).getByRole("searchbox"), {
+  fireEvent.change(within(edit).getByRole("combobox"), {
     target: { value: "after:2026-01-02" },
   });
   fireEvent.click(within(edit).getByRole("button", { name: "Найти" }));
@@ -1331,7 +1337,7 @@ test("a revoked scope closes its open list, cancels the old result, and keeps th
   );
   const edit = await screen.findByRole("dialog");
   const editor = within(edit);
-  const draft = editor.getByRole<HTMLInputElement>("searchbox");
+  const draft = editor.getByRole<HTMLInputElement>("combobox");
   fireEvent.change(draft, { target: { value: "черновик" } });
   const original = scopeButton(editor);
   await options(editor);
@@ -1434,7 +1440,7 @@ test("losing the only alternative scope leaves an explicit edit action and ignor
   fireEvent.click(results.getByRole("button", { name: "Изменить запрос" }));
   const editor = within(await screen.findByRole("dialog"));
   expect(editor.queryByRole("button", { name: scopeName })).toBeNull();
-  const draft = editor.getByRole<HTMLInputElement>("searchbox");
+  const draft = editor.getByRole<HTMLInputElement>("combobox");
   expect(draft.value).toBe("выпуск after:2026-11-17");
   expect(account.readPostSearchPage).toHaveBeenCalledOnce();
   fireEvent.click(editor.getByRole("button", { name: "Найти" }));
@@ -1463,7 +1469,7 @@ test("a search draft in the open picker falls back to the sole team and restores
   );
   const reopenedDialog = await screen.findByRole("dialog");
   const editor = within(reopenedDialog);
-  const draft = editor.getByRole<HTMLInputElement>("searchbox");
+  const draft = editor.getByRole<HTMLInputElement>("combobox");
   fireEvent.change(draft, {
     target: { value: "черновик in:design from:egor after:2026-11-17" },
   });
@@ -1487,7 +1493,7 @@ test("a search draft in the open picker falls back to the sole team and restores
   );
   fireEvent.click(results.getByRole("button", { name: "Изменить запрос" }));
   const reopened = within(await screen.findByRole("dialog"));
-  expect(reopened.getByRole<HTMLInputElement>("searchbox").value).toBe(
+  expect(reopened.getByRole<HTMLInputElement>("combobox").value).toBe(
     "черновик after:2026-11-17",
   );
   expect(reopened.getByRole("status").textContent).toContain(
@@ -1519,4 +1525,84 @@ test("the initial search has no scope menu before a team list or with only the c
   fireEvent.click(dialog.getByRole("button", { name: "Найти" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
   expect(account.readPostSearchPage.mock.calls[0]?.[0].teamId).toBe(team.id);
+});
+
+test("accepts a team author by keyboard without submitting and dismisses choices before the dialog", async () => {
+  const account = fixture();
+  const person = {
+    id: "a".repeat(26),
+    username: "anna",
+    firstName: "Anna",
+    lastName: "",
+    nickname: "",
+    remoteUsername: "",
+  };
+  account.readSearchAuthors.mockResolvedValue([
+    person,
+    { ...person, id: "b".repeat(26), username: "anya" },
+  ]);
+  render(<Window account={account} />);
+  const { input, form } = await open();
+  fireEvent.click(within(form).getByRole("button", { name: "from:" }));
+  await screen.findByRole("option", { name: /anna/ });
+  expect(account.readSearchAuthors).toHaveBeenLastCalledWith(
+    team.id,
+    "",
+    expect.any(AbortSignal),
+  );
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(input.value).toBe("from:");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("from:anya ");
+  expect(account.rememberTeamSearch).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "-from:a" } });
+  await screen.findByRole("option", { name: /anna/ });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getByRole("dialog")).toBe(form);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("drops previous team replies, permits manual values after refusal and gives all teams calendar dates", async () => {
+  const account = fixture();
+  const first =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchChannels"]>>>();
+  account.readSearchChannels
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(Error("refused"));
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  fireEvent.change(input, { target: { value: "in:" } });
+  await waitFor(() =>
+    expect(account.readSearchChannels).toHaveBeenCalledTimes(1),
+  );
+  await changeScope(within(form), other.displayName);
+  expect(input.value).toBe("");
+  expect(account.readSearchChannels.mock.calls[0][2]?.aborted).toBe(true);
+  fireEvent.change(input, { target: { value: "in:new" } });
+  await screen.findByText("Не удалось загрузить варианты. Введите вручную.");
+  await act(async () =>
+    first.resolve([
+      {
+        id: channel,
+        teamId: team.id,
+        name: "old",
+        displayName: "Old team",
+        kind: "O",
+        deleteAt: 0,
+      },
+    ]),
+  );
+  expect(screen.queryByRole("option", { name: /Old team/ })).toBeNull();
+  await changeScope(within(form), "Все команды");
+  fireEvent.change(input, { target: { value: "in:manual" } });
+  await screen.findByText("Во всех командах имя и канал вводятся вручную.");
+  expect(account.readSearchChannels).toHaveBeenCalledTimes(2);
+  fireEvent.change(input, { target: { value: "before:2024-02-2" } });
+  const day = await screen.findByRole("option", { name: /2024-02-29/ });
+  fireEvent.click(day);
+  expect(input.value).toBe("before:2024-02-29 ");
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
 });

@@ -1417,6 +1417,7 @@ export function ChannelsWorkspace({
     workspace,
     language,
     {
+      format: settings?.nameFormat,
       channel: (id) => {
         const room = resultRooms.get(id);
         if (room?.title)

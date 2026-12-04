@@ -1148,7 +1148,7 @@ test("search results keep the underlying thread selected until the user returns 
   expect(await within(pane).findByText(reply.message)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByRole("searchbox"), {
+  fireEvent.change(dialog.getByRole("combobox"), {
     target: { value: "fixture" },
   });
   fireEvent.click(dialog.getByRole("button", { name: "Search" }));
@@ -1199,14 +1199,14 @@ test.each(["/search", "/search fixture"])(
     if (command === "/search") {
       await act(async () => write.resolve());
       const editor = within(await screen.findByRole("dialog"));
-      fireEvent.keyDown(editor.getByRole("searchbox"), { key: "Escape" });
+      fireEvent.keyDown(editor.getByRole("combobox"), { key: "Escape" });
       expect(document.activeElement).toBe(reply);
       return;
     }
     fireEvent.click(header);
     const previous = within(await screen.findByRole("dialog"));
     fireEvent.click(previous.getByRole("button", { name: "Files" }));
-    fireEvent.change(previous.getByRole("searchbox"), {
+    fireEvent.change(previous.getByRole("combobox"), {
       target: { value: "separate header draft" },
     });
     await act(async () => write.resolve());
@@ -1214,7 +1214,7 @@ test.each(["/search", "/search fixture"])(
       expect(account.readSearchTimezone).toHaveBeenCalledOnce(),
     );
     const pending = within(screen.getByRole("dialog"));
-    expect(pending.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    expect(pending.getByRole<HTMLInputElement>("combobox").value).toBe(
       "fixture",
     );
     expect(
@@ -1227,7 +1227,7 @@ test.each(["/search", "/search fixture"])(
     await screen.findByText("Found in search");
     fireEvent.click(header);
     const restored = within(await screen.findByRole("dialog"));
-    expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    expect(restored.getByRole<HTMLInputElement>("combobox").value).toBe(
       "separate header draft",
     );
     expect(
@@ -3090,7 +3090,7 @@ async function enterSearch() {
   const trigger = screen.getByRole("button", { name: "Search" });
   fireEvent.click(trigger);
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByRole("searchbox"), {
+  fireEvent.change(dialog.getByRole("combobox"), {
     target: { value: "winter" },
   });
   fireEvent.click(dialog.getByRole("button", { name: "Search" }));
@@ -3131,7 +3131,7 @@ test("one return at a time preserves search, thread and channel, including each 
   });
   fireEvent.click(editQuery);
   const form = within(await screen.findByRole("dialog"));
-  fireEvent.change(form.getByRole("searchbox"), {
+  fireEvent.change(form.getByRole("combobox"), {
     target: { value: "unsubmitted" },
   });
   expect(androidBack).toBe(activeBack);
@@ -3200,7 +3200,7 @@ test("canceling a pending search edit and the account dialog leaves the channel 
         finish = resolve;
       }),
   );
-  fireEvent.change(form.getByRole("searchbox"), {
+  fireEvent.change(form.getByRole("combobox"), {
     target: { value: "pending" },
   });
   fireEvent.click(form.getByRole("button", { name: "Search" }));
@@ -6890,7 +6890,7 @@ test("a followed thread loaded behind the search dialog stays unread until the r
   );
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const search = await screen.findByRole("dialog");
-  await within(search).findByRole("searchbox");
+  await within(search).findByRole("combobox");
   await act(async () => {
     release();
   });
@@ -7301,7 +7301,7 @@ test.each([
       name: search ? "Search" : /^Team menu,/,
     });
     const dialog = {
-      name: search ? "What are you looking for?" : "Teams and servers",
+      name: search ? "Search messages" : "Teams and servers",
     };
     fireEvent.click(opener);
     if (!search)

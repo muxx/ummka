@@ -424,7 +424,7 @@ export async function verifyWorkspaceBack(
       await ui.findByRole("dialog", { name: "What are you looking for?" }),
     );
     flushSync(() =>
-      fireEvent.input(form.getByRole("searchbox"), {
+      fireEvent.input(form.getByRole("combobox"), {
         target: { value: "window fixture" },
       }),
     );
@@ -470,7 +470,7 @@ export async function verifyWorkspaceBack(
       name: "What are you looking for?",
     });
     const editedQuery =
-      within(editedDialog).getByRole<HTMLInputElement>("searchbox");
+      within(editedDialog).getByRole<HTMLInputElement>("combobox");
     const unsent = "not submitted";
     flushSync(() =>
       fireEvent.input(editedQuery, {
@@ -849,7 +849,7 @@ export async function checkDesktopBack(port: string, server: string) {
     await ui.findByRole("dialog", { name: "What are you looking for?" }),
   );
   flushSync(() =>
-    fireEvent.input(query.getByRole("searchbox"), {
+    fireEvent.input(query.getByRole("combobox"), {
       target: { value: "window fixture" },
     }),
   );

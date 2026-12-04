@@ -9,7 +9,9 @@ import {
 } from "react";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
+import { SearchFilterField } from "./SearchFilterField.tsx";
 import type { SearchKind } from "./SearchResultsPanel.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { changeSearchScope } from "./search-conditions.ts";
@@ -18,6 +20,8 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type SearchAccount = Pick<
   WorkspaceConnection,
+  | "readSearchAuthors"
+  | "readSearchChannels"
   | "readJoinedTeams"
   | "readRecentTeamSearches"
   | "forgetTeamSearch"
@@ -40,6 +44,7 @@ function RecentTerms({
   choose,
   focusInput,
   list,
+  teamName,
   visible,
 }: {
   account: SearchAccount;
@@ -49,6 +54,7 @@ function RecentTerms({
   focusInput: () => void;
   list: RefObject<HTMLUListElement | null>;
   visible: boolean;
+  teamName: string;
 }) {
   const [rows, setRows] = useState<string[]>([]);
   const [error, setError] = useState(false);
@@ -115,10 +121,13 @@ function RecentTerms({
   return (
     <>
       {error && <p role="alert">{text.recentError}</p>}
-      {visible && <span role="status">{removed && text.removed(removed)}</span>}
+      {visible && removed && <span role="status">{text.removed(removed)}</span>}
       {visible && rows.length > 0 && (
         <section aria-label={text.recent} className="search-recent">
-          <h3>{text.recent}</h3>
+          <h3>
+            {text.recentIn}{" "}
+            {language === "ru" ? `«${teamName}»` : `“${teamName}”`}
+          </h3>
           <ul ref={list}>
             {rows.map((term, index) => (
               <li key={term} data-term={term}>
@@ -135,7 +144,7 @@ function RecentTerms({
                       event.shiftKey
                     )
                       return;
-                    if (event.key === "Delete") {
+                    if (event.key === "Delete" || event.key === "Backspace") {
                       event.preventDefault();
                       void forget(term);
                     } else if (
@@ -183,6 +192,10 @@ export function SearchDialog({
   close,
   submit,
   retainedDraft,
+  anchor,
+  closeChoices,
+  nameFormat,
+  roomName,
   pending,
   issue,
 }: {
@@ -198,6 +211,10 @@ export function SearchDialog({
   close: () => void;
   submit: (query: SearchInput, draft: SearchDraft) => void;
   retainedDraft: RefObject<SearchDraft | null>;
+  anchor: RefObject<HTMLElement | null>;
+  closeChoices: RefObject<(() => boolean) | null>;
+  nameFormat: NameFormat;
+  roomName: (id: string) => string | undefined;
   pending: boolean;
   issue: string | null;
 }) {
@@ -206,9 +223,11 @@ export function SearchDialog({
   const recents = useRef<HTMLUListElement>(null);
   const title = useId();
   const [draft, setDraft] = useState(initial);
+  const [needsTerms, setNeedsTerms] = useState(false);
   const { terms, scope: chosenScope, removed = [] } = draft;
   const changeDraft = useCallback(
     (next: SearchDraft) => {
+      setNeedsTerms(false);
       retainedDraft.current = next;
       setDraft(next);
     },
@@ -231,11 +250,41 @@ export function SearchDialog({
     const modal = dialog.current;
     modal?.showModal();
     input.current?.focus();
-    return () => modal?.close();
-  }, []);
+    const trigger = anchor.current;
+    function place() {
+      if (!modal || !trigger) return;
+      if (window.innerWidth <= 740) {
+        modal.style.removeProperty("inset");
+        modal.style.removeProperty("width");
+        return;
+      }
+      const r = trigger.getBoundingClientRect();
+      const width = Math.min(Math.max(600, r.width), window.innerWidth - 24);
+      const left = Math.max(
+        12,
+        Math.min(r.left, window.innerWidth - width - 12),
+      );
+      modal.style.inset = `${r.bottom + 6}px auto auto ${left}px`;
+      modal.style.width = width + "px";
+    }
+    place();
+    window.addEventListener("resize", place);
+    const observer = new ResizeObserver(place);
+    if (trigger) observer.observe(trigger);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      modal?.close();
+    };
+  }, [anchor]);
   function run(submitted: SearchDraft) {
     const value = submitted.terms.trim();
-    if (!value || pending || selected === undefined) return;
+    if (pending || selected === undefined) return;
+    if (!value) {
+      setNeedsTerms(true);
+      input.current?.focus();
+      return;
+    }
     submit(
       {
         terms: value,
@@ -253,11 +302,47 @@ export function SearchDialog({
       aria-labelledby={title}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!closeChoices.current?.()) close();
       }}
     >
       <header>
-        <h2 id={title}>{text.title}</h2>
+        <h2 id={title}>{files ? text.title : text.messageTitle}</h2>
+        {files && (
+          <fieldset className="search-kind-switch" aria-label={text.open}>
+            {(["posts", "files"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                disabled={pending}
+                aria-pressed={k === kind}
+                tabIndex={k === kind ? 0 : -1}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+                    return;
+                  event.preventDefault();
+                  changeDraft({
+                    terms,
+                    scope,
+                    kind: k === "posts" ? "files" : "posts",
+                    removed,
+                  });
+                  const other =
+                    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                      'button[aria-pressed="false"]',
+                    );
+                  other?.focus();
+                }}
+                onClick={() => {
+                  changeDraft({ terms, scope, kind: k, removed });
+                  input.current?.focus();
+                }}
+              >
+                {text[k]}
+              </button>
+            ))}
+          </fieldset>
+        )}
+
         <button
           className="channels-icon-action"
           type="button"
@@ -275,24 +360,6 @@ export function SearchDialog({
               run(draft);
             }}
           >
-            {files && (
-              <fieldset className="search-kind-switch" aria-label={text.open}>
-                {(["posts", "files"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={pending}
-                    aria-pressed={k === kind}
-                    onClick={() => {
-                      changeDraft({ terms, scope, kind: k, removed });
-                      input.current?.focus();
-                    }}
-                  >
-                    {text[k]}
-                  </button>
-                ))}
-              </fieldset>
-            )}
             {chooseScope && (
               <SearchScopeSelect
                 teams={teams}
@@ -311,60 +378,40 @@ export function SearchDialog({
               />
             )}
             {directoryError && <p role="alert">{text.readError}</p>}
-            <div className="search-input-row">
-              <input
-                ref={input}
-                type="search"
-                autoComplete="off"
-                enterKeyHint="search"
-                aria-label={text.terms}
-                value={terms}
-                readOnly={pending}
-                onChange={(e) => {
-                  changeDraft({ terms: e.target.value, scope, kind });
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Escape" &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    // A native search input in Chromium clears its value on Escape.
-                    e.preventDefault();
-                    e.stopPropagation();
-                    close();
-                    return;
-                  }
-                  if (
-                    e.key === "Enter" &&
-                    (e.nativeEvent.isComposing || e.keyCode === 229)
-                  )
-                    e.preventDefault();
-                  else if (
-                    e.key === "ArrowDown" &&
-                    !terms.trim() &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229 &&
-                    !e.altKey &&
-                    !e.ctrlKey &&
-                    !e.metaKey &&
-                    !e.shiftKey
-                  ) {
-                    const first = recents.current?.querySelector("button");
-                    if (first) {
-                      e.preventDefault();
-                      first.focus();
-                    }
-                  }
-                }}
-              />
-              <button
-                type="submit"
-                disabled={!terms.trim() || pending || selected === undefined}
-              >
-                {text.run}
-              </button>
-            </div>
+            <SearchFilterField
+              account={account}
+              input={input}
+              closeChoices={closeChoices}
+              terms={terms}
+              teamId={selected === null ? null : selected?.id}
+              kind={kind}
+              language={language}
+              pending={pending}
+              nameFormat={nameFormat}
+              roomName={roomName}
+              close={close}
+              recent={() => recents.current?.querySelector("button")?.focus()}
+              change={(value) => changeDraft({ terms: value, scope, kind })}
+            >
+              {selected && (
+                <RecentTerms
+                  key={selected.id}
+                  teamName={selected.displayName || selected.name}
+                  account={account}
+                  scope={selected.id}
+                  language={language}
+                  list={recents}
+                  visible={!terms.trim()}
+                  focusInput={() => input.current?.focus()}
+                  choose={(term) => {
+                    const next = { terms: term, scope, kind };
+                    changeDraft(next);
+                    input.current?.focus();
+                    run(next);
+                  }}
+                />
+              )}
+            </SearchFilterField>
             {removed.length > 0 && (
               <SearchScopeNote removed={removed} language={language} />
             )}
@@ -376,26 +423,10 @@ export function SearchDialog({
                 {text.teamUnavailableChoose}
               </p>
             )}
+            {needsTerms && <p role="status">{text.enterTerms}</p>}
             {issue && <p role="alert">{issue}</p>}
           </form>
         </search>
-        {selected && (
-          <RecentTerms
-            key={selected.id}
-            account={account}
-            scope={selected.id}
-            language={language}
-            list={recents}
-            visible={!terms.trim()}
-            focusInput={() => input.current?.focus()}
-            choose={(term) => {
-              const next = { terms: term, scope, kind };
-              changeDraft(next);
-              input.current?.focus();
-              run(next);
-            }}
-          />
-        )}
       </div>
     </WindowDialog>
   );

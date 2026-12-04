@@ -1,9 +1,12 @@
 import { expect, test } from "vitest";
 import {
   changeSearchScope,
+  insertSearchValue,
   removeSearchConditions,
   searchConditions,
+  searchFilterAt,
 } from "./search-conditions.ts";
+import { searchDays } from "./search-days.ts";
 
 test("finds Mattermost qualifiers at their real offsets and leaves literal text intact", () => {
   const raw =
@@ -27,4 +30,33 @@ test("finds Mattermost qualifiers at their real offsets and leaves literal text 
   expect(
     removeSearchConditions(duplicate, [searchConditions(duplicate)[1]]),
   ).toBe("in:release alpha beta");
+});
+
+test("fills only the qualifier at the caret and keeps its sign, quotes and suffix", () => {
+  const text = '"from:bogus" from:ann -from:"bo an" end';
+  expect(searchFilterAt(text, 7)).toBeNull();
+  const token = searchFilterAt(text, text.indexOf("bo an") + 2);
+  if (!token) throw Error("Missing active filter");
+  expect(token.prefix).toBe("bo");
+  const next = insertSearchValue(text, token, "bob");
+  expect(next.terms).toBe('"from:bogus" from:ann -from:"bob" end');
+  expect(next.terms.slice(next.caret)).toBe("end");
+  expect(changeSearchScope("text on:2026-01-01 in:")).toEqual({
+    terms: "text on:2026-01-01",
+    removed: ["in:"],
+  });
+});
+
+test("date choices use the calendar even for months without loaded messages", () => {
+  expect(searchDays("2024-02-2", "2026-12-04")).toEqual([
+    "2024-02-29",
+    "2024-02-28",
+    "2024-02-27",
+    "2024-02-26",
+    "2024-02-25",
+    "2024-02-24",
+  ]);
+  expect(searchDays("2026-12", "2026-12-04")).toHaveLength(4);
+  expect(searchDays("2024-02-30", "2026-12-04")).toEqual([]);
+  expect(searchDays("2026-13", "2026-12-04")).toEqual([]);
 });
