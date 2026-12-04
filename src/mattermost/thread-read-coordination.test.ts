@@ -512,6 +512,63 @@ test("a queued bulk read gets the full receipt deadline after its turn starts", 
   }
 });
 
+test("a queued live thread read chooses its boundary when the preceding bulk write settles", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(1000);
+    const proof = fixture(),
+      held = deferred<Response>();
+    proof.request.mockReturnValueOnce(held.promise);
+    const bulk = proof.connection.markTeamThreadsRead(otherTeam);
+    await vi.advanceTimersByTimeAsync(0);
+    const single = proof.visit.manual(read);
+    vi.setSystemTime(2000);
+    held.resolve(Response.json({ status: "OK" }));
+    await bulk;
+    expect(await single).toMatchObject({
+      kind: "confirmed",
+      mark: { lastViewedAt: 2000 },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["bulk", "manual"] as const)(
+  "a %s write that times out during native preparation never sends",
+  async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const proof = fixture(),
+        gate = deferred<void>();
+      proof.holdPreparation(gate.promise);
+      const request =
+        kind === "bulk"
+          ? proof.connection.markTeamThreadsRead(team)
+          : proof.visit.manual(unreadCommand());
+      const outcome = request.then(
+        (value) => value?.kind ?? "confirmed",
+        () => "unknown",
+      );
+      let status = "";
+      void outcome.then((value) => {
+        status = value;
+      });
+      await vi.advanceTimersByTimeAsync(31_000);
+      try {
+        expect(status).toBe(kind === "bulk" ? "unknown" : "not-sent");
+      } finally {
+        gate.resolve();
+        await outcome;
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(proof.writes).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);

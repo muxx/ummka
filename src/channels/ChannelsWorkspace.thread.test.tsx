@@ -5505,7 +5505,7 @@ test("an automatic mark that failed before dispatch can be retried from the pane
     new TypeError("Offline before dispatch"),
   );
   account.markFollowedThreadRead.mockImplementation(
-    async (_team, _root, lastViewedAt, _signal, onSend) => {
+    async (_team, _root, lastViewedAt = Date.now(), _signal, onSend) => {
       onSend?.();
       sent();
       return {
@@ -5627,7 +5627,7 @@ test.each([false, true])(
     }));
     let confirm!: () => void;
     connection.markFollowedThreadRead.mockImplementation(
-      (_team, _root, ts) =>
+      (_team, _root, ts = Date.now()) =>
         new Promise((resolve) => {
           confirm = () =>
             resolve({
@@ -6113,7 +6113,7 @@ test("a followed thread loaded behind the search dialog stays unread until the r
     };
   });
   connection.markFollowedThreadRead.mockImplementation(
-    async (_team, id, ts) => ({
+    async (_team, id, ts = Date.now()) => ({
       id,
       lastViewedAt: ts,
       unreadReplies: 0,
@@ -6185,7 +6185,7 @@ test("a rejected view keeps its unread row and retries the same discussion when 
   });
   account.markFollowedThreadRead
     .mockRejectedValueOnce(Error("request failed"))
-    .mockImplementationOnce(async (_team, id, lastViewedAt) => ({
+    .mockImplementationOnce(async (_team, id, lastViewedAt = Date.now()) => ({
       id,
       lastViewedAt,
       unreadMentions: 0,

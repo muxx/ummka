@@ -38,11 +38,12 @@ export function channelVisitQueue(account: View) {
     keys: readonly Key[],
     operation: () => Promise<T>,
     visit = false,
+    after = keys,
   ) {
     const next = afterPending(() => {
       if (withdrawVisit === release) withdrawVisit = undefined;
       return operation();
-    }, keys);
+    }, after);
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
@@ -57,7 +58,10 @@ export function channelVisitQueue(account: View) {
     return next;
   }
   function enqueue<T>(operation: () => Promise<T>, channel?: string | null) {
-    return schedule(channel ? [session, channel] : [session], operation);
+    // A post mark waits for departure but does not change the active channel.
+    return channel
+      ? schedule([channel], operation, false, [session, channel])
+      : schedule([session], operation);
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();

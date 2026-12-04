@@ -110,30 +110,6 @@ export async function publishFollowedThreads(
 
 export const threadBulkWaitMs = 30_000;
 
-// A stalled server exchange can still commit. Bound how long its caller waits
-// while the account retains the exchange to order later conflicting writes.
-function waitForThreadWrite<T>(request: Promise<T>, signal?: AbortSignal) {
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => finish(() => reject(signal?.reason));
-    const timer = setTimeout(
-      () =>
-        finish(() => reject(new Error("Timed out waiting for thread write"))),
-      threadBulkWaitMs,
-    );
-    function finish(settle: () => void) {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      settle();
-    }
-    signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted) abort();
-    request.then(
-      (value) => finish(() => resolve(value)),
-      (error) => finish(() => reject(error)),
-    );
-  });
-}
-
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
@@ -142,8 +118,9 @@ export function accountFollowedThreads(
   const writes = new Map<Promise<void>, string | null>();
   function write<T>(
     threadId: string | null,
-    send: () => Promise<T>,
-    signal?: AbortSignal,
+    send: (options: NativeRequestInit) => Promise<T>,
+    caller?: AbortSignal,
+    onNativeSend?: () => void,
   ) {
     // A team operation (null) includes personal threads from every team.
     const waiting = [...writes]
@@ -152,19 +129,62 @@ export function accountFollowedThreads(
           threadId === null || earlier === null || earlier === threadId,
       )
       .map(([done]) => done);
-    const start = () => whileOpen(send, signal);
-    const turn = waiting.length
-      ? waitForThreadWrite(Promise.all(waiting), signal)
-      : undefined;
-    const request = turn ? turn.then(start) : start();
+    const preparation = new AbortController();
+    const signal = caller
+      ? AbortSignal.any([caller, preparation.signal])
+      : preparation.signal;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     function release() {
       writes.delete(done);
+      finish();
     }
-    const done = request.then(release, release);
     writes.set(done, threadId);
-    if (threadId !== null) return request;
-    const receipt = () => waitForThreadWrite(request, signal);
-    return turn ? turn.then(receipt) : receipt();
+
+    let sent = false;
+    let interrupt!: (reason: unknown) => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      interrupt = reject;
+    });
+    const abort = () => {
+      if (!sent) release();
+      interrupt(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    let timer = setTimeout(
+      () =>
+        preparation.abort(new Error("Thread write timed out before dispatch")),
+      threadBulkWaitMs,
+    );
+    const options: NativeRequestInit = {
+      signal,
+      onNativeSend() {
+        signal.throwIfAborted();
+        sent = true;
+        clearTimeout(timer);
+        // A dispatched exchange keeps its place even after the UI deadline.
+        if (threadId === null)
+          timer = setTimeout(
+            () => interrupt(new Error("Bulk thread receipt timed out")),
+            threadBulkWaitMs,
+          );
+        onNativeSend?.();
+      },
+    };
+    if (signal.aborted) abort();
+    const start = () =>
+      whileOpen(async () => {
+        signal.throwIfAborted();
+        return send(options);
+      }, signal);
+    const request = waiting.length ? Promise.all(waiting).then(start) : start();
+    void request.then(release, release);
+    return Promise.race([request, interrupted]).finally(() => {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(timer);
+    });
   }
   return {
     publishFollowedThreads,
@@ -218,17 +238,16 @@ export function accountFollowedThreads(
     markFollowedThreadRead(
       teamId: string,
       threadId: string,
-      timestamp: number,
+      readAt?: number,
       signal?: AbortSignal,
       onNativeSend?: () => void,
     ) {
       return write(
         threadId,
-        async () => {
-          signal?.throwIfAborted();
+        async (options) => {
+          const timestamp = readAt === undefined ? Date.now() : readAt;
           if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))
             throw new TypeError("Invalid Mattermost thread read target.");
-          const options: NativeRequestInit = { signal, onNativeSend };
           const response = await api.updateThreadReadForUserRaw(
             { ...scope(teamId), threadId, timestamp },
             options,
@@ -246,6 +265,7 @@ export function accountFollowedThreads(
           return result;
         },
         signal,
+        onNativeSend,
       );
     },
     markThreadUnreadFromPost(
@@ -256,8 +276,7 @@ export function accountFollowedThreads(
     ) {
       return write(
         post?.rootId ?? post?.id ?? "",
-        async () => {
-          signal?.throwIfAborted();
+        async (options) => {
           if (
             !isMattermostId(post?.id) ||
             (post.rootId !== null && !isMattermostId(post.rootId)) ||
@@ -265,7 +284,6 @@ export function accountFollowedThreads(
           )
             throw new TypeError("Invalid Mattermost thread unread target.");
           const threadId = post.rootId ?? post.id;
-          const options: NativeRequestInit = { signal, onNativeSend };
           const response = await api.setThreadUnreadByPostIdRaw(
             { ...scope(teamId), threadId, postId: post.id },
             options,
@@ -279,18 +297,16 @@ export function accountFollowedThreads(
           return result;
         },
         signal,
+        onNativeSend,
       );
     },
     markTeamThreadsRead(teamId: string, signal?: AbortSignal) {
       return write(
         null,
-        async () => {
-          signal?.throwIfAborted();
+        async (options) => {
           const response = await api.updateThreadsReadForUserRaw(
             scope(teamId),
-            {
-              signal,
-            },
+            options,
           );
           const result = await response.value();
           signal?.throwIfAborted();

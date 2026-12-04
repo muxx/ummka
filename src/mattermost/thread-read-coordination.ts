@@ -277,7 +277,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               return connection.markFollowedThreadRead(
                 teamId,
                 rootId,
-                Date.now(),
+                undefined,
                 signal,
                 onSend,
               );

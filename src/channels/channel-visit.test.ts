@@ -249,6 +249,29 @@ test("selecting a different channel withdraws a visit still waiting for its cate
   expect(view).toHaveBeenCalledTimes(1);
 });
 
+test("a manual unread queued behind its category leaves a different channel visit free", async () => {
+  const view = vi.fn().mockResolvedValue(null);
+  const queue = channelVisitQueue({ recordChannelVisit: view });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = queue.markChannels(["A"], () => held);
+  const write = vi.fn().mockResolvedValue(undefined);
+  const manual = queue.enqueue(write, "A");
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() =>
+      expect(view).toHaveBeenCalledExactlyOnceWith("team", "B"),
+    );
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.all([bulk, manual]);
+  }
+  expect(write).toHaveBeenCalledOnce();
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;

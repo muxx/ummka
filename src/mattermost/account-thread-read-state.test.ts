@@ -51,7 +51,7 @@ test("confirms an individual read through the exact timestamp without subtractin
   expect(fetchApi).toHaveBeenCalledTimes(1);
   expect(fetchApi.mock.calls[0]).toEqual([
     `https://example.test/sub/api/v4/users/me/teams/${team}/threads/${thread}/read/${timestamp}`,
-    expect.objectContaining({ method: "PUT", signal }),
+    expect.objectContaining({ method: "PUT", signal: expect.any(AbortSignal) }),
   ]);
   expect(fetchApi.mock.calls[0]?.[1]?.body).toBeUndefined();
 });
@@ -237,7 +237,10 @@ test.each([
     });
     expect(fetchApi).toHaveBeenCalledExactlyOnceWith(
       `https://example.test/sub/api/v4/users/me/teams/${team}/threads/${thread}/set_unread/${post.id}`,
-      expect.objectContaining({ method: "POST", signal }),
+      expect.objectContaining({
+        method: "POST",
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(fetchApi.mock.calls[0]?.[1]?.body).toBeUndefined();
   },
