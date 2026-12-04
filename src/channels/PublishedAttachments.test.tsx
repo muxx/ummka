@@ -954,6 +954,43 @@ test("gallery navigation reaches a fifth image and returns focus to the tile tha
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test("revoking download permission aborts the picker and a later grant waits for a new click", async () => {
+  const save = vi.fn(
+    (
+      _post: string | null,
+      _file: string,
+      _name: string,
+      _online: boolean,
+      _signal?: AbortSignal,
+    ) => new Promise<never>(() => {}),
+  );
+  const connection = {
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    saveMessageFile: save,
+  };
+  const read = async () => ({
+    postId: null,
+    file: { id: a, name: "backup.zip", extension: "zip" },
+  });
+  const panel = (allowed: boolean) => (
+    <MediaDownloads value={allowed}>
+      <FilesPanel connection={connection} read={read} online />
+    </MediaDownloads>
+  );
+  const view = render(panel(true));
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  view.rerender(panel(false));
+  expect(save.mock.calls[0][4]?.aborted).toBe(true);
+  expect(screen.getByText("Downloads are disabled by the server")).toBeTruthy();
+  view.rerender(panel(true));
+  expect(save).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Download" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+});
+
 test("reports disabled downloads inline for an ordinary file", async () => {
   const post = message({
     files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],

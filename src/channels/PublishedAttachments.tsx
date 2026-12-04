@@ -480,7 +480,10 @@ export function AttachmentPreview({
   }, [selection, postId, activeScope, preview]);
   const canSave = useContext(MediaDownloads);
   const [downloadError, setDownloadError] = useState(false);
-  const [downloadAttempt, retryDownload] = useState(0);
+  const [downloadAttempt, retryDownload] = useState<number | null>(
+    canSave ? 0 : null,
+  );
+  if (!canSave && downloadAttempt !== null) retryDownload(null);
   const autoSave = useEffectEvent(async (signal: AbortSignal) => {
     try {
       if (!canSave || !save || (await save(signal)) === "missing")
@@ -496,16 +499,15 @@ export function AttachmentPreview({
   const downloadOnly = Boolean(
     !preview && displayed && !displayed.archived && save,
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Changing the retry counter starts a new native save.
   useEffect(() => {
     // A retry starts a new native save after the previous attempt failed.
-    if (!downloadOnly) return;
+    if (!downloadOnly || !canSave || downloadAttempt === null) return;
     const pending = new AbortController();
     queueMicrotask(() => {
       if (!pending.signal.aborted) void autoSave(pending.signal);
     });
     return () => pending.abort();
-  }, [downloadOnly, downloadAttempt]);
+  }, [canSave, downloadOnly, downloadAttempt]);
   const jump = state.kind === "ready" && state.postId && showMessage && (
     <button
       className="media-source-message"
@@ -539,11 +541,13 @@ export function AttachmentPreview({
                 ? language === "ru"
                   ? "Не удалось скачать файл"
                   : "Couldn’t download the file"
-                : downloadOnly
-                  ? language === "ru"
-                    ? "Сохраняем файл…"
-                    : "Saving file…"
-                  : text.previewFailure}
+                : downloadOnly && downloadAttempt === null
+                  ? null
+                  : downloadOnly
+                    ? language === "ru"
+                      ? "Сохраняем файл…"
+                      : "Saving file…"
+                    : text.previewFailure}
         {!displayed &&
           ["ready", "offline", "failure", "idle"].includes(status) && (
             <button
@@ -565,17 +569,23 @@ export function AttachmentPreview({
             {text.cancel}
           </button>
         )}
-        {downloadError && canSave && (
-          <button
-            type="button"
-            onClick={() => {
-              setDownloadError(false);
-              retryDownload((n) => n + 1);
-            }}
-          >
-            {text.retry}
-          </button>
-        )}
+        {downloadOnly &&
+          canSave &&
+          (downloadError || downloadAttempt === null) && (
+            <button
+              type="button"
+              onClick={() => {
+                setDownloadError(false);
+                retryDownload((n) => (n ?? 0) + 1);
+              }}
+            >
+              {downloadAttempt === null
+                ? language === "ru"
+                  ? "Скачать"
+                  : "Download"
+                : text.retry}
+            </button>
+          )}
         {jump}
         <button type="button" onClick={() => window.close(selection.row)}>
           {text.close}
