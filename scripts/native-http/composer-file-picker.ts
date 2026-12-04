@@ -118,8 +118,11 @@ export function composerFilePickerFixture(
           : /\.mp4$/iu.test(file.name)
             ? "composer-video"
             : "composer-gallery";
-    assert(Object.hasOwn(composerFileIds, name));
-    const id = composerFileIds[name as keyof typeof composerFileIds];
+    const slot = /^composer-slot([1-8])$/u.exec(name);
+    assert(slot || Object.hasOwn(composerFileIds, name));
+    const id = slot
+      ? ("uploadslot" + slot[1]).padEnd(26, "0")
+      : composerFileIds[name as keyof typeof composerFileIds];
     if (name === "composer-gallery" || name === "composer-camera") {
       const bytes = Buffer.from(await file.arrayBuffer());
       if (name === "composer-gallery") {
@@ -162,7 +165,8 @@ export function composerFilePickerFixture(
         decoded.data,
         Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]),
       );
-    } else if (name === "composer-reply") assert.equal(await file.text(), name);
+    } else if (slot || name === "composer-reply")
+      assert.equal(await file.text(), name);
     else if (name === "composer-slow") {
       assert.equal(file.name, "composer-slow.bmp");
       assert.deepEqual(

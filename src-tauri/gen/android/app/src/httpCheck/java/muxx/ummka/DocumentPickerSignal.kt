@@ -17,17 +17,18 @@ class DocumentPickerSignal : BroadcastReceiver() {
                 check(android.os.Build.VERSION.SDK_INT >= 29)
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "ummka-gallery.png")
                     put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
-                val image = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
                 val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
-                checkNotNull(resolver.openOutputStream(image)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                check(resolver.update(image, values, null, null) == 1)
-
+                for (name in listOf("ummka-gallery.png", "ummka-another.png")) {
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                    values.put(MediaStore.Images.Media.IS_PENDING, 1)
+                    val image = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+                    checkNotNull(resolver.openOutputStream(image)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+                    val published = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                    check(resolver.update(image, published, null, null) == 1)
+                }
                 values.clear()
                 values.put(MediaStore.Video.Media.DISPLAY_NAME, "ummka-gallery.mp4")
                 values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")

@@ -17,6 +17,7 @@ pub(crate) enum Choice {
     CompleteLatePicker,
     DraftPhoto,
     ComposerPair,
+    ComposerExisting,
     ComposerReply,
     #[cfg(target_os = "macos")]
     ComposerPaste {
@@ -145,6 +146,16 @@ pub(super) fn show<R: Runtime>(
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
         Choice::DraftPhoto => &["draft-photo"],
+        Choice::ComposerExisting => &[
+            "composer-slot1",
+            "composer-slot2",
+            "composer-slot3",
+            "composer-slot4",
+            "composer-slot5",
+            "composer-slot6",
+            "composer-slot7",
+            "composer-slot8",
+        ],
         Choice::ComposerPair => &["composer-slow", "composer-ready", "composer-held"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {

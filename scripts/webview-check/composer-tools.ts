@@ -193,6 +193,8 @@ export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
   );
   field.setSelectionRange(4, 7);
   const button = ui.getByRole("button", { name: "Mention someone" });
+  // Move focus as a toolbar activation does so the prior soft-keyboard composition ends.
+  button.focus();
   button.click();
   await ui.findByRole("option", { name: /@fixture-author/ });
   const current = () =>
@@ -208,6 +210,7 @@ export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
   await waitFor(() => {
     if (ui.queryByRole("listbox")) throw Error("Mention list did not dismiss");
   });
+  button.focus();
   button.click();
   await ui.findByRole("option", { name: /@fixture-author/ });
   if (!current())

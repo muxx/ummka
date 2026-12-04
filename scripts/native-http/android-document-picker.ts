@@ -4,9 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 type Adb = (...args: string[]) => Promise<string>;
 const documents = /package="[^"]*\.documentsui"/iu;
 
-function nodeCenter(xml: string, matches: (node: string) => boolean) {
+function nodeCenter(
+  xml: string,
+  matches: (node: string) => boolean,
+  index = 0,
+) {
   for (const node of xml.match(/<node\b[^>]*>/gu) ?? []) {
-    if (!matches(node)) continue;
+    if (!matches(node) || index-- > 0) continue;
     const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(node);
     if (bounds) {
       const [left, top, right, bottom] = bounds.slice(1).map(Number) as [
@@ -65,6 +69,24 @@ export function mediaControls(adb: Adb) {
           gallery,
           /content-desc="Video/iu,
           "seeded gallery video",
+        );
+        const photo = (node: string) =>
+          gallery.test(node) && /content-desc="Photo taken/iu.test(node);
+        const xml = await waitUi(
+          (value) => !!nodeCenter(value, photo, 1),
+          "third eligible item",
+        );
+        const third = nodeCenter(xml, photo, 1);
+        assert(third);
+        await adb("shell", "input", "tap", ...third);
+        const afterThird = await ui();
+        assert.match(
+          afterThird,
+          /(?:text|content-desc)="[^"]*(?:Add|selected)[^"]*2[^"]*"/iu,
+          "Gallery must cap the system selection at the two remaining slots: " +
+            (afterThird.match(/(?:text|content-desc)="[^"]+"/gu) ?? []).join(
+              ", ",
+            ),
         );
         await tapSystem(
           gallery,

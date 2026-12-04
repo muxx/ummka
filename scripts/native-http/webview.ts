@@ -5240,6 +5240,8 @@ export function webviewServers(
         // Each external media activity resumes the app and refreshes the signed sidebar.
         for (let i = 0; i < 4; i++)
           expected.push("live-categories", "live-channels", "live-members");
+        for (let slot = 1; slot <= 8; slot++)
+          expected.push("composer-slot" + slot + "-1");
         expected.push("composer-video-1");
         for (const media of ["gallery", "camera"]) {
           expected.push(`composer-${media}-1`);

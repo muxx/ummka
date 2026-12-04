@@ -38,7 +38,7 @@ function editor(field: HTMLTextAreaElement) {
 
 async function choose(
   ui: ReturnType<typeof within>,
-  choice: "composerPair" | "composerReply" | "cancel",
+  choice: "composerExisting" | "composerPair" | "composerReply" | "cancel",
 ) {
   const attach = await ui.findByRole("button", { name: "Attach a file" });
   await invoke("prepare_draft_picker_fixture", { choice });
@@ -200,6 +200,7 @@ async function acceptAndroidMedia(
   const others = [
     ...document.querySelectorAll(".draft-attachment__remove"),
   ].filter((button) => !scope?.contains(button));
+  const previous = new Set(scope?.querySelectorAll(".draft-attachments li"));
   const before = field.value;
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
@@ -212,16 +213,19 @@ async function acceptAndroidMedia(
     check(response.status === 204, "System media selection failed");
     const rows = await waitFor(
       () => {
-        const uploaded = ui.queryAllByText(/Uploaded/);
+        const uploaded = ui
+          .queryAllByText(/Uploaded/)
+          .map((status) => {
+            const row = status.closest("li");
+            check(row, "Missing uploaded media row");
+            return row;
+          })
+          .filter((row) => !previous.has(row));
         check(
           uploaded.length === (media === "gallery" ? 2 : 1),
           "Selected media did not finish uploading in its original draft",
         );
-        return uploaded.map((status) => {
-          const row = status.closest("li");
-          check(row, "Missing uploaded media row");
-          return row;
-        });
+        return uploaded;
       },
       { timeout: 10000 },
     );
@@ -296,7 +300,27 @@ export async function checkChannelFilePicker(
         );
       }
     }
-    if (isAndroid) await acceptAndroidMedia(field, port, "gallery");
+    if (isAndroid) {
+      await choose(ui, "composerExisting");
+      await waitFor(
+        () =>
+          check(
+            ui.queryAllByText(/Uploaded/).length === 8,
+            "Missing eight prior attachments",
+          ),
+        { timeout: 10000 },
+      );
+      await acceptAndroidMedia(field, port, "gallery");
+      for (let slot = 1; slot <= 8; slot++) {
+        const remove = ui.getByRole("button", {
+          name: "Remove composer-slot" + slot + ".txt",
+        });
+        remove.click();
+        await waitFor(() =>
+          check(!remove.isConnected, "Existing attachment survived removal"),
+        );
+      }
+    }
     await checkSystemPaste(field, true);
 
     await choose(ui, "composerPair");
