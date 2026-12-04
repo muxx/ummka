@@ -1,3 +1,5 @@
+import { marked } from "marked";
+
 /** Plain text and binary paste stay with the native editor. */
 export function composerPasteText(
   data: Pick<DataTransfer, "getData" | "files">,
@@ -6,15 +8,16 @@ export function composerPasteText(
   end: number,
 ): string | undefined {
   if (data.files.length) return;
-  const url = data.getData("text/plain").trim();
+  const plain = data.getData("text/plain");
+  const url = plain.trim();
   if (start !== end && /^https?:\/\/[^\s]+$/iu.test(url) && isWebAddress(url)) {
-    if (
-      message.slice(0, start).endsWith("](") &&
-      /^\s*(?:(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))\s*)?\)/u.test(
-        message.slice(end),
-      )
-    )
-      return;
+    const opener = /\]\(\s*(<?)$/u.exec(message.slice(0, start));
+    if (opener) {
+      // Let the Markdown lexer recognize angle delimiters, escapes and optional titles.
+      const probe = "[link](" + opener[1] + "destination" + message.slice(end);
+      const first = marked.Lexer.lexInline(probe)[0];
+      if (first?.type === "link" && first.href === "destination") return;
+    }
     const label = message.slice(start, end).replace(/([\\[\]])/gu, "\\$1");
     return `[${label}](${url.replaceAll("(", "%28").replaceAll(")", "%29")})`;
   }
@@ -30,6 +33,22 @@ export function composerPasteText(
   const tables = template.content.querySelectorAll("table");
   if (tables.length !== 1) return;
   const table = tables[0];
+  if (/\b(?:js|blob|diff)-./u.test(table.className)) {
+    if (!plain) return;
+    const runs = plain.match(/`+/gu) ?? [];
+    const fence = "`".repeat(
+      runs.reduce((length, run) => Math.max(length, run.length + 1), 3),
+    );
+    return (
+      (start ? "\n" : "") +
+      fence +
+      "\n" +
+      plain +
+      "\n" +
+      fence +
+      (end < message.length ? "\n" : "")
+    );
+  }
   const rows: string[][] = Array.from(table.rows, () => []);
   // HTML spans reserve slots on subsequent rows. Markdown has one cell per slot.
   for (const [y, row] of Array.from(table.rows).entries()) {

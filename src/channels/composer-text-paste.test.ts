@@ -140,3 +140,33 @@ test("a link title survives a URL replacement and indented clipboard cells prese
     ).toBe(true);
   }
 });
+
+test("replace the destination in titled and angle-delimited Markdown links", () => {
+  for (const original of [
+    String.raw`[Docs](https://old.example/path "The \"official\" docs")`,
+    '[Docs](<https://old.example/path> "Docs")',
+  ]) {
+    const old = "https://old.example/path";
+    const start = original.indexOf(old);
+    const url = "https://example.org";
+    const inserted =
+      composerPasteText(clipboard(url), original, start, start + old.length) ??
+      url;
+    const result =
+      original.slice(0, start) + inserted + original.slice(start + old.length);
+    const [paragraph] = lexPostMarkdown(result);
+    expect(paragraph).toMatchObject({
+      type: "paragraph",
+      tokens: [{ type: "link", text: "Docs", href: url }],
+    });
+  }
+});
+
+test("copied GitHub source uses the exact plain-text body and a fence long enough for it", () => {
+  const code = "if (ok) {\n    write('```');\n}";
+  const html =
+    '<table class="highlight js-file-line-container"><tr><td>12</td><td>other text</td></tr></table>';
+  expect(composerPasteText(clipboard(code, html), "ab", 1, 1)).toBe(
+    "\n````\n" + code + "\n````\n",
+  );
+});

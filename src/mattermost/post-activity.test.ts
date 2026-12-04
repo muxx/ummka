@@ -185,3 +185,15 @@ test("an unknown HTTP result enters history once when the account reads its nati
   }
   expect(composerTextHistory(account.lifetime)).toEqual([post.message]);
 });
+
+test("an unconfirmed send enters history when SQLite retires its last receipt", async () => {
+  const account = await open(22);
+  const held = holdRequest();
+  const sending = await submit(account);
+  held.release();
+  await sending.completion;
+  const id = "p".repeat(26);
+  ipc.mockResolvedValueOnce([[post.pendingId, id]]);
+  expect(await account.retireDeliveredPosts([id])).toBe(1);
+  expect(composerTextHistory(account.lifetime)).toEqual([post.message]);
+});

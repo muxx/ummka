@@ -137,7 +137,7 @@ fn history_links_only_the_scoped_pending_id_before_the_http_response() {
             .as_deref(),
         Some(REPLY)
     );
-    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap(), 1);
+    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap().len(), 1);
     assert_eq!(
         view.read_post(REPLY).unwrap().unwrap().pending_post_id,
         None
@@ -191,7 +191,7 @@ fn posted_and_http_can_arrive_in_either_order_and_survive_restart() {
         assert!(kept[0].message.is_empty());
         assert_eq!(kept[0].files.len(), 1);
         assert_eq!(kept[0].files[0].id, file.id);
-        assert_eq!(view.retire_delivered_posts(&[post_id]).unwrap(), 0);
+        assert_eq!(view.retire_delivered_posts(&[post_id]).unwrap().len(), 0);
         assert!(
             view.confirm_delivery(http(&pending), Some(&pending), &post)
                 .unwrap()
@@ -218,8 +218,11 @@ fn posted_and_http_can_arrive_in_either_order_and_survive_restart() {
                 .as_deref(),
             Some(pending.as_str())
         );
-        assert_eq!(view.retire_delivered_posts(&[post_id, post_id]).unwrap(), 1);
-        assert_eq!(view.retire_delivered_posts(&[post_id]).unwrap(), 0);
+        assert_eq!(
+            view.retire_delivered_posts(&[post_id, post_id]).unwrap(),
+            vec![(pending.clone(), post_id.to_owned())]
+        );
+        assert_eq!(view.retire_delivered_posts(&[post_id]).unwrap().len(), 0);
         assert!(view.pending_posts(ROOM, root, 0, 4).unwrap().is_empty());
         let published = view.read_post(post_id).unwrap().unwrap();
         assert_eq!(published.display_priority, Some(priority));
@@ -372,7 +375,7 @@ fn ordinary_history_identical_text_or_incorrect_scope_cannot_confirm_a_send() {
     let pending = stage(&mut view, Some(ROOT));
     let other = stage(&mut view, Some(ROOT));
     apply(&mut view, saved(canonical(REPLY, Some(ROOT))));
-    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap(), 0);
+    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap().len(), 0);
     let mut reply = canonical(REPLY, Some(ROOT));
     for echo in [None, Some("")] {
         assert!(
@@ -428,7 +431,7 @@ fn ordinary_history_identical_text_or_incorrect_scope_cannot_confirm_a_send() {
             .unwrap()
     );
     assert!(!view.confirm_delivery(http(&other), None, &reply).unwrap());
-    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap(), 1);
+    assert_eq!(view.retire_delivered_posts(&[REPLY]).unwrap().len(), 1);
     assert_eq!(
         view.pending_posts(ROOM, Some(ROOT), 0, 3).unwrap()[0].pending_id,
         other
@@ -476,7 +479,10 @@ fn two_authoritative_post_ids_for_one_pending_id_remain_two_posts() {
     for id in [ROOT, OTHER] {
         apply(&mut view, saved(canonical(id, None)));
     }
-    assert_eq!(view.retire_delivered_posts(&[ROOT, OTHER]).unwrap(), 1);
+    assert_eq!(
+        view.retire_delivered_posts(&[ROOT, OTHER]).unwrap().len(),
+        1
+    );
     assert!(view.read_post(ROOT).unwrap().is_some());
     assert!(view.read_post(OTHER).unwrap().is_some());
 }

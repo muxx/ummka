@@ -71,7 +71,7 @@ pub(crate) async fn retire_delivered_posts<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     post_ids: Vec<String>,
-) -> Result<usize, ExchangeError> {
+) -> Result<Vec<(String, String)>, ExchangeError> {
     let account = session(&webview, rid)?;
     if post_ids.len() > super::history::MAX_POSTS as usize
         || post_ids.iter().any(|id| !is_mattermost_id(id))

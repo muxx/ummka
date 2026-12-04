@@ -1,6 +1,6 @@
 use super::{AccountHistory, HistoryError};
 use crate::rest::is_mattermost_id;
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
 
 /// The authenticated response belongs to one request. An unsolicited posted event needs its own key.
@@ -35,7 +35,7 @@ const RETIRE: &str = "DELETE FROM pending_post WHERE pending_id=(
     SELECT c.pending_id FROM post_confirmation c
     JOIN pending_post p ON p.pending_id=c.pending_id
     JOIN history_post h ON h.id=c.post_id
-    WHERE c.post_id=?1 AND h.user_id=?2 AND h.channel_id=p.channel_id AND COALESCE(h.root_id,'')=p.root_id)";
+    WHERE c.post_id=?1 AND h.user_id=?2 AND h.channel_id=p.channel_id AND COALESCE(h.root_id,'')=p.root_id) RETURNING pending_id";
 const REMOVED: &str = "DELETE FROM pending_post WHERE channel_id=?1 AND pending_id IN (
     SELECT pending_id FROM post_confirmation WHERE post_id=?2
     UNION ALL
@@ -112,13 +112,19 @@ impl AccountHistory {
     pub fn retire_delivered_posts(
         &mut self,
         post_ids: &[impl AsRef<str>],
-    ) -> Result<usize, HistoryError> {
+    ) -> Result<Vec<(String, String)>, HistoryError> {
         let author = self.owner.account.user_id().to_owned();
         self.write(|tx| {
             let mut remove = tx.prepare_cached(RETIRE)?;
-            let mut retired = 0;
+            let mut retired = Vec::new();
             for id in post_ids {
-                retired += remove.execute(params![id.as_ref(), author])?;
+                let id = id.as_ref();
+                if let Some(pending_id) = remove
+                    .query_row(params![id, author], |row| row.get(0))
+                    .optional()?
+                {
+                    retired.push((pending_id, id.to_owned()));
+                }
             }
             Ok(retired)
         })

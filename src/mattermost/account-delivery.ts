@@ -183,9 +183,15 @@ export function accountDelivery(
       });
     },
     retireDeliveredPosts(postIds: string[]) {
-      return whileOpen(() =>
-        invoke<number>("retire_delivered_posts", { rid, postIds }),
-      );
+      return whileOpen(async () => {
+        // Retirement owns the last durable copy of this pending-to-canonical pairing.
+        const retired = await invoke<[string, string][]>(
+          "retire_delivered_posts",
+          { rid, postIds },
+        );
+        for (const [pendingId, id] of retired) confirmed(pendingId, id);
+        return retired.length;
+      });
     },
     recordPostRefusal(
       { pendingId, attempt }: AttemptKey,
