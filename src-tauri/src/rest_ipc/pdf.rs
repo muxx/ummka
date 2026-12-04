@@ -83,6 +83,21 @@ pub(crate) struct PageResult<T> {
     page: T,
 }
 
+#[cfg(any(target_os = "macos", target_os = "android"))]
+async fn selected_pdf_file(
+    doc: &Arc<crate::device_document::SelectedDocument>,
+    cache_dir: &std::path::Path,
+) -> Result<std::fs::File, PdfError> {
+    use tauri::http::StatusCode;
+    super::draft_image::seekable(doc, cache_dir, 256 * 1024 * 1024)
+        .await
+        .map_err(|status| match status {
+            StatusCode::GONE => PdfError::Missing,
+            StatusCode::PAYLOAD_TOO_LARGE => PdfError::Size,
+            _ => PdfError::Storage,
+        })
+}
+
 #[tauri::command]
 pub(crate) async fn open_cached_pdf<R: Runtime>(
     webview: Webview<R>,
@@ -121,7 +136,7 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
             .map_err(|_| PdfError::Storage)?;
         let file = tokio::select! {
             biased; _ = grant.cancelled() => return Err(PdfError::Closed),
-            result = super::draft_image::seekable(&doc, &dir, 256 * 1024 * 1024) => result.map_err(|e| if e == tauri::http::StatusCode::PAYLOAD_TOO_LARGE {PdfError::Size} else {PdfError::Storage})?,
+            result = selected_pdf_file(&doc, &dir) => result?,
         };
         (file, grant)
     } else {
@@ -255,6 +270,22 @@ mod tests {
     const PEER_ROOT: &str = "UMMKA_TEST_PDF_REVOKE_ROOT";
     const INSTALLATION: &str = "https://pdf-owner.example.test";
     const USER: &str = "Abc01234567890123456789012";
+
+    #[tokio::test]
+    async fn a_removed_selected_pdf_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected.pdf");
+        std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let url = objc2_foundation::NSURL::from_file_path(&path).unwrap();
+        let doc = crate::device_document::SelectedDocument::from_panel_url(url)
+            .await
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            selected_pdf_file(&doc, dir.path()).await,
+            Err(PdfError::Missing)
+        ));
+    }
 
     #[test]
     fn retire_pdf_owner_in_peer() {

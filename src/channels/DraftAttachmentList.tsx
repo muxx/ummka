@@ -346,6 +346,9 @@ export function DraftAttachmentList<File extends DraftAttachment>({
   useLayoutEffect(() => () => close?.(row), [close, row]);
   const detail = pane?.selected?.row === row ? pane.selected : null;
   const selected = detail && files.find(({ id }) => id === detail.fileId);
+  useLayoutEffect(() => {
+    if (detail && !selected) close?.(row);
+  }, [detail, selected, close, row]);
   const ready =
     selected && "upload" in selected && selected.upload.kind === "ready"
       ? selected.upload

@@ -104,6 +104,9 @@ function DraftPreviewFixture({
   );
   return (
     <AttachmentWindow value={owner}>
+      <output aria-label="Back owner">
+        {owner.backOwner ? "preview" : "composer"}
+      </output>
       <DraftAttachmentList
         channelId={"c".repeat(26)}
         online={online}
@@ -175,6 +178,30 @@ test("a draft photo keeps its selected-file image grant when connectivity change
   );
   view.unmount();
   expect(grant?.aborted).toBe(true);
+});
+
+test("removing the pending draft preview returns Back to the composer", async () => {
+  const file: DraftAttachment = {
+    id: "f".repeat(26),
+    name: "pending.md",
+    size: 20,
+  };
+  const sibling = { ...file, id: "d".repeat(26), name: "sibling.md" };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi.fn().mockImplementation(() => new Promise(() => {})),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  const page = within(view.container);
+  fireEvent.click(page.getByRole("button", { name: "pending.md" }));
+  expect(page.getByLabelText("Back owner").textContent).toBe("preview");
+  view.rerender(<DraftPreviewFixture connection={connection} file={sibling} />);
+  expect(page.getByLabelText("Back owner").textContent).toBe("composer");
+  expect(connection.readChannelFile.mock.calls[0][2].aborted).toBe(true);
 });
 
 test("a missing selected PDF asks for a new selection without fetching a server file", async () => {
