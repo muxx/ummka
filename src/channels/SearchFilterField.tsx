@@ -190,6 +190,18 @@ export function SearchFilterField({
     ) ||
       completeDate);
   const rows = exact ? [] : (current?.rows.slice(0, 6) ?? []);
+  const activeOption = rows[index] ? id + "-" + index : undefined;
+  useLayoutEffect(() => {
+    if (!activeOption) return;
+    const option = document.getElementById(activeOption);
+    const scroll = option?.closest(".modal-scroll");
+    if (!option || !scroll) return;
+    const reveal = () => option.scrollIntoView?.({ block: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [activeOption]);
   const note =
     directory && teamId === null
       ? text.manualScope
@@ -258,7 +270,7 @@ export function SearchFilterField({
             aria-expanded={rows.length > 0}
             aria-autocomplete="list"
             aria-controls={id}
-            aria-activedescendant={rows[index] ? id + "-" + index : undefined}
+            aria-activedescendant={activeOption}
             value={terms}
             readOnly={pending}
             onSelect={(e) => {
@@ -298,9 +310,6 @@ export function SearchFilterField({
               if (next !== null) {
                 e.preventDefault();
                 setIndex(next);
-                document
-                  .getElementById(id + "-" + next)
-                  ?.scrollIntoView?.({ block: "nearest" });
               } else if (
                 (e.key === "Enter" || e.key === "Tab") &&
                 rows[index]

@@ -80,18 +80,6 @@
 .search-query-editor .modal-scroll {
   scroll-padding-top: 48px;
 }
-/* A short desktop window needs the header's space for the field and one choice. */
-@media (max-height: 240px) {
-  dialog.search-query-editor[open] {
-    display: block;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scroll-padding-top: 48px;
-  }
-  .search-query-editor .modal-scroll {
-    overflow: visible;
-  }
-}
 .search-query-editor::backdrop {
   background: #06183926;
 }
@@ -643,4 +631,20 @@ dialog.search-query-editor[data-layout="screen"] {
 }
 .search-query-editor[data-layout="screen"] .search-hints small {
   display: none;
+}
+/* Keep room for the query and an entire option below the fixed desktop header. */
+@media (max-height: 260px) {
+  .search-query-editor .search-input-row {
+    order: -2;
+  }
+  .search-query-editor .search-options {
+    order: -1;
+  }
+  .search-query-editor[data-layout="anchored"] header {
+    padding-block: 0;
+  }
+  .search-query-editor[data-layout="anchored"] form {
+    padding-block: 2px;
+    row-gap: 2px;
+  }
 }
