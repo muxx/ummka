@@ -236,6 +236,7 @@ static OPERATIONS: LazyLock<Vec<Operation<'static>>> = LazyLock::new(|| {
 
 /// A pool whose requests are bound to the selected installation and REST contract.
 pub struct RestConnection {
+    card_image_cache: card_image_delivery::CardImageCache,
     base: Url,
     http: NativeHttp,
     account: Option<Arc<AccountSession>>,
@@ -256,6 +257,7 @@ impl RestConnection {
         Ok(Self {
             base: url,
             http: client()?,
+            card_image_cache: Default::default(),
             account: None,
             owner: CancellationToken::new(),
         })

@@ -586,6 +586,7 @@ export function ChannelsFrame({
       data-mobile={isMobile || undefined}
       style={widthStyles || undefined}
       data-macos-overlay={overlay || undefined}
+      data-window-chrome={overlay ? chrome : undefined}
       onFocusCapture={(event) => {
         lastFocus.current = event.target;
       }}

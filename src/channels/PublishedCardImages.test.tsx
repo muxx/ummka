@@ -440,6 +440,7 @@ test("only visible cards open a view, and a reordered snapshot rejects old pixel
   await waitFor(() => expect(oldRead).toHaveBeenCalledTimes(1));
 
   result.rerender(view(connection, [other, art]));
+  show(true);
   await screen.findByRole("button", { name: "Open image: Result" });
   expect(connect).toHaveBeenCalledTimes(2);
   expect(connect.mock.calls[0][1].aborted).toBe(true);
@@ -453,12 +454,14 @@ test("only visible cards open a view, and a reordered snapshot rejects old pixel
   });
   expect(result.container.querySelector("img")?.src).toBe(sample(32).url);
 
+  const frame = result.container.querySelector("img");
   show(false);
-  await waitFor(() => expect(result.container.querySelector("img")).toBeNull());
+  show(true);
+  expect(result.container.querySelector("img")).toBe(frame);
+  expect(connect).toHaveBeenCalledTimes(2);
+  expect(currentRead).toHaveBeenCalledTimes(1);
+  result.unmount();
   expect(connect.mock.calls[1][1].aborted).toBe(true);
-  expect(
-    screen.queryByRole("button", { name: "Open image: Result" }),
-  ).toBeNull();
 });
 
 test("retry confirms only the failed role and retains the adjacent image", async () => {
@@ -489,18 +492,16 @@ test("retry confirms only the failed role and retains the adjacent image", async
   ).toEqual([sample(38).url, sample(101).url]);
 });
 
-test("returning to a visible post starts a fresh observation after a successful retry", async () => {
+test("returning to a post keeps the successful retry without another read", async () => {
   const failed = vi
     .fn()
     .mockRejectedValue({ kind: "unexpectedStatus", status: 503 });
   const retry = vi.fn().mockResolvedValue(sample(38));
-  const reopened = vi.fn().mockResolvedValue(sample(60));
   const close = vi.fn().mockResolvedValue(undefined);
   const connect = vi
     .fn()
     .mockResolvedValueOnce({ readImage: failed, close })
-    .mockResolvedValueOnce({ readImage: retry, close })
-    .mockResolvedValueOnce({ readImage: reopened, close });
+    .mockResolvedValueOnce({ readImage: retry, close });
   const result = render(
     view({ openCardImageView: connect }, [picture("Result")]),
   );
@@ -512,17 +513,15 @@ test("returning to a visible post starts a fresh observation after a successful 
   expect(result.container.querySelector("img")?.src).toBe(sample(38).url);
 
   show(false);
-  await waitFor(() => expect(result.container.querySelector("img")).toBeNull());
-  expect(connect.mock.calls[0][1].aborted).toBe(true);
+  expect(connect.mock.calls[0][1].aborted).toBe(false);
   show(true);
   expect(
     await screen.findByRole("button", { name: "Open image: Result" }),
   ).toBe(button);
-  expect(connect).toHaveBeenCalledTimes(3);
+  expect(connect).toHaveBeenCalledTimes(2);
   expect(failed).toHaveBeenCalledTimes(1);
   expect(retry).toHaveBeenCalledTimes(1);
-  expect(reopened).toHaveBeenCalledTimes(1);
-  expect(result.container.querySelector("img")?.src).toBe(sample(60).url);
+  expect(result.container.querySelector("img")?.src).toBe(sample(38).url);
 });
 
 test.each(["pretext", "attachment"] as const)(

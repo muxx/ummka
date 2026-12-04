@@ -115,7 +115,15 @@ impl CardImageObservation {
             if width <= 0 || height <= 0 {
                 return Err(CardImageRasterError::Bounds);
             }
-            let Some(bytes) = self.deliver_with(place, cancel, anonymous).await? else {
+            let Some(image) = self
+                .read_place(
+                    place,
+                    cancel,
+                    anonymous,
+                    Some(&self.window.connection.card_image_cache),
+                )
+                .await?
+            else {
                 return Ok(None);
             };
             let directory = self
@@ -126,9 +134,10 @@ impl CardImageObservation {
                 .private_directory()
                 .to_owned();
             use sha2::{Digest, Sha256};
-            let original_digest = Sha256::digest(&bytes).into();
+            let original_digest = Sha256::digest(image.bytes.as_slice()).into();
+            let bytes = image.bytes.clone();
             let frame = pdf::decode_image(decoding, move || {
-                let file = private_descriptor(&directory, bytes).map_err(|_| PdfError::Storage)?;
+                let file = private_descriptor(&directory, &bytes).map_err(|_| PdfError::Storage)?;
                 render(file, width, height)
             })
             .await;
@@ -142,19 +151,25 @@ impl CardImageObservation {
             ) {
                 return Err(CardImageRasterError::Invalid);
             }
+            if let Some((url, policy)) = image.cache_entry {
+                self.window
+                    .connection
+                    .card_image_cache
+                    .insert(&url, policy, image.bytes);
+            }
             Ok(Some(CardImageRaster::from_frame(frame, original_digest)))
         })
         .await
     }
 }
 
-fn private_descriptor(directory: &Path, bytes: Vec<u8>) -> std::io::Result<File> {
+fn private_descriptor(directory: &Path, bytes: &[u8]) -> std::io::Result<File> {
     let temporary = tempfile::NamedTempFile::new_in(directory)?;
     let reader = File::open(temporary.path())?;
     let (mut writer, path) = temporary.into_parts();
     // Unlink before writing any source bytes. The sandbox gets only the read-only end.
     path.close()?;
-    writer.write_all(&bytes)?;
+    writer.write_all(bytes)?;
     Ok(reader)
 }
 
@@ -167,7 +182,7 @@ mod tests {
     #[test]
     fn descriptor_is_read_only_and_source_bytes_have_no_name() {
         let scratch = tempfile::tempdir().unwrap();
-        let mut file = private_descriptor(scratch.path(), vec![1, 2, 3]).unwrap();
+        let mut file = private_descriptor(scratch.path(), &[1, 2, 3]).unwrap();
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
         assert_eq!(file.metadata().unwrap().nlink(), 0);
         assert!(file.write_all(&[4]).is_err());

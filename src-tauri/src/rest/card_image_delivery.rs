@@ -8,7 +8,10 @@ use crate::{
 };
 use reqwest::{Method, Request, Response, StatusCode, Url, header::LOCATION};
 use serde::Deserialize;
-use std::fmt;
+use std::{fmt, sync::Arc};
+
+mod cache;
+pub(super) use cache::CardImageCache;
 
 #[cfg(test)]
 mod tests;
@@ -236,11 +239,50 @@ pub(super) fn anonymous_client() -> Result<NativeHttp, TransportError> {
 async fn anonymous_image(
     url: Url,
     client: impl FnOnce() -> Result<NativeHttp, TransportError>,
-) -> Result<Vec<u8>, CardImageDeliveryError> {
+    cache: Option<&CardImageCache>,
+) -> Result<DeliveredImage, CardImageDeliveryError> {
     if url.scheme() != "https" {
         return Err(CardImageDeliveryError::InvalidSource);
     }
-    image_bytes(client()?.send(Request::new(Method::GET, url)).await?).await
+    let request = Request::new(Method::GET, url.clone());
+    if let Some(bytes) = cache.and_then(|cache| cache.get(&request)) {
+        return Ok(DeliveredImage {
+            bytes,
+            cache_entry: None,
+        });
+    }
+    let response = client()?.send(Request::new(Method::GET, url)).await?;
+    DeliveredImage::read(request, response, cache).await
+}
+
+pub(super) struct DeliveredImage {
+    pub(super) bytes: Arc<Vec<u8>>,
+    pub(super) cache_entry: Option<(Url, http_cache_semantics::CachePolicy)>,
+}
+
+impl DeliveredImage {
+    async fn read(
+        request: Request,
+        response: Response,
+        cache: Option<&CardImageCache>,
+    ) -> Result<Self, CardImageDeliveryError> {
+        let cache_entry = cache
+            .and_then(|_| CardImageCache::policy(&request, &response))
+            .map(|policy| (request.url().clone(), policy));
+        Ok(Self {
+            bytes: Arc::new(image_bytes(response).await?),
+            cache_entry,
+        })
+    }
+}
+
+impl From<Vec<u8>> for DeliveredImage {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: Arc::new(bytes),
+            cache_entry: None,
+        }
+    }
 }
 
 impl RestConnection {
@@ -248,26 +290,38 @@ impl RestConnection {
         &self,
         raw: &str,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
-    ) -> Result<Vec<u8>, CardImageDeliveryError> {
+        cache: Option<&CardImageCache>,
+    ) -> Result<DeliveredImage, CardImageDeliveryError> {
         if self.account.is_none() || self.owner.is_cancelled() {
             return Err(TransportError::SessionUnavailable.into());
         }
         let external = match selected_target(&self.base, raw)? {
-            Target::File(request) => return self.read_card_file(request).await,
+            Target::File(request) => return self.read_card_file(request).await.map(Into::into),
             Target::External(external) => external,
         };
-        if !self.card_image_proxy_enabled().await? {
-            return anonymous_image(external, anonymous).await;
+        let mut proxy = proxy_route(&self.base);
+        proxy
+            .query_pairs_mut()
+            .append_pair("url", external.as_str());
+        let request = Request::new(Method::GET, proxy.clone());
+        if let Some(bytes) = cache.and_then(|cache| cache.get(&request)) {
+            return Ok(DeliveredImage {
+                bytes,
+                cache_entry: None,
+            });
         }
-        let (proxy, response) = self.request_card_proxy(&external).await?;
+        if !self.card_image_proxy_enabled().await? {
+            return anonymous_image(external, anonymous, cache).await;
+        }
+        let response = self.request_card_proxy(proxy.clone()).await?;
         if response.status() != StatusCode::FOUND {
-            return image_bytes(response).await;
+            return DeliveredImage::read(request, response, cache).await;
         }
         let target = proxy_location(&self.base, &proxy, &external, response.headers())?;
         drop(response);
         match target {
-            Target::File(request) => self.read_card_file(request).await,
-            Target::External(camo) => anonymous_image(camo, anonymous).await,
+            Target::File(request) => self.read_card_file(request).await.map(Into::into),
+            Target::External(camo) => anonymous_image(camo, anonymous, cache).await,
         }
     }
 
@@ -300,7 +354,7 @@ impl RestConnection {
             .await?
     }
 
-    async fn request_card_proxy(&self, source: &Url) -> Result<(Url, Response), TransportError> {
+    async fn request_card_proxy(&self, proxy: Url) -> Result<Response, TransportError> {
         let account = self
             .account
             .as_ref()
@@ -308,9 +362,7 @@ impl RestConnection {
         if self.base.scheme() != "https" {
             return Err(TransportError::CleartextDenied);
         }
-        let mut proxy = proxy_route(&self.base);
-        proxy.query_pairs_mut().append_pair("url", source.as_str());
-        let mut request = Request::new(Method::GET, proxy.clone());
+        let mut request = Request::new(Method::GET, proxy);
         account
             .dispatch(|token| async move {
                 token.authorize(&mut request);
@@ -320,7 +372,6 @@ impl RestConnection {
                     .prepare(request)
                     .send()
                     .await
-                    .map(|response| (proxy, response))
                     .map_err(|_| TransportError::Network)
             })
             .await

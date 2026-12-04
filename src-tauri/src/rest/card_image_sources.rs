@@ -254,6 +254,18 @@ impl CardImageObservation {
         cancel: &CancellationToken,
         anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
     ) -> Result<Option<Vec<u8>>, CardImageDeliveryError> {
+        self.read_place(place, cancel, anonymous, None)
+            .await
+            .map(|place| place.map(|image| Arc::unwrap_or_clone(image.bytes)))
+    }
+
+    async fn read_place(
+        &self,
+        place: CardImagePlace,
+        cancel: &CancellationToken,
+        anonymous: impl FnOnce() -> Result<NativeHttp, TransportError>,
+        cache: Option<&super::card_image_delivery::CardImageCache>,
+    ) -> Result<Option<super::card_image_delivery::DeliveredImage>, CardImageDeliveryError> {
         self.while_observed(cancel, CardImageDeliveryError::Cancelled, async {
             let confirmed = self.confirmed_current().await?;
             let Some(source) = confirmed.cards.at(place) else {
@@ -262,7 +274,7 @@ impl CardImageObservation {
             let result = self
                 .window
                 .connection
-                .read_selected_image(&source.url, anonymous)
+                .read_selected_image(&source.url, anonymous, cache)
                 .await;
             self.confirmed_current().await?;
             result.map(Some)

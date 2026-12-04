@@ -311,7 +311,7 @@ async fn signed_cards(
     const PREVIEW: &[u8] =
         include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/preview.jpg");
     for (bytes, width, height) in [(THUMB, 4u8, 2u8), (PREVIEW, 48, 32)] {
-        let source = private_descriptor(store.private_directory(), bytes.to_vec())?;
+        let source = private_descriptor(store.private_directory(), bytes)?;
         let attachment =
             pdf::decode_image(cancel.clone(), move || pdf::image_pixels(source, 100, 100))
                 .await
@@ -325,8 +325,7 @@ async fn signed_cards(
 
     let wide = private_descriptor(
         store.private_directory(),
-        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/wide.png")
-            .to_vec(),
+        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/wide.png"),
     )?;
     let frame = pdf::decode_image(cancel.clone(), move || {
         pdf::card_image_pixels(wide, 4096, 4096)
@@ -337,8 +336,7 @@ async fn signed_cards(
     assert_eq!((frame.width, frame.height), (2896, 362));
     let too_many_pixels = private_descriptor(
         store.private_directory(),
-        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/large.png")
-            .to_vec(),
+        include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/large.png"),
     )?;
     assert_eq!(
         pdf::decode_image(cancel.clone(), move || pdf::card_image_pixels(

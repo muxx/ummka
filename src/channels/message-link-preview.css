@@ -30,6 +30,8 @@
   color: inherit;
 }
 .message-link-card.message-quote {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   width: min(100%, 700px);
 }
 .quote-avatar {

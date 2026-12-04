@@ -14,9 +14,11 @@ import "./media-viewer.css";
 
 export const MediaDownloads = createContext(true);
 
-type Icon = "download" | "close" | "next" | "previous";
-function Mark({ icon }: { icon: Icon }) {
+type Icon = "download" | "close" | "next" | "previous" | "message";
+export function MediaMark({ icon }: { icon: Icon }) {
   const paths = {
+    message:
+      "M20 3H4a1 1 0 0 0-1 1v15l4-3h13a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1ZM7 8h10M7 12h6",
     download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
     close: "m6 6 12 12M18 6 6 18",
     next: "m9 5 7 7-7 7",
@@ -108,7 +110,7 @@ function MediaSaveButton({ save, language, name, tile }: MediaSaveProps) {
         disabled={busy}
         onClick={activate}
       >
-        <Mark icon="download" />
+        <MediaMark icon="download" />
       </button>
       {error && (
         <small className="media-save-error" role="alert">
@@ -128,6 +130,7 @@ export function MediaHeader({
   close,
   closeRef,
   closeLabel,
+  actions,
   hasModes = false,
 }: {
   name: string;
@@ -138,14 +141,18 @@ export function MediaHeader({
   close: () => void;
   closeRef?: Ref<HTMLButtonElement>;
   closeLabel?: string;
+  actions?: ReactNode;
   hasModes?: boolean;
 }) {
   const label = closeLabel ?? (language === "ru" ? "Закрыть" : "Close");
   return (
-    <header className="media-header" data-modes={hasModes || undefined}>
-      <h2 id={heading}>{name}</h2>
+    <div className="media-header" data-modes={hasModes || undefined}>
+      <h2 id={heading} title={name}>
+        {name}
+      </h2>
       {children}
       <div className="media-actions">
+        {actions}
         {save && <MediaSave name={name} language={language} save={save} />}
         <button
           ref={closeRef}
@@ -155,10 +162,10 @@ export function MediaHeader({
           title={label}
           onClick={close}
         >
-          <Mark icon="close" />
+          <MediaMark icon="close" />
         </button>
       </div>
-    </header>
+    </div>
   );
 }
 
@@ -365,7 +372,7 @@ export function ImageStage({
                 }
                 onClick={step[icon]}
               >
-                <Mark icon={icon} />
+                <MediaMark icon={icon} />
               </button>
             ),
         )}

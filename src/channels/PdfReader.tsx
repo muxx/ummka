@@ -13,7 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { MediaSave } from "./MediaViewer.tsx";
+import { MediaHeader } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
@@ -235,7 +235,7 @@ export function PdfReader({
     hasAction && (
       <button
         type="button"
-        className={inState ? "pdf-state-action" : "pdf-platform-action"}
+        className={inState ? "pdf-state-action" : "media-action"}
         data-pdf-focus={inState || undefined}
         aria-label={action}
         aria-describedby={inState ? stateDetail : undefined}
@@ -327,23 +327,21 @@ export function PdfReader({
           followsContent.current = false;
         }}
       >
-        <div className="pdf-title-row">
-          <h2 id={heading}>{name}</h2>
-          {headerAction}
-          {visible && systemButton(false)}
-          {download && !save && (
-            <MediaSave name={name} language={language} save={download} />
-          )}
-          <button
-            className="pdf-close"
-            ref={closeButton}
-            type="button"
-            aria-label={text.close}
-            onClick={close}
-          >
-            <DraftFileIcon name="close" />
-          </button>
-        </div>
+        <MediaHeader
+          name={name}
+          heading={heading}
+          language={language}
+          close={close}
+          closeRef={closeButton}
+          closeLabel={text.close}
+          actions={
+            <>
+              {headerAction}
+              {visible && systemButton(false)}
+            </>
+          }
+          save={!save ? download : undefined}
+        />
         <p className="pdf-meta">
           {[author, context].filter(Boolean).join(" · ")}
         </p>
