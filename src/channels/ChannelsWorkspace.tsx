@@ -6163,6 +6163,11 @@ export function ChannelsWorkspace({
             <ThreadInboxPane
               compact={compact}
               readCommands={{
+                report: (message, options) =>
+                  reportFeedback(message, {
+                    ...options,
+                    route: presentationScope,
+                  }),
                 account: connection,
                 reads: workspace.threadReads,
                 teamId: team.id,

@@ -136,6 +136,7 @@ export function openThreadInbox(
   let showing = false;
   let selectedId: string | null = null;
   let retainedReadId: string | null = null;
+  let previewUnread: ReadonlySet<string> = new Set();
   let counts: Counts = { status: "idle", value: null };
   const pages = { followed: blank(), unread: blank() };
   const positions: Partial<
@@ -187,6 +188,7 @@ export function openThreadInbox(
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
+    previewUnread,
     page:
       tab === "unread" && pages.unread.status === "idle" && noUnreads()
         ? {
@@ -891,6 +893,18 @@ export function openThreadInbox(
     );
   }
   return {
+    previewUnreadRow(id: string) {
+      if (closed || previewUnread.has(id)) return;
+      previewUnread = new Set(previewUnread).add(id);
+      publish();
+      return () => {
+        if (!previewUnread.has(id)) return;
+        const remaining = new Set(previewUnread);
+        remaining.delete(id);
+        previewUnread = remaining;
+        if (!closed) publish();
+      };
+    },
     checkReadState(signal: AbortSignal) {
       if (closed || signal.aborted) return Promise.resolve(false);
       void refreshReadState(signal);

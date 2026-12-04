@@ -14,6 +14,7 @@ import type {
   ThreadInboxModel,
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
+import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
 
 const inaccessiblePage = Symbol("Inaccessible thread page");
@@ -27,6 +28,10 @@ export type ThreadReadCommands = {
   teamId: string;
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
+
+type Placement =
+  | { placement: "header"; status: (text: string) => void }
+  | { placement: "list"; status: ReportWorkspaceFeedback };
 
 export function ThreadReadAction({
   commands,
@@ -46,7 +51,6 @@ export function ThreadReadAction({
     replyCount?: number;
     lastReplyAt?: number;
   };
-  placement: "header" | "list";
   action: "read" | "unread";
   currentLastReply?: () => ThreadMarkPost | undefined;
   channelId: string;
@@ -54,8 +58,7 @@ export function ThreadReadAction({
   online: boolean;
   compact: boolean;
   locale: EntryLanguage;
-  status: (text: string) => void;
-}) {
+} & Placement) {
   const { account, reads, teamId, sessionIssue } = commands;
   const target = { teamId, channelId, rootId: row.id };
   const text = threadInboxCopy[locale];
@@ -82,8 +85,14 @@ export function ThreadReadAction({
       showStatus("");
     };
   }, [feedback]);
-  function report(value: string, transient?: boolean) {
-    setFeedback({ value, transient });
+  function report(
+    value: string,
+    kind: "progress" | "success" | "issue" = "issue",
+  ) {
+    if (placement === "list") {
+      if (kind !== "progress")
+        status(value, { announcementOnly: kind === "success" });
+    } else setFeedback({ value, transient: kind === "success" });
   }
   const unread = action === "read";
   const empty = !unread && row.replyCount === 0;
@@ -96,7 +105,7 @@ export function ThreadReadAction({
         ? undefined
         : model.knownLastReply(channelId, row.id, row.lastReplyAt));
     if (saved) return saved;
-    report(text.findingLastReply);
+    report(text.findingLastReply, "progress");
     let cursor: ThreadPageRequest["cursor"];
     do {
       const page = await account.readThreadPage(
@@ -114,7 +123,7 @@ export function ThreadReadAction({
       if (page.kind === "inaccessible") throw inaccessiblePage;
       const reply = page.replies[0];
       if (reply) {
-        report(text.marking);
+        report(text.marking, "progress");
         return { id: reply.id, rootId: row.id, createAt: reply.createAt };
       }
       cursor = page.next ?? undefined;
@@ -141,39 +150,49 @@ export function ThreadReadAction({
       await reads.withManualTarget(target, async (command) => {
         const unknown = command.getUncertainty();
         if (needsCheck) {
-          report(text.checkingMark);
+          report(text.checkingMark, "progress");
           const mark = await command.observe(account.lifetime);
           if (!available()) return;
           if (mark) model.observeRead(mark);
           else model.observeMissingMembership(row.id);
-          report(text.markChecked, true);
+          report(text.markChecked, "success");
           return;
         }
         if (reads.actionState(row.id) === "check") {
           report(text.markUnknown);
           return;
         }
-        report(text.marking);
-        const result = await command.manual(
-          unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
-          unknown,
-        );
-        if (!available()) return;
-        if (result.kind === "confirmed") {
-          report(unread ? text.markedRead : text.markedUnread, true);
-          await model.confirmRead(result.mark);
-        } else if (
-          result.kind === "unknown" ||
-          (result.kind === "not-sent" && result.reason === "previous-unknown")
-        ) {
-          report(text.markUnknown);
-        } else if (result.kind === "not-sent" && result.reason === "busy") {
-          setFeedback(undefined);
-        } else if (result.kind === "not-sent" && result.reason === "empty") {
-          report(text.noReplies);
-        } else if ("error" in result && result.error) {
-          throw result.error;
-        } else report(text.markFailed);
+        report(text.marking, "progress");
+        const finishPreview =
+          placement === "list" && !unread
+            ? model.previewUnreadRow(row.id)
+            : undefined;
+        let refreshed: Promise<void> | undefined;
+        try {
+          const result = await command.manual(
+            unread ? { kind: "read" } : { kind: "unread", lastPost: lastReply },
+            unknown,
+          );
+          if (!available()) return;
+          if (result.kind === "confirmed") {
+            refreshed = model.confirmRead(result.mark);
+            report(unread ? text.markedRead : text.markedUnread, "success");
+          } else if (
+            result.kind === "unknown" ||
+            (result.kind === "not-sent" && result.reason === "previous-unknown")
+          ) {
+            report(text.markUnknown);
+          } else if (result.kind === "not-sent" && result.reason === "busy") {
+            setFeedback(undefined);
+          } else if (result.kind === "not-sent" && result.reason === "empty") {
+            report(text.noReplies);
+          } else if ("error" in result && result.error) {
+            throw result.error;
+          } else report(text.markFailed);
+        } finally {
+          finishPreview?.();
+        }
+        await refreshed;
       });
     } catch (error) {
       if (!available()) return;
