@@ -1,0 +1,64 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { unreadViewportPosition } from "./live-unread.ts";
+import {
+  isWithinFollowDistance,
+  measureTimeline,
+} from "./timeline-viewport.ts";
+
+const platform = vi.hoisted(() => ({ isAndroid: false, isMobile: false }));
+vi.mock("../build-platform.ts", () => platform);
+afterEach(() => {
+  platform.isMobile = false;
+  platform.isAndroid = false;
+  vi.unstubAllGlobals();
+});
+
+function viewport(distance: number, zoom = 1) {
+  const pane = document.createElement("section");
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 1280 },
+    clientHeight: { value: 320 },
+    currentCSSZoom: { value: zoom },
+  });
+  pane.scrollTop = 960 - distance;
+  pane.setAttribute("data-reading-end", "");
+  return pane;
+}
+
+test.each([0, 6, 9, 10, 20, 80])(
+  "desktop follow and read at %i CSS pixels",
+  (distance) => {
+    const pane = viewport(distance);
+    expect(measureTimeline(pane, true).atBottom).toBe(distance <= 10);
+    expect(measureTimeline(pane).atBottom).toBe(distance <= 2);
+    expect(unreadViewportPosition(pane, "channel")).toBe(
+      distance <= 2 ? "following" : "away",
+    );
+    expect(unreadViewportPosition(pane, "thread")).toBe(
+      distance < 8 ? "following" : "away",
+    );
+  },
+);
+
+test.each([1, 2.625, 3])(
+  "Android compares physical pixels at density %i",
+  (density) => {
+    platform.isAndroid = platform.isMobile = true;
+    vi.stubGlobal("devicePixelRatio", density);
+    for (const zoom of [1, 1.25]) {
+      expect(isWithinFollowDistance(viewport(59 / density / zoom, zoom))).toBe(
+        true,
+      );
+      expect(isWithinFollowDistance(viewport(61 / density / zoom, zoom))).toBe(
+        false,
+      );
+    }
+  },
+);
+
+test("iOS compares points independently of the Retina scale", () => {
+  platform.isMobile = true;
+  vi.stubGlobal("devicePixelRatio", 3);
+  expect(isWithinFollowDistance(viewport(60))).toBe(true);
+  expect(isWithinFollowDistance(viewport(61))).toBe(false);
+});

@@ -76,6 +76,7 @@ import {
   isReadingVisible,
   isTimelineRangeClamp,
   isTimelineScrollPosition,
+  isWithinFollowDistance,
   observeTimelineContent,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
@@ -1552,7 +1553,7 @@ class ThreadFeed extends Component<FeedProps> {
       atEnd:
         pane.hasAttribute("data-reading-end") &&
         isReadingVisible(pane) &&
-        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
+        isWithinFollowDistance(pane),
     };
     if (
       pane.scrollTop === 0 &&
@@ -1593,10 +1594,7 @@ class ThreadFeed extends Component<FeedProps> {
     return place;
   }
   isReadingAtEnd() {
-    const pane = this.pane.current;
-    return Boolean(
-      pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
-    );
+    return this.getUnreadReadingPosition() === "following";
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();

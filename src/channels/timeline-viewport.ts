@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
@@ -108,12 +109,22 @@ export function isTimelineAtEnd(pane: HTMLElement) {
   return pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
 }
 
+// The native inverted list compares its offset in Android pixels or iOS points.
+export function isWithinFollowDistance(pane: HTMLElement) {
+  const distance = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  if (!isMobile) return distance <= 10;
+  const density = isAndroid ? window.devicePixelRatio : 1;
+  return distance * density * (pane.currentCSSZoom ?? 1) <= 60;
+}
+
 export function measureTimeline(
   pane: HTMLElement,
   followEnd = false,
   row?: HTMLElement,
 ) {
-  const atBottom = isReadingVisible(pane) && isTimelineAtEnd(pane);
+  const atBottom =
+    isReadingVisible(pane) &&
+    (followEnd ? isWithinFollowDistance(pane) : isTimelineAtEnd(pane));
   if (followEnd && atBottom)
     return { atBottom, top: pane.scrollTop, anchors: [] };
   const bounds = pane.getBoundingClientRect();
