@@ -30,6 +30,7 @@ test("the active view and background server each have one reader until sign-out 
     const close = vi.fn(async () => owner.abort());
     stops.set(server, close);
     return {
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: owner.signal,
       close,
       observeChannelEvents: (
@@ -72,12 +73,14 @@ test("replacing a saved login while it opens discards the old reader", async () 
   const opening = deferred<Account>();
   const retired = new AbortController();
   const old = {
+    refreshWorkspaceServerPolicy: async () => true,
     lifetime: retired.signal,
     close: vi.fn(async () => retired.abort()),
     observeChannelEvents: vi.fn(),
   };
   const current = new AbortController();
   const next = {
+    refreshWorkspaceServerPolicy: async () => true,
     lifetime: current.signal,
     close: vi.fn(async () => current.abort()),
     observeChannelEvents: vi.fn(() => new Promise<void>(() => {})),
@@ -106,6 +109,7 @@ test("dismounting a channel view during delivery preserves the background receip
   const owner = new AbortController();
   let deliver!: Parameters<Account["observeChannelEvents"]>[0];
   vi.mocked(openAccountRestConnection).mockResolvedValue({
+    refreshWorkspaceServerPolicy: async () => true,
     lifetime: owner.signal,
     close: async () => owner.abort(),
     observeChannelEvents: (apply: typeof deliver) => {
@@ -142,6 +146,7 @@ test("online retries a failed background login and native retirement replaces th
   const raw = (rid: number, reader: Promise<void>) =>
     ({
       rid,
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: owner.signal,
       close: vi.fn(async () => {}),
       observeChannelEvents: () => reader,
@@ -174,6 +179,7 @@ test("the mounted view receives terminal session loss during its first snapshot"
   const snapshot = deferred<void>();
   const raw = {
     rid: 1,
+    refreshWorkspaceServerPolicy: async () => true,
     lifetime: new AbortController().signal,
     close: vi.fn(async () => {}),
     observeChannelEvents: () => stream.promise,
@@ -203,6 +209,7 @@ test("a background stream recovers without a view or connectivity change and ret
       .fn()
       .mockRejectedValue("event_stream_failed");
     vi.mocked(openAccountRestConnection).mockResolvedValue({
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: new AbortController().signal,
       close: vi.fn(async () => {}),
       observeChannelEvents,
@@ -241,6 +248,7 @@ test("the mounted view receives posts after a recoverable reader restart", async
         );
       });
     vi.mocked(openAccountRestConnection).mockResolvedValue({
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: new AbortController().signal,
       close: vi.fn(async () => {}),
       observeChannelEvents,
@@ -274,6 +282,7 @@ test("foreground acquisition supersedes an earlier identity lookup on that serve
   const close = vi.fn(async () => {});
   vi.mocked(openAccountRestConnection).mockResolvedValue({
     rid: 1,
+    refreshWorkspaceServerPolicy: async () => true,
     lifetime: new AbortController().signal,
     close,
     observeChannelEvents: () => new Promise<void>(() => {}),
@@ -311,6 +320,7 @@ test("a partially replayed batch backs off across short-lived readers", async ()
     );
     vi.mocked(openAccountRestConnection).mockResolvedValue({
       rid: 1,
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: new AbortController().signal,
       close: vi.fn(async () => {}),
       observeChannelEvents,
@@ -367,6 +377,7 @@ test.each([false, true])(
       );
       vi.mocked(openAccountRestConnection).mockResolvedValue({
         rid: 1,
+        refreshWorkspaceServerPolicy: async () => true,
         lifetime: new AbortController().signal,
         close: vi.fn(async () => {}),
         observeChannelEvents,
@@ -387,7 +398,14 @@ test.each([false, true])(
           {
             kind: "posts",
             changes: [
-              { kind: "deleted", channelId: "c", postId: id, rootId: null },
+              {
+                kind: "created",
+                channelId: "c",
+                postId: id,
+                rootId: null,
+                audience: { mentioned: true, following: false },
+                notification: {},
+              },
             ],
           },
           mounted.signal,
@@ -406,7 +424,15 @@ test.each([false, true])(
       await vi.advanceTimersByTimeAsync(0);
       if (detach) expect(apply).toHaveBeenCalledOnce();
       else {
-        expect(apply).toHaveBeenCalledTimes(3);
+        expect(apply).toHaveBeenCalledTimes(4);
+        expect(apply.mock.calls[2]).toEqual([
+          expect.objectContaining({
+            changes: ["first", "second"].map((postId) =>
+              expect.objectContaining({ postId }),
+            ),
+          }),
+          expect.any(AbortSignal),
+        ]);
         expect(apply).toHaveBeenLastCalledWith(
           expect.objectContaining({
             changes: [expect.objectContaining({ postId: "during-snapshot" })],
@@ -431,6 +457,7 @@ test("every retired reader and discovery removes its online callback explicitly"
   try {
     vi.mocked(getCurrentAccountId).mockResolvedValue(null);
     vi.mocked(openAccountRestConnection).mockResolvedValue({
+      refreshWorkspaceServerPolicy: async () => true,
       lifetime: new AbortController().signal,
       close: vi.fn(async () => {}),
       observeChannelEvents: () => new Promise<void>(() => {}),
