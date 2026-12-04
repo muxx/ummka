@@ -15479,6 +15479,12 @@ test("checking a category that timed out in the queue never dispatches that writ
   account.refreshTeamSidebar.mockClear();
   fireEvent.click(await menu.findByRole("button", { name: "Check the list" }));
   await waitFor(() => expect(account.refreshTeamSidebar).toHaveBeenCalled());
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: /^Design(?: Unread)?$/ }))[0],
+  );
+  await waitFor(() =>
+    expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, design),
+  );
   await act(async () => {
     held.resolve();
     await earlier;

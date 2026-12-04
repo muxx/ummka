@@ -210,13 +210,20 @@ test("a category write waits with selected channels but leaves other visits avai
       return null;
     },
   });
-  const bulk = queue.markChannels(["A"], async () => {
-    calls.push("bulk");
-    await held;
-  });
+  const preparation = new AbortController();
+  const bulk = queue.markChannels(
+    ["A"],
+    async (dispatched) => {
+      dispatched();
+      calls.push("bulk");
+      await held;
+    },
+    preparation.signal,
+  );
   queue.select("team", "B", true, vi.fn());
   try {
     await vi.waitFor(() => expect(calls).toEqual(["bulk", "B"]));
+    preparation.abort();
     queue.select("team", "A", true, vi.fn());
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toEqual(["bulk", "B"]);

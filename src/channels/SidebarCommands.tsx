@@ -299,28 +299,35 @@ export function SidebarCommands({
       retainPreview: () => confirmed !== undefined && confirmed > 0,
       receiptTimeout: threadBulkWaitMs,
       write: (signal, dispatch) =>
-        visits.markChannels(readIds, async () => {
-          signal.throwIfAborted();
-          // Preceding post marks have settled. Keep the selected channels and
-          // their message totals, but include member receipts before this write.
-          const marks = visits.snapshot();
-          const atSend = selected.map((room) => {
-            const member = marks.get(room.id);
-            if (
-              !member ||
-              BigInt(member.order) <= BigInt(observed[room.id] ?? 0)
-            )
-              return room;
-            return { ...room, ...member.counts };
-          });
-          const receipt = await connection.recordChannelsRead(
-            readIds,
-            signal,
-            dispatch,
-          );
-          confirmed = Object.keys(receipt.times).length;
-          preview = previewRead(atSend, observed, receipt);
-        }),
+        visits.markChannels(
+          readIds,
+          async (keepReservation) => {
+            signal.throwIfAborted();
+            // Preceding post marks have settled. Keep the selected channels and
+            // their message totals, but include member receipts before this write.
+            const marks = visits.snapshot();
+            const atSend = selected.map((room) => {
+              const member = marks.get(room.id);
+              if (
+                !member ||
+                BigInt(member.order) <= BigInt(observed[room.id] ?? 0)
+              )
+                return room;
+              return { ...room, ...member.counts };
+            });
+            const receipt = await connection.recordChannelsRead(
+              readIds,
+              signal,
+              () => {
+                dispatch();
+                keepReservation();
+              },
+            );
+            confirmed = Object.keys(receipt.times).length;
+            preview = previewRead(atSend, observed, receipt);
+          },
+          signal,
+        ),
       async verify(signal, { catalog, report, language }) {
         if (
           category &&

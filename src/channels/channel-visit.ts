@@ -36,23 +36,37 @@ export function channelVisitQueue(account: View) {
   let withdrawVisit: (() => void) | undefined;
   function schedule<T>(
     keys: readonly Key[],
-    operation: () => Promise<T>,
-    visit = false,
-    after = keys,
+    operation: (dispatched: () => void) => Promise<T>,
+    {
+      visit = false,
+      after = keys,
+      beforeSend,
+    }: {
+      visit?: boolean;
+      after?: readonly Key[];
+      beforeSend?: AbortSignal;
+    } = {},
   ) {
     const next = afterPending(() => {
       if (withdrawVisit === release) withdrawVisit = undefined;
-      return operation();
+      beforeSend?.throwIfAborted();
+      return operation(dispatched);
     }, after);
     let finish!: () => void;
     const done = new Promise<void>((resolve) => {
       finish = resolve;
     });
+    function dispatched() {
+      beforeSend?.removeEventListener("abort", release);
+    }
     function release() {
+      dispatched();
       writes.delete(done);
       finish();
     }
     writes.set(done, new Set(keys));
+    if (beforeSend?.aborted) release();
+    else beforeSend?.addEventListener("abort", release, { once: true });
     if (visit) withdrawVisit = release;
     void next.then(release, release);
     return next;
@@ -60,7 +74,7 @@ export function channelVisitQueue(account: View) {
   function enqueue<T>(operation: () => Promise<T>, channel?: string | null) {
     // A post mark waits for departure but does not change the active channel.
     return channel
-      ? schedule([channel], operation, false, [session, channel])
+      ? schedule([channel], operation, { after: [session, channel] })
       : schedule([session], operation);
   }
   let marks = new Map<string, ChannelVisitReceipt>();
@@ -98,8 +112,12 @@ export function channelVisitQueue(account: View) {
     // Passive retries wait for writes already in flight. SQLite reserves the
     // observation order before each GET so later writes can still proceed.
     afterPending,
-    markChannels<T>(ids: readonly string[], operation: () => Promise<T>) {
-      return schedule(ids, operation);
+    markChannels<T>(
+      ids: readonly string[],
+      operation: (dispatched: () => void) => Promise<T>,
+      beforeSend?: AbortSignal,
+    ) {
+      return schedule(ids, operation, { beforeSend });
     },
     publish,
     publishMany,
@@ -144,7 +162,7 @@ export function channelVisitQueue(account: View) {
             if (generation === request) receipt(null, error);
           }
         },
-        true,
+        { visit: true },
       );
     },
     get intended() {
