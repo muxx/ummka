@@ -95,6 +95,7 @@ import {
   checkNavigationMemberships,
   checkOwnMembershipChanges,
 } from "./memberships.ts";
+import { checkMacNotifications } from "./mac-notifications.ts";
 import { checkMentionLimit } from "./mention-limit.ts";
 import { checkMentionText } from "./mention-text.ts";
 import { checkMobileFilePolicy } from "./mobile-file-policy.ts";
@@ -844,6 +845,13 @@ await create(
   `teams/${team.id}/members`,
   { team_id: team.id, user_id: reader.id },
   token,
+);
+await checkMacNotifications(
+  session,
+  new Configuration({ basePath: base, accessToken: readerToken }),
+  reader.id,
+  readerLogin.login_id,
+  team.id,
 );
 await checkIntegrationImageProxy(
   base,
