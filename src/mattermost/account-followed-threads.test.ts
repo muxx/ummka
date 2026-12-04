@@ -513,3 +513,21 @@ test("an edited-post archive finishing after a newer page leaves the recovered r
     await account.close();
   }
 });
+
+test("only a confirmed local unfollow refreshes the account's unread totals", async () => {
+  const changed = vi.fn();
+  const config = new Configuration({
+    basePath: "https://team.test",
+    fetchApi: vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ status: "OK" }))
+      .mockResolvedValueOnce(Response.json({ status: "bad" })),
+  });
+  const account = accountFollowedThreads(config, (work) => work(), changed);
+  const post = { id: "p".repeat(26), rootId: null };
+  await account.setThreadFollowing(team, post, false);
+  await expect(account.setThreadFollowing(team, post, false)).rejects.toThrow(
+    "confirm",
+  );
+  expect(changed).toHaveBeenCalledOnce();
+});

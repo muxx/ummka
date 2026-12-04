@@ -106,6 +106,18 @@ function observeAccount(
       }
     }
   }
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  signal.addEventListener("abort", () => clearTimeout(retry), { once: true });
+  function retrySnapshot() {
+    if (signal.aborted || retry !== undefined) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      pending.full = true;
+      schedule();
+    }, delay);
+    delay = Math.min(delay * 2, 60_000);
+  }
   async function flush() {
     active = true;
     try {
@@ -134,9 +146,16 @@ function observeAccount(
           if (batch.full || batch.reconcileCards) {
             try {
               await reconcileThreads();
+              if (batch.full) {
+                clearTimeout(retry);
+                retry = undefined;
+                delay = 1000;
+              }
             } catch {
-              if (!signal.aborted)
+              if (!signal.aborted) {
+                retrySnapshot();
                 console.warn("Could not reconcile Mac thread notifications");
+              }
             }
           }
           for (const change of batch.posts.values()) {
@@ -186,7 +205,7 @@ function observeAccount(
           if (!signal.aborted && typeof directoryProblem(error) === "string") {
             publish({ mentions: 0, unread: false });
             dismiss({});
-          }
+          } else retrySnapshot();
           if (!signal.aborted)
             console.warn("Could not synchronize the desktop unread count");
         }
@@ -251,13 +270,12 @@ function observeAccount(
               threadsOnly: true,
               through: notice.timestamp,
             });
-          else if (notice.timestamp !== null)
-            dismiss({
-              team: notice.teamId,
-              threadsOnly: true,
-              through: notice.timestamp,
-            });
+          else pending.reconcileCards = true;
         }
+        break;
+      case "followedThreadsChanged":
+        pending.threads = true;
+        pending.reconcileCards = true;
         break;
       case "channelMemberUpdated":
         pending.channels.add(notice.channelId);

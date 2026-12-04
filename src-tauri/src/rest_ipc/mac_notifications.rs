@@ -140,6 +140,27 @@ pub(crate) struct PostNotice {
     delivery_team_id: String,
     thread: String,
 }
+fn bundled_sound(sound: Option<&str>) -> &str {
+    sound
+        .filter(|name| {
+            matches!(
+                *name,
+                "bing" | "crackle" | "down" | "hello" | "ripple" | "upstairs"
+            )
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unavailable_saved_sounds_leave_the_banner_silent() {
+        assert_eq!(super::bundled_sound(Some("starling")), "");
+        assert_eq!(super::bundled_sound(Some("bing")), "bing");
+        assert_eq!(super::bundled_sound(None), "");
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn post_mac_notification<R: Runtime>(
     webview: Webview<R>,
@@ -161,14 +182,7 @@ pub(crate) async fn post_mac_notification<R: Runtime>(
     {
         return Err("invalid_notification_address");
     }
-    if notice.sound.as_deref().is_some_and(|s| {
-        !matches!(
-            s,
-            "bing" | "crackle" | "down" | "hello" | "ripple" | "upstairs"
-        )
-    }) {
-        return Err("invalid_notification_sound");
-    }
+    let sound = bundled_sound(notice.sound.as_deref());
     let server = owner.installation();
     let user = owner.user_id();
     let href = format!(
@@ -179,7 +193,7 @@ pub(crate) async fn post_mac_notification<R: Runtime>(
     );
     let id = json!([server, user, notice.post_id]).to_string();
     let group = json!([server, user, notice.channel_id]).to_string();
-    let data = json!({"at":notice.create_at,"team":notice.delivery_team_id,"thread":notice.thread,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":notice.sound.unwrap_or_default()});
+    let data = json!({"at":notice.create_at,"team":notice.delivery_team_id,"thread":notice.thread,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":sound});
     let json = CString::new(data.to_string()).map_err(|_| "invalid_notification")?;
     result(|ctx, reply| unsafe { ummka_post_notification(json.as_ptr(), ctx, reply) }).await
 }

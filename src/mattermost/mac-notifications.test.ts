@@ -202,3 +202,87 @@ test("startup clears delivered replies only through the thread read time, and an
   );
   notifications.listener.closed(login.serverUrl, login.userId, false);
 });
+
+test("a failed startup snapshot retries without another post and remote bulk reads reconcile delivered personal threads", async () => {
+  vi.useFakeTimers();
+  try {
+    const thread = { teamId: "first", channelId: "dm", rootId: "root" };
+    const clear = vi.fn(),
+      show = vi.fn(),
+      badge = vi.fn();
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      setBadgeLabel: badge,
+    } as unknown as ReturnType<typeof getCurrentWindow>);
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_threads") return [thread] as never;
+      if (name === "clear_mac_notifications") clear(args);
+      if (name === "post_mac_notification") show(args);
+      return true as never;
+    });
+    let count = 1;
+    const connection = {
+      rid: 4,
+      lifetime: new AbortController().signal,
+      subscribeDesktopReads: () => () => {},
+      readDesktopUnread: vi
+        .fn(async () => ({ mentions: count, unread: count > 0 }))
+        .mockRejectedValueOnce("network"),
+      readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 50 })),
+    };
+    const login = {
+      serverUrl: "https://read.test",
+      userId: "u",
+      connection,
+    } as unknown as AccountEventSource;
+    const a = macNotifications("en");
+    a.listener.opened(login);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(badge).toHaveBeenLastCalledWith("1");
+    clear.mockClear();
+    count = 0;
+    for (const timestamp of [null, 200]) {
+      a.listener.notice(
+        login,
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: "another",
+          timestamp,
+        },
+        connection.lifetime,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(clear).toHaveBeenCalledWith({
+        filter: {
+          server: login.serverUrl,
+          user: "u",
+          channel: "dm",
+          thread: "root",
+          through: 50,
+        },
+      });
+      clear.mockClear();
+    }
+    expect(badge).toHaveBeenLastCalledWith(undefined);
+    count = 1;
+    a.listener.notice(
+      login,
+      { kind: "followedThreadsChanged" },
+      connection.lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badge).toHaveBeenLastCalledWith("1");
+    count = 0;
+    a.listener.notice(
+      login,
+      { kind: "followedThreadsChanged" },
+      connection.lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badge).toHaveBeenLastCalledWith(undefined);
+    expect(show).not.toHaveBeenCalled();
+    a.listener.closed(login.serverUrl, login.userId, false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

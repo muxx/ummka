@@ -25,6 +25,7 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
+    FollowedThreadsChanged,
     ChannelMemberUpdated {
         #[serde(rename = "channelId")]
         channel_id: String,
@@ -454,6 +455,7 @@ enum Address {
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
     TeamDeparture(String),
+    FollowedThreadsChanged,
     ChannelMemberUpdated(String),
     CollapsePreference(bool),
     Read(OwnReadChange),
@@ -586,6 +588,9 @@ impl crate::realtime::EventConsumer for WindowSink {
     ) -> Result<Option<Address>, EventConnectionError> {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
+        }
+        if event.own_thread_follow_change(self.account.user_id())? {
+            return Ok(Some(Address::FollowedThreadsChanged));
         }
         if let Some(channel) = event
             .updated_member_channel(self.account.user_id())
@@ -732,6 +737,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                         joined_teams: Some(teams),
                     }
                 }
+                Address::FollowedThreadsChanged => Notice::FollowedThreadsChanged,
                 Address::ChannelMemberUpdated(channel_id) => {
                     Notice::ChannelMemberUpdated { channel_id }
                 }

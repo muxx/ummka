@@ -199,10 +199,10 @@ export function accountFollowedThreads(
       following: boolean,
       signal?: AbortSignal,
     ) {
-      return whileOpen(
-        () => setThreadFollowing(api, teamId, post, following, signal),
-        signal,
-      );
+      return whileOpen(async () => {
+        await setThreadFollowing(api, teamId, post, following, signal);
+        onChanged?.();
+      }, signal);
     },
     readFollowedThreadState(
       target: { teamId: string; channelId: string; rootId: string },
