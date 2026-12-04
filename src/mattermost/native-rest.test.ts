@@ -5641,3 +5641,57 @@ test.each([0, 10])(
     }
   },
 );
+
+test.each(["permission_denied", "cancelled"])(
+  "a later paste refusal (%s) removes only images staged by that paste",
+  async (reason) => {
+    ipc
+      .mockResolvedValueOnce(27)
+      .mockResolvedValueOnce(42)
+      .mockResolvedValueOnce({
+        files: [{ id: "existing" }],
+        channelDenial: null,
+        availableSlots: 9,
+      })
+      .mockResolvedValueOnce([{ kind: "added", file: { id: "pasted" } }])
+      .mockRejectedValueOnce(reason)
+      .mockResolvedValueOnce(undefined);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    try {
+      const workspace = await account.openDraftFileWorkspace();
+      const channelId = "c".repeat(26);
+      const file = new File(["copy"], "copy.png", { type: "image/png" });
+      Object.defineProperty(file, "arrayBuffer", {
+        value: async () => new ArrayBuffer(4),
+      });
+      await expect(
+        workspace.choose(
+          { channelId },
+          { kind: "allowed", maxFileBytes: "10000" },
+          { images: [file, file, file] },
+        ),
+      ).rejects.toBe(reason);
+      expect(
+        ipc.mock.calls.filter(([cmd]) => cmd === "paste_draft_image"),
+      ).toHaveLength(2);
+      expect(
+        ipc.mock.calls.filter(([cmd]) => cmd === "remove_draft_file"),
+      ).toEqual([
+        [
+          "remove_draft_file",
+          {
+            rid: 27,
+            workspace: 42,
+            draft: { channelId, rootId: null },
+            file: "pasted",
+          },
+        ],
+      ]);
+    } finally {
+      await account.close();
+    }
+  },
+);

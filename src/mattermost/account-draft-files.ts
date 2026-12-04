@@ -275,8 +275,14 @@ export async function openDraftFileWorkspace(
             if (result.some((item) => item.kind === "limitReached")) slots = 0;
             else slots -= result.filter((item) => item.kind === "added").length;
           } catch (error) {
-            if (error === "permission_denied" || error === "cancelled")
+            if (error === "permission_denied" || error === "cancelled") {
+              await Promise.all(
+                selected
+                  .filter((item) => item.kind === "added")
+                  .map((item) => files.remove(draft, item.file.id)),
+              );
               throw error;
+            }
             selected.push({ kind: "unavailable" });
           }
         }
