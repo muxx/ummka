@@ -1071,9 +1071,8 @@ export function ChannelTimeline({
         <TimelineDays
           messages={ordered}
           separateEvents={new Set([address?.anchorId, openThreadPostId])}
-          groupStarts={
-            new Set([marker, live.first, ...(page?.gapsBefore ?? [])])
-          }
+          groupStarts={new Set([marker, ...(page?.gapsBefore ?? [])])}
+          eventJumpId={live.first}
           locale={locale}
           timeZone={timeZone}
           author={author}

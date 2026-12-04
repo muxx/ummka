@@ -53,6 +53,7 @@ type Props = {
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
   groupStarts?: ReadonlySet<string | null | undefined>;
+  eventJumpId?: string;
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
   children: (
@@ -137,6 +138,7 @@ export function TimelineDays({
   boundary,
   separateEvents,
   groupStarts,
+  eventJumpId,
   unknownDate,
   children,
 }: Props) {
@@ -247,7 +249,9 @@ export function TimelineDays({
               next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
           (nextIndex > index &&
-            (nextIndex === boundary?.index || groupStarts?.has(next.id))) ||
+            (nextIndex === boundary?.index ||
+              groupStarts?.has(next.id) ||
+              next.id === eventJumpId)) ||
           separateEvents.has(next.id) ||
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&

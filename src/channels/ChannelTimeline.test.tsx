@@ -409,6 +409,55 @@ test("an unrepresentable event date ends a group of additions", () => {
   );
 });
 
+test("the first fresh ordinary message continues its author below an existing unread divider", () => {
+  const unread = createLiveUnread();
+  const [first, second, fresh] = ["first", "second", "fresh"].map((id, i) => ({
+    ...post(id, i + 1),
+    fromWebhook: false,
+    displayPriority: "standard" as const,
+    aiAttribution: { kind: "none" } as const,
+  }));
+  const timeline = (...posts: LocalChannelWindow["posts"]) => (
+    <ChannelTimeline
+      {...base}
+      unread={unread}
+      initialUnreadId={first.id}
+      page={page(...posts)}
+    />
+  );
+  const view = render(timeline(second, first));
+  act(() =>
+    unread.record(
+      [
+        {
+          kind: "created",
+          postId: fresh.id,
+          channelId: fresh.channelId,
+          rootId: null,
+          audience: { mentioned: false, following: false },
+          notification: { image: false, otherFile: false },
+        },
+      ],
+      [fresh],
+      [],
+      "reader",
+      "away",
+      true,
+    ),
+  );
+  view.rerender(timeline(fresh, second, first));
+  const divider = view.container.querySelector("[data-live-unread]");
+  expect(divider?.nextElementSibling?.getAttribute("data-post-id")).toBe(
+    first.id,
+  );
+  expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
+  expect(
+    view.container
+      .querySelector('article[data-post-id="fresh"]')
+      ?.hasAttribute("data-continuation"),
+  ).toBe(true);
+});
+
 test("groups fresh additions on the same side of the live unread divider", () => {
   const unread = createLiveUnread();
   const rows = ["a", "b", "c", "d", "e"].map((id, i) => ({
