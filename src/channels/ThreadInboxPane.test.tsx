@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   type FollowedPageRead,
@@ -54,15 +54,27 @@ function item(key: string, message: string): ThreadInboxRow {
 function Harness({
   model,
   place,
+  restoring,
 }: {
+  restoring?: boolean;
   model: ThreadInboxModel;
   place?: ThreadInboxPlace;
 }) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const [applied, didRestoreViewport] = useState<ThreadInboxPlace>();
   return (
     <ThreadInboxPane
       model={model}
       selected={place?.id}
+      finishListReturn={() => {}}
+      returnViewport={
+        place && applied === place
+          ? "applied"
+          : state.page.status === "ready" && !restoring
+            ? "ready"
+            : "waiting"
+      }
+      didRestoreViewport={didRestoreViewport}
       place={place}
       state={state}
       locale="en"
@@ -89,7 +101,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-function setup(place?: ThreadInboxPlace) {
+function setup(place?: ThreadInboxPlace, restoring = false) {
   const read = vi.fn<FollowedPageRead>();
   const model = openThreadInbox(
     {
@@ -105,8 +117,15 @@ function setup(place?: ThreadInboxPlace) {
     },
     team,
   );
-  render(<Harness model={model} place={place} />);
-  return { model, read };
+  const view = render(
+    <Harness model={model} place={place} restoring={restoring} />,
+  );
+  return {
+    model,
+    read,
+    finishedReturn: () =>
+      view.rerender(<Harness model={model} place={place} />),
+  };
 }
 
 test("the first list read shows one loading message while totals also wait", () => {
@@ -774,5 +793,41 @@ test("a signed read refresh preserves the reader's new position after returning 
   list.scrollTop = 90;
   await act(async () => model.refreshReadState());
   expect(list.scrollTop).toBe(90);
+  act(() => model.close());
+});
+
+test("return navigation applies the saved position after fetching its anchor page", async () => {
+  const first = item("a", "First page"),
+    anchor = item("b", "Returned discussion");
+  const place: ThreadInboxPlace = {
+    tab: "followed",
+    id: anchor.id,
+    index: 1,
+    restoreRowLimit: 2,
+    position: { id: anchor.id, top: 90, offset: 10 },
+  };
+  const { model, read, finishedReturn } = setup(place, true);
+  read
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockResolvedValueOnce({ items: [anchor], nextBefore: null });
+  const list = screen.getByRole("tabpanel");
+  let top = 0,
+    limit = 25;
+  Object.defineProperty(list, "scrollTop", {
+    get: () => top,
+    set: (n: number) => {
+      top = Math.min(n, limit);
+    },
+  });
+  await act(() => model.show("followed"));
+  limit = 200;
+  await act(() => model.loadMore());
+  const row = list.querySelector<HTMLElement>(`[data-inbox-id="${anchor.id}"]`);
+  if (!row) throw new Error("Missing return anchor");
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 100 - top, 100, 20),
+  );
+  finishedReturn();
+  expect(top).toBe(90);
   act(() => model.close());
 });

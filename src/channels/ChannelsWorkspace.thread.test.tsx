@@ -191,6 +191,7 @@ function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
     {
       preferredTeam: workspace.team.id,
       check: workspace.checkPersonalRead,
+      report: vi.fn(),
     },
   );
   return (

@@ -27,67 +27,45 @@ export function createReadStateChecks(
   report: (error: unknown) => void,
   onTeamDenied?: () => void,
 ): ReadStateCheck {
-  type Attempt = {
-    controller: AbortController;
-    timer?: ReturnType<typeof setTimeout>;
-  };
-  const pending = new Map<string, Attempt>();
-  owner.addEventListener(
-    "abort",
-    () => {
-      for (const attempt of pending.values()) clearTimeout(attempt.timer);
-      pending.clear();
-    },
-    { once: true },
-  );
-  const schedule: ReadStateCheck = async (key, read, delivery, onDenied) => {
+  const pending = new Map<string, AbortController>();
+  const schedule: ReadStateCheck = async (
+    key,
+    read,
+    delivery,
+    onDenied,
+    completion,
+  ) => {
     owner.throwIfAborted();
     delivery.throwIfAborted();
-    const previous = pending.get(key);
-    if (previous) {
-      clearTimeout(previous.timer);
-      previous.controller.abort();
-    }
-    const attempt: Attempt = { controller: new AbortController() };
-    const active = AbortSignal.any([owner, attempt.controller.signal]);
+    pending.get(key)?.abort();
+    const attempt = new AbortController();
     pending.set(key, attempt);
-    function retry(error: unknown, delay: number) {
-      if (pending.get(key) !== attempt) return;
-      attempt.timer = setTimeout(
-        () => {
-          void afterPending(() =>
-            check(active, Math.min(30_000, delay * 2)),
-          ).catch((cause) => {
-            if (!active.aborted) report(cause);
-          });
-        },
-        retryDelay(error, delay),
-      );
+    const waitForRetries = completion === "throughRetries";
+    const active = AbortSignal.any(
+      waitForRetries
+        ? [owner, attempt.signal, delivery]
+        : [owner, attempt.signal],
+    );
+    function finish() {
+      if (pending.get(key) === attempt) pending.delete(key);
     }
-    async function check(signal: AbortSignal, delay: number): Promise<void> {
-      if (pending.get(key) !== attempt) return;
+    async function check(signal: AbortSignal, delay: number) {
       try {
         signal.throwIfAborted();
         const published = await waitForActiveRead(signal, read(signal));
         signal.throwIfAborted();
-        // An ordered SQLite publication returns false if another reservation replaced it.
-        if (published === false) {
-          retry(undefined, delay);
-          return;
-        }
+        return published === false ? delay : null;
       } catch (failure) {
         const error = directoryErrorCause(failure);
-        if (attempt.controller.signal.aborted) {
+        if (attempt.signal.aborted) {
           if (error instanceof ResponseError) releaseErrorBody(error);
-          return;
+          return null;
         }
-        if (!signal.aborted && temporaryHistoryFailure(error)) {
-          if (error instanceof ResponseError) releaseErrorBody(error);
-          retry(error, delay);
-          return;
-        }
-        if (pending.get(key) === attempt) pending.delete(key);
         signal.throwIfAborted();
+        if (temporaryHistoryFailure(error)) {
+          if (error instanceof ResponseError) releaseErrorBody(error);
+          return retryDelay(error, delay);
+        }
         if (
           error instanceof ResponseError &&
           [403, 404].includes(error.response.status)
@@ -95,13 +73,50 @@ export function createReadStateChecks(
           releaseErrorBody(error);
           if (key.startsWith("team/")) onTeamDenied?.();
           onDenied?.(error, signal);
-          return;
+          return null;
         }
         throw failure;
       }
-      if (pending.get(key) === attempt) pending.delete(key);
     }
-    await check(AbortSignal.any([active, delivery]), 1000);
+    async function retry(firstDelay: number) {
+      let next: number | null = firstDelay;
+      let delay = 1000;
+      try {
+        while (next !== null && !active.aborted) {
+          const pause = next;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await waitForActiveRead(
+              active,
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, pause);
+              }),
+            );
+          } finally {
+            clearTimeout(timer);
+          }
+          delay = Math.min(30_000, delay * 2);
+          await afterPending(async () => {
+            next = await check(active, delay);
+          });
+        }
+      } catch (error) {
+        if (!active.aborted) throw error;
+      } finally {
+        finish();
+      }
+    }
+    let next: number | null;
+    try {
+      next = await check(AbortSignal.any([active, delivery]), 1000);
+    } catch (error) {
+      finish();
+      throw error;
+    }
+    if (next === null) return finish();
+    const retries = retry(next);
+    if (waitForRetries) await retries;
+    else void retries.catch(report);
   };
   return schedule;
 }

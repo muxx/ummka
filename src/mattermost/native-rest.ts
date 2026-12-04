@@ -351,6 +351,7 @@ export type ReadStateCheck = (
   read: (signal: AbortSignal) => Promise<unknown>,
   delivery: AbortSignal,
   onDenied?: (error: ResponseError, active: AbortSignal) => void,
+  completion?: "throughRetries",
 ) => Promise<void>;
 
 export type AccountSignOut =
@@ -1640,6 +1641,7 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       onSocket?: Parameters<typeof channelEvents.observeChannelEvents>[2],
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
+      onReader?: (active: boolean) => void,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -1703,6 +1705,7 @@ export async function openAccountRestConnection(
           },
           (active) => {
             readerActive = active;
+            onReader?.(active);
             if (!active) incomingTyping.clear();
           },
         ),

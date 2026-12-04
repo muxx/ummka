@@ -5602,7 +5602,14 @@ export function ChannelsWorkspace({
                 Boolean(draftViewport.current?.contains(document.activeElement))
             : directoryOpen
               ? focusDirectory
-              : undefined
+              : inbox.visible && inbox.returnPlace
+                ? () =>
+                    Boolean(
+                      host.current
+                        ?.querySelector(".thread-inbox")
+                        ?.contains(document.activeElement),
+                    )
+                : undefined
         }
         conversationFocus={conversationFocus}
         focusChannelChange={
@@ -6002,20 +6009,23 @@ export function ChannelsWorkspace({
                 sessionIssue,
               }}
               online={online}
-              visible={inbox.visible && (!compact || page === "conversation")}
+              visible={inbox.visible}
               model={inbox.model}
               state={inbox.state}
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}
               threadOpen={Boolean(inbox.selection)}
-              restoring={inbox.restoring}
-              choose={(row, offset) =>
+              choose={(row, offset, onOpen) =>
                 inbox.choose(
                   row,
                   compact && !inbox.selectedId ? undefined : offset,
+                  onOpen,
                 )
               }
-              place={readingInbox?.list}
+              place={inbox.returnPlace}
+              finishListReturn={inbox.finishListReturn}
+              didRestoreViewport={inbox.didRestoreViewport}
+              returnViewport={inbox.returnViewport}
               capture={(place) => {
                 inboxList.current = place;
               }}

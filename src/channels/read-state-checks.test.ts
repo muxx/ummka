@@ -201,3 +201,40 @@ test.each(["switch team", "close account"])(
     account.abort();
   },
 );
+
+test("a reconnect waits through catalog retries and retirement cancels the queued attempt", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const check = createReadStateChecks(owner.signal, (task) => task(), vi.fn());
+  const delivery = new AbortController();
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const settled = vi.fn();
+  const first = check(
+    "team/a",
+    read,
+    delivery.signal,
+    undefined,
+    "throughRetries",
+  ).then(settled);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(settled).not.toHaveBeenCalled();
+  delivery.abort();
+  await first;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(read).toHaveBeenCalledTimes(1);
+  const replacement = check(
+    "team/a",
+    read,
+    owner.signal,
+    undefined,
+    "throughRetries",
+  );
+  await vi.advanceTimersByTimeAsync(1000);
+  await replacement;
+  expect(read).toHaveBeenCalledTimes(3);
+  owner.abort();
+});

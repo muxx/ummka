@@ -233,6 +233,15 @@ function AccountWindow({
     (issue: "session" | "unauthorized") => invalidation.current?.(issue),
     [],
   );
+  const reportRead = useCallback(
+    (error: unknown) => {
+      if (!connection.current || exiting.current) return;
+      const problem = directoryProblem(error);
+      if (typeof problem === "string") sessionIssue(problem);
+      else setNotice(problem);
+    },
+    [sessionIssue],
+  );
   const writes = useRef(Promise.resolve());
   const enqueue: MessageNavigation["enqueue"] = useCallback((work) => {
     const result = writes.current.then(work);
@@ -252,6 +261,7 @@ function AccountWindow({
       ? {
           preferredTeam: selectedTeamId ?? directory?.teams[0]?.id,
           check: personalChecks.current,
+          report: reportRead,
         }
       : undefined,
   );
@@ -367,12 +377,6 @@ function AccountWindow({
           current.lifetime,
           rosterOwner.signal,
         ]);
-        function reportRead(error: unknown) {
-          if (!active()) return;
-          const problem = directoryProblem(error);
-          if (typeof problem === "string") invalidation.current?.(problem);
-          else setNotice(problem);
-        }
         const verifyRoster = createAccountRosterCheck(
           lifetime,
           async (check) => {
@@ -517,6 +521,7 @@ function AccountWindow({
     serverUrl,
     userId,
     claimPreparedConnection,
+    reportRead,
     read,
     threadReads,
     bookmarkWrites,

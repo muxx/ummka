@@ -67,8 +67,22 @@ export function useWorkspaceThreadInbox(
   } | null>(null);
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [restoring, setRestoring] = useState<ThreadInboxPlace>();
-  const previousRestoreRowCount = useRef(0);
+  const [listReturn, setListReturn] = useState<{
+    place: ThreadInboxPlace;
+    viewportApplied: boolean;
+  }>();
+  const finishListReturn = useCallback((place: ThreadInboxPlace) => {
+    setListReturn((current) =>
+      current?.place === place ? undefined : current,
+    );
+  }, []);
+  const didRestoreViewport = useCallback((place: ThreadInboxPlace) => {
+    setListReturn((current) =>
+      current?.place === place && !current.viewportApplied
+        ? { place, viewportApplied: true }
+        : current,
+    );
+  }, []);
   const [selection, setSelection] = useState<Selection | null>(null);
   const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
@@ -91,7 +105,7 @@ export function useWorkspaceThreadInbox(
   useLayoutEffect(() => {
     setVisible(false);
     setPaused(false);
-    setRestoring(undefined);
+    setListReturn(undefined);
     setSelection(null);
     reopeningRow.current = null;
     visited.current = false;
@@ -223,7 +237,7 @@ export function useWorkspaceThreadInbox(
     discardSelection();
     inbox?.select(null);
     setSelection(null);
-    setRestoring(undefined);
+    setListReturn(undefined);
   }, [accessDenied, discardSelection, inbox]);
   useEffect(() => {
     if (online && inbox) void inbox.refreshReadState();
@@ -244,6 +258,7 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
   }, []);
   const closeThread = useCallback(() => {
+    // Revealing the list preserves the return that is seeking its anchor.
     reopeningRow.current = null;
     leaveThread();
     inbox?.select(null);
@@ -255,12 +270,13 @@ export function useWorkspaceThreadInbox(
         row && !accessDenied && !inbox.isRootUnavailable(row.id) ? row : null;
     }
     leaveThread();
-    setRestoring(undefined);
+    setListReturn(undefined);
     inbox?.hide(reopeningRow.current?.id);
     setVisible(false);
     setPaused(false);
   }
   function pause() {
+    setListReturn(undefined);
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
@@ -275,9 +291,12 @@ export function useWorkspaceThreadInbox(
       opening.current?.controller.abort();
       opening.current = null;
     }
-    if (!visible || selection?.id !== post.id) {
-      previousRestoreRowCount.current = 0;
-      setRestoring(place);
+    setListReturn({ place, viewportApplied: false });
+    if (
+      !visible ||
+      selection?.id !== post.id ||
+      inbox.getSnapshot().tab !== place.tab
+    ) {
       inbox.select(post.id);
       setVisible(true);
       visited.current = true;
@@ -297,31 +316,26 @@ export function useWorkspaceThreadInbox(
     setPaused(false);
     return true;
   }
+  const place = listReturn?.place;
+  const page = state?.page;
+  const needsReturnPage = Boolean(
+    place &&
+      !listReturn?.viewportApplied &&
+      state?.tab === place.tab &&
+      page?.status === "ready" &&
+      page.nextBefore &&
+      (page.rows?.length ?? 0) < place.restoreRowLimit &&
+      !page.rows?.some((row) => row.id === (place.position.id ?? place.id)),
+  );
   useEffect(() => {
-    if (!restoring || !inbox || !state) return;
-    const { tab, page } = state;
-    if (tab === restoring.tab) {
-      if (page.status === "idle" || page.status === "loading") return;
-      const rowCount = page.rows?.length ?? 0;
-      if (
-        page.status === "ready" &&
-        page.nextBefore &&
-        rowCount < restoring.restoreRowLimit &&
-        rowCount > previousRestoreRowCount.current &&
-        !page.rows?.some((row) => row.id === restoring.id)
-      ) {
-        previousRestoreRowCount.current = rowCount;
-        void inbox.loadMore();
-        return;
-      }
-    }
-    setRestoring(undefined);
-  }, [inbox, restoring, state]);
+    if (!place || !inbox || !state) return;
+    if (state.tab !== place.tab) finishListReturn(place);
+    else if (needsReturnPage) void inbox.loadMore();
+  }, [inbox, place, state, needsReturnPage, finishListReturn]);
   function show() {
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
-      setRestoring(undefined);
       inbox.hide();
       setPaused(false);
     }
@@ -397,16 +411,22 @@ export function useWorkspaceThreadInbox(
     },
     [inbox, teamId, connection, hideRoot, discardSelection, sessionIssue],
   );
-  function choose(row: ThreadInboxRow, offset?: number) {
+  function choose(row: ThreadInboxRow, offset?: number, onOpen?: () => void) {
     if (!inbox) return;
     const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
     const address = removedRoot ?? row.post;
     if (!address || (!removedRoot && inbox.isRootUnavailable(row.id))) return;
-    if (selection?.id === row.id && selection.row && !selection.issue) return;
+    if (
+      selection?.id === row.id &&
+      !selection.issue &&
+      (selection.row || selection.confirmedRoot)
+    )
+      return;
+    onOpen?.();
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
-    setRestoring(undefined);
+    setListReturn(undefined);
     const { id, post } = row;
     const selectionOffset = selection?.id !== id ? offset : undefined;
     const request = {
@@ -521,6 +541,12 @@ export function useWorkspaceThreadInbox(
   const selectedRowId =
     (paused ? selection : active)?.id ??
     (reopeningDenied ? undefined : reopeningId);
+  const returnViewport: "waiting" | "ready" | "applied" =
+    listReturn?.viewportApplied
+      ? "applied"
+      : page?.status === "ready" && !needsReturnPage
+        ? "ready"
+        : "waiting";
   return {
     model: inbox,
     windows,
@@ -529,7 +555,10 @@ export function useWorkspaceThreadInbox(
     visible: Boolean(inbox && visible && !paused),
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
-    restoring: Boolean(restoring),
+    returnPlace: listReturn?.place,
+    returnViewport,
+    didRestoreViewport,
+    finishListReturn,
     selection:
       active && denied
         ? deniedSelection(

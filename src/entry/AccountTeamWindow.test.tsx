@@ -796,13 +796,17 @@ test("a signed roster verification outlives switching teams and publishes the re
   expect(screen.getByRole("button", { name: "Открыта Бета" })).toBeTruthy();
 });
 
-test("a reconnect while choosing a team verifies every retained catalog", async () => {
-  const account = fixture({ teams: [first, second], selectedTeam: null });
-  render(view());
+async function subscribed(account: ReturnType<typeof fixture>) {
   await waitFor(() =>
     expect(account.observeChannelEvents).toHaveBeenCalledOnce(),
   );
-  const [receive, signal] = account.observeChannelEvents.mock.calls[0];
+  return account.observeChannelEvents.mock.calls[0];
+}
+
+test("a reconnect while choosing a team verifies every retained catalog", async () => {
+  const account = fixture({ teams: [first, second], selectedTeam: null });
+  render(view());
+  const [receive, signal] = await subscribed(account);
   await act(async () => receive({ kind: "reconcile" }, signal));
   expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
     first.id,
@@ -815,4 +819,93 @@ test("a reconnect while choosing a team verifies every retained catalog", async 
   expect(
     account.refreshReadSidebars.mock.calls[0][5]?.(first.id),
   ).toBeUndefined();
+});
+
+test("a reconnect releases the next notice while a catalog is held and a late 401 retires the account", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  const ended = vi.fn();
+  render(view(ended));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const held = deferred<void>(),
+    acknowledged = vi.fn();
+  db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
+  const [receive, signal] = await subscribed(db);
+  const delivery = receive({ kind: "reconcile" }, signal).then(acknowledged);
+  try {
+    await waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+    await receive(
+      { kind: "ownReadChange", scope: "channelViews", channelTimes: {} },
+      signal,
+    );
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => {
+      held.reject(new ResponseError(new Response(null, { status: 401 })));
+      await delivery.catch(() => {});
+    });
+  }
+  await waitFor(() => expect(ended).toHaveBeenCalledOnce());
+});
+
+test("an acknowledged catalog survives typing permit rotation and resumes unfinished work on a live connection", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  render(view(vi.fn()));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const held = deferred<void>();
+  db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
+  const [receive, delivery, socket, audience, reader] = await subscribed(db);
+  await act(async () => {
+    reader?.(true);
+    socket?.("first-permit");
+    await receive({ kind: "reconcile" }, delivery);
+  });
+  const work = db.refreshReadSidebars.mock.calls[0][2];
+  try {
+    await act(async () => {
+      audience?.({ kind: "readingPaused" });
+      socket?.("next-permit");
+    });
+    expect(work.aborted).toBe(false);
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      reader?.(false);
+      socket?.(null);
+    });
+    expect(work.aborted).toBe(true);
+    // A resumed quiet socket confirms its signed ping without replaying a gap.
+    await act(async () => {
+      socket?.("resumed");
+    });
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+    expect(db.refreshReadSidebars.mock.calls[1][2].aborted).toBe(false);
+    await act(async () => {
+      reader?.(false);
+      socket?.(null);
+      socket?.("another");
+    });
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+  } finally {
+    held.resolve();
+  }
+});
+
+test("a buffered reconciliation after retirement waits for the resumed connection", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  render(view(vi.fn()));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const [receive, delivery, socket, , reader] = await subscribed(db);
+  await act(async () => {
+    reader?.(true);
+    socket?.("first");
+    reader?.(false);
+    socket?.(null);
+    await receive({ kind: "reconcile" }, delivery);
+  });
+  expect(db.refreshReadSidebars).not.toHaveBeenCalled();
+  await act(async () => {
+    socket?.("resumed");
+    reader?.(true);
+  });
+  expect(db.refreshReadSidebars).toHaveBeenCalledTimes(1);
+  expect(db.refreshReadSidebars.mock.calls[0][2].aborted).toBe(false);
 });

@@ -4,6 +4,7 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,6 +13,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
@@ -205,15 +207,17 @@ export function ThreadInboxPane({
   model,
   state,
   online = true,
-  visible = true,
+  visible: routeVisible = true,
   selected,
   selectionOffset,
   threadOpen = false,
-  restoring,
   readCommands,
   compact = false,
   choose,
   place,
+  finishListReturn,
+  returnViewport,
+  didRestoreViewport,
   capture,
   locale,
   author,
@@ -226,16 +230,24 @@ export function ThreadInboxPane({
   selected?: string;
   selectionOffset?: number;
   threadOpen?: boolean;
-  restoring?: boolean;
   readCommands?: ThreadReadCommands;
   compact?: boolean;
-  choose: (row: ThreadInboxRow, selectionOffset?: number) => void;
+  choose: (
+    row: ThreadInboxRow,
+    selectionOffset: number | undefined,
+    onOpen: () => void,
+  ) => void;
   place?: ThreadInboxPlace;
+  finishListReturn: (place: ThreadInboxPlace) => void;
+  returnViewport: "waiting" | "ready" | "applied";
+  didRestoreViewport: (place: ThreadInboxPlace) => void;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
   author: TimelineAuthor;
   channel: (id: string) => string | undefined;
 }) {
+  const paneVisible = useContext(ConversationPaneVisible);
+  const visible = paneVisible && routeVisible;
   const { tab, page, totals, awaitingEarlier } = state;
   const text = threadInboxCopy[locale],
     workspace = workspaceCopy[locale];
@@ -276,7 +288,6 @@ export function ThreadInboxPane({
     [page.rows],
   );
   const origin = useRef<ThreadInboxPlace | null>(null);
-  const restored = useRef<ThreadInboxPlace | undefined>(undefined);
   const lastSelection = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!selected || !selectionOffset) return;
@@ -290,36 +301,72 @@ export function ThreadInboxPane({
       });
   }, [selected, selectionOffset]);
   useLayoutEffect(() => {
-    if (place) origin.current = place;
-    restored.current = undefined;
+    if (place) {
+      origin.current = null;
+      lastSelection.current = undefined;
+    }
   }, [place]);
   useLayoutEffect(() => {
+    const list = scroller.current;
     if (
-      place &&
-      restored.current !== place &&
-      selected &&
-      tab === place.tab &&
-      page.status === "ready" &&
-      scroller.current
-    ) {
-      restoreList(scroller.current, place.position);
-      restored.current = place;
+      !place ||
+      !visible ||
+      selected ||
+      threadOpen ||
+      place.tab !== tab ||
+      !list
+    )
+      return;
+    // Back transfers focus when it reveals the list, even while pages are loading.
+    const opener = list.querySelector<HTMLElement>(
+      `[data-inbox-id="${place.id}"]`,
+    );
+    (opener ?? list).focus({ preventScroll: true });
+  }, [place, visible, selected, threadOpen, tab]);
+  useLayoutEffect(() => {
+    const list = scroller.current;
+    if (!place || !visible || tab !== place.tab || !list) return;
+    if (returnViewport === "waiting") return;
+    if (returnViewport === "ready") {
+      restoreList(list, place.position);
+      didRestoreViewport(place);
     }
-  }, [place, selected, tab, page.status]);
+    if (selected || threadOpen) return;
+    if (!restore.current && list.ownerDocument.activeElement === list) {
+      const opener = rows.find((row) => row.id === place.id);
+      if (
+        !opener &&
+        page.nextBefore &&
+        (page.rows?.length ?? 0) < place.restoreRowLimit &&
+        (page.status === "ready" || page.status === "loading")
+      ) {
+        // Look for the opener within the saved range while Back owns focus.
+        // The viewport has already been restored independently.
+        if (page.status === "ready") void model.loadMore();
+        return;
+      }
+      const row = opener ?? rows[Math.min(place.index, rows.length - 1)];
+      const target = row
+        ? list.querySelector<HTMLElement>(`[data-inbox-id="${row.id}"]`)
+        : list.ownerDocument.getElementById(`${prefix}-${tab}`);
+      target?.focus({ preventScroll: true });
+    }
+    finishListReturn(place);
+  }, [
+    model,
+    page,
+    place,
+    visible,
+    tab,
+    selected,
+    threadOpen,
+    rows,
+    prefix,
+    returnViewport,
+    didRestoreViewport,
+    finishListReturn,
+  ]);
   function openRow(row: ThreadInboxRow, index: number) {
-    if (!origin.current) {
-      const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
-      origin.current = {
-        tab,
-        id: row.id,
-        index,
-        // Include the next row so the old position still has a neighbor if the opener disappears.
-        restoreRowLimit: Math.max(index, rawIndex ?? index) + 2,
-        position: listPlace(scroller.current),
-      };
-    }
-    lastSelection.current = row.id;
-    capture?.(origin.current);
     const list = scroller.current;
     const previous =
       selected &&
@@ -332,17 +379,31 @@ export function ThreadInboxPane({
         ? previous.getBoundingClientRect().top -
           target.getBoundingClientRect().top
         : 0;
-    choose(row, selected === row.id ? undefined : offset);
+    choose(row, selected === row.id ? undefined : offset, () => {
+      if (!origin.current || place) {
+        const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
+        origin.current = {
+          tab,
+          id: row.id,
+          index,
+          // Include the next row so the old position still has a neighbor if the opener disappears.
+          restoreRowLimit: Math.max(index, rawIndex ?? index) + 2,
+          position: listPlace(scroller.current),
+        };
+      }
+      lastSelection.current = row.id;
+      capture?.(origin.current);
+    });
   }
   useLayoutEffect(() => {
-    const place = origin.current;
+    const opener = origin.current;
     if (!visible) {
       if (!selected && !threadOpen) origin.current = null;
       return;
     }
-    if (selected || threadOpen || restoring || !place) return;
-    if (place.tab !== tab) {
-      void model.show(place.tab);
+    if (selected || threadOpen || !opener) return;
+    if (opener.tab !== tab) {
+      void model.show(opener.tab);
       return;
     }
     if (page.status === "idle" || page.status === "loading") return;
@@ -352,31 +413,21 @@ export function ThreadInboxPane({
     const list = scroller.current;
     queueMicrotask(() => {
       if (!list?.isConnected) return;
-      restoreList(list, place.position);
+      restoreList(list, opener.position);
       const selectedRow =
-        current === place.id
+        current === opener.id
           ? undefined
           : rows.find((row) => row.id === current);
       const target =
         selectedRow ??
-        rows.find((row) => row.id === place.id) ??
-        rows[Math.min(place.index, rows.length - 1)];
+        rows.find((row) => row.id === opener.id) ??
+        rows[Math.min(opener.index, rows.length - 1)];
       const control = target
         ? list.querySelector<HTMLElement>(`[data-inbox-id="${target.id}"]`)
         : document.getElementById(`${prefix}-${tab}`);
       control?.focus({ preventScroll: !selectedRow });
     });
-  }, [
-    model,
-    page.status,
-    rows,
-    selected,
-    threadOpen,
-    restoring,
-    tab,
-    prefix,
-    visible,
-  ]);
+  }, [model, page.status, rows, selected, threadOpen, tab, prefix, visible]);
   const error = !["idle", "loading", "ready"].includes(page.status);
   const countsError =
     totals.status === "network" || totals.status === "storage";
@@ -501,6 +552,19 @@ export function ThreadInboxPane({
       retry?.focus();
       return;
     }
+    if (place?.tab === tab && returnViewport !== "applied" && saved.existing) {
+      // A retry that finishes a link return has a different destination from
+      // ordinary pagination. Focusing a new page's first row would scroll again.
+      if (returnViewport === "waiting") return;
+      restore.current = null;
+      const anchor =
+        place.position.id &&
+        panel.querySelector<HTMLElement>(
+          `[data-inbox-id="${place.position.id}"]`,
+        );
+      (anchor || panel).focus({ preventScroll: true });
+      return;
+    }
     const existing = saved.existing;
     if (!existing) {
       const button = edge.current?.querySelector("button");
@@ -537,6 +601,8 @@ export function ThreadInboxPane({
       ).focus();
     if (!page.nextBefore) setNotice(text.end);
   }, [
+    place,
+    returnViewport,
     page.status,
     page.nextBefore,
     page.earlierThan,
