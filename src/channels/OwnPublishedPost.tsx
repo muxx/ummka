@@ -18,6 +18,10 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ReceivedFile } from "../mattermost/received-file.ts";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker.tsx";
 import {
+  ComposerLengthNotice,
+  composerLimit,
+} from "./ComposerLengthNotice.tsx";
+import {
   ComposerFormatRow,
   ComposerFormattingStatus,
   ComposerPreview,
@@ -229,8 +233,9 @@ export function OwnPostInlineEditor({
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [files]);
+  const limit = composerLimit(actions.maxPostSize);
   function submit(text = message) {
-    if (locking || blockedByFiles) return;
+    if (text.length > limit || locking || blockedByFiles) return;
     const ready =
       fileView?.files.flatMap(({ upload }) =>
         upload.kind === "ready" ? [upload.id] : [],
@@ -379,17 +384,27 @@ export function OwnPostInlineEditor({
           disabled={locking}
         />
       )}
+      <ComposerLengthNotice
+        count={message.length}
+        limit={limit}
+        language={language}
+        id={description + "-length"}
+      />
       {!unavailable && suggestions.panel}
       <textarea
         ref={field}
         hidden={previewing}
         rows={Math.min(12, Math.max(2, message.split("\n").length))}
+        onPaste={tools.paste}
+        onKeyUp={tools.endPlainPaste}
+        onBlurCapture={tools.endPlainPaste}
         value={message}
         readOnly={locking}
         aria-label={text.editField}
         {...suggestions.fieldProps}
         aria-describedby={
           [
+            message.length > limit ? description + "-length" : undefined,
             held ? description : quiet ? help : undefined,
             suggestions.fieldProps["aria-describedby"],
           ]
@@ -597,6 +612,7 @@ export function OwnPostInlineEditor({
             ref={save}
             type="submit"
             className="own-post-primary"
+            disabled={message.length > limit}
             aria-disabled={locking || blockedByFiles || undefined}
             aria-describedby={held ? description : undefined}
           >

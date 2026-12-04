@@ -30,6 +30,7 @@ type Settings = {
   UniqueEmojiReactionLimitPerPost?: string;
   PostEditTimeLimit?: string;
   MaxNotificationsPerChannel?: string;
+  MaxPostSize?: string;
   EnableConfirmNotificationsToChannel?: string;
   EnableCustomGroups?: string;
   ScheduledPosts?: unknown;
@@ -298,6 +299,7 @@ export type ServerPolicy = {
   lockNameFormat: boolean;
   sharedChannelDMs?: boolean;
   delayChannelAutocomplete?: true;
+  maxPostSize?: number;
   search?: { allTeams: boolean; files: boolean; archivedChannels: boolean };
   fileUpload?: FileUploadSettings;
   mobileFileDownload?: boolean;
@@ -342,6 +344,10 @@ export function workspaceServerPolicy(
     ...(config.RestrictDirectMessage !== undefined && {
       dmRecipientScope: config.RestrictDirectMessage === "any" ? "any" : "team",
     }),
+    ...(Number.isSafeInteger(Number(config.MaxPostSize)) &&
+      Number(config.MaxPostSize) > 0 && {
+        maxPostSize: Number(config.MaxPostSize),
+      }),
     ...(config.DelayChannelAutocomplete === "true" && {
       delayChannelAutocomplete: true,
     }),

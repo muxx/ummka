@@ -5038,6 +5038,7 @@ export function ChannelsWorkspace({
             target.name,
           direct: target.kind === "D" || target.kind === "G",
         }}
+        maxPostSize={policy.server.value?.maxPostSize}
         keys={policy.user?.composerKeys}
         sendContext={channelDraftActions(
           workspace,

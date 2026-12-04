@@ -13230,8 +13230,8 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   await channelPicker.findByRole("button", { name: "Skin tone: dark" });
   expect(account.rememberRecentEmoji).not.toHaveBeenCalled();
   await pick(channelPicker, "thumbsup", standard.name);
-  expect(ordinary.value).toBe("👍🏿 channel draft");
-  expect(ordinary.selectionStart).toBe(4);
+  expect(ordinary.value).toBe("👍🏿  channel draft");
+  expect(ordinary.selectionStart).toBe(5);
   fireEvent.click(
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
@@ -13253,8 +13253,8 @@ test("channel, reply and published edit share only accepted emoji insertions", a
   );
   await replyRecents.findByRole("gridcell", { name: standard.name });
   await pick(replyPicker, custom.name, custom.name);
-  expect(replyDraft.value).toBe(":fixture_party: reply draft");
-  expect(replyDraft.selectionEnd).toBe(":fixture_party:".length);
+  expect(replyDraft.value).toBe(":fixture_party:  reply draft");
+  expect(replyDraft.selectionEnd).toBe(":fixture_party: ".length);
   await invokeOwnAction(reply.message, "Edit", pane);
   const changed = await pane.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Edit message",
@@ -13300,12 +13300,12 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     name: "clap_dark_skin_tone",
   });
   fireEvent.click(option);
-  expect(changed.value).toBe("**👏🏿** reply");
-  expect(changed.selectionStart).toBe(6);
+  expect(changed.value).toBe("** 👏🏿 ** reply");
+  expect(changed.selectionStart).toBe(8);
   await pick(openPicker(changed), "thumbsup_dark_skin_tone", standard.name);
-  expect(changed.value).toBe("**👏🏿👍🏿** reply");
-  expect(ordinary.value).toBe("👍🏿 channel draft");
-  expect(replyDraft.value).toBe(":fixture_party: reply draft");
+  expect(changed.value).toBe("** 👏🏿 👍🏿 ** reply");
+  expect(ordinary.value).toBe("👍🏿  channel draft");
+  expect(replyDraft.value).toBe(":fixture_party:  reply draft");
   await waitFor(() =>
     expect(latest).toEqual([
       standard,

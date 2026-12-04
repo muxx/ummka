@@ -23,6 +23,7 @@ import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
 } from "./composer-formatting-preferences.ts";
+import { rememberComposerText } from "./composer-text-history.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
@@ -411,8 +412,8 @@ test("the emoji picker preserves both drafts and aborts a closed account’s sea
   fireEvent.change(search, { target: { value: "thumbsup" } });
   await within(picker).findByRole("gridcell", { name: "+1" });
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(replyField.value).toBe("👍 ответ");
-  expect(replyField.selectionStart).toBe(2);
+  expect(replyField.value).toBe("👍  ответ");
+  expect(replyField.selectionStart).toBe(3);
   expect(document.activeElement).toBe(replyField);
   expect(channel.value).toBe("Канал");
   await waitFor(() =>
@@ -564,7 +565,7 @@ test("a stale or unavailable draft does not record a choice, and a history refus
       name: "wave",
     }),
   );
-  expect(draft.value).toBe("👋 text");
+  expect(draft.value).toBe("👋  text");
   fireEvent.click(opener);
   const recent = within(screen.getByRole("rowgroup", { name: "Недавние" }));
   expect(await recent.findByRole("gridcell", { name: "clap" })).toBeTruthy();
@@ -2243,4 +2244,40 @@ test("the channel composer completes @ from its signed scope without sending", a
   expect(props.mentions.account.searchMentionGroups).not.toHaveBeenCalled();
   expect(props.sendContext.route).not.toHaveBeenCalled();
   expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
+test("selection link, history browsing and the length warning preserve the draft", async () => {
+  const { connection } = storage();
+  const props = inputs(connection);
+  rememberComposerText(connection, "первое");
+  rememberComposerText(connection, "второе");
+  render(<DraftComposer {...props} maxPostSize={12} />);
+  const input = await field();
+  input.focus();
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe("второе");
+  fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
+  expect(input.value).toBe("первое");
+  fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });
+  fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });
+  expect(input.value).toBe("");
+  fireEvent.change(input, { target: { value: "План выпуска" } });
+  fireEvent.keyDown(input, { key: "ArrowUp", metaKey: true });
+  expect(input.value).toBe("План выпуска");
+  input.setSelectionRange(5, 12);
+  fireEvent.keyDown(input, { key: "k", metaKey: true });
+  expect(input.value).toBe("План [выпуска](https://)");
+  expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
+    "https://",
+  );
+  expect(
+    input
+      .getAttribute("aria-describedby")
+      ?.split(" ")
+      .some((id) =>
+        document.getElementById(id)?.textContent?.includes("24 / 12"),
+      ),
+  ).toBe(true);
+  fireEvent.change(input, { target: { value: "допустимо" } });
+  expect(screen.queryByText(/Сообщение слишком длинное/)).toBeNull();
 });

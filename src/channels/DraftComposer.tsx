@@ -19,6 +19,10 @@ import {
   ComposerEmojiPicker,
 } from "./ComposerEmojiPicker.tsx";
 import {
+  ComposerLengthNotice,
+  composerLimit,
+} from "./ComposerLengthNotice.tsx";
+import {
   ComposerFormatRow,
   ComposerFormattingStatus,
   ComposerPreview,
@@ -37,6 +41,7 @@ import {
   isFileTransferring,
 } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
+import { rememberComposerText } from "./composer-text-history.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import {
@@ -65,6 +70,7 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  maxPostSize?: number;
   formattingKey?: FormattingBarContext;
   attachments?: ComposerDraftFiles;
   commands?: ComposerCommandSource;
@@ -281,6 +287,7 @@ function DraftField({
       else setSendError(copy.sendFailed);
     },
     setAnnouncement,
+    (text) => rememberComposerText(emojiAccount, text),
   );
   const feedback = feedbackForDraft(
     sending.feedback,
@@ -338,6 +345,9 @@ function DraftField({
         ? copy.settlementFailed
         : draftActionFeedback(feedback, language)
       : "";
+  const limit = composerLimit(editing.maxPostSize);
+  const tooLong = state.message.length > limit;
+  const lengthId = id + "-length";
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
   const blockedByFiles = fileSendBlock(files);
@@ -346,6 +356,7 @@ function DraftField({
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
     if (editor.getSnapshot().changingFiles) return;
+    if ((amended ?? state.message).length > limit) return;
     suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());
@@ -406,6 +417,7 @@ function DraftField({
     message: state.message,
     change: changeMessage,
     emojiAccount,
+    historyEnabled: true,
     formattingKey,
     online,
     disabled: toolsDisabled,
@@ -808,10 +820,13 @@ function DraftField({
                 ? id + "-hint"
                 : suggestions.fieldProps["aria-describedby"],
               quiet && quietId,
+              tooLong && lengthId,
             ]
               .filter(Boolean)
               .join(" ") || undefined
           }
+          onPaste={tools.paste}
+          onKeyUp={tools.endPlainPaste}
           value={state.message}
           onKeyDown={(event) => {
             if (suggestions.keyDown(event)) return;
@@ -856,6 +871,7 @@ function DraftField({
           onChange={(event) => {
             const { value, readOnly } = event.currentTarget;
             if (readOnly) return;
+            tools.resetHistory();
             const changed = value !== editor.getSnapshot().message;
             suggestions.type(event.currentTarget);
             changeMessage(value);
@@ -874,6 +890,7 @@ function DraftField({
             suggestions.composition(event.currentTarget, false)
           }
           onBlur={(event) => {
+            tools.endPlainPaste();
             suggestions.blur(event);
             void editor.flush().catch(() => {});
           }}
@@ -955,6 +972,12 @@ function DraftField({
             }
           />
         )}
+        <ComposerLengthNotice
+          count={state.message.length}
+          limit={limit}
+          language={language}
+          id={lengthId}
+        />
         <ComposerFormattingStatus
           tools={tools}
           language={language}
@@ -1003,7 +1026,8 @@ function DraftField({
             data-tooltip={labelSend}
             disabled={
               !holdId &&
-              (!online ||
+              (tooLong ||
+                !online ||
                 sending.busy ||
                 state.changingFiles ||
                 Boolean(pending) ||

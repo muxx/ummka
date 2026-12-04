@@ -1168,6 +1168,7 @@ export async function openAccountRestConnection(
   let policyGeneration = 0;
   let liveServerSettings: Pick<
     ServerPolicy,
+    | "maxPostSize"
     | "delayChannelAutocomplete"
     | "fileUpload"
     | "mobileFileDownload"
@@ -3003,6 +3004,7 @@ export async function openAccountRestConnection(
               load,
               {
                 server: {
+                  maxPostSize,
                   delayChannelAutocomplete,
                   fileUpload,
                   mobileFileDownload,
@@ -3029,6 +3031,7 @@ export async function openAccountRestConnection(
                 route && {
                   route,
                   liveSettings: {
+                    ...(maxPostSize && { maxPostSize }),
                     ...(delayChannelAutocomplete && {
                       delayChannelAutocomplete,
                     }),

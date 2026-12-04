@@ -14,6 +14,7 @@ const markup = {
 };
 
 const linePrefixes = {
+  heading: "### ",
   quote: "> ",
   list: "- ",
   ordered: "1. ",
@@ -31,19 +32,30 @@ export function formatComposerSelection(
   linkLabel: string,
 ): { text: string; selection: ComposerSelection } {
   const selected = text.slice(start, end);
-  if (action === "quote" || action === "list" || action === "ordered") {
+  if (
+    action === "heading" ||
+    action === "quote" ||
+    action === "list" ||
+    action === "ordered"
+  ) {
     const first = start ? text.lastIndexOf("\n", start - 1) + 1 : 0;
     const last = selected.endsWith("\n") ? end - 1 : end;
-    const marked = text
-      .slice(first, last)
-      .split("\n")
+    const lines = text.slice(first, last).split("\n");
+    const removeHeading =
+      action === "heading" &&
+      lines.every((line) => line.startsWith(linePrefixes.heading));
+    const marked = lines
       .map((line, index) =>
-        action === "ordered"
-          ? `${index + 1}. ${line}`
-          : linePrefixes[action] + line,
+        removeHeading
+          ? line.slice(linePrefixes.heading.length)
+          : action === "ordered"
+            ? `${index + 1}. ${line}`
+            : linePrefixes[action] + line,
       )
       .join("\n");
-    const caret = start + linePrefixes[action].length;
+    const caret = removeHeading
+      ? Math.max(first, start - linePrefixes.heading.length)
+      : start + linePrefixes[action].length;
     return {
       text: text.slice(0, first) + marked + text.slice(last),
       selection:

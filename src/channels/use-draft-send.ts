@@ -61,6 +61,7 @@ export function useDraftSend(
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
   announce?: (message: string) => void,
+  remember?: (message: string) => void,
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
@@ -118,6 +119,7 @@ export function useDraftSend(
       const stillVisible = () => input?.isConnected && field.current === input;
       void result.completion.then(
         (outcome) => {
+          if (outcome.kind === "accepted") remember?.(prepared.message);
           if (outcome.kind === "accepted" && outcome.post.id && stillVisible())
             context?.acceptedReply?.(outcome.post.id, result.post?.pendingId);
           if (outcome.kind === "unauthorized" && stillVisible())
