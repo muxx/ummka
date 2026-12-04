@@ -1396,6 +1396,76 @@ test("a system event shares the inline profile control and keeps its time in the
   );
 });
 
+test.each(["first receives a reply", "second disappears"] as const)(
+  "a focused join pair updates when the %s",
+  async (change) => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const people = ["amy", "bob", "cam"].map((username, index) =>
+      channelProfile({ id: String(index + 1).repeat(26), username }),
+    );
+    const [first, second, third]: LocalPost[] = people.map(
+      (profile, index) => ({
+        ...root,
+        id: String(index + 4).repeat(26),
+        rootId: null,
+        userId: profile.id,
+        createAt: 300 + index,
+        type: "system_join_channel",
+        messageSource: null,
+        channelEvent: {
+          kind: "member",
+          memberId: profile.id,
+          memberName: profile.username,
+          actorName: profile.username,
+        },
+        threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: null },
+      }),
+    );
+    const account = mount(true, true, {
+      additionalProfiles: people,
+      additionalPosts: [second, first],
+    });
+    const button = await screen.findByRole("button", { name: "@bob" });
+    expect(button.closest("article")?.dataset.postId).toBe(first.id);
+    await act(async () => button.focus());
+    async function refresh(posts: LocalPost[]) {
+      account.readChannelWindow.mockResolvedValue({
+        posts,
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      });
+      await act(async () => account.notifyChannelHistoryChanged(general));
+    }
+    if (change === "second disappears") {
+      await refresh([first]);
+      await vi.waitFor(() => expect(button.isConnected).toBe(false));
+      expect(document.activeElement).toBe(
+        screen.getByRole("article", { name: "System event" }),
+      );
+      await refresh([third, first]);
+      const cam = await screen.findByRole("button", { name: "@cam" });
+      expect(cam.closest("article")?.dataset.postId).toBe(first.id);
+      return;
+    }
+    await refresh([
+      second,
+      {
+        ...first,
+        threadSummary: {
+          replyCount: 1,
+          lastReplyAt: 500,
+          participantIds: null,
+        },
+      },
+    ]);
+    await vi.waitFor(() => expect(button.isConnected).toBe(false));
+    const person = screen.getByRole("button", { name: "@bob" });
+    expect(person.closest("article")?.dataset.postId).toBe(second.id);
+    expect(document.activeElement).toBe(person);
+  },
+);
+
 test.each(["third addition", "pin", "group split"] as const)(
   "an event profile and keyboard focus survive a %s in the live history",
   async (change) => {
@@ -1467,15 +1537,9 @@ test.each(["third addition", "pin", "group split"] as const)(
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(document.activeElement).toBe(close);
     fireEvent.click(close);
-    if (split) {
+    if (change !== "third addition") {
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "and 2 others" }),
-      );
-      return;
-    }
-    if (change === "pin") {
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "@bob" }),
+        screen.getByRole("button", { name: `@${profile.username}` }),
       );
       return;
     }

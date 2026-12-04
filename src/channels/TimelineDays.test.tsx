@@ -38,7 +38,7 @@ function timeline(
   options?: Partial<
     Pick<
       Parameters<typeof TimelineDays>[0],
-      "timeZone" | "author" | "boundary" | "unreadId"
+      "timeZone" | "author" | "boundary" | "groupStarts"
     >
   >,
 ) {
@@ -95,7 +95,9 @@ test("starts after the exact threshold, local day, and a supplied separator", ()
   rerender(timeline(rows, { boundary, timeZone: "America/Los_Angeles" }));
   expect(continued()).toEqual([false, true, true, false, false, true]);
   expect(followed()).toEqual([true, true, false, false, true, false]);
-  rerender(timeline(rows, { boundary, unreadId: "below threshold" }));
+  rerender(
+    timeline(rows, { boundary, groupStarts: new Set(["below threshold"]) }),
+  );
   expect(continued()).toEqual([false, false, false, false, false, true]);
   expect(followed()).toEqual([false, false, false, false, true, false]);
 });

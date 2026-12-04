@@ -1047,7 +1047,7 @@ function ThreadContent({
             messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
             locale={locale}
             author={resolve}
-            unreadId={firstUnread ?? live.marker}
+            groupStarts={new Set([firstUnread ?? live.marker])}
             unknownDate={text.unknownDate}
             boundary={
               !waitingForReplies && !deletedRoot
