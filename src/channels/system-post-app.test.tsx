@@ -479,7 +479,11 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
     const open = vi.mocked(openAccountRestConnection);
     try {
       await lookupStarted.promise;
-      expect(open).not.toHaveBeenCalled();
+      if (usesMacOSOverlay)
+        await waitFor(() =>
+          expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser),
+        );
+      else expect(open).not.toHaveBeenCalled();
       selected = nested;
       if (outcome === "old lookup failed")
         await act(async () => releaseLookup.resolve());
@@ -519,12 +523,16 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
       await act(async () => releaseLookup.resolve());
     }
     expect(open.mock.calls.filter(([url]) => url === nested)).toEqual(
-      outcome === "signed-out peer" ? [] : [[nested, otherUser]],
+      outcome === "signed-out peer" && !usesMacOSOverlay
+        ? []
+        : [[nested, otherUser]],
     );
     expect(open.mock.calls.filter(([url]) => url === base)).toEqual(
       usesMacOSOverlay && outcome !== "old lookup failed" ? [[base, user]] : [],
     );
-    expect(account.close).not.toHaveBeenCalled();
+    expect(account.close).toHaveBeenCalledTimes(
+      usesMacOSOverlay && outcome === "signed-out peer" ? 1 : 0,
+    );
   },
 );
 
@@ -563,14 +571,15 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     });
     const open = vi.mocked(openAccountRestConnection);
     type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+    const oldPeer = { ...account, close: vi.fn().mockResolvedValue(undefined) };
     open.mockImplementation(async (url, id) => {
+      if (url === nested && id === otherUser)
+        return oldPeer as unknown as Connection;
       return (url === base && id === user
         ? retired
         : account) as unknown as Connection;
     });
-    await waitFor(() =>
-      expect(open).toHaveBeenCalledExactlyOnceWith(base, user),
-    );
+    await waitFor(() => expect(open).toHaveBeenCalledWith(base, user));
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
     expect(acks).toEqual([]);
     if (changedServer) {
@@ -580,7 +589,10 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     await act(async () => inbox.resolve());
 
     expect(retired.readJoinedTeams).not.toHaveBeenCalled();
+    const peerCalls =
+      changedServer && usesMacOSOverlay ? [[nested, otherUser]] : [];
     expect(open.mock.calls).toEqual([
+      ...peerCalls,
       [base, user],
       [latestServer, latestUser],
     ]);
@@ -602,7 +614,8 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
     );
     expect(readLaunch).toHaveBeenCalledTimes(2);
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2 + peerCalls.length);
+    expect(oldPeer.close).toHaveBeenCalledTimes(peerCalls.length);
     expect(
       vi
         .mocked(invoke)
@@ -7257,19 +7270,24 @@ test.skipIf(!usesMacOSOverlay)(
     const { getDeviceLaunchContext } = await vi.importActual<
       typeof import("../mattermost/device-launch.ts")
     >("../mattermost/device-launch.ts");
+    const release = deferred();
     vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
-      if (url === base) throw "credential_storage_unavailable";
+      if (url === base) {
+        await release.promise;
+        throw "credential_storage_unavailable";
+      }
       return sessions.get(url) ?? null;
     });
     fixture({ launch: getDeviceLaunchContext });
-    await screen.findByText(
-      "Couldn’t read or save this device’s account data.",
-    );
     await waitFor(() =>
       expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
         nested,
         otherUser,
       ),
+    );
+    await act(async () => release.resolve());
+    await screen.findByText(
+      "Couldn’t read or save this device’s account data.",
     );
   },
 );

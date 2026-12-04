@@ -3,7 +3,10 @@ import {
   type PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
-import type { ChannelPostChange } from "./account-channel-events.ts";
+import {
+  type ChannelPostChange,
+  channelPostEventBatchSize,
+} from "./account-channel-events.ts";
 import {
   channelPostChange,
   type ChannelPostChange as StoredChange,
@@ -48,7 +51,7 @@ export async function applyPostEventHistory(
   signal.throwIfAborted();
   if (
     !isMattermostId(channelId) ||
-    addresses.length > 32 ||
+    addresses.length > channelPostEventBatchSize ||
     addresses.some(
       (row) =>
         row.channelId !== channelId ||

@@ -1699,7 +1699,7 @@ test("an unopened background account confirms the native route before receipts, 
     }
   });
   try {
-    pool.reconcile(["https://north.test", server], "https://north.test", true);
+    pool.reconcile(["https://north.test", server], "https://north.test");
     await vi.advanceTimersByTimeAsync(0);
     expect(receive).toBeDefined();
     expect(routeAllowed).toBe(false);

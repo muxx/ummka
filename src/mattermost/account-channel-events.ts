@@ -10,6 +10,8 @@ export type PostNotificationMetadata = {
   otherFile?: boolean;
 };
 
+export const channelPostEventBatchSize = 32;
+
 export type ChannelPostChange = {
   channelId: string;
   postId: string;
