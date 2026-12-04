@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { atDirectoryStep } from "../mattermost/account-directory-error.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import { createReadStateChecks } from "./read-state-checks.ts";
 
@@ -107,4 +108,27 @@ test("a replacement reconnect acquires the same team queue while the retired ret
     owner.abort();
     await reconnect.catch(() => {});
   }
+});
+
+test("a superseded roster and a transient signed directory step retry without another socket notice", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  const report = vi.fn();
+  const check = createReadStateChecks(owner.signal, (task) => task(), report);
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockImplementationOnce(() =>
+      atDirectoryStep("teams", async () => {
+        throw new ResponseError(new Response(null, { status: 503 }));
+      }),
+    )
+    .mockResolvedValueOnce(true);
+  await check("teamDirectory", read, owner.signal);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(report).not.toHaveBeenCalled();
+  owner.abort();
 });

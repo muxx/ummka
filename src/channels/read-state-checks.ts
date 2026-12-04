@@ -1,5 +1,8 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
+import {
+  directoryErrorCause,
+  releaseErrorBody,
+} from "../mattermost/account-directory-error.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
 import { temporaryHistoryFailure } from "./workspace-data.ts";
@@ -47,29 +50,39 @@ export function createReadStateChecks(
     const attempt: Attempt = { controller: new AbortController() };
     const active = AbortSignal.any([owner, attempt.controller.signal]);
     pending.set(key, attempt);
+    function retry(error: unknown, delay: number) {
+      if (pending.get(key) !== attempt) return;
+      attempt.timer = setTimeout(
+        () => {
+          void afterPending(() =>
+            check(active, Math.min(30_000, delay * 2)),
+          ).catch((cause) => {
+            if (!active.aborted) report(cause);
+          });
+        },
+        retryDelay(error, delay),
+      );
+    }
     async function check(signal: AbortSignal, delay: number): Promise<void> {
       if (pending.get(key) !== attempt) return;
       try {
         signal.throwIfAborted();
-        await waitForActiveRead(signal, read(signal));
-      } catch (error) {
+        const published = await waitForActiveRead(signal, read(signal));
+        signal.throwIfAborted();
+        // An ordered SQLite publication returns false if another reservation replaced it.
+        if (published === false) {
+          retry(undefined, delay);
+          return;
+        }
+      } catch (failure) {
+        const error = directoryErrorCause(failure);
         if (attempt.controller.signal.aborted) {
           if (error instanceof ResponseError) releaseErrorBody(error);
           return;
         }
         if (!signal.aborted && temporaryHistoryFailure(error)) {
           if (error instanceof ResponseError) releaseErrorBody(error);
-          if (pending.get(key) !== attempt) return;
-          attempt.timer = setTimeout(
-            () => {
-              void afterPending(() =>
-                check(active, Math.min(30_000, delay * 2)),
-              ).catch((cause) => {
-                if (!active.aborted) report(cause);
-              });
-            },
-            retryDelay(error, delay),
-          );
+          retry(error, delay);
           return;
         }
         if (pending.get(key) === attempt) pending.delete(key);
@@ -81,7 +94,7 @@ export function createReadStateChecks(
           releaseErrorBody(error);
           return;
         }
-        throw error;
+        throw failure;
       }
       if (pending.get(key) === attempt) pending.delete(key);
     }

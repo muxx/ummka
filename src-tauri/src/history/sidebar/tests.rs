@@ -141,7 +141,9 @@ fn membership_loss_and_new_logins_invalidate_outstanding_loads() {
     save(&mut db, OTHER, &rows);
     let excluded = db.begin_sidebar_load(TEAM).unwrap().unwrap();
     teams(&mut db, &[OTHER]);
-    assert_eq!(db.read_sidebar(TEAM).unwrap(), None);
+    let mut offline = open(root.path());
+    assert_eq!(offline.read_sidebar(TEAM).unwrap(), None);
+    assert_eq!(offline.read_sidebar(OTHER).unwrap().unwrap().data, rows);
     teams(&mut db, &[TEAM, OTHER]);
     assert!(!db.store_sidebar(excluded, &rows).unwrap());
     let old = db.begin_sidebar_load(OTHER).unwrap().unwrap();

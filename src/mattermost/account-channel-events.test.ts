@@ -109,6 +109,20 @@ test.each([403, 404, 503])(
       release = deferred<void>(),
       retryStarted = deferred<void>(),
       releaseRetry = deferred<void>();
+    const joined = status === 403 ? [team] : [team, denied];
+    const roster = vi
+      .spyOn(directory, "loadAccountDirectory")
+      .mockResolvedValue({
+        teams: joined.map((id) => ({
+          team: { id, name: id, displayName: id, deleteAt: 0 },
+          membership: { teamId: id, userId, deleteAt: 0 },
+        })),
+        preferences: [],
+        formattingBarHidden: { post: false, comment: false, edit: false },
+        emojiTone: "default",
+        recentSchedule: null,
+      });
+    let storedTeams = [team, denied];
     const acknowledgements: string[] = [];
     vi.mocked(invoke)
       .mockImplementation(async (op, args) => {
@@ -131,6 +145,13 @@ test.each([403, 404, 503])(
             return (args as { channels: string[] | null }).channels === null
               ? { [team]: [], [denied]: [] }
               : { [team]: (args as { channels: string[] }).channels };
+          case "begin_team_directory_load":
+            return 15;
+          case "store_team_directory":
+            storedTeams = (args as { teams: { id: string }[] }).teams.map(
+              (team) => team.id,
+            );
+            return true;
           case "begin_sidebar_load":
           case "begin_channel_member_load":
             return 1;
@@ -251,6 +272,8 @@ test.each([403, 404, 503])(
         expect(acknowledgements).toEqual(["read", "next"]),
       );
       expect(catalog.mock.calls.map((call) => call[2])).toEqual([denied]);
+      expect(roster).toHaveBeenCalledTimes(status === 503 ? 0 : 1);
+      expect(storedTeams).toEqual(joined);
       const next = {
         kind: "ownReadChange",
         scope: "teamThreads",

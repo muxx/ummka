@@ -34,7 +34,10 @@ import {
   type PublicationFields,
   type StoredPostFile,
 } from "./account-delivery.ts";
-import { atDirectoryStep } from "./account-directory-error.ts";
+import {
+  atDirectoryStep,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
 import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
@@ -2805,6 +2808,36 @@ export async function openAccountRestConnection(
           { rid, preferred: teamId, channels },
         );
         active.throwIfAborted();
+        async function reconcileTeam(
+          id: string,
+          signal: AbortSignal,
+        ): Promise<void> {
+          try {
+            await sidebarReadsFor(accountLifetime.signal, id).passive(
+              signal,
+              async (current) => {
+                if (!(await refreshTeamSidebar(id, current))) return;
+                const stored = await readTeamSidebar(id);
+                current.throwIfAborted();
+                publish(personalReadReceipts(stored));
+              },
+            );
+          } catch (error) {
+            if (
+              !(error instanceof ResponseError) ||
+              ![403, 404].includes(error.response.status)
+            )
+              throw error;
+            releaseErrorBody(error);
+            // Only a signed roster can distinguish a departure from a refusal
+            // of one of the catalog's component requests.
+            await check(
+              "teamDirectory",
+              (current) => api.refreshJoinedTeams(current),
+              signal,
+            );
+          }
+        }
         const checks =
           channels === null
             ? Object.keys(targets)
@@ -2812,16 +2845,7 @@ export async function openAccountRestConnection(
                 .map((id) =>
                   check(
                     "team/" + id,
-                    (signal) =>
-                      sidebarReadsFor(accountLifetime.signal, id).passive(
-                        signal,
-                        async (active) => {
-                          if (!(await refreshTeamSidebar(id, active))) return;
-                          const stored = await readTeamSidebar(id);
-                          active.throwIfAborted();
-                          publish(personalReadReceipts(stored));
-                        },
-                      ),
+                    (current) => reconcileTeam(id, current),
                     active,
                   ),
                 )
