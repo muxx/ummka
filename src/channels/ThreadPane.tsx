@@ -1532,7 +1532,11 @@ class ThreadFeed extends Component<FeedProps> {
       !isTimelineScrollPosition(pane, this.lastViewport)
     )
       return this.capturePlace(preserveFirstReply);
-    if (preserveFirstReply && !saved.id) {
+    if (
+      preserveFirstReply &&
+      !saved.id &&
+      !visibleCardPart(pane, saved.fragment)
+    ) {
       const first = this.capturePlace(true);
       if (first?.id) return { ...first, atEnd: saved.atEnd };
     }
@@ -1607,10 +1611,7 @@ class ThreadFeed extends Component<FeedProps> {
       pane.querySelector<HTMLElement>(
         `[data-post-id="${CSS.escape(place.id)}"],[data-local-id="${CSS.escape(place.id)}"]`,
       );
-    const part =
-      place.fragment && pane.contains(place.fragment.row)
-        ? visibleCardPart(place.fragment)
-        : undefined;
+    const part = visibleCardPart(pane, place.fragment);
     const anchor = part?.node ?? row;
     if (anchor) {
       this.lastCorrection = restoreTimelineAnchor(

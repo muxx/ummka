@@ -2218,7 +2218,7 @@ test.each([
   },
 );
 
-test.each(["live end", "root", "reply"] as const)(
+test.each(["live end", "root", "reply", "root during count update"] as const)(
   "removing a published image above the reading line preserves the %s",
   async (reading) => {
     const fits = new Map<Element, ResizeObserverCallback>();
@@ -2235,7 +2235,8 @@ test.each(["live end", "root", "reply"] as const)(
         disconnect() {}
       },
     );
-    const account = mount(true);
+    const { account, deliver } = liveWorkspace();
+    const inRoot = reading.startsWith("root");
     const bytes = deferred<null>();
     const show = new Set<() => void>();
     vi.stubGlobal(
@@ -2273,8 +2274,10 @@ test.each(["live end", "root", "reply"] as const)(
     };
     account.readThreadPage.mockResolvedValue({
       ...page,
-      root: reading === "root" ? { ...root, ...card } : root,
-      replies: [reading === "root" ? reply : { ...reply, ...card }],
+      root: inRoot
+        ? { ...root, ...card, replyCount: 1, lastReplyAt: 200 }
+        : root,
+      replies: [inRoot ? reply : { ...reply, ...card }],
     });
     fireEvent.click(
       await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
@@ -2323,7 +2326,16 @@ test.each(["live end", "root", "reply"] as const)(
     );
     vi.spyOn(replyRow, "getBoundingClientRect").mockImplementation(
       () =>
-        new DOMRect(0, reading === "root" ? 900 : -pane.scrollTop, 400, 1300),
+        new DOMRect(
+          0,
+          inRoot
+            ? reading === "root during count update" && !picture.isConnected
+              ? 800 - pane.scrollTop
+              : 900
+            : -pane.scrollTop,
+          400,
+          1300,
+        ),
     );
     fireEvent.scroll(pane);
     act(() => {
@@ -2332,6 +2344,28 @@ test.each(["live end", "root", "reply"] as const)(
     await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
     await act(async () => bytes.resolve(null));
     expect(picture.isConnected).toBe(false);
+    if (reading === "root during count update") {
+      expect(footerTop()).toBe(-300);
+      const next = {
+        ...reply,
+        id: liveReply.postId,
+        createAt: 300,
+        updateAt: 300,
+        userId: foreign,
+        message: "Reply during card resize",
+      };
+      account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+      account.readThreadPage.mockResolvedValue({
+        ...page,
+        root: { ...root, ...card, replyCount: 2, lastReplyAt: 300 },
+        replies: [reply, next],
+      });
+      await deliver(liveReply);
+      await thread.findByText(next.message);
+      expect(pane.querySelector(".thread-count")?.textContent).toBe(
+        "2 replies",
+      );
+    }
     const resized = fits.get(cardElement);
     if (!resized) throw Error("Card should be observed");
     act(() =>

@@ -659,7 +659,7 @@ class TimelineScroller extends Component<ScrollProps> {
         reading = { node: row, offset: anchor.offset };
         break;
       }
-      reading = visibleCardPart(fragment);
+      reading = visibleCardPart(pane, fragment);
       if (reading) break;
       // When the visible fragment is gone, preserve the next visible post.
       originalRow = { node: row, offset: anchor.offset };

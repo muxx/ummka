@@ -69,7 +69,8 @@ export function captureCardFragment(
   if (parts.length) return { row, parts };
 }
 
-export function visibleCardPart(fragment: ReadingFragment) {
+export function visibleCardPart(pane: HTMLElement, fragment?: ReadingFragment) {
+  if (!fragment || !pane.contains(fragment.row)) return;
   return fragment.parts.find(
     ({ node, offset }) =>
       fragment.row.contains(node) &&
