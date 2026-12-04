@@ -467,8 +467,12 @@ export function createTimelineReader(
     for (const direction of ["older", "newer"] as const) {
       const boundary = next.page?.[direction];
       if (
-        boundary?.kind !== "more" ||
-        boundary.postId !== edges[direction]?.postId
+        (boundary?.kind !== "more" ||
+          boundary.postId !== edges[direction]?.postId) &&
+        !(
+          direction === "older" &&
+          next.page?.gapsBefore?.includes(edges[direction]?.postId ?? "")
+        )
       )
         delete edges[direction];
     }
@@ -648,7 +652,8 @@ export function createTimelineReader(
         } else if (result.status === "missing") {
           // A background count read may outlive its paging cursor. The
           // displayed window now follows the ordinary live reading position.
-          if (savedWasShown) changed = true;
+          if (savedWasShown || page.gapsBefore?.includes(postId))
+            changed = true;
           else clearPage("unavailable");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
@@ -1048,8 +1053,12 @@ export function createTimelineReader(
       const boundary = state.page?.[direction];
       if (
         online === undefined ||
-        boundary?.kind !== "more" ||
-        boundary.postId !== postId ||
+        ((boundary?.kind !== "more" || boundary.postId !== postId) &&
+          !(
+            online &&
+            direction === "older" &&
+            state.page?.gapsBefore?.includes(postId)
+          )) ||
         (pending && pending.request !== "channel")
       )
         return;

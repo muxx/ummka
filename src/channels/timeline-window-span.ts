@@ -5,8 +5,11 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 
-export function visitedBlockScope(previous?: LocalChannelWindow) {
-  return previous?.gapsBefore?.length
+export function visitedBlockScope(
+  previous?: LocalChannelWindow,
+  disconnected = false,
+) {
+  return previous && (disconnected || previous.gapsBefore?.length)
     ? { visitedPosts: previous.posts.map((post) => post.id) }
     : {};
 }
@@ -22,7 +25,11 @@ export async function readVisitedSpan(
 ): Promise<LocalChannelWindow> {
   if (!previous?.posts.length || !page.posts.length) return page;
   const mounted = new Set(page.posts.map((post) => post.id));
-  const blocks = visitedBlockScope(previous);
+  const blocks = visitedBlockScope(
+    previous,
+    Boolean(page.gapsBefore?.length) ||
+      !previous.posts.some((row) => mounted.has(row.id)),
+  );
   const disjoint = Boolean(blocks.visitedPosts);
   let result = page;
   for (const direction of ["newer", "older"] as const) {

@@ -333,10 +333,18 @@ export async function readTimelineEdge(
   visible: readonly string[] = [],
 ): Promise<EdgeResult> {
   signal.throwIfAborted();
+  const gapIndex =
+    direction === "older" && current.gapsBefore?.includes(edgeId)
+      ? current.posts.findIndex((post) => post.id === edgeId)
+      : -1;
+  const gap = gapIndex >= 0;
   const edge = current[direction];
-  const boundary =
-    direction === "older" ? current.posts.at(-1) : current.posts[0];
-  if (edge.kind !== "more" || edge.postId !== edgeId || !boundary)
+  const boundary = gap
+    ? current.posts[gapIndex]
+    : direction === "older"
+      ? current.posts.at(-1)
+      : current.posts[0];
+  if (!boundary || (!gap && (edge.kind !== "more" || edge.postId !== edgeId)))
     return { status: "unavailable" };
   const scope = { channelId, collapsedThreads };
   // The pane can show more than twenty short messages. Keep the whole
@@ -372,13 +380,19 @@ export async function readTimelineEdge(
     page?.posts.findIndex(
       (p) => p.id === boundary.id && p.channelId === channelId,
     ) ?? -1;
+  const known = gap ? new Set(current.posts.map((post) => post.id)) : undefined;
   const advanced = (page: LocalChannelWindow | null) => {
     const index = anchorIndex(page);
+    if (!page || index < 0) return false;
+    if (known) {
+      const lower = current.posts[gapIndex + 1]?.id;
+      return page.posts
+        .slice(index + 1)
+        .some((post) => post.id === lower || !known.has(post.id));
+    }
     return (
-      page &&
-      index >= 0 &&
-      (page[direction].kind === "end" ||
-        (direction === "older" ? index < page.posts.length - 1 : index > 0))
+      page[direction].kind === "end" ||
+      (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
   const cached = await connection.readChannelWindow(query);

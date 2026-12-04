@@ -473,6 +473,96 @@ test("paging the outer block fetches its missing neighbor before showing unrelat
   ]);
   expect(result.page.older).toEqual({ kind: "more", postId: id(27) });
 });
+test("the live projection retains surviving blocks across recent-window replacement and deletion, and pages inside the gap", async () => {
+  const prior = Array.from({ length: 120 }, (_, i) => 200 - i);
+  const recent = Array.from({ length: 60 }, (_, i) => 300 - i);
+  let blocks = [recent, prior, [10, 9]];
+  const scope = { channelId: id(20), collapsedThreads: true };
+  const signal = new AbortController().signal;
+  const previous = page(prior, 80);
+  const native = {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor: vi.fn(),
+    refreshChannelHistory: vi.fn(async () => {
+      blocks = [
+        [...recent, ...Array.from({ length: 40 }, (_, i) => 240 - i), ...prior],
+        [10, 9],
+      ];
+      return { kind: "applied" as const };
+    }),
+    readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
+      if (q.kind === "latest")
+        return page(
+          blocks[0].slice(0, q.limit),
+          blocks[0][q.limit] ?? (blocks[0].length ? 240 : 48),
+        );
+      if (q.kind === "aroundFirst") {
+        const first = blocks
+          .flat()
+          .filter((n) => q.candidates.includes(id(n)))
+          .at(-1);
+        return first ? page([first]) : null;
+      }
+      if (q.kind !== "around") throw Error("Unexpected query");
+      const anchor = Number(q.postId);
+      const group = blocks.find((b) => b.includes(anchor));
+      if (!group) return null;
+      const included = blocks.filter(
+        (b) => b === group || b.some((n) => q.visitedPosts?.includes(id(n))),
+      );
+      const rows = included.flat();
+      const at = rows.indexOf(anchor),
+        first = Math.max(0, at - q.newer),
+        last = at + 1 + q.older;
+      const slice = rows.slice(first, last);
+      const outer = included.find((b) => b.includes(slice[slice.length - 1]));
+      if (!outer) throw Error("Missing outer block");
+      const end = outer.includes(81) ? 80 : outer.includes(241) ? 240 : null;
+      const view = page(slice, rows[last] ?? end);
+      if (first) view.newer = { kind: "more", postId: id(rows[first - 1]) };
+      view.gapsBefore = included
+        .slice(0, -1)
+        .map((b) => b[b.length - 1])
+        .filter((n) => slice.includes(n) && slice.at(-1) !== n)
+        .map(id);
+      return view;
+    }),
+  };
+  const replaced = (
+    await readCommittedTimeline(native, scope, "latest", signal, previous)
+  ).page;
+  if (!replaced) throw Error("Lost visited rows");
+  expect(replaced.posts.map((p) => Number(p.id))).toEqual([
+    ...recent,
+    ...prior,
+  ]);
+  expect(replaced.gapsBefore).toEqual([id(241)]);
+  expect(replaced.older).toEqual({ kind: "more", postId: id(80) });
+  const loaded = await readTimelineEdge(
+    native,
+    scope.channelId,
+    true,
+    replaced,
+    "older",
+    id(241),
+    true,
+    signal,
+  );
+  expect(native.refreshChannelHistory).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ kind: "before", postId: id(241) }),
+    signal,
+  );
+  if (loaded.status !== "ready") throw Error("Unfilled gap");
+  expect(loaded.page.posts.map((p) => Number(p.id))).toEqual(blocks[0]);
+  expect(loaded.page.gapsBefore ?? []).toEqual([]);
+  blocks = [[], prior, [10, 9]];
+  const remaining = (
+    await readCommittedTimeline(native, scope, "latest", signal, replaced)
+  ).page;
+  expect(remaining?.posts.map((p) => Number(p.id))).toEqual(prior);
+  expect(remaining?.older).toEqual({ kind: "more", postId: id(80) });
+});
+
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {
   const current = page([12, 11], 10),
     expanded = page([12, 11, 10, 9]);

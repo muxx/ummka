@@ -1417,6 +1417,48 @@ test.each([
   },
 );
 
+test("scrolling across a visible interior gap pages online and keeps offline history readable", () => {
+  const history = {
+    ...page(post("upper", 20), post("lower", 10)),
+    gapsBefore: ["upper"],
+  };
+  const load = vi.fn();
+  const view = (offline: boolean) => (
+    <ChannelTimeline
+      {...base}
+      offline={offline}
+      page={history}
+      onReadEdge={load}
+    />
+  );
+  const { rerender } = render(view(true));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const gap = screen.getByText(
+    "History between these messages hasn’t loaded yet.",
+  );
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 200),
+  );
+  vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 80, 500, 25),
+  );
+  setTimelineScrollTop(pane, 450);
+  fireEvent.scroll(pane);
+  pane.scrollTop = 420;
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  rerender(view(false));
+  setTimelineScrollTop(pane, 410);
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  pane.scrollTop = 390;
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+});
 test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
   const history = page(post("first", 10), post("last", 20));
   history.older = { kind: "more", postId: "before" };

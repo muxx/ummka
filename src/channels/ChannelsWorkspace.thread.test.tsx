@@ -4407,7 +4407,7 @@ test("a removed published row closes its open action", async () => {
   Object.defineProperty(pane, "clientHeight", { value: 100 });
   fireEvent.click(origin);
   expect(screen.getByRole("dialog", { name: "Message actions" })).toBeTruthy();
-  account.readChannelWindow.mockResolvedValueOnce({
+  account.readChannelWindow.mockResolvedValue({
     posts: [],
     older: { kind: "end" },
     newer: { kind: "end" },

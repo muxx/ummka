@@ -24,22 +24,44 @@ export async function readCommittedTimeline(
       localHistoryWindowLimit,
       Math.max(channelPageSize, previous?.posts.length ?? 0),
     );
-    const blocks = visitedBlockScope(previous);
     let page = await account.readChannelWindow({
       ...scope,
       kind: "latest",
-      limit: blocks.visitedPosts ? 1 : limit,
+      limit,
     });
-    if (blocks.visitedPosts && page?.posts[0]) {
-      signal.throwIfAborted();
-      page = await account.readChannelWindow({
-        ...scope,
-        kind: "around",
-        postId: page.posts[0].id,
-        ...blocks,
-        newer: 0,
-        older: limit - 1,
-      });
+    signal.throwIfAborted();
+    if (previous?.posts.length) {
+      const current = new Set(page?.posts.map((row) => row.id));
+      const blocks = visitedBlockScope(
+        previous,
+        !previous.posts.some((row) => current.has(row.id)),
+      );
+      if (blocks.visitedPosts) {
+        const newest = page?.posts[0];
+        // SQLite can retain an empty recent block after deletion. Locate a
+        // surviving member of the visit using its current database order.
+        const first =
+          newest ??
+          (
+            await account.readChannelWindow({
+              ...scope,
+              kind: "aroundFirst",
+              candidates: blocks.visitedPosts,
+              newer: 0,
+              older: 0,
+            })
+          )?.posts[0];
+        signal.throwIfAborted();
+        if (first)
+          page = await account.readChannelWindow({
+            ...scope,
+            kind: "around",
+            postId: first.id,
+            ...blocks,
+            newer: newest ? 0 : limit - 1,
+            older: newest ? limit - 1 : 0,
+          });
+      }
     }
     return {
       page: page

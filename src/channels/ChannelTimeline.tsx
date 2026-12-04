@@ -51,6 +51,7 @@ import {
   type TimelineViewport,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
 import "./timeline.css";
 
 const copy = {
@@ -216,26 +217,40 @@ class TimelineScroller extends Component<ScrollProps> {
         ? pane.scrollTop
         : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
     const edge = this.props.page?.[direction];
-    if (distance > threshold || edge?.kind !== "more") {
+    let postId =
+      distance <= threshold && edge?.kind === "more" ? edge.postId : undefined;
+    if (!postId && this.props.page?.gapsBefore?.length) {
+      const frame = pane.getBoundingClientRect();
+      const markers = pane.querySelectorAll<HTMLElement>("[data-history-gap]");
+      for (const marker of markers) {
+        const rect = marker.getBoundingClientRect();
+        if (rect.height && rect.bottom > frame.top && rect.top < frame.bottom) {
+          postId = marker.dataset.historyGap;
+          break;
+        }
+      }
+    }
+    if (!postId) {
       if (!inputTarget) this.lastScrollEdge = undefined;
       return;
     }
+    if (inputTarget && !chainsToChannel(pane, inputTarget, direction)) return;
+    if (this.props.page?.gapsBefore?.includes(postId)) direction = "older";
     if (
-      this.props.edgeReads[direction] ||
+      this.props.edgeReads[direction]?.postId === postId ||
       edgeLoading(this.props.edgeReads) ||
-      (inputTarget
-        ? !chainsToChannel(pane, inputTarget, direction)
-        : this.lastScrollEdge?.direction === direction &&
-          this.lastScrollEdge.postId === edge.postId)
+      (!inputTarget &&
+        this.lastScrollEdge?.direction === direction &&
+        this.lastScrollEdge.postId === postId)
     )
       return;
-    this.lastScrollEdge = { direction, postId: edge.postId };
+    this.lastScrollEdge = { direction, postId };
     const focusedEdge = document.activeElement?.closest<HTMLElement>(
       `[data-channel-edge="${direction}"]`,
     );
     if (focusedEdge && pane.contains(focusedEdge))
       focusedEdge.focus({ preventScroll: true });
-    this.props.onAutoPage?.(direction, edge.postId);
+    this.props.onAutoPage?.(direction, postId);
   }
   private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();
@@ -937,7 +952,10 @@ export function ChannelTimeline({
   function boundary(direction: TimelineDirection) {
     const edge = page?.[direction];
     if (!edge || edge.kind === "end") return null;
-    const read = edgeReads[direction];
+    const read =
+      edge.kind === "more" && edgeReads[direction]?.postId === edge.postId
+        ? edgeReads[direction]
+        : undefined;
     const action =
       edge.kind === "more" && onReadEdge
         ? {
@@ -1101,7 +1119,32 @@ export function ChannelTimeline({
           {(post, continuation, hasContinuation, members) => (
             <Fragment key={post.localId ?? post.id}>
               {page?.gapsBefore?.includes(post.id) && (
-                <div className="timeline-gap">{text.gap}</div>
+                <div
+                  className="timeline-gap"
+                  data-history-gap={offline ? undefined : post.id}
+                >
+                  {edgeReads.older?.postId !== post.id ? (
+                    text.gap
+                  ) : edgeReads.older.status === "loading" ? (
+                    text.loading
+                  ) : (
+                    <>
+                      {historyPageError(
+                        locale,
+                        text.failed.older,
+                        edgeReads.older.reason,
+                      )}{" "}
+                      <button
+                        type="button"
+                        className="history-page-edge__action"
+                        disabled={offline || edgeLoading(edgeReads)}
+                        onClick={() => onReadEdge?.("older", post.id)}
+                      >
+                        {workspaceCopy[locale].retry}
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
