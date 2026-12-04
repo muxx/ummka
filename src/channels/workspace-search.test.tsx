@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
@@ -87,9 +88,13 @@ function Window({
   online = true,
   restricted = false,
   command = false,
+  originTeam = team,
+  drawerControls = false,
   membership = [team, other],
 }: {
   account: SearchAccount;
+  originTeam?: typeof team;
+  drawerControls?: boolean;
   membership?: readonly (typeof team)[];
   online?: boolean;
   restricted?: boolean;
@@ -98,7 +103,7 @@ function Window({
   const search = useWorkspaceSearch(
     {
       connection: account,
-      team,
+      team: originTeam,
       teamChoice: { teams: membership, select: vi.fn() },
       online,
       sessionIssue: vi.fn(),
@@ -132,6 +137,21 @@ function Window({
   return (
     <>
       {search.trigger}
+      {drawerControls && search.panel && (
+        <button
+          type="button"
+          onClick={() =>
+            search.collapse({ id: post, index: 0, scroll: 63, reveal: false })
+          }
+        >
+          Свернуть
+        </button>
+      )}
+      {drawerControls && search.resume && (
+        <button type="button" onClick={search.resume}>
+          К результатам
+        </button>
+      )}
       {command && (
         <button
           type="button"
@@ -177,6 +197,79 @@ async function submitSearch(terms: string) {
   fireEvent.click(within(form).getByRole("button", { name: "Найти" }));
   await screen.findByRole("button", { name: "Готово к выпуску" });
 }
+
+test("keeps an unsubmitted search with the account and originating team across workspace remounts", async () => {
+  const account = fixture();
+  const anotherAccount = fixture();
+  const view = render(<Window key="original" account={account} />);
+  const first = await open();
+  await changeScope(within(first.form), other.displayName);
+  fireEvent.change(first.input, { target: { value: "draft from:anya" } });
+  expect(fireEvent.keyDown(first.input, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(
+    <Window key="other-team" account={account} originTeam={other} />,
+  );
+  expect((await open()).input.value).toBe("");
+  view.rerender(<Window key="other-account" account={anotherAccount} />);
+  expect((await open()).input.value).toBe("");
+  view.rerender(<Window key="original-again" account={account} />);
+  const restored = await open();
+  expect(restored.input.value).toBe("draft from:anya");
+  await within(restored.form).findByRole("button", {
+    name: /Где искать.*Юг/,
+  });
+  fireEvent.change(restored.input, { target: { value: "" } });
+  fireEvent.click(
+    within(restored.form).getByRole("button", { name: "Закрыть поиск" }),
+  );
+  expect((await open()).input.value).toBe("");
+  expect(account.rememberTeamSearch).not.toHaveBeenCalled();
+  expect(account.readSearchTimezone).not.toHaveBeenCalled();
+  expect(account.readPostSearchPage).not.toHaveBeenCalled();
+});
+
+test("resumes the same page and row without running the search again", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск");
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+  expect(screen.queryByRole("button", { name: "Готово к выпуску" })).toBeNull();
+  const editor = await open();
+  fireEvent.change(editor.input, { target: { value: "новый черновик" } });
+  fireEvent.click(
+    within(editor.form).getByRole("button", { name: "Закрыть поиск" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  const row = await screen.findByRole("button", { name: "Готово к выпуску" });
+  expect(document.activeElement).toBe(row);
+  expect(row.closest(".search-result-list")?.scrollTop).toBe(63);
+  expect(account.rememberTeamSearch).toHaveBeenCalledOnce();
+  expect(account.readSearchTimezone).toHaveBeenCalledOnce();
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Закрыть поиск" }));
+  expect(screen.queryByRole("button", { name: "К результатам" })).toBeNull();
+  expect((await open()).input.value).toBe("");
+});
+
+test("a pending page can revoke rows while the results are collapsed", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск");
+  const pending =
+    deferred<Awaited<ReturnType<typeof account.readPostSearchPage>>>();
+  account.readPostSearchPage.mockReturnValueOnce(pending.promise);
+  fireEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+  await act(async () =>
+    pending.reject(new ResponseError(new Response(null, { status: 403 }))),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  await screen.findByText("Эти результаты больше недоступны.");
+  expect(screen.queryByRole("button", { name: "Готово к выпуску" })).toBeNull();
+  expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+  expect(account.rememberTeamSearch).toHaveBeenCalledOnce();
+});
 
 test("marks only the displayed result's words and exposes thread context without rendering server markup", async () => {
   const account = fixture();

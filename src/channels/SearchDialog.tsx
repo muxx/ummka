@@ -196,7 +196,7 @@ export function SearchDialog({
   language: EntryLanguage;
   close: () => void;
   submit: (query: SearchInput, removed: readonly string[]) => void;
-  retainedDraft?: RefObject<SearchDraft | null>;
+  retainedDraft: RefObject<SearchDraft | null>;
   pending: boolean;
   issue: string | null;
 }) {
@@ -224,11 +224,7 @@ export function SearchDialog({
     setRemoved(changed.removed);
   }, [singleScope, chosenScope, team, terms]);
   useLayoutEffect(() => {
-    if (!retainedDraft) return;
     retainedDraft.current = { terms, scope, kind, removed };
-    return () => {
-      retainedDraft.current = null;
-    };
   }, [retainedDraft, terms, scope, kind, removed]);
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -325,6 +321,17 @@ export function SearchDialog({
                   setRemoved([]);
                 }}
                 onKeyDown={(e) => {
+                  if (
+                    e.key === "Escape" &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    // A native search input in Chromium clears its value on Escape.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    close();
+                    return;
+                  }
                   if (
                     e.key === "Enter" &&
                     (e.nativeEvent.isComposing || e.keyCode === 229)

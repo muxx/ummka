@@ -4,6 +4,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -49,6 +50,24 @@ const isAvailableScope = (
   teamId === null ? teams.length > 1 : teams.some(({ id }) => id === teamId);
 
 type SearchEdit = { removed: readonly string[]; focus?: SearchPanelFocus };
+// Team workspaces can remount while the same signed connection remains open.
+const drafts = new WeakMap<
+  SearchAccount,
+  Map<string, { current: SearchDraft | null }>
+>();
+function teamSearchDraft(account: SearchAccount, teamId: string) {
+  let teams = drafts.get(account);
+  if (!teams) {
+    teams = new Map();
+    drafts.set(account, teams);
+  }
+  let draft = teams.get(teamId);
+  if (!draft) {
+    draft = { current: null };
+    teams.set(teamId, draft);
+  }
+  return draft;
+}
 type SearchOwner = "dialog" | "results";
 type SearchSource = Extract<ResultSource, { kind: "search" }>;
 type RestoredSearchRow = {
@@ -128,7 +147,6 @@ export function useWorkspaceSearch(
         query: SearchInput;
         result: SearchSession | null;
         policyKey: string;
-        draft?: SearchDraft;
       } & SearchEdit)
     | null
   >(null);
@@ -160,8 +178,11 @@ export function useWorkspaceSearch(
       !isAvailableScope(knownTeams, entry.query.scope?.id ?? null),
   );
   const canChooseResultScope = allTeams && knownTeams && knownTeams.length > 1;
-  const retainDraft = lostScope && knownTeams?.length === 1;
-  const retainedDraft = useRef<SearchDraft | null>(null);
+  const retainedDraft = useMemo(
+    () => teamSearchDraft(connection, team.id),
+    [connection, team.id],
+  );
+  const [collapsed, setCollapsed] = useState(false);
   useEffect(() => () => teamRead.current?.token.abort(), []);
   useEffect(() => {
     const previous = teamRead.current;
@@ -244,6 +265,7 @@ export function useWorkspaceSearch(
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
     previousPolicy.current = policyKey;
+    setCollapsed(false);
     setRestore(null);
     if (result.current) stop();
     request.current?.token.abort();
@@ -265,9 +287,6 @@ export function useWorkspaceSearch(
     [],
   );
   function closeDialog() {
-    const draft = retainedDraft.current;
-    if (retainDraft && draft)
-      setEntry((current) => (current ? { ...current, draft } : current));
     if (request.current?.owner === "dialog") {
       request.current.token.abort();
       request.current = null;
@@ -279,16 +298,15 @@ export function useWorkspaceSearch(
     else trigger.current?.focus();
     setForm(null);
   }
-  function clearResultSource() {
-    navigation.cancelOpening();
-    setRestore(null);
-  }
   function abandonDestination() {
-    clearResultSource();
+    navigation.cancelOpening();
     clearPosition();
   }
   function leaveResults() {
-    clearResultSource();
+    retainedDraft.current = null;
+    setCollapsed(false);
+    navigation.cancelOpening();
+    setRestore(null);
     request.current?.token.abort();
     request.current = null;
     setPending(null);
@@ -317,11 +335,12 @@ export function useWorkspaceSearch(
     navigation.beforeOpen?.();
     abandonDestination();
     setIssues((current) => ({ ...current, dialog: undefined }));
-    setForm(entry?.draft ?? currentQuery());
+    setForm(retainedDraft.current ?? currentQuery());
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
     const panel = owner === "results";
+    const submittedDraft = retainedDraft.current;
     const origin = options.owner === "dialog" ? options.origin : undefined;
     if (
       (!panel && request.current?.owner === "dialog") ||
@@ -344,6 +363,7 @@ export function useWorkspaceSearch(
     if (panel) {
       result.current?.close();
       result.current = null;
+      setRestore(null);
       setEntry({ query, result: null, policyKey, removed, focus });
       if (!query.terms) {
         setPending(null);
@@ -389,12 +409,16 @@ export function useWorkspaceSearch(
       });
       result.current?.close();
       result.current = session;
+      setRestore(null);
       if (options.owner === "dialog") {
+        setCollapsed(false);
         navigation.showResults?.();
         options.onOpened?.();
         setIssues({});
         setForm(null);
       }
+      if (retainedDraft.current === submittedDraft)
+        retainedDraft.current = null;
       setEntry({ query, result: session, policyKey, removed, focus });
       void session.select(query.kind);
       return true;
@@ -438,10 +462,17 @@ export function useWorkspaceSearch(
     panelKey,
     restoring: Boolean(restore),
     rows: denied ? undefined : tab?.items,
+    collapse(place: RestoredSearchRow | null) {
+      if (!entry || collapsed) return;
+      setRestore(place);
+      setCollapsed(true);
+    },
+    resume: collapsed && entry ? () => setCollapsed(false) : null,
     restoreSource(source: SearchSource, row: RestoredSearchRow) {
       if (source.policy !== policyKey) return false;
       if (result.current !== source.model) result.current?.close();
       result.current = source.model;
+      setCollapsed(false);
       setEntry({
         query: source.query,
         result: source.model,
@@ -456,7 +487,7 @@ export function useWorkspaceSearch(
     abortPending: navigation.cancelOpening,
     back: open
       ? closeDialog
-      : entry && entry.policyKey === policyKey
+      : !collapsed && entry && entry.policyKey === policyKey
         ? dismiss
         : null,
     async fromCommand(
@@ -516,7 +547,7 @@ export function useWorkspaceSearch(
           language={language}
           issue={issues.dialog ?? null}
           close={closeDialog}
-          retainedDraft={retainDraft ? retainedDraft : undefined}
+          retainedDraft={retainedDraft}
           pending={pending === "dialog"}
           submit={(query, removed) =>
             void run(query, { owner: "dialog", removed })
@@ -524,7 +555,7 @@ export function useWorkspaceSearch(
         />
       </Suspense>
     ),
-    panel: entry && entry.policyKey === policyKey && (
+    panel: !collapsed && entry && entry.policyKey === policyKey && (
       <Suspense fallback={null}>
         <SearchResultsPanel
           key={panelKey}
