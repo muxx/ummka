@@ -175,6 +175,7 @@ fn main() {
         "store_conversation_visibility",
         "select_sidebar_channel",
         "replace_sidebar_selection",
+        "reserve_channel_read_order",
         "begin_channel_member_load",
         "store_channel_member_counts",
         "cancel_channel_member_load",

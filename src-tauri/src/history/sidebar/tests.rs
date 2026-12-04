@@ -995,6 +995,30 @@ fn upgrading_conflicting_team_marks_keeps_the_selected_teams_complete_row() {
 }
 
 #[test]
+fn bulk_read_reserves_its_order_between_in_flight_and_later_member_reads() {
+    let dir = tempdir().unwrap();
+    let mut db = open(dir.path());
+    teams(&mut db, &[TEAM]);
+    let data = sidebar(1);
+    save(&mut db, TEAM, &data);
+    let channel = &data.channels[0].id;
+    let member = |db: &mut AccountHistory| {
+        db.begin_channel_member_load(TEAM.into(), channel.clone())
+            .unwrap()
+            .unwrap()
+            .observation
+    };
+    let before = member(&mut db);
+    let write = db
+        .reserve_channel_read_order()
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
+    let after = member(&mut db);
+    assert!(before < write && write < after);
+}
+
+#[test]
 fn view_updates_shared_membership_without_superseding_catalog_or_its_newer_counts() {
     for kind in ["D", "G"] {
         let dir = tempdir().unwrap();

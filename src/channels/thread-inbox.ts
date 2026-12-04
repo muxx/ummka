@@ -891,6 +891,33 @@ export function openThreadInbox(
     );
   }
   return {
+    checkReadState(signal: AbortSignal) {
+      if (closed || signal.aborted) return Promise.resolve(false);
+      void refreshReadState(signal);
+      return new Promise<boolean>((resolve) => {
+        // A signed receipt can retire one read and schedule its replacement in the same turn.
+        const afterPublish = () => queueMicrotask(check);
+        function check() {
+          if (
+            !closed &&
+            !signal.aborted &&
+            (pending.has("totals") || (showing && pending.has(tab)))
+          )
+            return;
+          listeners.delete(afterPublish);
+          signal.removeEventListener("abort", check);
+          resolve(
+            !closed &&
+              !signal.aborted &&
+              counts.status === "ready" &&
+              (!showing || current.page.status === "ready"),
+          );
+        }
+        listeners.add(afterPublish);
+        signal.addEventListener("abort", check, { once: true });
+        check();
+      });
+    },
     getSnapshot: () => current,
     listPosition: (filter: ThreadInboxTab) => positions[filter],
     rememberListPosition(

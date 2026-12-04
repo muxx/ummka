@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { HideGuestTags } from "./display-preferences.ts";
@@ -32,6 +33,12 @@ type Member = Extract<
 
 export type GroupedMember = Member & { postId: string };
 
+export type MemberEventGroup = {
+  members: readonly GroupedMember[];
+  expanded: boolean;
+  reveal: () => void;
+};
+
 export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
 export const EventProfileFocus = createContext<Dispatch<
   SetStateAction<EventProfileGroup | null>
@@ -47,6 +54,49 @@ type EventProfileRequest = {
 export const PresentEventProfile = createContext<
   ((request: EventProfileRequest) => void) | null
 >(null);
+
+const groupControlSelector = "[data-event-members]";
+
+function eventArticle(list: Element, id: string) {
+  return list
+    .querySelector(`[data-post-id="${CSS.escape(id)}"]`)
+    ?.closest<HTMLElement>("article");
+}
+
+function profileControl(list: Element, key: string) {
+  return list.querySelector<HTMLElement>(
+    `[data-event-profile="${CSS.escape(key)}"]`,
+  );
+}
+
+// A history update may move a participant or the disclosure into a new row.
+export function captureSystemEventFocus(control?: HTMLElement) {
+  const row = control?.closest<HTMLElement>("article[data-system-event]");
+  const postId = row?.dataset.postId;
+  if (!row || !postId || !control) return;
+  const profile = control.dataset.eventProfile;
+  const anchors = control.matches(groupControlSelector)
+    ? Array.from(
+        row.querySelectorAll<HTMLElement>(".system-event__anchor"),
+        (anchor) => anchor.getAttribute("data-post-id") ?? "",
+      )
+    : undefined;
+  return (list: Element) => {
+    const article = eventArticle(list, postId);
+    if (profile) return profileControl(list, profile) ?? article;
+    if (anchors) {
+      const current = article?.querySelector<HTMLElement>(groupControlSelector);
+      if (current) return current;
+      for (const id of anchors) {
+        const button = eventArticle(list, id)?.querySelector<HTMLElement>(
+          groupControlSelector,
+        );
+        if (button) return button;
+      }
+    }
+    return article;
+  };
+}
 
 export function useEventProfileDialog(
   messages: readonly Pick<LocalPost, "id" | "channelEvent" | "userId">[],
@@ -78,17 +128,11 @@ export function useEventProfileDialog(
     setOpening({
       ...request,
       returnControl: () => {
-        const article = list
-          ?.querySelector(`[data-post-id="${CSS.escape(request.postId)}"]`)
-          ?.closest("article");
+        const article = list && eventArticle(list, request.postId);
         if (!article) return null;
         return (
-          article.querySelector<HTMLElement>(
-            `[data-event-profile="${CSS.escape(key)}"]`,
-          ) ??
-          article.querySelector<HTMLElement>(
-            ".system-event__link[aria-expanded]",
-          ) ??
+          profileControl(article, key) ??
+          article.querySelector<HTMLElement>(groupControlSelector) ??
           article
         );
       },
@@ -247,14 +291,15 @@ export function SystemEventText({
   post,
   author,
   locale,
-  members,
+  eventGroup,
 }: {
   post: LocalPost;
   author: TimelineAuthor;
   locale: EntryLanguage;
-  members?: readonly GroupedMember[];
+  eventGroup?: MemberEventGroup;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const members = eventGroup?.members;
+  const expanded = eventGroup?.expanded;
   const revealed = useRef<HTMLSpanElement>(null);
   const keyboardOpening = useRef(false);
   useLayoutEffect(() => {
@@ -298,22 +343,6 @@ export function SystemEventText({
     />
   );
   switch (post.type) {
-    case "system_join_channel":
-    case "system_guest_join_channel": {
-      const guest = !hideGuests && post.type === "system_guest_join_channel";
-      return (
-        <>
-          {member(data)}{" "}
-          {ru
-            ? guest
-              ? "теперь в канале как гость."
-              : "теперь в канале."
-            : guest
-              ? "joined the channel as a guest."
-              : "joined the channel."}
-        </>
-      );
-    }
     case "system_leave_channel":
       return ru ? (
         <>Выход из канала · {member(data)}</>
@@ -327,38 +356,41 @@ export function SystemEventText({
         <>{member(data)} was removed from the channel.</>
       );
   }
-  const first = members?.find((p) => p.memberId === self) ?? data;
+  const joined = isChannelJoin(post.type);
+  const first = joined
+    ? data
+    : (members?.find((p) => p.memberId === self) ?? data);
   const others = members?.filter((p) => p.memberId !== first.memberId) ?? [];
-  const guest = !hideGuests && post.type === "system_add_guest_to_chan";
-  const destination = guest
-    ? others.length
-      ? " to the channel as guests."
-      : " to the channel as a guest."
-    : " to the channel.";
-  return (
+  const people = (
     <>
-      {ru ? guest ? "Гости канала: " : "Теперь в канале " : <>{actor} added </>}
-      {member(first, true)}
-      {expanded ? (
-        <span ref={revealed} tabIndex={-1}>
+      {member(first, !joined)}
+      {others.length === 1 ? (
+        <>
+          {ru ? " и " : " and "}
+          {member(others[0], !joined)}
+        </>
+      ) : expanded ? (
+        <span data-event-members ref={revealed} tabIndex={-1}>
           {others.map((p, index) => (
             <Fragment key={p.memberId}>
               {!ru && index === others.length - 1 ? ", and " : ", "}
-              {member(p, true)}
+              {member(p, !joined)}
             </Fragment>
           ))}
         </span>
       ) : (
+        eventGroup &&
         others.length > 0 && (
           <>
             {" "}
             <button
               type="button"
+              data-event-members
               className="system-event__link"
               aria-expanded={false}
               onClick={(event) => {
                 keyboardOpening.current = event.detail === 0;
-                setExpanded(true);
+                eventGroup.reveal();
               }}
             >
               {ru ? `и ещё ${others.length}` : `and ${others.length} others`}
@@ -366,7 +398,37 @@ export function SystemEventText({
           </>
         )
       )}
-      {ru ? <> · Инициатор {actor}</> : destination}
+    </>
+  );
+  const guest =
+    !hideGuests &&
+    (post.type === "system_guest_join_channel" ||
+      post.type === "system_add_guest_to_chan");
+  const guestSuffix = others.length ? " as guests" : " as a guest";
+  if (joined) {
+    if (ru)
+      return (
+        <>
+          {people} теперь в канале
+          {guest && (others.length ? " как гости" : " как гость")}.
+        </>
+      );
+    return (
+      <>
+        {people} joined the channel{guest && guestSuffix}.
+      </>
+    );
+  }
+  if (ru)
+    return (
+      <>
+        {guest ? "Гости канала: " : "Теперь в канале "}
+        {people} · Инициатор {actor}
+      </>
+    );
+  return (
+    <>
+      {actor} added {people} to the channel{guest && guestSuffix}.
     </>
   );
 }

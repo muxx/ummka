@@ -1,5 +1,12 @@
-import { type ReactNode, useContext, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 import { isAndroid } from "../build-platform.ts";
+import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import {
@@ -10,6 +17,7 @@ import {
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
+  type MemberEventGroup,
   PresentEventProfile,
   useEventProfileDialog,
 } from "./SystemEvent.tsx";
@@ -21,9 +29,10 @@ import {
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
 
-function eligibleAddition(post: TimelineMessage) {
+function eligibleMemberEvent(post: TimelineMessage) {
   return !post.outgoing &&
-    (post.type === "system_add_to_channel" ||
+    (isChannelJoin(post.type) ||
+      post.type === "system_add_to_channel" ||
       post.type === "system_add_guest_to_chan") &&
     post.channelEvent?.kind === "member" &&
     !post.rootId &&
@@ -48,15 +57,15 @@ type Props = {
   timeZone?: string;
   author: TimelineAuthor;
   boundary?: { index: number; node: ReactNode };
-  unreadId?: string | null;
-  gapsBefore?: readonly string[];
+  groupStarts?: ReadonlySet<string | null | undefined>;
+  eventJumpId?: string;
   unknownDate: string;
   separateEvents?: ReadonlySet<string | undefined>;
   children: (
     post: TimelineMessage,
     continuation: boolean,
     hasContinuation: boolean,
-    members?: readonly GroupedMember[],
+    group?: MemberEventGroup,
   ) => ReactNode;
 };
 
@@ -134,16 +143,33 @@ export function TimelineDays({
   author,
   boundary,
   separateEvents,
-  unreadId,
-  gapsBefore,
+  groupStarts,
+  eventJumpId,
   unknownDate,
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
+  const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
+  function remember(ids: readonly string[]) {
+    setRevealedIds((previous) => new Set([...previous, ...ids]));
+  }
+  const newlyVisible: string[] = [];
+
   const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
     null,
   );
   const dialog = useEventProfileDialog(messages, setProfileGroup);
+  // Removing a focused button does not reliably dispatch blur. The dialog
+  // holds its own group while open; only a live profile control needs this hold.
+  useLayoutEffect(() => {
+    if (!focusGroup || dialog.group) return;
+    const profile = document.activeElement?.closest("[data-event-profile]");
+    if (
+      profile?.closest<HTMLElement>("article[data-system-event]")?.dataset
+        .postId !== focusGroup.id
+    )
+      setProfileGroup(null);
+  });
   const profileGroup = dialog.group ?? focusGroup;
   const formats = useMemo(
     () => ({
@@ -173,7 +199,7 @@ export function TimelineDays({
       | {
           post: TimelineMessage;
           continuation: boolean;
-          members?: readonly GroupedMember[];
+          group?: MemberEventGroup;
         }
       | { node: ReactNode }
     )[];
@@ -236,18 +262,24 @@ export function TimelineDays({
       !separateEvents.has(post.id) &&
       valid &&
       (!profileGroup || profileGroup.id !== post.id || profileGroup.members)
-        ? eligibleAddition(post)
+        ? eligibleMemberEvent(post)
         : undefined;
     if (first && separateEvents) {
+      const joined = isChannelJoin(first.type);
       const members = new Map<string, GroupedMember>();
       for (let nextIndex = index; nextIndex < messages.length; nextIndex++) {
-        const next = eligibleAddition(messages[nextIndex]);
+        const next = eligibleMemberEvent(messages[nextIndex]);
         if (
           next?.channelEvent?.kind !== "member" ||
           next.type !== first.type ||
-          next.userId !== first.userId ||
+          (!joined &&
+            (next.userId !== first.userId ||
+              next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
-          (nextIndex > index && nextIndex === boundary?.index) ||
+          (nextIndex > index &&
+            (nextIndex === boundary?.index ||
+              groupStarts?.has(next.id) ||
+              next.id === eventJumpId)) ||
           separateEvents.has(next.id) ||
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&
@@ -255,7 +287,6 @@ export function TimelineDays({
           !Number.isFinite(new Date(next.createAt).getTime()) ||
           next.createAt < first.createAt ||
           (notices[pending]?.at ?? Infinity) < next.createAt ||
-          next.createAt - first.createAt >= 300_000 ||
           formats.key.format(next.createAt) !== calendar ||
           members.has(next.channelEvent.memberId)
         )
@@ -265,11 +296,21 @@ export function TimelineDays({
           postId: next.id,
         });
       }
-      if (members.size >= 3) {
+      if (members.size >= (joined ? 2 : 3)) {
+        const participants = [...members.values()];
+        const ids = participants.map((member) => member.postId);
+        const expanded = ids.some((id) => revealedIds.has(id));
+        if (expanded) {
+          for (const id of ids) if (!revealedIds.has(id)) newlyVisible.push(id);
+        }
         currentDay.rows.push({
           post,
           continuation: false,
-          members: [...members.values()],
+          group: {
+            members: participants,
+            expanded,
+            reveal: () => remember(ids),
+          },
         });
         index += members.size - 1;
         previous = undefined;
@@ -279,8 +320,7 @@ export function TimelineDays({
     currentDay.rows.push({
       post,
       continuation:
-        post.id !== unreadId &&
-        !gapsBefore?.includes(post.id) &&
+        !groupStarts?.has(post.id) &&
         reading !== "deleted" &&
         reading !== "unavailable" &&
         continues(previous, member, author),
@@ -288,6 +328,11 @@ export function TimelineDays({
     previous = valid ? member : undefined;
   }
   insertNotices(Infinity);
+  // Pagination can expose new names in a revealed group. Remember them even
+  // if a reply or unread divider later splits them into a different row.
+  useLayoutEffect(() => {
+    if (newlyVisible.length) remember(newlyVisible);
+  });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
       <EventProfileFocus.Provider value={setProfileGroup}>
@@ -314,7 +359,7 @@ export function TimelineDays({
                 row.post,
                 row.continuation,
                 !!next && "continuation" in next && next.continuation,
-                row.members,
+                row.group,
               );
             })}
           </div>

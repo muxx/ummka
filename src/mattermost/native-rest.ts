@@ -351,7 +351,7 @@ export type ReadStateCheck = (
   read: (signal: AbortSignal) => Promise<unknown>,
   delivery: AbortSignal,
   onDenied?: (error: ResponseError, active: AbortSignal) => void,
-  completion?: "throughRetries",
+  completion?: "throughRetries" | "afterChannelWrites",
 ) => Promise<void>;
 
 export type AccountSignOut =
@@ -2307,6 +2307,27 @@ export async function openAccountRestConnection(
       );
     },
     ...channelReads,
+    recordChannelsRead(
+      channelIds: readonly string[],
+      signal?: AbortSignal,
+      onNativeSend?: () => void,
+    ) {
+      return withAccountLifetime(async (active) => {
+        // A member GET started during the POST can already include a later
+        // remote mark-unread. Its signed counts stand until the next readback.
+        const order = await invoke<string>("reserve_channel_read_order", {
+          rid,
+        });
+        active.throwIfAborted();
+        const times = await channelReads.markChannelsRead(
+          channelIds,
+          active,
+          onNativeSend,
+        );
+        active.throwIfAborted();
+        return { order, times };
+      }, signal);
+    },
     recordChannelUnread(
       teamId: string,
       channelId: string,

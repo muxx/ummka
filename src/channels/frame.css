@@ -374,6 +374,11 @@
   color: var(--accent);
   background: var(--accent-tint);
 }
+.channels-pane-head .pane-header-action[aria-disabled="true"] {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
 .channels-pane-head :where(.pane-header-action) {
   width: var(--pane-action-size);
   height: var(--pane-action-size);

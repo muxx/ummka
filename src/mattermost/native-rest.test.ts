@@ -1572,6 +1572,7 @@ test("opens a native account by installation and user ID", async () => {
     "reconcileChannelMembership",
     "recordChannelUnread",
     "recordChannelVisit",
+    "recordChannelsRead",
     "recordPostRefusal",
     "refreshAcknowledgedPostReactions",
     "refreshChannelHistory",
@@ -2551,6 +2552,50 @@ test.each(["member", "absent"] as const)(
     }
   },
 );
+test("orders bulk channel writes before concurrent member observations", async () => {
+  const channel = "c".repeat(26);
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const post = vi
+    .spyOn(ChannelsApi.prototype, "markChannelsReadForUserRaw")
+    .mockImplementation(async () => {
+      await held;
+      return {
+        raw: new Response(),
+        value: async () => ({
+          status: "OK",
+          lastViewedAtTimes: { [channel]: 125 },
+        }),
+      };
+    });
+  try {
+    let order = 40;
+    ipc.mockImplementation(async (command) =>
+      command === "reserve_channel_read_order" ? String(++order) : undefined,
+    );
+    const written = account.recordChannelsRead([channel]);
+    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+    // Another device marks this channel unread while the POST response is held.
+    const memberReadOrder = ++order;
+    release();
+    const receipt = await written;
+    expect(receipt.times).toEqual({ [channel]: 125 });
+    expect(Number(receipt.order)).toBeLessThan(memberReadOrder);
+    expect(ipc).toHaveBeenCalledWith("reserve_channel_read_order", { rid: 7 });
+  } finally {
+    release();
+    post.mockRestore();
+    await account.close();
+  }
+});
+
 test("stores the exact signed unread counters and skips the POST after losing the team", async () => {
   const userId = "u".repeat(26),
     teamId = "t".repeat(26),

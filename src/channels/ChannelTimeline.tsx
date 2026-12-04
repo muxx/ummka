@@ -33,6 +33,7 @@ import {
   type TimelineLayoutScroll,
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
+import { captureSystemEventFocus } from "./SystemEvent.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import {
   type TimelineAuthor,
@@ -156,7 +157,7 @@ type ReadingSnapshot = {
 };
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
-  focusedEventId?: string;
+  eventFocus?: ReturnType<typeof captureSystemEventFocus>;
   edge?: TimelineDirection;
 };
 
@@ -556,9 +557,7 @@ class TimelineScroller extends Component<ScrollProps> {
         edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
           ? focused
           : undefined,
-      focusedEventId: focused?.closest<HTMLElement>(
-        "article[data-system-event]",
-      )?.dataset.postId,
+      eventFocus: captureSystemEventFocus(focused),
       edge:
         direction === "older" || direction === "newer" ? direction : undefined,
     };
@@ -609,19 +608,8 @@ class TimelineScroller extends Component<ScrollProps> {
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
-    if (
-      snapshot !== "hidden" &&
-      snapshot.focusedEventId &&
-      document.activeElement === document.body
-    ) {
-      // A newly formed group can replace the focused row with a member anchor.
-      pane
-        .querySelector(
-          `[data-post-id="${CSS.escape(snapshot.focusedEventId)}"]`,
-        )
-        ?.closest<HTMLElement>("article")
-        ?.focus({ preventScroll: true });
-    }
+    if (snapshot !== "hidden" && document.activeElement === document.body)
+      snapshot.eventFocus?.(pane)?.focus({ preventScroll: true });
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
     else if (
@@ -1090,23 +1078,15 @@ export function ChannelTimeline({
         <TimelineDays
           notices={notices}
           messages={ordered}
-          separateEvents={
-            new Set([
-              address?.anchorId,
-              openThreadPostId,
-              marker ?? undefined,
-              live.first,
-              ...(page?.gapsBefore ?? []),
-            ])
-          }
+          separateEvents={new Set([address?.anchorId, openThreadPostId])}
+          groupStarts={new Set([marker, ...(page?.gapsBefore ?? [])])}
+          eventJumpId={live.first}
           locale={locale}
           timeZone={timeZone}
           author={author}
-          unreadId={marker}
-          gapsBefore={page?.gapsBefore}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation, hasContinuation, members) => (
+          {(post, continuation, hasContinuation, group) => (
             <Fragment key={post.localId ?? post.id}>
               {page?.gapsBefore?.includes(post.id) && (
                 <div className="timeline-gap">{text.gap}</div>
@@ -1114,7 +1094,7 @@ export function ChannelTimeline({
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
                 post={post}
-                eventMembers={members}
+                eventGroup={group}
                 continuation={continuation}
                 hasContinuation={hasContinuation}
                 addressed={address?.anchorId === post.id}
