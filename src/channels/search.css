@@ -683,6 +683,12 @@ dialog.search-query-editor[data-layout="screen"] {
   }
 }
 
+.search-query-editor[data-compact] .search-input-row :is(input, button) {
+  padding-block: 0;
+}
+.search-query-editor .search-suggestion-status {
+  font-size: 0.82rem;
+}
 .search-query-editor[data-compact] header {
   flex-wrap: wrap;
   min-height: 44px;

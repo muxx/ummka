@@ -1655,7 +1655,7 @@ test("returning to a prefix waits for its fresh author lookup", async () => {
   expect(input.value).toBe("from:a");
   await act(async () => third.reject(Error("refused")));
   expect(
-    await screen.findByText("Не удалось загрузить варианты. Введите вручную."),
+    await screen.findByText("Ошибка загрузки. Введите вручную."),
   ).toBeTruthy();
   expect(screen.queryByRole("option")).toBeNull();
 });
@@ -1691,7 +1691,7 @@ test("drops previous team replies, permits manual values after refusal and gives
   expect(input.value).toBe("");
   expect(account.readSearchChannels.mock.calls[0][2]?.aborted).toBe(true);
   fireEvent.change(input, { target: { value: "in:new" } });
-  await screen.findByText("Не удалось загрузить варианты. Введите вручную.");
+  await screen.findByText("Ошибка загрузки. Введите вручную.");
   await act(async () =>
     first.resolve([
       {
@@ -1707,7 +1707,7 @@ test("drops previous team replies, permits manual values after refusal and gives
   expect(screen.queryByRole("option", { name: /Old team/ })).toBeNull();
   await changeScope(within(form), "Все команды");
   fireEvent.change(input, { target: { value: "in:manual" } });
-  await screen.findByText("Во всех командах имя и канал вводятся вручную.");
+  await screen.findByText("Во всех командах вводите вручную.");
   expect(account.readSearchChannels).toHaveBeenCalledTimes(2);
   fireEvent.change(input, { target: { value: "before:2024-02-2" } });
   const day = await screen.findByRole("option", { name: /2024-02-29/ });
