@@ -32,7 +32,6 @@ type WorkspaceNotice =
   | Extract<ChannelEventNotice, { kind: "ownReadChange" }>;
 
 function changedChannels(notice: WorkspaceNotice) {
-  if (notice.kind === "reconcile") return null;
   if (notice.kind !== "ownReadChange") return;
   if (notice.scope === "channelViews") return Object.keys(notice.channelTimes);
   if (notice.scope === "channelUnread") return [notice.channelId];
@@ -79,6 +78,58 @@ export function useAccountPostObserver(
     const visits = channelVisitsFor(current);
     let policyQueued = false;
     let policyGeneration = 0;
+    let unfinished:
+      | { controller: AbortController; signal: AbortSignal }
+      | undefined;
+
+    function readCatalogs(ids: readonly string[] | null, signal: AbortSignal) {
+      const state = readSettings();
+      const team = state?.preferredTeam;
+      if (!team) return;
+      const check: ReadStateCheck =
+        ids === null
+          ? (key, read, delivery, denied) =>
+              state.check(key, read, delivery, denied, "throughRetries")
+          : state.check;
+      return visits.afterPending(() => {
+        signal.throwIfAborted();
+        return current.refreshReadSidebars(
+          team,
+          ids,
+          signal,
+          visits.publishMany,
+          check,
+          (id) => {
+            const target = catalog.current;
+            return target?.teamId === id ? target.view : undefined;
+          },
+        );
+      });
+    }
+    function startCatalogs(delivery: AbortSignal) {
+      unfinished?.controller.abort();
+      const controller = new AbortController();
+      const signal = AbortSignal.any([
+        owner.signal,
+        delivery,
+        controller.signal,
+      ]);
+      const run = { controller, signal };
+      unfinished = run;
+      void Promise.resolve(readCatalogs(null, signal))
+        .catch((error) => {
+          if (!signal.aborted) readSettings()?.report(error);
+        })
+        .finally(() => {
+          if (!signal.aborted && unfinished === run) unfinished = undefined;
+        });
+    }
+    function connectionChanged(available: boolean) {
+      if (!available) unfinished?.controller.abort();
+      else if (unfinished?.signal.aborted && !owner.signal.aborted)
+        startCatalogs(owner.signal);
+    }
+
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
@@ -114,38 +165,18 @@ export function useAccountPostObserver(
         return;
       const signal = AbortSignal.any([owner.signal, delivery]);
 
-      const state = readSettings();
-      const team = state?.preferredTeam;
-      const ids = changedChannels(notice);
-      const catalogs =
-        team && ids !== undefined
-          ? visits.afterPending(() => {
-              signal.throwIfAborted();
-              return current.refreshReadSidebars(
-                team,
-                ids,
-                signal,
-                visits.publishMany,
-                state.check,
-                (id) => {
-                  const target = catalog.current;
-                  return target?.teamId === id ? target.view : undefined;
-                },
-              );
-            })
-          : undefined;
-      const workspace = applyWorkspace(notice, delivery);
-      if (notice.kind !== "reconcile") {
-        if (!catalogs) return workspace;
-        await reconcileReadScopes(signal, [catalogs, workspace]);
-      } else {
-        // A catalog can finish after the native queue advances to the next post.
-        void catalogs?.catch((error) => {
-          if (!signal.aborted) state?.report(error);
-        });
+      if (notice.kind === "reconcile") {
+        startCatalogs(delivery);
         await reconcileReadScopes(signal, [
-          workspace,
+          applyWorkspace(notice, delivery),
           reconcileVisibleAvatars(current, signal, sessionIssue),
+        ]);
+      } else {
+        const ids = changedChannels(notice);
+        if (!ids) return applyWorkspace(notice, delivery);
+        await reconcileReadScopes(signal, [
+          readCatalogs(ids, signal),
+          applyWorkspace(notice, delivery),
         ]);
       }
       signal.throwIfAborted();
@@ -178,7 +209,10 @@ export function useAccountPostObserver(
         .observeChannelEvents(
           apply,
           owner.signal,
-          audience.socketChanged,
+          (socket) => {
+            audience.socketChanged(socket);
+            connectionChanged(socket !== null);
+          },
           (change) => {
             switch (change.kind) {
               case "membership":
@@ -208,6 +242,7 @@ export function useAccountPostObserver(
                 break;
             }
           },
+          connectionChanged,
         )
         .catch((error) => {
           if (owner.signal.aborted) return;

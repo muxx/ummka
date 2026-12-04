@@ -100,7 +100,7 @@ test("a replacement socket delivers a post while a retired catalog check waits f
   expect(read).not.toHaveBeenCalled();
 });
 
-test("acknowledged reconnect work keeps its socket lifetime only through that connection", async () => {
+test("a replayed reconciliation is acknowledged when the typing writer becomes ready before its receipt", async () => {
   const started = deferred<(packet: unknown) => void>(),
     stopped = deferred<void>();
   const receipts: string[] = [];
@@ -118,31 +118,34 @@ test("acknowledged reconnect work keeps its socket lifetime only through that co
       receipts.push((args as { receipt: string }).receipt);
   });
   const owner = new AbortController();
-  const apply = vi.fn(
-    async (_notice: ChannelEventNotice, _signal: AbortSignal) => {},
-  );
+  const held = deferred<void>();
+  const entered = deferred<void>();
+  const apply = async (notice: ChannelEventNotice) => {
+    if (notice.kind === "reconcile") {
+      entered.resolve();
+      await held.promise;
+    }
+  };
   const done = accountChannelEvents(7).observeChannelEvents(
     apply,
     owner.signal,
   );
   try {
     const send = await started.promise;
-    send({ kind: "socket", generation: 0, socket: "first" });
     send({
       kind: "notice",
       generation: 0,
       receipt: "sync",
       notice: { kind: "reconcile" },
     });
+    await entered.promise;
+    send({ kind: "socket", generation: 0, socket: "resumed" });
+    held.resolve();
     await vi.waitFor(() => expect(receipts).toEqual(["sync"]));
     send({ kind: "notice", generation: 0, receipt: "post", notice: created });
     await vi.waitFor(() => expect(receipts).toEqual(["sync", "post"]));
-    const signal = apply.mock.calls[0][1];
-    expect(signal.aborted).toBe(false);
-    send({ kind: "socket", generation: 0, socket: null });
-    expect(signal.aborted).toBe(true);
-    expect(owner.signal.aborted).toBe(false);
   } finally {
+    held.resolve();
     owner.abort();
     await done;
   }

@@ -842,3 +842,46 @@ test("a reconnect releases the next notice while a catalog is held and a late 40
   }
   await waitFor(() => expect(ended).toHaveBeenCalledOnce());
 });
+
+test("an acknowledged catalog survives typing permit rotation and resumes unfinished work on a live connection", async () => {
+  const db = fixture({ teams: [first, second], selectedTeam: first.id });
+  render(view(vi.fn()));
+  await screen.findByRole("button", { name: "Открыта Альфа" });
+  const held = deferred<void>();
+  db.refreshReadSidebars.mockImplementationOnce(() => held.promise);
+  const [receive, delivery, socket, audience, reader] =
+    db.observeChannelEvents.mock.calls[0];
+  await act(async () => {
+    reader?.(true);
+    socket?.("first-permit");
+    await receive({ kind: "reconcile" }, delivery);
+  });
+  const work = db.refreshReadSidebars.mock.calls[0][2];
+  try {
+    await act(async () => {
+      audience?.({ kind: "readingPaused" });
+      socket?.("next-permit");
+    });
+    expect(work.aborted).toBe(false);
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      reader?.(false);
+      socket?.(null);
+    });
+    expect(work.aborted).toBe(true);
+    // A resumed quiet socket confirms its signed ping without replaying a gap.
+    await act(async () => {
+      socket?.("resumed");
+    });
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+    expect(db.refreshReadSidebars.mock.calls[1][2].aborted).toBe(false);
+    await act(async () => {
+      reader?.(false);
+      socket?.(null);
+      socket?.("another");
+    });
+    expect(db.refreshReadSidebars).toHaveBeenCalledTimes(2);
+  } finally {
+    held.resolve();
+  }
+});
