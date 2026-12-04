@@ -3,6 +3,7 @@ import {
   appendSearchFilter,
   changeSearchScope,
   insertSearchValue,
+  mattermostSearchTerms,
   removeSearchConditions,
   searchConditions,
   searchFilterAt,
@@ -73,6 +74,19 @@ test("refining replaces only the unfinished suffix", () => {
   );
   expect(appendSearchFilter('release "literal from:"', "in:")).toBe(
     'release "literal from:" in:',
+  );
+});
+
+test("sends single-token flag values unquoted without editing literal phrases or merging their neighbors", () => {
+  expect(
+    mattermostSearchTerms(
+      '"from:literal" -on: "2024-02-29"after:"2024-01-01" before:"2024-03-01" from:"anna" in:"general" ext:"pdf"',
+    ),
+  ).toBe(
+    '"from:literal" -on: 2024-02-29 after:2024-01-01 before:2024-03-01 from:anna in:general ext:pdf',
+  );
+  expect(mattermostSearchTerms('release -"two words" in:"two words"')).toBe(
+    'release -"two words" in:"two words"',
   );
 });
 

@@ -56,6 +56,21 @@ export function searchConditions(
   return items;
 }
 
+// Mattermost keeps the quote characters on flag values, including calendar dates.
+export function mattermostSearchTerms(terms: string) {
+  let result = terms;
+  for (const { key, start, end, value } of searchConditions(terms).reverse()) {
+    if (key === "word" || !value || /\s/u.test(value)) continue;
+    const flag = terms.slice(start, end);
+    const quote = flag.indexOf('"');
+    if (quote < 0 || !flag.endsWith('"')) continue;
+    const suffix = result.slice(end);
+    const space = suffix && !/^\s/u.test(suffix) ? " " : "";
+    result = result.slice(0, start + quote) + value + space + suffix;
+  }
+  return result;
+}
+
 export function positiveSearchWords(terms: string) {
   const query = removeSearchConditions(terms, searchConditions(terms));
   return Array.from(queryWords(query), ([word]) => word.replace(/^"|"$/gu, ""));

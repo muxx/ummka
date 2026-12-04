@@ -1628,6 +1628,35 @@ test("choosing a second filter replaces the unfinished chip before submission", 
   expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe("in:general");
 });
 
+test("keeps a completed date quoted in the draft and history but sends its calendar value", async () => {
+  const account = fixture();
+  render(<Window account={account} />);
+  const { form, input } = await open();
+  const ui = within(form);
+  const draft = 'release on:"2024-02-2" later';
+  fireEvent.change(input, { target: { value: draft } });
+  input.setSelectionRange(draft.indexOf('2"') + 1, draft.indexOf('2"') + 1);
+  fireEvent.select(input);
+  fireEvent.click(await ui.findByRole("option", { name: /2024-02-29/ }));
+  const completed = 'release on:"2024-02-29" later';
+  expect(input.value).toBe(completed);
+  fireEvent.click(ui.getByRole("button", { name: "Найти" }));
+  await waitFor(() =>
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce(),
+  );
+  expect(account.rememberTeamSearch).toHaveBeenCalledWith(team.id, completed);
+  expect(account.readPostSearchPage.mock.calls[0][0].terms).toBe(
+    "release on:2024-02-29 later",
+  );
+  await screen.findByRole("button", { name: "Готово к выпуску" });
+  fireEvent.click(screen.getByRole("button", { name: "Файлы" }));
+  await waitFor(() =>
+    expect(account.readFileSearchPage.mock.calls[0]?.[0].terms).toBe(
+      "release on:2024-02-29 later",
+    ),
+  );
+});
+
 test("an assisted completion preserves and reports an earlier empty qualifier before sending", async () => {
   const account = fixture();
   account.readSearchChannels.mockResolvedValue([
