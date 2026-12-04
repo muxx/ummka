@@ -15185,6 +15185,11 @@ test("bulk thread reading names its scope, handles a lost receipt and only check
   const check = await screen.findByRole("button", {
     name: "Check read status",
   });
+  expect(
+    screen
+      .getByText("Couldn’t confirm the read status.")
+      .closest('[role="status"]'),
+  ).toBeTruthy();
   expect(account.markTeamThreadsRead).toHaveBeenCalledExactlyOnceWith(
     team.id,
     expect.any(AbortSignal),
@@ -15207,6 +15212,55 @@ test("bulk thread reading names its scope, handles a lost receipt and only check
       .getByRole("button", { name: /Review this build/ })
       .closest("[data-unread]"),
   ).toBeNull();
+});
+
+test("a confirmed team read keeps its account lifetime after switching teams", async () => {
+  const account = mount(true);
+  unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const held = deferred<void>();
+  account.markTeamThreadsRead.mockReturnValueOnce(held.promise);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all discussions as read" }),
+  );
+  fireEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Mark as read",
+    }),
+  );
+  const signal = account.markTeamThreadsRead.mock.calls[0]?.[1];
+  try {
+    await act(async () => account.setDirectoryScope({ teamId: foreign }));
+    expect(signal?.aborted).toBe(false);
+    expect(signal).toBe(account.lifetime);
+  } finally {
+    await act(async () => held.resolve());
+  }
+});
+test("a category reports partial receipts even if its first readback fails", async () => {
+  const account = mount(true, true, { unreadCategory: true });
+  const button = await screen.findByRole("button", {
+    name: "Actions for Channels",
+  });
+  fireEvent.click(button);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Mark all as read" }),
+  );
+  const prompt = within(
+    await screen.findByRole("dialog", { name: "Mark this category as read?" }),
+  );
+  account.markChannelsRead.mockResolvedValueOnce({ [general]: 125 });
+  account.refreshTeamSidebar.mockResolvedValueOnce(false);
+  fireEvent.click(prompt.getByRole("button", { name: "Mark read" }));
+  await screen.findByText("Confirmed 1 of 2 channels.");
+  fireEvent.click(button);
+  const menu = within(await screen.findByRole("dialog", { name: "Channels" }));
+  const reads = account.refreshTeamSidebar.mock.calls.length;
+  fireEvent.click(await menu.findByRole("button", { name: "Check the list" }));
+  await waitFor(() =>
+    expect(account.refreshTeamSidebar.mock.calls.length).toBeGreaterThan(reads),
+  );
+  expect(account.markChannelsRead).toHaveBeenCalledTimes(1);
 });
 
 test("bulk category reading deduplicates members and keeps new mentions after a partial receipt", async () => {

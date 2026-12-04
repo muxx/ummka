@@ -297,19 +297,14 @@ export function SidebarCommands({
           confirmed = Object.keys(receipt).length;
         }),
       async verify(signal, { catalog, report, language }) {
-        const updated = await channelVisitsFor(connection).enqueue(() => {
+        if (category && confirmed !== undefined && confirmed < readIds.length) {
+          report(bulkReadCopy[language].partial(confirmed, readIds.length));
+          confirmed = undefined;
+        }
+        return channelVisitsFor(connection).enqueue(() => {
           signal.throwIfAborted();
           return catalog.refresh(signal);
         });
-        if (!updated) return false;
-        if (category && confirmed !== undefined && confirmed < readIds.length) {
-          const message = bulkReadCopy[language].partial(
-            confirmed,
-            readIds.length,
-          );
-          return () => report(message);
-        }
-        return true;
       },
     });
   }

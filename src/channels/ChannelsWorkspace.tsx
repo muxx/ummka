@@ -1239,6 +1239,7 @@ export function ChannelsWorkspace({
   if (bulkPrompt && (!online || bulkPrompt.scope !== bulk.scope))
     setBulkPrompt(null);
   const threadsAttempt = bulk.phase;
+  const threadsStatus = bulkReadStatus(threadsAttempt, language);
   const checkThreads = threadsAttempt === "unknown";
   const busyThreads =
     threadsAttempt === "writing" || threadsAttempt === "checking";
@@ -5176,8 +5177,10 @@ export function ChannelsWorkspace({
                       </h1>
                     </div>
                     <span className="panel-heading__detail">
-                      {bulkReadStatus(threadsAttempt, language) ||
-                        inboxText.description}
+                      <span role="status" aria-atomic="true">
+                        {threadsStatus}
+                      </span>
+                      {!threadsStatus && inboxText.description}
                     </span>
                   </div>
                 )

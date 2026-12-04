@@ -49,7 +49,8 @@ export function useTeamThreadRead(
     try {
       if (prior !== "unknown") {
         set("writing");
-        await write(signal);
+        // The confirmed write also covers personal threads in other teams.
+        await write(scope.connection.lifetime);
         signal.throwIfAborted();
       }
       set("checking");
