@@ -116,7 +116,7 @@ type Props = {
     changed: Parameters<typeof ServerSignIn>[0]["onAccountChanged"];
   };
   language: EntryLanguage;
-  onSessionEnded: () => void;
+  onSessionEnded: (connection: Connection | null) => void;
   systemPost?: SystemPostRequest;
   opening?: SignedLinkOpening;
   linkNotice?: ReactNode;
@@ -359,7 +359,7 @@ function AccountWindow({
       setNotice(null);
       try {
         await current.signOutOnDevice();
-        if (!signal.aborted) ended();
+        if (!signal.aborted) ended(current);
       } catch {
         if (!signal.aborted) {
           retryRemoval.current = () => void removeRejectedSession(current);
@@ -375,7 +375,7 @@ function AccountWindow({
       invalidated = true;
       withdraw();
       if (issue === "unauthorized") void removeRejectedSession(acquired);
-      else ended();
+      else ended(acquired);
     };
     async function load() {
       try {
@@ -421,7 +421,7 @@ function AccountWindow({
         const problem = directoryProblem(error);
         if (problem === "session" || problem === "unauthorized") {
           withdraw();
-          ended();
+          ended(acquired);
         } else {
           setNotice({ issue: "storage", code: problem.code });
           setLoading(false);
@@ -486,7 +486,7 @@ function AccountWindow({
         if (signal.aborted || invalidated || exiting.current) return;
         if (problem === "session") {
           withdraw();
-          ended();
+          ended(acquired);
         } else if (problem === "unauthorized") {
           invalidation.current?.("unauthorized");
         } else if (active()) {
@@ -567,7 +567,7 @@ function AccountWindow({
           return "cleanup";
         }
       }
-      if (connection.current === current) onSessionEnded();
+      if (connection.current === current) onSessionEnded(current);
     } catch (cause) {
       if (connection.current !== current) return;
       if (mode === "server") throw cause;
