@@ -72,10 +72,10 @@ export function App({ language }: { language: EntryLanguage }) {
           "Could not verify the owners of delivered Mac notifications",
         );
     });
-    window.addEventListener("focus", notifications.refreshPermission);
+    window.addEventListener("focus", notifications.windowFocused);
     return () => {
       owner.abort();
-      window.removeEventListener("focus", notifications.refreshPermission);
+      window.removeEventListener("focus", notifications.windowFocused);
     };
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);

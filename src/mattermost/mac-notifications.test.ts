@@ -101,6 +101,15 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
     filter: { server: south.login.serverUrl, user: "u" },
   });
+  // A silent server-side view becomes visible at the next window activation.
+  north.state.unread = true;
+  north.state.mentions = 1;
+  a.windowFocused();
+  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
+  north.state.unread = false;
+  north.state.mentions = 0;
+  a.windowFocused();
+  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   a.listener.closed(north.login.serverUrl, "u", false);
 });
 
@@ -867,6 +876,10 @@ test("the sixth post in a burst skips individual notification even if the first 
 test("flat history clears previously threaded replies through the channel read time", async () => {
   const cutoff = 200;
   let collapsed = true;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const clears = vi.fn();
   const thread = { postId: "old", teamId: "t", channelId: "c", rootId: "r" };
   vi.mocked(invoke).mockImplementation(async (name, args) => {
@@ -878,12 +891,15 @@ test("flat history clears previously threaded replies through the channel read t
     rid: 1,
     lifetime: new AbortController().signal,
     subscribeDesktopReads: () => () => {},
-    readDesktopUnread: async () => ({
-      collapsed,
-      mentions: 0,
-      unread: false,
-      views: { c: cutoff },
-    }),
+    readDesktopUnread: async (change: unknown) => {
+      if (!change && !collapsed) await held;
+      return {
+        collapsed,
+        mentions: 0,
+        unread: false,
+        ...(!change && { views: { c: 100 } }),
+      };
+    },
     readPostAnchor: async () => ({ post: {}, channelId: "c" }),
     readFollowedThreadState: vi.fn(async () => ({ lastViewedAt: 0 })),
   };
@@ -900,18 +916,13 @@ test("flat history clears previously threaded replies through the channel read t
     expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
   );
   expect(clears).toHaveBeenCalledWith({
-    filter: { server, user, views: { c: cutoff }, thread: "" },
+    filter: { server, user, views: { c: 100 }, thread: "" },
   });
   collapsed = false;
   listener.notice(
     login,
     { kind: "collapsePreference", collapsed },
     connection.lifetime,
-  );
-  await vi.waitFor(() =>
-    expect(clears).toHaveBeenCalledWith({
-      filter: { server, user, views: { c: cutoff } },
-    }),
   );
   listener.notice(
     login,
@@ -922,9 +933,10 @@ test("flat history clears previously threaded replies through the channel read t
     },
     connection.lifetime,
   );
+  release();
   await vi.waitFor(() =>
     expect(clears).toHaveBeenCalledWith({
-      filter: { server, user, channel: "c", through: cutoff },
+      filter: { server, user, views: { c: cutoff } },
     }),
   );
   expect(connection.readFollowedThreadState).toHaveBeenCalledOnce();

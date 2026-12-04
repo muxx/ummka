@@ -70,6 +70,7 @@ function observeAccount(
   let pending = empty();
   let collapsed = true;
   let policyRevision = 0;
+  let unconfirmedViews: Map<string, number> | undefined = new Map();
   type LivePost = { bulkReads: number; cleared: ClearFilter[] };
   const evaluating = new Set<LivePost>();
   let lastPost = -Infinity;
@@ -307,6 +308,12 @@ function observeAccount(
           signal.throwIfAborted();
           if (revision !== policyRevision) continue;
           collapsed = value.collapsed;
+          if (unconfirmedViews?.size)
+            dismiss({
+              views: Object.fromEntries(unconfirmedViews),
+              ...channelReadScope(),
+            });
+          unconfirmedViews = undefined;
           publish(value);
           if (value.views)
             dismiss({ views: value.views, ...channelReadScope() });
@@ -345,8 +352,15 @@ function observeAccount(
   function channelReadScope(): ClearFilter {
     return collapsed ? { thread: "" } : {};
   }
+  function channelViewed(id: string, time: number) {
+    // A snapshot already in flight can contain an older cutoff.
+    if (unconfirmedViews)
+      unconfirmedViews.set(id, Math.max(time, unconfirmedViews.get(id) ?? 0));
+    dismiss({ channel: id, through: time, ...channelReadScope() });
+  }
   function invalidatePolicy() {
     policyRevision++;
+    unconfirmedViews ??= new Map();
     collapsed = true;
     pending.full = true;
     schedule();
@@ -383,11 +397,7 @@ function observeAccount(
         if (notice.scope === "channelViews")
           for (const id of Object.keys(notice.channelTimes)) {
             pending.channels.add(id);
-            dismiss({
-              channel: id,
-              through: notice.channelTimes[id],
-              ...channelReadScope(),
-            });
+            channelViewed(id, notice.channelTimes[id]);
           }
         else if (notice.scope === "channelUnread")
           pending.channels.add(notice.channelId);
@@ -438,7 +448,7 @@ function observeAccount(
       if (collapsed && threads) confirmThreadReads();
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
-          dismiss({ channel: id, through: time, ...channelReadScope() });
+          channelViewed(id, time);
       schedule();
     },
   );
@@ -585,9 +595,11 @@ export function macNotifications(locale: EntryLanguage) {
         ),
       );
     },
-    refreshPermission() {
+    windowFocused() {
       permission = undefined;
       if (accounts.size) void authorize();
+      for (const session of accounts.values())
+        session.notice({ kind: "reconcile" });
     },
     registerReading(server: string, user: string, reading: Reading) {
       const current = { server, user, reading };
