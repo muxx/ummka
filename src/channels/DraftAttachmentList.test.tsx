@@ -344,12 +344,10 @@ test("an open restored draft keeps its confirmed document offline and withdraws 
     readPostFiles: vi.fn(),
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
-    readChannelFile: vi
-      .fn()
-      .mockResolvedValue({
-        postId: null,
-        file: { ...file, mimeType: "text/markdown" },
-      }),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { ...file, mimeType: "text/markdown" },
+    }),
     readMessageDocument,
   };
   const fixture = (online: boolean) => (
