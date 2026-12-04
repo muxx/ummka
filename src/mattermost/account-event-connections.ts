@@ -36,6 +36,21 @@ function channelViewDelivery(
   fail: (error: unknown) => void,
 ) {
   const backlog: Notice[] = [];
+  type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
+  const posted = new Map<string, Extract<Post, { kind: "created" }>>();
+  function preservePosts(notice: Notice | undefined) {
+    if (notice?.kind !== "posts") return;
+    for (const change of notice.changes) {
+      if (change.kind === "created") posted.set(change.postId, change);
+      else if (change.kind === "deleted") posted.delete(change.postId);
+    }
+  }
+  function compact(inFlight?: Notice) {
+    preservePosts(inFlight);
+    for (const notice of backlog) preservePosts(notice);
+    backlog.length = 0;
+    snapshot = true;
+  }
   let snapshot = true;
   let active = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -45,6 +60,7 @@ function channelViewDelivery(
     () => {
       clearTimeout(timer);
       backlog.length = 0;
+      posted.clear();
     },
     { once: true },
   );
@@ -52,11 +68,14 @@ function channelViewDelivery(
   async function drain() {
     if (active || stop.aborted || timer !== undefined) return;
     active = true;
+    let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        const notice = snapshot
-          ? ({ kind: "reconcile" } as const)
-          : backlog.shift();
+        if (snapshot) notice = { kind: "reconcile" };
+        else if (posted.size) {
+          notice = { kind: "posts", changes: [...posted.values()] };
+          posted.clear();
+        } else notice = backlog.shift();
         if (!notice) return;
         snapshot = false;
         await apply(notice, stop);
@@ -68,8 +87,7 @@ function channelViewDelivery(
         fail(error);
         return;
       }
-      snapshot = true;
-      backlog.length = 0;
+      compact(notice);
       timer = setTimeout(() => {
         timer = undefined;
         void drain();
@@ -82,12 +100,10 @@ function channelViewDelivery(
   return {
     start: drain,
     receive(notice: Notice) {
-      if (stop.aborted || snapshot) return;
-      // Replace an overrun view backlog with a fresh server snapshot.
-      if (backlog.length >= 64) {
-        backlog.length = 0;
-        snapshot = true;
-      } else backlog.push(notice);
+      if (stop.aborted) return;
+      if (backlog.length >= 64) compact();
+      if (snapshot) preservePosts(notice);
+      else backlog.push(notice);
       void drain();
     },
   };
@@ -100,6 +116,7 @@ function shareAccountEvents(
   listener: AccountEventListener,
   lifetime: AbortSignal,
   retired: () => void,
+  backgroundPolicyChanged: () => void,
 ) {
   const account = {
     ...identity,
@@ -141,7 +158,11 @@ function shareAccountEvents(
           view?.[2]?.(value);
         },
         (change) => {
-          if (change.kind === "policyChanged") policy = change;
+          if (change.kind === "policyChanged") {
+            const previous = policy?.policyGeneration ?? 0;
+            policy = change;
+            if (change.policyGeneration > previous) backgroundPolicyChanged();
+          }
           if (!signal.aborted) listener.audience?.(account, change);
           view?.[3]?.(change);
         },
@@ -269,6 +290,7 @@ export function accountEventConnections(listener: AccountEventListener) {
             remove(serverUrl, entry);
             background.get(serverUrl)?.retry();
           },
+          () => background.get(serverUrl)?.retry(),
         );
       })
       .catch((error: unknown) => {
@@ -331,17 +353,33 @@ export function accountEventConnections(listener: AccountEventListener) {
         const signal = AbortSignal.any([discovery.signal, lookup.signal]);
         let timer: ReturnType<typeof setTimeout> | undefined;
         let pending = false;
+        let again = false;
         let delay = 1000;
         function retry() {
-          if (signal.aborted || pending) return;
+          if (signal.aborted) return;
+          if (pending) {
+            again = true;
+            return;
+          }
           clearTimeout(timer);
           pending = true;
           void getCurrentAccountId(server)
             .then(async (userId) => {
               if (signal.aborted) return;
               const previous = entries.get(server);
-              if (userId) await ensure(server, userId).ready;
-              else if (previous) remove(server, previous);
+              if (userId) {
+                const entry = ensure(server, userId);
+                const connection = await entry.ready;
+                const current = AbortSignal.any([
+                  signal,
+                  entry.owner.signal,
+                  connection.lifetime,
+                ]);
+                current.throwIfAborted();
+                // Channels confirms its selected route. This discovery owns the other servers.
+                if (!(await connection.refreshWorkspaceServerPolicy(current)))
+                  throw Error("Workspace event policy superseded");
+              } else if (previous) remove(server, previous);
               delay = 1000;
             })
             .catch(() => {
@@ -351,6 +389,10 @@ export function accountEventConnections(listener: AccountEventListener) {
             })
             .finally(() => {
               pending = false;
+              if (again) {
+                again = false;
+                retry();
+              }
             });
         }
         background.set(server, { retry, lookup });

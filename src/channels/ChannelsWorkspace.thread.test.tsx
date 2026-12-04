@@ -28,6 +28,7 @@ import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
+import { accountEventConnections } from "../mattermost/account-event-connections.ts";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
@@ -45,6 +46,7 @@ import type {
   ComposerDraft,
   DraftLocation,
 } from "../mattermost/native-rest.ts";
+import * as accountRest from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/own-post.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
@@ -7673,6 +7675,70 @@ test("the open channel reserves reconciled posts until their own signed addresse
     { ...liveRoot, postId: peer.id },
   );
   expect(jump()).toBeNull();
+});
+
+test("the unread jump survives a post received while the account view retries its snapshot", async () => {
+  const { account, target, pane, peer } = await unreadWorkspace();
+  type Account = Awaited<
+    ReturnType<typeof accountRest.openAccountRestConnection>
+  >;
+  let receive!: Parameters<Account["observeChannelEvents"]>[0];
+  const stop = new AbortController();
+  const open = vi
+    .spyOn(accountRest, "openAccountRestConnection")
+    .mockResolvedValue({
+      ...account,
+      lifetime: stop.signal,
+      refreshWorkspaceServerPolicy: async () => true,
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+      close: async () => {},
+    } as unknown as Account);
+  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+  const pool = accountEventConnections(listener);
+  try {
+    const lease = await pool.acquire("https://winter.test", foreign);
+    let fail = true;
+    const watching = lease.observeChannelEvents(async (notice, signal) => {
+      if (fail) {
+        fail = false;
+        throw Error("offline");
+      }
+      if (notice.kind === "posts" || notice.kind === "reconcile")
+        await target().apply(notice, signal);
+    }, stop.signal);
+    await act(async () => {
+      await receive(
+        { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+        stop.signal,
+      );
+    });
+    expect(listener.notice).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    const jump = await screen.findByRole(
+      "button",
+      { name: "New messages" },
+      { timeout: 4000 },
+    );
+    const row = screen.getByText(peer.message).closest("article");
+    expect(
+      screen
+        .getByRole("separator", { name: "Unread messages" })
+        .closest("[data-live-unread]")?.nextElementSibling,
+    ).toBe(row);
+    expect(pane.scrollTop).toBe(42);
+    fireEvent.click(jump);
+    expect(document.activeElement).toBe(row);
+    stop.abort();
+    await watching;
+    await lease.close();
+  } finally {
+    stop.abort();
+    pool.close();
+    open.mockRestore();
+  }
 });
 
 test("a visible tail root delivered by a focused reply read awaits its own posted address", async () => {

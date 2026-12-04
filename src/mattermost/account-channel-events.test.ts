@@ -11,6 +11,7 @@ import {
   accountChannelEvents,
   type ChannelEventNotice,
 } from "./account-channel-events.ts";
+import { accountEventConnections } from "./account-event-connections.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
 import { sidebarReadsFor } from "./sidebar-read-queue.ts";
@@ -1645,3 +1646,95 @@ test.each([true, false])(
     }
   },
 );
+
+test("an unopened background account confirms the native route before receipts, and verifies a changed policy", async () => {
+  vi.useFakeTimers();
+  const server = "https://south.test";
+  const config = vi
+    .spyOn(workspace, "loadWorkspaceConfiguration")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue({
+      server: {
+        collapsedThreads: "disabled",
+        separateUnreads: false,
+        nameFormat: "username",
+        lockNameFormat: false,
+        userStatusesEnabled: true,
+        fileUpload: { kind: "disabled" },
+      },
+      eventAddress: { url: "", securePort: "443" },
+      typing: null,
+    });
+  const held = deferred<void>();
+  let routeAllowed = false;
+  let receive: ((packet: unknown) => void) | undefined;
+  const listener = { opened: vi.fn(), closed: vi.fn(), notice: vi.fn() };
+  const pool = accountEventConnections(listener);
+  ipc.mockImplementation(async (op, args) => {
+    switch (op) {
+      case "get_current_account_id":
+        return "u".repeat(26);
+      case "open_rest_connection":
+        return 7;
+      case "begin_workspace_policy_load":
+        return 9;
+      case "store_workspace_policy":
+        routeAllowed = true;
+        return "sameInstallation";
+      case "prepare_channel_observer":
+        return "reader";
+      case "run_channel_observer":
+        receive = (args as { events: { onmessage(packet: unknown): void } })
+          .events.onmessage;
+        return held.promise;
+      case "close_channel_observer":
+        held.resolve();
+        return;
+      case "cancel_workspace_policy_load":
+      case "acknowledge_channel_notice":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error("Unexpected IPC " + op);
+    }
+  });
+  try {
+    pool.reconcile(["https://north.test", server], "https://north.test", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(receive).toBeDefined();
+    expect(routeAllowed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(routeAllowed).toBe(true);
+    if (routeAllowed) {
+      receive?.({ kind: "socket", generation: 0, socket: "south" });
+      receive?.({
+        kind: "notice",
+        generation: 0,
+        receipt: "live",
+        notice: created,
+      });
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listener.notice).toHaveBeenCalledOnce();
+    expect(ipc).toHaveBeenCalledWith(
+      "acknowledge_channel_notice",
+      expect.objectContaining({ receipt: "live", rid: 7 }),
+    );
+    routeAllowed = false;
+    receive?.({
+      kind: "audience",
+      socket: "south",
+      generation: 0,
+      revision: 1,
+      policyGeneration: 1,
+      change: { kind: "policyChanged" },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(routeAllowed).toBe(true);
+    expect(config).toHaveBeenCalledTimes(3);
+  } finally {
+    pool.close();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.useRealTimers();
+  }
+});
