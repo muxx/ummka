@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   Configuration,
   FetchError,
@@ -289,50 +289,59 @@ test("preserves non-abort transport and response-body failures", async () => {
   ).rejects.toBe(body);
 });
 
-test.each(["cancel", "close"] as const)(
-  "a late body cannot publish after %s",
-  async (kind) => {
-    fixture(() => ({ body: { users: [{ id: inside, username: "person" }] } }));
-    const implemented = ipc.getMockImplementation();
-    let reachBody!: () => void;
-    let releaseBody!: (body: ArrayBuffer) => void;
-    const reachedBody = new Promise<void>((resolve) => {
-      reachBody = resolve;
-    });
-    const heldBody = new Promise<ArrayBuffer>((resolve) => {
-      releaseBody = resolve;
-    });
-    const account = await openAccountRestConnection(base, viewer);
-    let hold = true;
-    ipc.mockImplementation(async (command, args) => {
-      if (command === "read_rest_body" && hold) {
-        hold = false;
-        reachBody();
-        return heldBody;
-      }
-      return implemented?.(command, args);
-    });
-    const controller = new AbortController();
-    const pending = account.readMentionPeople(
-      team,
-      channel,
-      "pro",
-      controller.signal,
-    );
-    const rejected = expect(pending).rejects.toBe(
-      kind === "cancel" ? "new prefix" : "cancelled",
-    );
-    await reachedBody;
-    if (kind === "close") await account.close();
-    else controller.abort("new prefix");
-    releaseBody(jsonBytes({ users: [{ id: inside, username: "late" }] }));
-    await rejected;
-    expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
-      connection: account.rid,
-      exchange: expect.any(Number),
-    });
-  },
-);
+describe.each([
+  "readMentionPeople",
+  "readSearchAuthors",
+  "readSearchChannels",
+] as const)("%s", (method) => {
+  test.each(["cancel", "close"] as const)(
+    "a late body cannot publish after %s",
+    async (kind) => {
+      const body =
+        method === "readSearchChannels"
+          ? []
+          : { users: [{ id: inside, username: "late" }] };
+      fixture(() => ({ body }));
+      const implemented = ipc.getMockImplementation();
+      let reachBody!: (exchange: number) => void;
+      let releaseBody!: (body: ArrayBuffer) => void;
+      const reachedBody = new Promise<number>((resolve) => {
+        reachBody = resolve;
+      });
+      const heldBody = new Promise<ArrayBuffer>((resolve) => {
+        releaseBody = resolve;
+      });
+      const account = await openAccountRestConnection(base, viewer);
+      let hold = true;
+      ipc.mockImplementation(async (command, args) => {
+        if (command === "read_rest_body" && hold) {
+          hold = false;
+          reachBody((args as { exchange: number }).exchange);
+          return heldBody;
+        }
+        return implemented?.(command, args);
+      });
+      const controller = new AbortController();
+      const pending =
+        method === "readMentionPeople"
+          ? account.readMentionPeople(team, channel, "pro", controller.signal)
+          : account[method](team, "pro", controller.signal);
+      const rejected = expect(pending).rejects.toBe(
+        kind === "cancel" ? "new prefix" : "cancelled",
+      );
+      const exchange = await reachedBody;
+      if (kind === "close") await account.close();
+      else controller.abort("new prefix");
+      releaseBody(jsonBytes(body));
+      await rejected;
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange,
+      });
+      if (kind === "cancel") await account.close();
+    },
+  );
+});
 
 test("searches members of the selected team and its joined conversations through their search routes", async () => {
   const calls: URL[] = [];
@@ -357,7 +366,11 @@ test("searches members of the selected team and its joined conversations through
     return {
       body: url.pathname.endsWith("/users/autocomplete")
         ? { users: [{ id: inside, username: "zeta" }] }
-        : [room, dm],
+        : [
+            room,
+            { ...room, id: remote, name: "release-notes", display_name: "" },
+            dm,
+          ],
     };
   });
   const account = await openAccountRestConnection(base, viewer);
@@ -369,10 +382,13 @@ test("searches members of the selected team and its joined conversations through
       (await account.readSearchChannels(team, "rel")).map((c) => [
         c.id,
         c.teamId,
+        c.name,
+        c.displayName,
       ]),
     ).toEqual([
-      [channel, team],
-      [outside, ""],
+      [channel, team, room.name, room.display_name],
+      [remote, team, "release-notes", ""],
+      [outside, "", dm.name, dm.display_name],
     ]);
     expect(
       calls.map((url) => [

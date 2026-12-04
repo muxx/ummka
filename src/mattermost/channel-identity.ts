@@ -18,7 +18,13 @@ export async function readChannelIdentity(
   signal?.throwIfAborted();
   if (channel?.id !== channelId)
     throw new TypeError("Invalid Mattermost channel identity.");
-  return channelIdentity(channel);
+  const identity = channelIdentity(channel);
+  if (
+    (identity.kind === "O" || identity.kind === "P") &&
+    !identity.displayName.trim()
+  )
+    throw new TypeError("Invalid Mattermost channel identity.");
+  return identity;
 }
 
 export function channelIdentity(channel: Channel) {
@@ -33,10 +39,7 @@ export function channelIdentity(channel: Channel) {
   const { type: kind, teamId, name, displayName, deleteAt } = channel;
   const teamChannel = kind === "O" || kind === "P";
   const direct = kind === "D" || kind === "G";
-  if (
-    !(teamChannel && isMattermostId(teamId) && displayName.trim()) &&
-    !(direct && teamId === "")
-  )
+  if (!(teamChannel && isMattermostId(teamId)) && !(direct && teamId === ""))
     throw new TypeError("Invalid Mattermost conversation kind or team.");
   return { id: channel.id, kind, teamId, name, displayName, deleteAt } as const;
 }
