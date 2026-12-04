@@ -3,7 +3,9 @@
 mod account;
 #[cfg(test)]
 pub(crate) use account::tests::check_blocked_typing;
-pub(crate) use account::{EventConsumer, TypingSlot};
+pub(crate) use account::{
+    EventConsumer, NotificationReceipt, NotificationStatus, ReceiptWriter, TypingSlot,
+};
 mod activity;
 pub(crate) use activity::run_groups;
 pub use activity::{EventActivity, EventAvailability};

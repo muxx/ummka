@@ -283,6 +283,8 @@ function shareAccountEvents(
           reader = value;
           view?.[4]?.(value);
         },
+        undefined,
+        true,
       )
       .catch((error: unknown) => {
         if (!signal.aborted) {

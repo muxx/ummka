@@ -852,6 +852,8 @@ await checkMacNotifications(
   reader.id,
   readerLogin.login_id,
   team.id,
+  base,
+  readerToken,
 );
 await checkIntegrationImageProxy(
   base,

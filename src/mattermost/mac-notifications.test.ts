@@ -422,7 +422,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
     }),
     prepareDesktopPost: vi.fn(async () =>
       snapshotCollapsed
-        ? undefined
+        ? "not_following_thread"
         : {
             postId: "p",
             channelId: "c",
@@ -832,7 +832,7 @@ test("the sixth post in a burst skips individual notification even if the first 
               thread: "",
               force: false,
             }
-          : undefined,
+          : "not_mentioned",
       ),
     };
     const observer = macNotifications("en");
@@ -856,7 +856,7 @@ test("the sixth post in a burst skips individual notification even if the first 
               mentioned: postId.startsWith("mention"),
               following: false,
             },
-            notification: {},
+            notification: { shouldAck: postId.startsWith("mention") },
           })),
         },
         connection.lifetime,
@@ -878,6 +878,19 @@ test("the sixth post in a burst skips individual notification even if the first 
         notice: expect.objectContaining({ postId: "mention-after-pause" }),
       }),
     );
+    const receipts = vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "report_post_notification")
+      .map(([, args]) => args);
+    expect(receipts).toEqual([
+      {
+        rid: 1,
+        postId: "mention-in-burst",
+        status: "not_sent",
+        reason: "too_many_posts",
+      },
+      { rid: 1, postId: "mention-after-pause", status: "success" },
+    ]);
     observer.listener.closed(account.serverUrl, account.userId, false);
   } finally {
     vi.useRealTimers();

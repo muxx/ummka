@@ -15,6 +15,7 @@ export type FixtureFrame = {
   seq?: number;
   data?: {
     channel_times?: Record<string, number>;
+    should_ack?: boolean;
     thread_id?: string;
     timestamp?: number;
     unread_replies?: number;
@@ -46,11 +47,13 @@ export function subscribe(
   token: string,
   id: string,
   nextSequence: number,
+  postedAck = false,
 ) {
   const url = new URL("/api/v4/websocket", base);
   url.protocol = "ws:";
   url.searchParams.set("connection_id", id);
   url.searchParams.set("sequence_number", String(nextSequence));
+  if (postedAck) url.searchParams.set("posted_ack", "true");
   const socket = new NodeWebSocket(url.href, {
     headers: { Authorization: `Bearer ${token}` },
   });

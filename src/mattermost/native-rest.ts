@@ -1679,6 +1679,7 @@ export async function openAccountRestConnection(
       onAudience?: Parameters<typeof channelEvents.observeChannelEvents>[3],
       onReader?: (active: boolean) => void,
       _viewChannel?: () => string | null,
+      postedAck?: boolean,
     ) {
       let readerActive = false;
       let foregroundSince = -Infinity;
@@ -1758,6 +1759,7 @@ export async function openAccountRestConnection(
               onReader?.(active);
               if (!active) incomingTyping.clear();
             },
+            postedAck,
           ),
         ),
       ).finally(() =>

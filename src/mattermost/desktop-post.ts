@@ -27,10 +27,12 @@ export async function prepareDesktopPost(
   >,
   signal: AbortSignal,
 ) {
-  if (!context || !isChannelsTeamName(context.team)) return;
+  if (!context || !isChannelsTeamName(context.team))
+    return "no_member" as const;
   const { channel, membership, collapsed } = context;
   const kind = channel.type;
-  if (kind !== "D" && kind !== "G" && kind !== "O" && kind !== "P") return;
+  if (kind !== "D" && kind !== "G" && kind !== "O" && kind !== "P")
+    return "unsupported_channel" as const;
   const reply = await new PostsApi(config).getPostRaw(
     { postId: change.postId },
     { signal },
@@ -44,23 +46,25 @@ export async function prepareDesktopPost(
     !post.createAt ||
     !isMattermostId(post.userId)
   )
-    return;
+    return "post_unavailable" as const;
   const props: Record<string, unknown> = { ...post.props };
-  if (post.userId === userId && props.from_webhook !== "true") return;
+  if (post.userId === userId && props.from_webhook !== "true")
+    return "own_post" as const;
   if (
     post.type?.startsWith("system_") &&
     !(post.type === "system_add_to_channel" && props.addedUserId === userId)
   )
-    return;
+    return "system_message" as const;
   const force = Boolean(props.force_notification);
   if (
     !force &&
     (!collapsed || !change.rootId) &&
     post.createAt <= (membership.lastViewedAt ?? 0)
   )
-    return;
+    return "already_read" as const;
   const oldServer = reply.raw.headers.get("x-version-id")?.startsWith("10.10.");
-  if (!force && !oldServer && props.silent_notification === true) return;
+  if (!force && !oldServer && props.silent_notification === true)
+    return "silent_notification" as const;
   const users = new UsersApi(config);
   const [self, status] = await Promise.all([
     users.getUser({ userId: "me" }, { signal }).catch(rethrowWithoutBody),
@@ -71,14 +75,13 @@ export async function prepareDesktopPost(
       : [],
   ]);
   if (self.id !== userId || !self.notifyProps || !membership.notifyProps)
-    return;
+    return "no_member" as const;
   const groups =
     kind === "G" && context.allowGroups
       ? await readOwnMentionGroups(config, userId, signal)
       : [];
-  if (
-    !force &&
-    desktopNotificationDecision({
+  if (!force) {
+    const decision = desktopNotificationDecision({
       account: self.notifyProps,
       membership: membership.notifyProps,
       status: status.find((row) => row.userId === userId)?.status,
@@ -87,9 +90,18 @@ export async function prepareDesktopPost(
       mentionKeys: receiverMentionKeys(self, groups).keys,
       change,
       post,
-    }) !== "eligible"
-  )
-    return;
+    });
+    if (decision !== "eligible")
+      return {
+        "membership-unknown": "no_member",
+        "channel-muted": "channel_muted",
+        "user-status": "user_status",
+        "level-none": "notify_level_none",
+        "not-explicitly-mentioned": "not_explicitly_mentioned",
+        "not-mentioned": "not_mentioned",
+        "not-following": "not_following_thread",
+      }[decision];
+  }
   const authors = await users.getUsersByIds(
     { requestBody: [post.userId] },
     { signal },

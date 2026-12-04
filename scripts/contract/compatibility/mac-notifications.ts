@@ -8,12 +8,16 @@ import {
   PostsApi,
 } from "../../../vendor/mattermost/index.js";
 
+import { subscribe } from "./event-stream.ts";
+
 export async function checkMacNotifications(
   writer: Configuration,
   reader: Configuration,
   userId: string,
   username: string,
   teamId: string,
+  base: string,
+  token: string,
 ) {
   const channels = new ChannelsApi(writer);
   const channel = await channels.createChannel({
@@ -41,64 +45,98 @@ export async function checkMacNotifications(
   const delta = { channels: [channelId], threads: false };
   const before = await unread.read(delta, signal);
   const message = "@" + username + " macOS delivery";
-  const post = await new PostsApi(writer).createPost({
-    createPostRequest: { channelId, message },
-  });
-  assert.ok(post.id);
-  const after = await unread.read(delta, signal);
-  assert.equal(after.mentions, before.mentions + 1);
-  const change = {
-    kind: "created",
-    channelId,
-    postId: post.id,
-    rootId: null,
-    audience: { mentioned: true, following: false },
-    notification: {},
-  } as const;
-  const card = await prepareDesktopPost(
-    reader,
-    userId,
-    change,
-    "en",
-    await unread.context(channelId, signal),
-    signal,
-  );
-  assert.equal(card?.postId, post.id);
-  assert.ok(card?.body.includes("macOS delivery"));
-  const membership = { channelId, userId: "me" };
-  await signed.updateChannelNotifyProps({
-    ...membership,
-    channelNotifyProps: { markUnread: "mention" },
-  });
-  assert.ok((await unread.read(delta, signal)).mentions < after.mentions);
-  await signed.updateChannelNotifyProps({
-    ...membership,
-    channelNotifyProps: { markUnread: "all" },
-  });
-  assert.equal((await unread.read(delta, signal)).mentions, after.mentions);
-  await view();
-  const final = await unread.read(delta, signal);
-  const member = await signed.getChannelMember({ channelId, userId: "me" });
-  assert.equal(member.mentionCount, 0);
-  assert.equal(member.mentionCountRoot, 0);
-  assert.ok(final.mentions < after.mentions);
-  assert.equal(final.mentions, (await unread.read(null, signal)).mentions);
-  assert.equal(
-    await prepareDesktopPost(
+  const stream = subscribe(base, token, "", 0, true);
+  let sequence = 0;
+  async function acknowledge(postId: string, status: string, reason?: string) {
+    const event = await stream.until(
+      (frame) =>
+        frame.event === "posted" &&
+        typeof frame.data?.post === "string" &&
+        JSON.parse(frame.data.post).id === postId,
+    );
+    assert.equal(event.data?.should_ack, true);
+    stream.socket.send(
+      JSON.stringify({
+        seq: ++sequence,
+        action: "posted_notify_ack",
+        data: {
+          post_id: postId,
+          user_agent: "Ummka (macOS contract)",
+          status,
+          reason,
+        },
+      }),
+    );
+    const reply = await stream.until((frame) => frame.seq_reply === sequence);
+    assert.equal(reply.status, "OK");
+  }
+  try {
+    await stream.until((frame) => frame.event === "hello");
+    const post = await new PostsApi(writer).createPost({
+      createPostRequest: { channelId, message },
+    });
+    assert.ok(post.id);
+    const after = await unread.read(delta, signal);
+    assert.equal(after.mentions, before.mentions + 1);
+    const change = {
+      kind: "created",
+      channelId,
+      postId: post.id,
+      rootId: null,
+      audience: { mentioned: true, following: false },
+      notification: {},
+    } as const;
+    const card = await prepareDesktopPost(
       reader,
       userId,
       change,
       "en",
       await unread.context(channelId, signal),
       signal,
-    ),
-    undefined,
-  );
-  await new PostsApi(writer).createPost({
-    createPostRequest: { channelId, message },
-  });
-  const beforeArchive = await unread.read(delta, signal);
-  assert.equal(beforeArchive.mentions, final.mentions + 1);
-  await channels.deleteChannel({ channelId });
-  assert.equal((await unread.read(delta, signal)).mentions, final.mentions);
+    );
+    assert.ok(card && typeof card !== "string");
+    assert.equal(card.postId, post.id);
+    assert.ok(card.body.includes("macOS delivery"));
+    await acknowledge(post.id, "success");
+    const membership = { channelId, userId: "me" };
+    await signed.updateChannelNotifyProps({
+      ...membership,
+      channelNotifyProps: { markUnread: "mention" },
+    });
+    assert.ok((await unread.read(delta, signal)).mentions < after.mentions);
+    await signed.updateChannelNotifyProps({
+      ...membership,
+      channelNotifyProps: { markUnread: "all" },
+    });
+    assert.equal((await unread.read(delta, signal)).mentions, after.mentions);
+    await view();
+    const final = await unread.read(delta, signal);
+    const member = await signed.getChannelMember({ channelId, userId: "me" });
+    assert.equal(member.mentionCount, 0);
+    assert.equal(member.mentionCountRoot, 0);
+    assert.ok(final.mentions < after.mentions);
+    assert.equal(final.mentions, (await unread.read(null, signal)).mentions);
+    assert.equal(
+      await prepareDesktopPost(
+        reader,
+        userId,
+        change,
+        "en",
+        await unread.context(channelId, signal),
+        signal,
+      ),
+      "already_read",
+    );
+    const newer = await new PostsApi(writer).createPost({
+      createPostRequest: { channelId, message },
+    });
+    assert.ok(newer.id);
+    await acknowledge(newer.id, "not_sent", "too_many_posts");
+    const beforeArchive = await unread.read(delta, signal);
+    assert.equal(beforeArchive.mentions, final.mentions + 1);
+    await channels.deleteChannel({ channelId });
+    assert.equal((await unread.read(delta, signal)).mentions, final.mentions);
+  } finally {
+    await stream.close();
+  }
 }

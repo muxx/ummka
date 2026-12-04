@@ -85,6 +85,7 @@ pub(crate) enum EventPacket {
 }
 
 struct Listener {
+    receipts: Option<crate::realtime::ReceiptWriter>,
     id: String,
     available: bool,
     generation: u32,
@@ -168,6 +169,7 @@ impl Listener {
     fn set_running(&mut self, active: bool) {
         self.switch.set_active(active);
         if !active {
+            self.receipts = None;
             self.connection_id = None;
             self.output = None;
             if let Some(receipt) = &mut self.pending {
@@ -242,6 +244,7 @@ pub(crate) fn prepare_channel_observer<R: Runtime>(
     let id = Uuid::new_v4().to_string();
     let (switch, receiver) = EventActivity::new(window.allowed && active);
     window.listener = Some(Listener {
+        receipts: None,
         id: id.clone(),
         available: active,
         generation: 0,
@@ -272,6 +275,44 @@ pub(crate) fn read_account_event_connection_id<R: Runtime>(
         .listener
         .as_ref()
         .and_then(|listener| listener.connection_id.clone()))
+}
+
+#[tauri::command]
+pub(crate) async fn report_post_notification<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    post_id: String,
+    status: crate::realtime::NotificationStatus,
+    reason: Option<String>,
+) -> Result<bool, ExchangeError> {
+    if !crate::rest::is_mattermost_id(&post_id)
+        || reason.as_deref().is_some_and(|s| {
+            s.len() > 64 || !s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+    {
+        return Ok(false);
+    }
+    let owner = session(&webview, rid)?;
+    let writer = {
+        let _open = owner.open_resources()?;
+        let state = owner.events.lock().unwrap();
+        state
+            .listener
+            .as_ref()
+            .filter(|l| state.allowed && l.available)
+            .and_then(|l| l.receipts.clone())
+    };
+    let Some(writer) = writer else {
+        return Ok(false);
+    };
+    let (sent, completed) = oneshot::channel();
+    let receipt = crate::realtime::NotificationReceipt {
+        post_id,
+        status,
+        reason,
+        user_agent: "Ummka (macOS)",
+    };
+    Ok(writer.send((receipt, sent)).await.is_ok() && completed.await.is_ok())
 }
 
 #[tauri::command]
@@ -523,6 +564,11 @@ impl crate::realtime::EventConsumer for WindowSink {
     type Item = Address;
     const LIMIT: usize = 32;
     const PROBE_RESUME: bool = true;
+    fn receipt_writer(&self, sender: Option<crate::realtime::ReceiptWriter>) {
+        if let Some(listener) = self.owner.events.lock().unwrap().current(&self.observer) {
+            listener.receipts = sender;
+        }
+    }
     fn connection_id(&self, id: Option<&str>) {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
@@ -786,6 +832,7 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
     rid: ResourceId,
     observer: String,
     events: Channel<EventPacket>,
+    posted_ack: Option<bool>,
 ) -> Result<(), ExchangeError> {
     let owner = session(&webview, rid)?;
     let active = owner
@@ -814,7 +861,10 @@ pub(crate) async fn run_channel_observer<R: Runtime>(
             &owner.http,
             &mut applied,
             active,
-            EventSettings::default(),
+            EventSettings {
+                posted_ack: cfg!(target_os = "macos") && posted_ack == Some(true),
+                ..Default::default()
+            },
             sink,
             tokio::time::sleep,
         )

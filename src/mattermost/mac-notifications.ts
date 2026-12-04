@@ -76,8 +76,9 @@ function observeAccount(
   let lastPost = -Infinity;
   let burst = 0;
   let active = false;
-  type Card = NonNullable<
-    Awaited<ReturnType<typeof account.connection.prepareDesktopPost>>
+  type Card = Exclude<
+    Awaited<ReturnType<typeof account.connection.prepareDesktopPost>>,
+    string
   >;
   function cleared(card: Card, filters: ClearFilter[]) {
     return filters.some(
@@ -209,26 +210,45 @@ function observeAccount(
     }, delay);
     delay = Math.min(delay * 2, 60_000);
   }
-  async function deliver(change: Created) {
-    if (seen.has(change.postId)) return;
-    seen.add(change.postId);
-    if (seen.size > 256) {
-      const first = seen.values().next();
-      if (!first.done) seen.delete(first.value);
+  type Receipt = { status: "success" | "not_sent" | "error"; reason?: string };
+  async function report(change: Created, outcome: Receipt) {
+    if (!change.notification.shouldAck || signal.aborted) return;
+    try {
+      const sent = await invoke<boolean>("report_post_notification", {
+        rid: account.connection.rid,
+        postId: change.postId,
+        ...outcome,
+      });
+      if (!sent && !signal.aborted)
+        console.warn("Could not send the notification receipt");
+    } catch {
+      if (!signal.aborted)
+        console.warn("Could not send the notification receipt");
     }
+  }
+  async function deliver(change: Created): Promise<Receipt> {
     const post: LivePost = { bulkReads: 0, cleared: [] };
     evaluating.add(post);
+    let acceptedByCenter = false;
     try {
-      if (!(await authorize()) || signal.aborted) return;
+      if (!(await authorize()) || signal.aborted)
+        return {
+          status: "not_sent",
+          reason: "notifications_permission_denied",
+        };
       const content = await account.connection.prepareDesktopPost(
         change,
         locale,
         signal,
       );
       signal.throwIfAborted();
-      if (!content) return;
+      if (typeof content === "string")
+        return {
+          status: content === "no_member" ? "error" : "not_sent",
+          reason: content,
+        };
       let checked = 0;
-      let delivered: boolean | "verify-read";
+      let delivered: Receipt | "verify-read";
       do {
         if (needsReadMode(content)) {
           const revision = policyRevision;
@@ -239,11 +259,13 @@ function observeAccount(
         if (checked !== post.bulkReads) {
           const previous = checked;
           checked = post.bulkReads;
-          if (await readAfterBulk(content, post, previous)) return;
+          if (await readAfterBulk(content, post, previous))
+            return { status: "not_sent", reason: "already_read" };
         }
         signal.throwIfAborted();
-        delivered = await updateCenter(async () => {
-          if (signal.aborted || cleared(content, post.cleared)) return false;
+        delivered = await updateCenter<Receipt | "verify-read">(async () => {
+          if (signal.aborted || cleared(content, post.cleared))
+            return { status: "not_sent", reason: "withdrawn" };
           // Release the native write queue before consulting the server.
           if (needsReadMode(content)) return "verify-read" as const;
           if (
@@ -253,7 +275,14 @@ function observeAccount(
             checked !== post.bulkReads
           )
             return "verify-read" as const;
-          if (reading(content)) return false;
+          if (reading(content))
+            return {
+              status: "not_sent",
+              reason:
+                collapsed && content.rootId
+                  ? "thread_is_open"
+                  : "channel_is_open",
+            };
           const accepted = await invoke<boolean>("post_mac_notification", {
             rid: account.connection.rid,
             notice: {
@@ -261,29 +290,37 @@ function observeAccount(
               title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
             },
           });
+          acceptedByCenter = accepted;
           if (accepted && signal.aborted) {
             await clear(account.serverUrl, account.userId, {
               post: change.postId,
             });
-            return false;
           }
-          return accepted;
+          return accepted
+            ? { status: "success" }
+            : { status: "error", reason: "notification_api" };
         });
       } while (delivered === "verify-read");
       if (
-        delivered &&
+        delivered.status === "success" &&
         !signal.aborted &&
         (cleared(content, post.cleared) ||
           (post.bulkReads !== checked &&
             (await readAfterBulk(content, post, checked))))
       ) {
         dismiss({ post: change.postId });
-        return;
       }
+      return delivered;
     } catch (error) {
       if (error instanceof ResponseError) void releaseErrorBody(error);
+      if (acceptedByCenter) {
+        if (!signal.aborted)
+          console.warn("Could not reconcile a delivered Mac notification");
+        return { status: "success" };
+      }
       if (!signal.aborted)
         console.warn("Could not deliver a Mattermost post notification");
+      return { status: "error", reason: "notification_api" };
     } finally {
       evaluating.delete(post);
     }
@@ -403,7 +440,21 @@ function observeAccount(
             const now = performance.now();
             if (now - lastPost >= 100) burst = 0;
             lastPost = now;
-            if (++burst <= 5) void deliver(change);
+            burst++;
+            if (!seen.has(change.postId)) {
+              seen.add(change.postId);
+              if (seen.size > 256) {
+                const first = seen.values().next();
+                if (!first.done) seen.delete(first.value);
+              }
+              if (burst <= 5)
+                void deliver(change).then((outcome) => report(change, outcome));
+              else
+                void report(change, {
+                  status: "not_sent",
+                  reason: "too_many_posts",
+                });
+            }
           }
           if (change.kind === "deleted") {
             dismiss({ post: change.postId });

@@ -27,6 +27,7 @@ async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
     *owner.events.lock().unwrap() = WindowEvents {
         allowed: true,
         listener: Some(Listener {
+            receipts: None,
             id: observer.clone(),
             available: true,
             generation: 1,
