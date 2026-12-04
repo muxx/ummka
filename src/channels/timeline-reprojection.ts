@@ -4,6 +4,7 @@ import {
 } from "../mattermost/local-history.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
+import { readVisitedSpan, visitedBlockScope } from "./timeline-window-span.ts";
 import {
   channelPageSize,
   eventRootIds,
@@ -19,12 +20,55 @@ export async function readCommittedTimeline(
   previous?: LocalChannelWindow,
 ): Promise<{ page: LocalChannelWindow | null; positionLost: boolean }> {
   if (position === "latest") {
-    const page = await account.readChannelWindow({
+    const limit = Math.min(
+      localHistoryWindowLimit,
+      Math.max(channelPageSize, previous?.posts.length ?? 0),
+    );
+    let page = await account.readChannelWindow({
       ...scope,
       kind: "latest",
-      limit: channelPageSize,
+      limit,
     });
-    return { page, positionLost: false };
+    signal.throwIfAborted();
+    if (previous?.posts.length) {
+      const current = new Set(page?.posts.map((row) => row.id));
+      const blocks = visitedBlockScope(
+        previous,
+        !previous.posts.some((row) => current.has(row.id)),
+      );
+      if (blocks.visitedPosts) {
+        const newest = page?.posts[0];
+        // SQLite can retain an empty recent block after deletion. Locate a
+        // surviving member of the visit using its current database order.
+        const first =
+          newest ??
+          (
+            await account.readChannelWindow({
+              ...scope,
+              kind: "aroundFirst",
+              candidates: blocks.visitedPosts,
+              newer: 0,
+              older: 0,
+            })
+          )?.posts[0];
+        signal.throwIfAborted();
+        if (first)
+          page = await account.readChannelWindow({
+            ...scope,
+            kind: "around",
+            postId: first.id,
+            ...blocks,
+            newer: newest ? 0 : limit - 1,
+            older: newest ? limit - 1 : 0,
+          });
+      }
+    }
+    return {
+      page: page
+        ? await readVisitedSpan(account, scope, page, previous, signal)
+        : null,
+      positionLost: false,
+    };
   }
   const half = channelPageSize / 2;
   for (const [index, postId] of position.entries()) {
@@ -44,6 +88,7 @@ export async function readCommittedTimeline(
     const page = await account.readChannelWindow({
       ...scope,
       kind: "around",
+      ...visitedBlockScope(previous),
       postId,
       newer,
       older: Math.min(Math.max(half, mountedOlder), capacity - newer),
@@ -53,7 +98,10 @@ export async function readCommittedTimeline(
         (row) => row.id === postId && row.channelId === scope.channelId,
       )
     )
-      return { page, positionLost: false };
+      return {
+        page: await readVisitedSpan(account, scope, page, previous, signal),
+        positionLost: false,
+      };
   }
   return { page: null, positionLost: true };
 }
