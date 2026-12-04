@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { formatComposerSelection } from "./composer-format.ts";
 import {
   composerTextHistory,
@@ -29,8 +30,19 @@ test("HTML tables preserve data rows, escape cell delimiters and fit between sur
     "<style>ignored</style><table><tr><td>a|b</td><td>c</td></tr><tr><td>d</td></tr></table>",
   );
   expect(composerPasteText(data, "ab", 1, 1)).toBe(
-    "\n|  |  |\n| --- | --- |\n| a\\|b | c |\n| d |  |\n",
+    "\n\n|  |  |\n| --- | --- |\n| a\\|b | c |\n| d |  |\n",
   );
+  for (const prefix of ["Intro", "Intro\n", "Intro\n\n"]) {
+    const inserted = composerPasteText(
+      data,
+      prefix,
+      prefix.length,
+      prefix.length,
+    );
+    expect(lexPostMarkdown(prefix + inserted).map((t) => t.type)).toContain(
+      "table",
+    );
+  }
   expect(
     composerPasteText(
       clipboard("h", "<table><tr><th>H</th></tr><tr><td>💬</td></tr></table>"),
@@ -42,6 +54,19 @@ test("HTML tables preserve data rows, escape cell delimiters and fit between sur
 });
 
 test("heading formatting toggles the touched lines including a partially selected line", () => {
+  for (const [left, right] of [
+    [0, 3],
+    [2, 2],
+  ]) {
+    expect(
+      formatComposerSelection(
+        "heading",
+        "### Release",
+        [left, right, "none"],
+        "",
+      ).text,
+    ).toBe("Release");
+  }
   const first = formatComposerSelection(
     "heading",
     "one\ntwo\nkeep",

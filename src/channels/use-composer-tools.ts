@@ -257,7 +257,10 @@ export function useComposerTools({
       !event.altKey &&
       !event.shiftKey
     ) {
-      if (key === "k" && input.selectionStart !== input.selectionEnd) {
+      if (
+        (key === "k" || event.code === "KeyK") &&
+        input.selectionStart !== input.selectionEnd
+      ) {
         event.preventDefault();
         event.stopPropagation();
         format("link");
@@ -265,11 +268,14 @@ export function useComposerTools({
       }
       if (historyEnabled && (key === "arrowup" || key === "arrowdown")) {
         const previous = history.current;
-        const rows = composerTextHistory(emojiAccount);
+
         const browsing =
           previous &&
-          previous.rows === rows &&
+          input.value !== "" &&
           previous.rows[previous.index] === input.value;
+        const rows = browsing
+          ? previous.rows
+          : composerTextHistory(emojiAccount);
         if (rows?.length && (input.value === "" || browsing)) {
           const index = Math.max(
             0,

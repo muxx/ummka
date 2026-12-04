@@ -2256,6 +2256,7 @@ test("selection link, history browsing and the length warning preserve the draft
   input.focus();
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("второе");
+  rememberComposerText(connection, "из другого треда");
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("первое");
   fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });
@@ -2265,7 +2266,7 @@ test("selection link, history browsing and the length warning preserve the draft
   fireEvent.keyDown(input, { key: "ArrowUp", metaKey: true });
   expect(input.value).toBe("План выпуска");
   input.setSelectionRange(5, 12);
-  fireEvent.keyDown(input, { key: "k", metaKey: true });
+  fireEvent.keyDown(input, { key: "л", code: "KeyK", metaKey: true });
   expect(input.value).toBe("План [выпуска](https://)");
   expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe(
     "https://",

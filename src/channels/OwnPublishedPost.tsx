@@ -235,7 +235,11 @@ export function OwnPostInlineEditor({
   }, [files]);
   const limit = composerLimit(actions.maxPostSize);
   function submit(text = message) {
-    if (text.length > limit || locking || blockedByFiles) return;
+    if (locking || blockedByFiles) return;
+    if (text.length > limit) {
+      if (text !== message) changeMessage(text, message);
+      return;
+    }
     const ready =
       fileView?.files.flatMap(({ upload }) =>
         upload.kind === "ready" ? [upload.id] : [],

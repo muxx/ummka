@@ -39,7 +39,10 @@ export function formatComposerSelection(
     action === "ordered"
   ) {
     const first = start ? text.lastIndexOf("\n", start - 1) + 1 : 0;
-    const last = selected.endsWith("\n") ? end - 1 : end;
+    const touched = selected.endsWith("\n") ? end - 1 : end;
+    const newline = text.indexOf("\n", touched);
+    const last =
+      action === "heading" ? (newline < 0 ? text.length : newline) : touched;
     const lines = text.slice(first, last).split("\n");
     const removeHeading =
       action === "heading" &&

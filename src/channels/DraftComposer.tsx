@@ -356,7 +356,11 @@ function DraftField({
   const holdId = files?.syncFailed ? fileStateId : undefined;
   function submit(amended?: string, textRevision?: string) {
     if (editor.getSnapshot().changingFiles) return;
-    if ((amended ?? state.message).length > limit) return;
+    if ((amended ?? state.message).length > limit) {
+      if (amended !== undefined && amended !== state.message)
+        changeMessage(amended, state.message);
+      return;
+    }
     suggestions.dismiss();
     setSendError("");
     const block = fileSendBlock(attachments?.snapshot());

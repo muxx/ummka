@@ -49,7 +49,9 @@ export function composerPasteText(
   const before = message.slice(0, start);
   const after = message.slice(end);
   return (
-    (before && !before.endsWith("\n") ? "\n" : "") +
+    (before.trim()
+      ? "\n".repeat(2 - (before.match(/\n{0,2}$/u)?.[0].length ?? 0))
+      : "") +
     lines.join("\n") +
     (after && !after.startsWith("\n") ? "\n" : "")
   );
