@@ -1762,6 +1762,40 @@ test("the header and shortcut scope a conversation reached from Saved messages",
   }
 });
 
+test.each(["cancel", "failure"])(
+  "retains the Saved return route when search preparation ends in %s",
+  async (outcome) => {
+    const { account } = fixture();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Saved root preview/ }),
+    );
+    const back = { name: "Back to saved messages" };
+    await screen.findByRole("button", back);
+    const opener = screen.getByRole("button", {
+      name: "Search in this conversation",
+    });
+    const pending = pendingResult<string>();
+    account.readSearchTimezone.mockReturnValueOnce(pending.promise);
+    fireEvent.click(opener);
+    const form = within(await screen.findByRole("dialog"));
+    fireEvent.click(form.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(account.readSearchTimezone).toHaveBeenCalled());
+    if (outcome === "failure") {
+      await act(async () => pending.reject(Error("unavailable")));
+      await form.findByRole("alert");
+    }
+    fireEvent.click(form.getByRole("button", { name: "Close search" }));
+    if (outcome === "cancel") await act(async () => pending.resolve("UTC"));
+    expect(document.activeElement).toBe(opener);
+    expect(account.readPostSearchPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", back));
+    await screen.findByRole("complementary", { name: "Saved messages" });
+  },
+);
+
 test.each([root, reply])(
   "opens a saved root or collapsed reply by ID, then returns to its scroll position and channel draft $id",
   async (target) => {
