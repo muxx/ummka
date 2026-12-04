@@ -62,8 +62,17 @@ export function accountDelivery(
   userId: string,
   activity: ReturnType<typeof createPostActivity>,
   draftChanged: () => void,
-  acceptedText: (message: string) => void,
+  acceptedText: (id: string, message: string) => void,
 ) {
+  // Only sends made in this account session enter its in-memory keyboard history.
+  const awaitingReceipt = new Map<string, string>();
+  function confirmed(pendingId: string | undefined, id: string) {
+    if (!pendingId) return;
+    const message = awaitingReceipt.get(pendingId);
+    if (message === undefined) return;
+    awaitingReceipt.delete(pendingId);
+    acceptedText(id, message);
+  }
   const local = {
     readDraft({ channelId, rootId }: DraftLocation) {
       return whileOpen(() =>
@@ -126,16 +135,20 @@ export function accountDelivery(
       );
     },
     readPendingPosts({ channelId, rootId, after, before, limit }: PendingPage) {
-      return whileOpen(() =>
-        invoke<PendingPost[]>("read_pending_posts", {
+      return whileOpen(async () => {
+        const rows = await invoke<PendingPost[]>("read_pending_posts", {
           rid,
           channelId,
           rootId: rootId ?? null,
           after,
           before,
           limit,
-        }),
-      );
+        });
+        for (const row of rows)
+          if (row.confirmedPostId)
+            confirmed(row.pendingId, row.confirmedPostId);
+        return rows;
+      });
     },
     confirmPostDelivery(source: DeliverySource, post: Post) {
       return whileOpen(async () => {
@@ -148,7 +161,7 @@ export function accountDelivery(
           typeof post.rootId !== "string"
         )
           return false;
-        return invoke<boolean>("confirm_post_delivery", {
+        const matched = await invoke<boolean>("confirm_post_delivery", {
           rid,
           source,
           wirePendingId: post.pendingPostId ?? null,
@@ -159,6 +172,14 @@ export function accountDelivery(
             rootId: post.rootId || null,
           },
         });
+        if (matched && post.id)
+          confirmed(
+            source.kind === "response"
+              ? source.requestPendingId
+              : post.pendingPostId,
+            post.id,
+          );
+        return matched;
       });
     },
     retireDeliveredPosts(postIds: string[]) {
@@ -190,16 +211,26 @@ export function accountDelivery(
       );
     },
     dismissPendingPost({ pendingId, attempt }: AttemptKey) {
-      return whileOpen(() =>
-        invoke<boolean>("dismiss_pending_post", { rid, pendingId, attempt }),
-      );
+      return whileOpen(async () => {
+        const dismissed = await invoke<boolean>("dismiss_pending_post", {
+          rid,
+          pendingId,
+          attempt,
+        });
+        if (dismissed) awaitingReceipt.delete(pendingId);
+        return dismissed;
+      });
     },
   };
   function send(post: PendingPost) {
+    awaitingReceipt.set(post.pendingId, post.message);
     const finished = activity.start(post);
     return whileOpen(async () => {
       const result = await deliverAccountPost(posts, userId, post, local);
-      if (result.kind === "accepted") acceptedText(post.message);
+      if (result.kind === "accepted" && result.post.id)
+        confirmed(post.pendingId, result.post.id);
+      if (result.kind === "refused" || result.kind === "unauthorized")
+        awaitingReceipt.delete(post.pendingId);
       return result;
     }).finally(finished);
   }

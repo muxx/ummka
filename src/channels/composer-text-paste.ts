@@ -8,7 +8,13 @@ export function composerPasteText(
   if (data.files.length) return;
   const url = data.getData("text/plain").trim();
   if (start !== end && /^https?:\/\/[^\s]+$/iu.test(url) && isWebAddress(url)) {
-    if (message.slice(0, start).endsWith("](") && message[end] === ")") return;
+    if (
+      message.slice(0, start).endsWith("](") &&
+      /^\s*(?:(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))\s*)?\)/u.test(
+        message.slice(end),
+      )
+    )
+      return;
     const label = message.slice(start, end).replace(/([\\[\]])/gu, "\\$1");
     return `[${label}](${url.replaceAll("(", "%28").replaceAll(")", "%29")})`;
   }
@@ -20,6 +26,7 @@ export function composerPasteText(
   template.content.querySelectorAll("style,script").forEach((el) => {
     el.remove();
   });
+  for (const br of template.content.querySelectorAll("br")) br.replaceWith(" ");
   const tables = template.content.querySelectorAll("table");
   if (tables.length !== 1) return;
   const table = tables[0];
@@ -61,13 +68,11 @@ export function composerPasteText(
   const before = message.slice(0, start);
   const after = message.slice(end);
   return (
-    (before.trim()
+    (before
       ? "\n".repeat(2 - (before.match(/\n{0,2}$/u)?.[0].length ?? 0))
       : "") +
     lines.join("\n") +
-    (after.trim()
-      ? "\n".repeat(2 - (after.match(/^\n{0,2}/u)?.[0].length ?? 0))
-      : "")
+    (after ? "\n".repeat(2 - (after.match(/^\n{0,2}/u)?.[0].length ?? 0)) : "")
   );
 }
 

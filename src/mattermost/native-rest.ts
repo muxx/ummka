@@ -953,7 +953,7 @@ export async function openAccountRestConnection(
     userId,
     activity,
     notifyDraftChanges,
-    (message) => rememberComposerText(accountLifetime.signal, message),
+    (id, message) => rememberComposerText(accountLifetime.signal, message, id),
   );
   const hasCachedOriginal = (fileId: string) =>
     readWhileOpen(() =>

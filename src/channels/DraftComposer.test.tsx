@@ -2249,14 +2249,14 @@ test("the channel composer completes @ from its signed scope without sending", a
 test("selection link, history browsing and the length warning preserve the draft", async () => {
   const { connection } = storage();
   const props = inputs(connection);
-  rememberComposerText(connection.lifetime, "первое");
-  rememberComposerText(connection.lifetime, "второе");
+  rememberComposerText(connection.lifetime, "первое", "id0");
+  rememberComposerText(connection.lifetime, "второе", "id1");
   render(<DraftComposer {...props} maxPostSize={12} />);
   const input = await field();
   input.focus();
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("второе");
-  rememberComposerText(connection.lifetime, "из другого треда");
+  rememberComposerText(connection.lifetime, "из другого треда", "id2");
   fireEvent.keyDown(input, { key: "ArrowUp", ctrlKey: true });
   expect(input.value).toBe("первое");
   fireEvent.keyDown(input, { key: "ArrowDown", ctrlKey: true });

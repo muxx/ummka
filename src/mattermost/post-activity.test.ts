@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { PendingPost } from "./account-delivery.ts";
+import { composerTextHistory } from "./composer-text-history.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { deliverAccountPost } from "./send-account-post.ts";
 
@@ -169,4 +170,18 @@ test("server-confirmed sign-out retires sends even when device cleanup needs ano
   expect(ipc).toHaveBeenLastCalledWith("sign_out_on_device", { rid: 7 });
   await expect(account.resendPost(post, choice)).rejects.toBe("cancelled");
   expect(changed).toHaveBeenCalledOnce();
+});
+
+test("an unknown HTTP result enters history once when the account reads its native delivery receipt", async () => {
+  const account = await open(21);
+  const held = holdRequest();
+  const sending = await submit(account);
+  held.release();
+  await sending.completion;
+  expect(composerTextHistory(account.lifetime)).toBeUndefined();
+  for (let i = 0; i < 2; i++) {
+    ipc.mockResolvedValueOnce([{ ...post, confirmedPostId: "p".repeat(26) }]);
+    await account.readPendingPosts({ ...draft, limit: 10 });
+  }
+  expect(composerTextHistory(account.lifetime)).toEqual([post.message]);
 });

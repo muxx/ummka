@@ -81,8 +81,10 @@ test("heading formatting toggles the touched lines including a partially selecte
 
 test("sent text history belongs to one account and is limited to 100 confirmed messages", () => {
   const account = {};
-  for (let i = 0; i < 103; i++) rememberComposerText(account, String(i));
-  rememberComposerText(account, " ");
+  for (let i = 0; i < 103; i++)
+    rememberComposerText(account, String(i), String(i));
+  rememberComposerText(account, " ", "empty");
+  rememberComposerText(account, "duplicate", "102");
   expect(composerTextHistory(account)).toHaveLength(100);
   expect(composerTextHistory(account)?.[0]).toBe("3");
   expect(composerTextHistory({})).toBeUndefined();
@@ -110,4 +112,31 @@ test("applying and removing a heading preserves a partial selection", () => {
     formatComposerSelection("heading", marked.text, marked.selection, "")
       .selection,
   ).toEqual([0, 7, "backward"]);
+});
+
+test("a link title survives a URL replacement and indented clipboard cells preserve word boundaries", () => {
+  const text = '[Docs](https://old.example/path "Docs")';
+  expect(
+    composerPasteText(
+      clipboard("https://example.org"),
+      text,
+      7,
+      text.indexOf(" "),
+    ),
+  ).toBeUndefined();
+  for (const indent of ["    ", "\t"]) {
+    const insert = composerPasteText(
+      clipboard(
+        "",
+        "<table><tr><th>Label</th><th>Value</th></tr><tr><td>North<br>America</td><td>USD</td></tr></table>",
+      ),
+      indent,
+      indent.length,
+      indent.length,
+    );
+    expect(insert).toContain("| North America | USD |");
+    expect(
+      lexPostMarkdown(indent + insert).some((token) => token.type === "table"),
+    ).toBe(true);
+  }
 });
