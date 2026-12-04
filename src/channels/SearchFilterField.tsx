@@ -110,10 +110,8 @@ export function SearchFilterField({
     failed?: boolean;
   } | null>(null);
   useEffect(() => {
-    if (!request) {
-      setReply(null);
-      return;
-    }
+    setReply(null);
+    if (!request) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function read(): Promise<Choice[]> {

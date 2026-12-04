@@ -1623,6 +1623,42 @@ test("a refine chip preserves the selected text and announces an empty async res
   expect(feedback.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   expect(document.activeElement).toBe(input);
 });
+test("returning to a prefix waits for its fresh author lookup", async () => {
+  const account = fixture();
+  const second =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  const third =
+    deferred<Awaited<ReturnType<SearchAccount["readSearchAuthors"]>>>();
+  account.readSearchAuthors
+    .mockResolvedValueOnce([
+      {
+        id: "a".repeat(26),
+        username: "anna",
+        firstName: "Anna",
+        lastName: "",
+        nickname: "",
+        remoteUsername: "",
+      },
+    ])
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise);
+  render(<Window account={account} />);
+  const { input } = await open();
+  fireEvent.change(input, { target: { value: "from:a" } });
+  await screen.findByRole("option", { name: /anna/ });
+  fireEvent.change(input, { target: { value: "from:b" } });
+  fireEvent.change(input, { target: { value: "from:a" } });
+  expect(account.readSearchAuthors).toHaveBeenCalledTimes(3);
+  expect(account.readSearchAuthors.mock.calls[1][2]?.aborted).toBe(true);
+  expect(input.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(input.value).toBe("from:a");
+  await act(async () => third.reject(Error("refused")));
+  expect(
+    await screen.findByText("Не удалось загрузить варианты. Введите вручную."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("option")).toBeNull();
+});
 test("Escape closes the editor and aborts suggestions while the list is hidden", async () => {
   const account = fixture();
   const people =
