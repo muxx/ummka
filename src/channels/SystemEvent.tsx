@@ -55,7 +55,7 @@ export const PresentEventProfile = createContext<
   ((request: EventProfileRequest) => void) | null
 >(null);
 
-const disclosureSelector = ".system-event__link[aria-expanded]";
+const groupControlSelector = "[data-event-members]";
 
 function eventArticle(list: Element, id: string) {
   return list
@@ -75,7 +75,7 @@ export function captureSystemEventFocus(control?: HTMLElement) {
   const postId = row?.dataset.postId;
   if (!row || !postId || !control) return;
   const profile = control.dataset.eventProfile;
-  const anchors = control.matches(disclosureSelector)
+  const anchors = control.matches(groupControlSelector)
     ? Array.from(
         row.querySelectorAll<HTMLElement>(".system-event__anchor"),
         (anchor) => anchor.getAttribute("data-post-id") ?? "",
@@ -85,11 +85,11 @@ export function captureSystemEventFocus(control?: HTMLElement) {
     const article = eventArticle(list, postId);
     if (profile) return profileControl(list, profile) ?? article;
     if (anchors) {
-      const current = article?.querySelector<HTMLElement>(disclosureSelector);
+      const current = article?.querySelector<HTMLElement>(groupControlSelector);
       if (current) return current;
       for (const id of anchors) {
         const button = eventArticle(list, id)?.querySelector<HTMLElement>(
-          disclosureSelector,
+          groupControlSelector,
         );
         if (button) return button;
       }
@@ -132,7 +132,7 @@ export function useEventProfileDialog(
         if (!article) return null;
         return (
           profileControl(article, key) ??
-          article.querySelector<HTMLElement>(disclosureSelector) ??
+          article.querySelector<HTMLElement>(groupControlSelector) ??
           article
         );
       },
@@ -370,7 +370,7 @@ export function SystemEventText({
           {member(others[0], !joined)}
         </>
       ) : expanded ? (
-        <span ref={revealed} tabIndex={-1}>
+        <span data-event-members ref={revealed} tabIndex={-1}>
           {others.map((p, index) => (
             <Fragment key={p.memberId}>
               {!ru && index === others.length - 1 ? ", and " : ", "}
@@ -385,6 +385,7 @@ export function SystemEventText({
             {" "}
             <button
               type="button"
+              data-event-members
               className="system-event__link"
               aria-expanded={false}
               onClick={(event) => {

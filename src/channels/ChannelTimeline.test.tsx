@@ -224,6 +224,28 @@ test("the focused join disclosure follows its group through pagination and a new
   expect(screen.getByText("@p4")).toBeTruthy();
 });
 
+test("keyboard focus follows the revealed names across older pages with uncached profiles", async () => {
+  const user = userEvent.setup();
+  const joins = Array.from({ length: 4 }, (_, i) =>
+    channelJoin(`p${i}`, i + 1),
+  );
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline(joins.slice(1)));
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  screen.getByRole("button", { name: "and 2 others" }).focus();
+  await user.keyboard("{Enter}");
+  const focusedNames = () => screen.getByText("@p3").closest('[tabindex="-1"]');
+  expect(focusedNames()?.tagName).toBe("SPAN");
+  expect(document.activeElement).toBe(focusedNames());
+  view.rerender(timeline(joins));
+  expect(focusedNames()?.tagName).toBe("SPAN");
+  expect(document.activeElement).toBe(focusedNames());
+});
+
 test("revealed joins stay visible when a reply separates the original first event", () => {
   const members = Array.from({ length: 4 }, (_, i) =>
     channelJoin("p" + i, 200 + i),
