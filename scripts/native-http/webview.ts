@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import https from "node:https";
@@ -2917,6 +2917,7 @@ export function webviewServers(
         (workspace !== "info-channel-members" || !visits.includes(workspace))
       )
         visits.push(workspace);
+      if (workspace === "live-thread-from-reply-down") events.emit(workspace);
       return;
     }
     const account = respondToAccount(
@@ -4079,10 +4080,23 @@ export function webviewServers(
           directoryImeSteps[directoryImeStep],
           "directory-handoff-back",
         );
-      if (step === "back-quick-switch" && androidIme) {
+      const quickSwitchBack = step === "back-quick-switch" && androidIme;
+      if (quickSwitchBack)
         assert.equal(quickSwitchImeStep, quickSwitchImeSteps.length);
-        if (!(await press(() => sendBack("Activity")))) return;
-      } else if (!(await press(sendBack))) return;
+      if (
+        !(await press(async () => {
+          if (step === "back-reopened" && !androidIme) {
+            // The saved draft is visible before the signed forward refresh.
+            // Keep the thread open until both desktop refreshes reach the fixture.
+            const refresh = "live-thread-from-reply-down";
+            const signal = AbortSignal.timeout(10_000);
+            while (visits.filter((visit) => visit === refresh).length < 2)
+              await once(events, refresh, { signal });
+          }
+          await sendBack(quickSwitchBack ? "Activity" : undefined);
+        }))
+      )
+        return;
       stepIndex++;
     } else if (step === "format-right" || step === "format-right-up") {
       const releasing = step === "format-right-up";
