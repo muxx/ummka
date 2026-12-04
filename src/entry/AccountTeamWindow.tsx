@@ -102,6 +102,7 @@ export type TeamWorkspace = {
 type Props = {
   serverUrl: string;
   userId: string;
+  openConnection?: typeof openAccountRestConnection;
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   siteName?: string;
@@ -156,6 +157,7 @@ function AccountWindow({
   serverUrl,
   userId,
   claimPreparedConnection,
+  openConnection = openAccountRestConnection,
   threadReads,
   siteName,
   deviceServers,
@@ -364,7 +366,7 @@ function AccountWindow({
       try {
         acquired = await (claimPreparedConnection
           ? claimPreparedConnection()
-          : openAccountRestConnection(serverUrl, userId));
+          : openConnection(serverUrl, userId));
         if (signal.aborted) {
           await acquired.close();
           return;
@@ -521,6 +523,7 @@ function AccountWindow({
     serverUrl,
     userId,
     claimPreparedConnection,
+    openConnection,
     reportRead,
     read,
     threadReads,

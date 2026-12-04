@@ -1,0 +1,242 @@
+import {
+  getCurrentAccountId,
+  openAccountRestConnection,
+} from "./native-rest.ts";
+
+type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
+type Observe = Connection["observeChannelEvents"];
+type Listener = Parameters<Observe>;
+type Notice = Parameters<Listener[0]>[0];
+
+export type DesktopAccount = {
+  serverUrl: string;
+  userId: string;
+  connection: Connection;
+};
+
+export type DesktopAccountListener = {
+  opened: (account: DesktopAccount) => void;
+  notice: (
+    account: DesktopAccount,
+    notice: Notice,
+    delivery: AbortSignal,
+  ) => void;
+  closed: (serverUrl: string, userId: string) => void;
+};
+
+// A server keeps one native event reader while its Channels view comes and goes.
+function desktopAccount(
+  connection: Connection,
+  identity: { serverUrl: string; userId: string },
+  listener: DesktopAccountListener,
+  lifetime: AbortSignal,
+) {
+  const account = {
+    ...identity,
+    connection: { ...connection, observeChannelEvents: watch },
+  };
+  const signal = AbortSignal.any([lifetime, connection.lifetime]);
+  let view: Listener | undefined;
+  let attached: Promise<void> = Promise.resolve();
+  let policy:
+    | Extract<
+        Parameters<NonNullable<Listener[3]>>[0],
+        { kind: "policyChanged" }
+      >
+    | undefined;
+  let reader = false;
+  let socket: string | null = null;
+  let running: Promise<void> | undefined;
+  let failure: { error: unknown } | undefined;
+  let failView: ((error: unknown) => void) | undefined;
+
+  function start() {
+    if (signal.aborted || running) return;
+    failure = undefined;
+    running = connection
+      .observeChannelEvents(
+        async (notice, delivery) => {
+          const target = view;
+          if (!signal.aborted && !delivery.aborted)
+            listener.notice(account, notice, delivery);
+          if (!target || target[1].aborted) return;
+          try {
+            await attached;
+            if (view === target && !target[1].aborted && !delivery.aborted)
+              await target[0](notice, delivery);
+          } catch (error) {
+            // Leaving a view cannot cancel the account's native receipt.
+            if (!target[1].aborted) throw error;
+          }
+        },
+        signal,
+        (value) => {
+          socket = value;
+          view?.[2]?.(value);
+        },
+        (change) => {
+          if (change.kind === "policyChanged") policy = change;
+          view?.[3]?.(change);
+        },
+        (value) => {
+          reader = value;
+          view?.[4]?.(value);
+        },
+      )
+      .catch((error: unknown) => {
+        if (!signal.aborted) {
+          failure = { error };
+          failView?.(error);
+        }
+      })
+      .finally(() => {
+        running = undefined;
+      });
+  }
+
+  async function watch(...args: Listener): Promise<void> {
+    const stop = AbortSignal.any([args[1], signal]);
+    if (stop.aborted) return;
+    if (view && !view[1].aborted)
+      throw new Error("Account view already attached");
+    view = args;
+    try {
+      if (failure) start();
+      args[2]?.(socket);
+      args[4]?.(reader);
+      if (policy) args[3]?.(policy);
+      // A new view takes a fresh snapshot after any time spent in the background.
+      attached = args[0]({ kind: "reconcile" }, stop);
+      await attached;
+      if (stop.aborted) return;
+      if (failure) throw failure.error;
+      await new Promise<void>((resolve, reject) => {
+        const finish = () => resolve();
+        failView = (error) => {
+          stop.removeEventListener("abort", finish);
+          reject(error);
+        };
+        stop.addEventListener("abort", finish, { once: true });
+      });
+    } finally {
+      if (view === args) {
+        view = undefined;
+        failView = undefined;
+      }
+    }
+  }
+  window.addEventListener("online", start, { signal });
+  listener.opened(account);
+  start();
+  return account.connection;
+}
+
+export function desktopAccountConnections(listener: DesktopAccountListener) {
+  type Entry = {
+    userId: string;
+    owner: AbortController;
+    ready: Promise<Connection>;
+    leases: number;
+    raw?: Connection;
+  };
+  const entries = new Map<string, Entry>();
+  let generation = 0;
+
+  function remove(serverUrl: string, entry: Entry) {
+    if (entries.get(serverUrl) !== entry) return;
+    entries.delete(serverUrl);
+    entry.owner.abort();
+    listener.closed(serverUrl, entry.userId);
+    if (entry.leases === 0 && entry.raw)
+      void entry.raw
+        .close()
+        .catch(() =>
+          console.error("Could not close the desktop account connection"),
+        );
+  }
+  function ensure(serverUrl: string, userId: string) {
+    const existing = entries.get(serverUrl);
+    if (existing?.userId === userId) return existing;
+    if (existing) remove(serverUrl, existing);
+    const owner = new AbortController();
+    const ready = openAccountRestConnection(serverUrl, userId)
+      .then(async (connection) => {
+        if (owner.signal.aborted) {
+          await connection.close();
+          owner.signal.throwIfAborted();
+        }
+        entry.raw = connection;
+        connection.lifetime.addEventListener(
+          "abort",
+          () => remove(serverUrl, entry),
+          { once: true },
+        );
+        return desktopAccount(
+          connection,
+          { serverUrl, userId },
+          listener,
+          owner.signal,
+        );
+      })
+      .catch((error: unknown) => {
+        remove(serverUrl, entry);
+        throw error;
+      });
+    const entry: Entry = { userId, owner, ready, leases: 0 };
+    entries.set(serverUrl, entry);
+    return entry;
+  }
+
+  return {
+    acquire(serverUrl: string, userId: string) {
+      const entry = ensure(serverUrl, userId);
+      const { ready } = entry;
+      entry.leases++;
+      let released = false;
+      function release() {
+        if (released) return;
+        released = true;
+        if (--entry.leases === 0 && entry.owner.signal.aborted && entry.raw)
+          void entry.raw
+            .close()
+            .catch(() =>
+              console.error("Could not close the desktop account connection"),
+            );
+      }
+      return ready.then(
+        (connection) => ({ ...connection, close: async () => release() }),
+        (error) => {
+          release();
+          throw error;
+        },
+      );
+    },
+    reconcile(
+      servers: readonly string[],
+      selected: string | null,
+      signedIn: boolean,
+    ) {
+      const stamp = ++generation;
+      for (const [server, entry] of entries)
+        if (!servers.includes(server) || (server === selected && !signedIn))
+          remove(server, entry);
+      for (const server of servers) {
+        if (server === selected) continue;
+        void getCurrentAccountId(server)
+          .then(async (userId) => {
+            if (stamp !== generation) return;
+            const previous = entries.get(server);
+            if (userId) await ensure(server, userId).ready;
+            else if (previous) remove(server, previous);
+          })
+          .catch(() =>
+            console.error("Could not open the saved desktop account"),
+          );
+      }
+    },
+    close() {
+      generation++;
+      for (const [server, entry] of entries) remove(server, entry);
+    },
+  };
+}

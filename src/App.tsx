@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { usesMacOSOverlay } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
@@ -8,6 +9,7 @@ import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { sessionText } from "./entry/session-text";
 import { useSystemPermalink } from "./entry/use-system-permalink";
+import { desktopAccountConnections } from "./mattermost/desktop-account-connections";
 import { getDeviceLaunchContext } from "./mattermost/device-launch";
 import { openAccountRestConnection } from "./mattermost/native-rest";
 import {
@@ -23,8 +25,17 @@ type Launch =
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
     });
 
-function prepareAccountConnection(serverUrl: string, userId: string) {
-  const pending = openAccountRestConnection(serverUrl, userId);
+type DesktopAccounts = ReturnType<typeof desktopAccountConnections>;
+
+function prepareAccountConnection(
+  serverUrl: string,
+  userId: string,
+  desktop: DesktopAccounts | null,
+) {
+  const pending = (desktop?.acquire ?? openAccountRestConnection)(
+    serverUrl,
+    userId,
+  );
   let unclaimed = true;
   // The result can arrive before the route is ready to handle a rejection.
   void pending.catch(() => {});
@@ -43,6 +54,16 @@ function prepareAccountConnection(serverUrl: string, userId: string) {
 }
 
 export function App({ language }: { language: EntryLanguage }) {
+  const [desktop] = useState(() =>
+    usesMacOSOverlay
+      ? desktopAccountConnections({
+          opened: () => {},
+          notice: () => {},
+          closed: () => {},
+        })
+      : null,
+  );
+  useEffect(() => () => desktop?.close(), [desktop]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -62,6 +83,7 @@ export function App({ language }: { language: EntryLanguage }) {
   return (
     <AppUpdates language={language}>
       <EntryRoute
+        desktop={desktop}
         key={entry.attempt}
         language={language}
         reopen={reopen}
@@ -74,6 +96,7 @@ export function App({ language }: { language: EntryLanguage }) {
   );
 }
 function EntryRoute({
+  desktop,
   language,
   reopen,
   recheckPrepared,
@@ -81,6 +104,7 @@ function EntryRoute({
   signedIn,
   threadReads,
 }: {
+  desktop: DesktopAccounts | null;
   language: EntryLanguage;
   reopen: (signedIn?: SignedInPresentation) => void;
   recheckPrepared: () => void;
@@ -102,10 +126,16 @@ function EntryRoute({
     }).then(
       (result) => {
         if (!active) return;
+        desktop?.reconcile(
+          "installations" in result ? result.installations : [],
+          "serverUrl" in result ? result.serverUrl : null,
+          result.status === "ready",
+        );
         if (result.status === "ready") {
           preparation = prepareAccountConnection(
             result.serverUrl,
             result.userId,
+            desktop,
           );
           setPrepared({
             launch: { ...result, claimConnection: preparation.claim },
@@ -121,7 +151,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, []);
+  }, [desktop]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -242,6 +272,7 @@ function EntryRoute({
           <AccountTeamWindow
             serverUrl={launch.serverUrl}
             userId={launch.userId}
+            openConnection={desktop?.acquire}
             claimPreparedConnection={launch.claimConnection}
             language={language}
             threadReads={threadReads}
