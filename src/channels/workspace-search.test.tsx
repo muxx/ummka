@@ -878,7 +878,7 @@ test("opening and closing the query editor preserves a results error", async () 
   expect(panel().getByRole("button", { name: "Повторить" })).toBeTruthy();
 });
 
-test("keyboard retry keeps focus through failure and returns it to the query after success", async () => {
+test("retrying the same results query keeps focus and the unsubmitted refinement", async () => {
   const account = fixture();
   const user = userEvent.setup();
   render(<Window account={account} />);
@@ -888,6 +888,13 @@ test("keyboard retry keeps focus through failure and returns it to the query aft
     screen.getByRole("button", { name: "Убрать фильтр от Анна" }),
   );
   const retry = await screen.findByRole("button", { name: "Повторить" });
+  const edit = screen.getByRole("button", { name: "Изменить запрос, выпуск" });
+  fireEvent.click(edit);
+  const refinement = within(await screen.findByRole("dialog")).getByRole(
+    "searchbox",
+  );
+  fireEvent.change(refinement, { target: { value: "уточнить выпуск" } });
+  fireEvent.keyDown(refinement, { key: "Escape" });
   const repeated = deferred<string>();
   account.readSearchTimezone.mockReturnValueOnce(repeated.promise);
   retry.focus();
@@ -898,8 +905,11 @@ test("keyboard retry keeps focus through failure and returns it to the query aft
   expect(document.activeElement).toBe(retry);
   await user.keyboard("{Enter}");
   await screen.findByRole("button", { name: "Готово к выпуску" });
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Изменить запрос, выпуск" }),
+  expect(document.activeElement).toBe(edit);
+  await user.keyboard("{Enter}");
+  const restored = within(await screen.findByRole("dialog"));
+  expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+    "уточнить выпуск",
   );
 });
 

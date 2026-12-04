@@ -380,7 +380,7 @@ export function useWorkspaceSearch(
       policyKey,
       removed,
       focus,
-      draft: { current: null },
+      draft: entry?.query === query ? entry.draft : { current: null },
     };
     if (panel) {
       result.current?.close();
