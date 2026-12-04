@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type { AttachmentImageRequest } from "./attachment-image.ts";
+
+import { messageMediaOperation } from "./message-media-operation.ts";
 
 export type ImageTarget =
   | { kind: "draft"; workspace: number; file: string }
@@ -21,6 +24,7 @@ export type ImageResult = {
   picture: { sourceWidth: number; sourceHeight: number; format: number } | null;
 };
 export type ImageAddress = {
+  saveOriginal?: (signal: AbortSignal) => Promise<void>;
   url: string;
   result: (signal: AbortSignal) => Promise<ImageResult | null>;
 };
@@ -125,6 +129,19 @@ export function accountImageSources(
             }
             const address = {
               url: `${origin}/${path}`,
+              ...(source.kind === "card" && {
+                saveOriginal: (signal: AbortSignal) =>
+                  withAbortSignals(
+                    [signal, lifetime, created.owner.signal],
+                    (active) =>
+                      messageMediaOperation<void>(
+                        rid,
+                        "save_message_media",
+                        { source: { kind: "image", path } },
+                        active,
+                      ),
+                  ),
+              }),
               result: async (signal: AbortSignal) => {
                 const active = AbortSignal.any([
                   signal,

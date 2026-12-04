@@ -91,7 +91,10 @@ async fn check_webp_orientations(directory: &Path, cancel: &CancellationToken) -
             pdf::card_image_pixels(file, bounds.0, bounds.1)
         })
         .await
-        .map(CardImageRaster::from)
+        .map(|frame| {
+            use sha2::{Digest, Sha256};
+            CardImageRaster::from_frame(frame, Sha256::digest(input).into())
+        })
     };
     for (index, (input, pixels)) in samples.into_iter().zip(corners).enumerate() {
         let source = if index < 4 { (48, 24) } else { (24, 48) };
@@ -330,7 +333,8 @@ async fn signed_cards(
     })
     .await
     .map_err(CardImageRasterError::from)?;
-    sizes(&frame.into(), (4096, 512), (2896, 362));
+    assert_eq!((frame.source_width, frame.source_height), (4096, 512));
+    assert_eq!((frame.width, frame.height), (2896, 362));
     let too_many_pixels = private_descriptor(
         store.private_directory(),
         include_bytes!("../../../../../scripts/native-http/fixtures/attachment-images/large.png")

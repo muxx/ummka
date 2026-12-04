@@ -38,6 +38,33 @@ fn allowed() -> Value {
     json!({"fileIds":[SECOND,FILE],"files":[{"id":FILE,"name":"same.txt","size":0,"archived":false},{"id":SECOND,"name":"same.txt"}]})
 }
 
+#[test]
+fn legacy_text_attachment_requires_its_own_signed_descriptor() {
+    for (fields, expected) in [
+        (json!({"fileIds":[FILE]}), None),
+        (json!({"fileIds":[SECOND]}), Some(false)),
+        (json!({"fileIds":[FILE],"redactedFileCount":1}), Some(false)),
+        (
+            json!({"files":[{"id":FILE,"name":"document.md"}]}),
+            Some(true),
+        ),
+        (
+            json!({"files":[{"id":FILE,"name":"report.csv","archived":true}]}),
+            Some(false),
+        ),
+        (
+            json!({"files":[{"id":FILE,"name":"page.html"}]}),
+            Some(false),
+        ),
+    ] {
+        let page = sample(10, fields);
+        let PostChange::Save(row) = &page.changes[0] else {
+            unreachable!()
+        };
+        assert_eq!(row.text_attachment(FILE), expected);
+    }
+}
+
 fn migration(root: &Path) -> Result<(), HistoryError> {
     let prior = &MIGRATIONS[..26];
     let identity = account(URL, ALICE);

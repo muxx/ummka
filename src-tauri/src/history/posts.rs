@@ -1002,16 +1002,55 @@ impl AccountHistory {
     }
 
     pub fn read_post(&mut self, id: &str) -> Result<Option<StoredPost>, HistoryError> {
+        self.read_post_for_channel(id, None)
+    }
+
+    /// Check membership and read the quoted source using the same database snapshot.
+    pub(crate) fn read_post_for_channel(
+        &mut self,
+        id: &str,
+        member_channel: Option<&str>,
+    ) -> Result<Option<StoredPost>, HistoryError> {
+        self.read_post_for_team(id, member_channel, None)
+    }
+
+    pub(crate) fn read_post_for_team(
+        &mut self,
+        id: &str,
+        member_channel: Option<&str>,
+        source_team: Option<&str>,
+    ) -> Result<Option<StoredPost>, HistoryError> {
         if !is_mattermost_id(id) {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
+            if let Some(team) = source_team
+                && !tx.prepare_cached(
+                    "SELECT 1 FROM joined_team t LEFT JOIN permalink_team_departure d USING(team_id)
+                     WHERE t.name=?1 AND (d.observation IS NULL OR d.observation <
+                         (SELECT confirmed_at FROM history_body_access WHERE post_id=?2))"
+                )?.exists(params![team,id])?
+            {
+                return Ok(None);
+            }
+            if let Some(channel) = member_channel
+                && (super::departure::is_departed(tx, channel)? || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM permalink_restriction WHERE channel_id=?1 AND post_id IN ('',?2,(SELECT root_id FROM history_post WHERE id=?2)))",
+                    params![channel,id], |row| row.get::<_, bool>(0))?)
+            {
+                return Ok(None);
+            }
             if !super::read_access::visible(tx, id)? {
                 return Ok(None);
             }
             tx.prepare_cached(READ)?
                 .query_row([id], StoredPost::from_row)
                 .optional()
+                .map(|row| {
+                    row.filter(|post| {
+                        member_channel.is_none_or(|channel| post.channel_id == channel)
+                    })
+                })
         })
     }
 

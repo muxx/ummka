@@ -444,3 +444,168 @@ fn migrates_v30_without_adding_cards_and_preserves_the_indexed_timeline() -> Res
     assert_eq!(get(&mut reopened, ROOT), Some(card("persisted")));
     Ok(())
 }
+
+#[test]
+fn permalink_source_requires_its_own_channel_and_is_hidden_after_departure()
+-> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let load = view.begin_channel_load(CHANNEL)?;
+    let reference = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":CHANNEL,"team":"sever","channelName":"releases","channelType":"P"}}]);
+    view.apply_channel_page(load, &[root(11, reference.clone())])?;
+    drop(view);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    assert_eq!(get(&mut view, ROOT), Some(reference));
+    assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_some());
+    assert!(view.read_post_for_channel(ROOT, Some(TEAM))?.is_none());
+    view.write(|tx| {
+        tx.execute(
+            "INSERT INTO channel_membership_change(channel_id,team_id) VALUES(?1,?2)",
+            [CHANNEL, TEAM],
+        )
+    })?;
+    let leave = view
+        .begin_channel_membership_update(TEAM, CHANNEL)?
+        .unwrap();
+    assert!(view.finish_channel_membership_update(&leave, false)?);
+    drop(view);
+    let mut offline = AccountHistory::open(temp.path(), &identity)?;
+    assert!(
+        offline
+            .read_post_for_channel(ROOT, Some(CHANNEL))?
+            .is_none()
+    );
+    offline.set_permalink_membership(CHANNEL, true)?;
+    let refresh = offline.begin_channel_load(CHANNEL)?;
+    offline.apply_channel_page(refresh, &[root(12, json!([]))])?;
+    assert!(
+        offline
+            .read_post_for_channel(ROOT, Some(CHANNEL))?
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let team = super::super::DirectoryTeam {
+        id: TEAM.into(),
+        name: "source".into(),
+        display_name: "Source".into(),
+        preference_rank: None,
+        roles: None,
+        group_constrained: None,
+        last_team_icon_update: None,
+    };
+    let teams = [team];
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, json!([]))])?;
+    assert!(
+        view.read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_some()
+    );
+    view.set_permalink_membership(CHANNEL, false)?;
+    // Reopen the quoting conversation first. A signed membership check can
+    // reserve this source even if the source team's sidebar wasn't loaded.
+    let rejoin = view.begin_permalink_rejoin("source", CHANNEL)?.unwrap();
+    assert!(view.finish_channel_membership_update(&rejoin, true)?);
+    assert!(view.begin_permalink_rejoin("source", CHANNEL)?.is_none());
+    let stale = view.begin_team_directory_load()?;
+    assert!(view.remove_departed_team(TEAM)?.is_empty());
+    assert!(!view.store_team_directory(stale, &teams, None)?);
+    drop(view);
+    let mut reopened = AccountHistory::open(temp.path(), &identity)?;
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
+    let fresh = reopened.begin_team_directory_load()?;
+    assert!(reopened.store_team_directory(fresh, &teams, None)?);
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
+    let page = reopened.begin_channel_load(CHANNEL)?;
+    reopened.apply_channel_events(page, vec![root(12, json!([]))], vec![], &[])?;
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_some()
+    );
+    // A roster refresh can be the first observation of a departure while offline.
+    for roster in [&[][..], teams.as_slice()] {
+        let load = reopened.begin_team_directory_load()?;
+        assert!(reopened.store_team_directory(load, roster, None)?);
+    }
+    assert!(
+        reopened
+            .read_post_for_team(ROOT, Some(CHANNEL), Some("source"))?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reopen()
+-> Result<(), HistoryError> {
+    for membership_loss in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let identity = account(BASE, ALICE);
+        let mut view = AccountHistory::open(temp.path(), &identity)?;
+        let load = view.begin_channel_load(CHANNEL)?;
+        let reply: PostChange =
+            serde_json::from_value(post(REPLY, Some(ROOT), 12, json!([]))).unwrap();
+        view.apply_channel_page(load, &[root(11, json!([])), reply])?;
+        assert!(view.read_post_for_channel(REPLY, Some(CHANNEL))?.is_some());
+        let in_flight = view.begin_channel_load(CHANNEL)?;
+        if membership_loss {
+            view.write(|tx| {
+                tx.execute(
+                    "INSERT INTO channel_membership_change(channel_id,team_id) VALUES(?1,?2)",
+                    [CHANNEL, TEAM],
+                )
+            })?;
+            let older_member = view
+                .begin_channel_membership_update(TEAM, CHANNEL)?
+                .unwrap();
+            view.set_permalink_membership(CHANNEL, false)?;
+            assert!(!view.finish_channel_membership_update(&older_member, true)?);
+        } else {
+            view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into())])?;
+        }
+        view.apply_channel_events(in_flight, vec![root(11, json!([]))], vec![], &[])?;
+        assert!(view.read_post_for_channel(ROOT, Some(CHANNEL))?.is_none());
+        assert!(view.read_post_for_channel(REPLY, Some(CHANNEL))?.is_none());
+        let newer = view.begin_channel_load(CHANNEL)?;
+        view.apply_channel_page(newer, &[root(14, json!([]))])?;
+        drop(view);
+        let mut offline = AccountHistory::open(temp.path(), &identity)?;
+        assert!(
+            offline
+                .read_post_for_channel(ROOT, Some(CHANNEL))?
+                .is_none()
+        );
+        assert!(
+            offline
+                .read_post_for_channel(REPLY, Some(CHANNEL))?
+                .is_none()
+        );
+        if membership_loss {
+            offline.set_permalink_membership(CHANNEL, true)?;
+            assert!(
+                offline
+                    .read_post_for_channel(ROOT, Some(CHANNEL))?
+                    .is_some()
+            );
+        }
+    }
+    Ok(())
+}

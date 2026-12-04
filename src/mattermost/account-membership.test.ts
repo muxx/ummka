@@ -29,6 +29,7 @@ function fixture(change: MembershipChange = "join") {
   const fetchApi = vi.fn<typeof fetch>(async () => response(change));
   const lifetime = new AbortController();
   const changes = createChannelMembershipChanges();
+  const notice = vi.fn();
   const write = accountMembership(
     new Configuration({ basePath: "https://example.test/prefix", fetchApi }),
     rid,
@@ -38,8 +39,9 @@ function fixture(change: MembershipChange = "join") {
         signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
       ),
     changes,
+    notice,
   );
-  return { write, fetchApi, lifetime, changes };
+  return { write, fetchApi, lifetime, changes, notice };
 }
 test.each(["join", "leave"] as const)(
   "untracked %s preserves the ordinary server operation and applies no local change",
@@ -117,8 +119,9 @@ test.each(["join", "leave"] as const)(
     ipc
       .mockResolvedValueOnce(0)
       .mockRejectedValueOnce("history_storage_unavailable");
-    const { write, fetchApi } = fixture(change);
+    const { write, fetchApi, notice } = fixture(change);
     const result = await write(target, change);
+    expect(notice).not.toHaveBeenCalled();
     if (result.kind !== "localPending")
       throw Error("Expected a pending device update");
     ipc.mockRejectedValueOnce("history_storage_unavailable");
@@ -129,6 +132,9 @@ test.each(["join", "leave"] as const)(
     await expect(first).resolves.toEqual({ kind: "applied" });
     await result.release();
     await expect(result.retryLocal()).rejects.toBe("unknown_membership_change");
+    expect(notice).toHaveBeenCalledExactlyOnceWith(id, {
+      kind: change === "join" ? "joined" : "left",
+    });
     expect(fetchApi).toHaveBeenCalledOnce();
     expect(ipc.mock.calls).toEqual([
       [begin, { rid, teamId, channelId: id, change }],

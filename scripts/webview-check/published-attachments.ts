@@ -19,13 +19,21 @@ export async function verifyAttachmentReturn(
   const initialScroll = pane.scrollTop;
   flushSync(() => fireEvent.click(file));
   const dialog = await within(document.body).findByRole("dialog", { name });
-  const close = within(dialog).getByRole("button", { name: "Close" });
+  within(dialog).getByRole("button", { name: "Close" });
   if (
-    !dialog.matches(":modal") ||
-    document.activeElement !== close ||
-    !within(dialog).getByText(size === "0 B" ? "0 B, empty file" : size)
+    !dialog.matches(":modal.media-viewer") ||
+    !dialog.contains(document.activeElement)
   )
-    throw Error(`The file ${name} did not open its published details`);
+    throw Error(`The file ${name} did not open its focused media viewer`);
+  if (dialog.classList.contains("media-gallery")) {
+    await waitFor(
+      () => {
+        if (!dialog.querySelector<HTMLImageElement>("img")?.naturalWidth)
+          throw Error(`The file ${name} did not display its image`);
+      },
+      { timeout: 8000 },
+    );
+  }
   await press();
   await waitFor(() => {
     const box = file.getBoundingClientRect(),

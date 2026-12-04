@@ -1,0 +1,103 @@
+.message-link-card {
+  display: grid;
+  gap: 5px;
+  box-sizing: border-box;
+  width: min(100%, 450px);
+  margin-block-start: 5px;
+  padding: 12px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.message-link-card small,
+.quote-author time {
+  font-size: 0.8em;
+  color: var(--muted);
+}
+.message-link-card p,
+.quote-text {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.message-link-card.message-quote > a:any-link {
+  display: grid;
+  gap: 5px;
+  text-decoration: none;
+  color: inherit;
+}
+.message-quote .quote-text {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.message-quote > a:hover .quote-text,
+.message-quote > a:focus-visible .quote-text {
+  text-decoration-thickness: 2px;
+}
+.quote-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+.quote-author {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 650;
+}
+.quote-author time {
+  font-weight: 400;
+}
+.post-image-disclosure {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+}
+.post-image-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--divider);
+  background: var(--canvas);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+.post-image-toggle[aria-expanded="true"] {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  left: 4px;
+  border-radius: 50%;
+}
+.message-link-card .published-card-image > a {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+.message-link-card .published-card-image > a img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.message-link-card > a > strong {
+  text-decoration: underline;
+}

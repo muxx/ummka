@@ -221,3 +221,18 @@ fn typing_identifies_a_channel_or_thread_and_rejects_incomplete_addresses() {
             .is_none()
     );
 }
+
+#[test]
+fn collapse_settings_use_the_confirmed_accounts_preference_event() {
+    let own = "u".repeat(26);
+    let other = "v".repeat(26);
+    let mut event = ServerEvent {
+        name: "preference_changed".into(),
+        data: serde_json::from_value(json!({"preference":json!({"user_id":own,"category":"display_settings","name":"collapse_previews","value":"true"}).to_string()})).unwrap(),
+        broadcast: serde_json::from_value(json!({"user_id":own})).unwrap(),
+    };
+    assert_eq!(event.collapse_preference(&own).unwrap(), Some(true));
+    assert_eq!(event.collapse_preference(&other).unwrap(), None);
+    event.name = "ephemeral_message".into();
+    assert_eq!(event.collapse_preference(&own).unwrap(), None);
+}

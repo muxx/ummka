@@ -9,12 +9,15 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import { MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
+import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
   AttachmentWindow,
   ChannelFileCard,
@@ -53,10 +56,12 @@ function Timeline({
   scope,
   owner,
   language,
+  resultFile,
 }: {
   rows: LocalPost[];
   connected: boolean;
   scope: string;
+  resultFile?: string;
   owner: Pick<
     Parameters<typeof useAttachmentWindow>[0],
     "connection" | "sessionIssue"
@@ -67,6 +72,7 @@ function Timeline({
     { ...owner, online: connected },
     scope,
     "# General",
+    resultFile,
   );
   useWorkspaceBack(Boolean(files.selected), null);
   return (
@@ -98,6 +104,8 @@ function setup(
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
   },
+  resultFile?: string,
+  allowDownload = true,
 ) {
   const readPostFiles =
     vi.fn<
@@ -116,8 +124,14 @@ function setup(
       language={language}
       rows={posts}
       connected={online}
+      resultFile={resultFile}
       scope="first"
     />,
+    {
+      wrapper: ({ children }) => (
+        <MediaDownloads value={allowDownload}>{children}</MediaDownloads>
+      ),
+    },
   );
   return {
     readPostFiles,
@@ -158,7 +172,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
   const post = message({
     fileIds: [b, a],
     files: [
-      { id: a, name: "same.pdf", size: 1024, mimeType: "application/pdf" },
+      { id: a, name: "same.txt", size: 1024, mimeType: "text/plain" },
       {
         id: c,
         name: "photo.png",
@@ -166,7 +180,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
         width: 20,
         height: 30,
       },
-      { id: b, name: "same.pdf", size: 0, archived: true },
+      { id: b, name: "same.txt", size: 0, archived: true },
     ],
   });
   const f = setup([post], "ru", false);
@@ -174,9 +188,9 @@ test("renders only server-observed cards, orders by identity, and restores the c
   expect(cards.map((el) => el.dataset.fileId)).toEqual([b, a, c]);
   expect(cards[0].getAttribute("aria-label")).toContain("0 Б, В архиве");
   fireEvent.click(cards[1]);
-  const modal = screen.getByRole("dialog", { name: "same.pdf" });
+  const modal = screen.getByRole("dialog", { name: "same.txt" });
   expect(within(modal).getByText("1 КБ")).toBeTruthy();
-  expect(within(modal).getByText("PDF")).toBeTruthy();
+  expect(within(modal).getByText("TXT")).toBeTruthy();
   const close = within(modal).getByRole("button", { name: "Закрыть" });
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Escape" });
@@ -196,13 +210,13 @@ test("60 file-only posts do not fetch before activation and the open reads only 
   expect(f.readPostFiles).not.toHaveBeenCalled();
   f.readPostFiles.mockResolvedValueOnce([
     { id: b, name: "two.txt" },
-    { id: a, name: "first.pdf" },
+    { id: a, name: "first.txt" },
   ]);
   const trigger = screen.getAllByRole("button", {
     name: "Open attachment 1, details on server",
   })[0];
   fireEvent.click(trigger);
-  expect(await screen.findByRole("dialog", { name: "first.pdf" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "first.txt" })).toBeTruthy();
   expect(f.readPostFiles).toHaveBeenCalledTimes(1);
   expect(f.readPostFiles).toHaveBeenCalledWith(
     room,
@@ -565,6 +579,10 @@ test.each([true, false])(
     const button = screen.getByRole("button", {
       name: /Open attachment sky.png/,
     });
+    expect(button.style.width).toBe("310px");
+    expect(
+      parseFloat(button.style.getPropertyValue("--photo-height")),
+    ).toBeCloseTo((100 * 156) / 310);
     expect(button.querySelector("img")?.src).toBe(
       "ummka-image://localhost/thumbnail",
     );
@@ -574,10 +592,12 @@ test.each([true, false])(
       "ummka-image://localhost/preview",
     );
     const reads = vi.mocked(sources.acquire).mock.calls;
-    const preview = reads.find(
-      ([source]) =>
-        source.kind === "attachment" && source.request.variant === "preview",
-    );
+    const preview = [...reads]
+      .reverse()
+      .find(
+        ([source]) =>
+          source.kind === "attachment" && source.request.variant === "preview",
+      );
     expect(preview?.[0]).toMatchObject({
       request: { fileId: a, access: online ? "obtain" : "cache" },
     });
@@ -748,7 +768,7 @@ test.each([true, false])(
       fireEvent.click(retry);
       expect(dialog.getByAltText("")).toBeTruthy();
     } else expect(retry).toBeNull();
-    expect(dialog.getByText("Name")).toBeTruthy();
+    expect(dialog.getByRole("heading", { name: "sky.png" })).toBeTruthy();
   },
 );
 
@@ -902,4 +922,295 @@ test("channel Files keeps confirmed rows and a cached preview through reconnect"
   );
   expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("gallery navigation reaches a fifth image and returns focus to the tile that opened it", async () => {
+  const files = [a, b, c, "d".repeat(26), "e".repeat(26)].map((id, i) => ({
+    id,
+    name: `photo-${i + 1}.png`,
+    mimeType: "image/png",
+  }));
+  setup([message({ files })]);
+  expect(
+    screen.getAllByRole("button", { name: /Open attachment photo/ }),
+  ).toHaveLength(4);
+  const trigger = screen.getByRole("button", {
+    name: "Open attachment photo-4.png",
+  });
+  expect(trigger.textContent).toContain("+1");
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowRight" });
+  const last = screen.getByRole("dialog", { name: "photo-5.png" });
+  expect(within(last).queryByRole("button", { name: "Next image" })).toBeNull();
+  fireEvent.click(within(last).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("downloads disabled still opens ordinary file details", async () => {
+  const post = message({
+    files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
+  });
+  const save = vi.fn();
+  setup(
+    [post],
+    "en",
+    true,
+    { saveMessageFile: save, observeOriginal: vi.fn(), openCachedPdf: vi.fn() },
+    undefined,
+    false,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment index.html/ }),
+  );
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /Download index.html/ }),
+  ).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a plain file tile and its download button both save exactly one original", async () => {
+  let finish!: (value: string) => void;
+  const save = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue("saved");
+  const post = message({
+    files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
+  });
+  setup([post], "en", true, {
+    saveMessageFile: save,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  });
+  const actions = screen.getAllByRole("button", {
+    name: /Download index.html/,
+  });
+  expect(actions).toHaveLength(2);
+  fireEvent.click(actions[0]);
+  fireEvent.click(actions[1]);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(
+    actions.every((button) => (button as HTMLButtonElement).disabled),
+  ).toBe(true);
+  await act(async () => finish("saved"));
+  await act(async () => fireEvent.click(actions[1]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(save.mock.calls).toEqual([
+    [post.id, a, "index.html", true, expect.any(AbortSignal)],
+    [post.id, a, "index.html", true, expect.any(AbortSignal)],
+  ]);
+});
+
+test("an addressed fifth photo is visible and marked inside the four-item grid", () => {
+  const ids = [a, b, c, "d".repeat(26), "e".repeat(26)];
+  setup(
+    [
+      message({
+        files: ids.map((id, i) => ({
+          id,
+          name: "photo-" + i + ".png",
+          mimeType: "image/png",
+        })),
+      }),
+    ],
+    "en",
+    true,
+    undefined,
+    ids[4],
+  );
+  const match = screen.getByRole("button", {
+    name: "Open attachment photo-4.png",
+  });
+  expect(match.hasAttribute("data-navigation-file")).toBe(true);
+  fireEvent.click(match);
+  expect(screen.getByRole("dialog", { name: "photo-4.png" })).toBeTruthy();
+});
+
+test("resolving a bare attachment ID offers download and closing the viewer cancels it", async () => {
+  const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  try {
+    installAbortSignalMethods();
+    const save = vi
+      .fn()
+      .mockImplementation(
+        (_post, _file, _name, _online, signal: AbortSignal) =>
+          new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true }),
+          ),
+      );
+    const post = message({ fileIds: [a] });
+    const fixture = setup([post], "en", true, {
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+      saveMessageFile: save,
+    });
+    fixture.readPostFiles.mockResolvedValue([
+      { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+    const download = await screen.findByRole("button", {
+      name: "Download notes.txt",
+    });
+    fireEvent.click(download);
+    const signal = save.mock.calls[0][4] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Close" })),
+    );
+    expect(signal.aborted).toBe(true);
+  } finally {
+    if (any) Object.defineProperty(AbortSignal, "any", any);
+    else Reflect.deleteProperty(AbortSignal, "any");
+  }
+});
+
+test("a bare file ID resolved to Markdown opens the document from its tile", async () => {
+  const post = message({ fileIds: [a] });
+  const readMessageDocument = vi.fn().mockResolvedValue("# Resolved document");
+  const fixture = setup([post], "en", true, {
+    readMessageDocument,
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  });
+  fixture.readPostFiles.mockResolvedValue([
+    { id: a, name: "notes.md", mimeType: "text/markdown", size: 19 },
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  expect(
+    await screen.findByRole("heading", { name: "Resolved document" }),
+  ).toBeTruthy();
+  expect(readMessageDocument).toHaveBeenCalledWith(
+    post.id,
+    a,
+    true,
+    expect.any(AbortSignal),
+  );
+});
+
+test.each(["tile", "reader", "both"])(
+  "saving a cold Android PDF from the %s shares acquisition",
+  async (entry) => {
+    const r = readerFixture(async () => false);
+    let ready!: (value: { status: "ready"; size: bigint }) => void;
+    r.acquire.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          ready = resolve;
+        }),
+    );
+    const save = vi.fn().mockResolvedValue(undefined);
+    setup([pdf()], "en", true, {
+      ...r.connection,
+      saveCachedAttachment: undefined,
+      saveMessageFile: save,
+    });
+    if (entry !== "reader")
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download Roadmap.pdf" }),
+      );
+    fireEvent.click(pdfTrigger());
+    await screen.findByRole("button", { name: /Cancel download of/ });
+    const button = within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Download Roadmap.pdf",
+    });
+    if (entry !== "tile") fireEvent.click(button);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => ready({ status: "ready", size: 12n }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(r.acquire).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("one photo reserves its scaled dimensions before pixel data arrives", () => {
+  setup([
+    message({
+      files: [
+        {
+          id: a,
+          name: "photo.png",
+          mimeType: "image/png",
+          width: 900,
+          height: 600,
+        },
+      ],
+    }),
+  ]);
+  const button = screen.getByRole("button", {
+    name: "Open attachment photo.png",
+  });
+  expect(button.style.width).toBe("480px");
+  expect(
+    parseFloat(button.style.getPropertyValue("--photo-height")),
+  ).toBeCloseTo(66.67);
+});
+
+test("file search marks the collapsed photo and transfers the mark on expansion", () => {
+  render(
+    <MediaPreferences
+      value={{
+        scope: "single-photo-search",
+        collapsed: true,
+        linkPreviews: true,
+      }}
+    >
+      <Timeline
+        rows={[
+          message({
+            files: [{ id: a, name: "photo.png", mimeType: "image/png" }],
+          }),
+        ]}
+        resultFile={a}
+        connected
+        scope="search"
+        language="en"
+        owner={{
+          connection: {
+            readPostFiles: vi.fn(),
+            observeOriginal: vi.fn(),
+            openCachedPdf: vi.fn(),
+          },
+          sessionIssue: vi.fn(),
+        }}
+      />
+    </MediaPreferences>,
+  );
+  const toggle = screen.getByRole("button", { name: "Expand photo.png" });
+  expect(toggle.hasAttribute("data-navigation-file")).toBe(true);
+  fireEvent.click(toggle);
+  expect(toggle.hasAttribute("data-navigation-file")).toBe(false);
+  expect(
+    screen
+      .getByRole("button", { name: /Open attachment photo.png/ })
+      .hasAttribute("data-navigation-file"),
+  ).toBe(true);
+});
+
+test("explicit PDF downloads retry a previous reader failure once per click", async () => {
+  const r = readerFixture(async () => false);
+  r.acquire
+    .mockRejectedValueOnce(Error("offline"))
+    .mockRejectedValueOnce(Error("offline"));
+  const save = vi.fn().mockResolvedValue("saved");
+  setup([pdf()], "en", true, {
+    ...r.connection,
+    saveCachedAttachment: undefined,
+    saveMessageFile: save,
+  });
+  fireEvent.click(pdfTrigger());
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByRole("button", { name: "Try again" });
+  const download = dialog.getByRole("button", { name: "Download Roadmap.pdf" });
+  await act(async () => fireEvent.click(download));
+  expect(r.acquire).toHaveBeenCalledTimes(2);
+  expect(save).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(download));
+  expect(r.acquire).toHaveBeenCalledTimes(3);
+  expect(save).toHaveBeenCalledTimes(1);
 });

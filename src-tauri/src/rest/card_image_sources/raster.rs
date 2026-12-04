@@ -14,6 +14,7 @@ mod checks;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CardImageRaster {
+    pub(crate) original_digest: [u8; 32],
     pub source_width: u32,
     pub source_height: u32,
     pub(crate) format: CardImageFormat,
@@ -23,9 +24,10 @@ pub struct CardImageRaster {
     pub rgba: Vec<u8>,
 }
 
-impl From<CardFrame> for CardImageRaster {
-    fn from(frame: CardFrame) -> Self {
+impl CardImageRaster {
+    fn from_frame(frame: CardFrame, original_digest: [u8; 32]) -> Self {
         Self {
+            original_digest,
             source_width: frame.source_width,
             source_height: frame.source_height,
             format: frame.format,
@@ -123,6 +125,8 @@ impl CardImageObservation {
                 .await
                 .private_directory()
                 .to_owned();
+            use sha2::{Digest, Sha256};
+            let original_digest = Sha256::digest(&bytes).into();
             let frame = pdf::decode_image(decoding, move || {
                 let file = private_descriptor(&directory, bytes).map_err(|_| PdfError::Storage)?;
                 render(file, width, height)
@@ -138,7 +142,7 @@ impl CardImageObservation {
             ) {
                 return Err(CardImageRasterError::Invalid);
             }
-            Ok(Some(frame.into()))
+            Ok(Some(CardImageRaster::from_frame(frame, original_digest)))
         })
         .await
     }

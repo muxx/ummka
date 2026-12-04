@@ -118,7 +118,7 @@ impl RestConnection {
         destination: W,
         cancel: &CancellationToken,
     ) -> Result<(W, u64), FileTransferError> {
-        self.write_observed_attachment(id, representation, destination, cancel, |_, _| {})
+        self.write_observed_attachment(id, representation, destination, cancel, None, |_, _| {})
             .await
     }
 
@@ -128,6 +128,7 @@ impl RestConnection {
         representation: FileRepresentation,
         destination: W,
         cancel: &CancellationToken,
+        max_bytes: Option<u64>,
         progress: impl FnMut(u64, Option<u64>),
     ) -> Result<(W, u64), FileTransferError> {
         let account = self
@@ -144,7 +145,7 @@ impl RestConnection {
                     result = async {
                         token.authorize(&mut request);
                         let response = self.http.send(request).await?;
-                        write_response(response, &token, destination, progress).await
+                        write_response(response, &token, destination, max_bytes, progress).await
                     } => Ok(result),
                 }
             })
@@ -156,6 +157,7 @@ async fn write_response<W: AsyncWrite + Unpin>(
     mut response: Response,
     token: &SessionToken,
     mut destination: W,
+    max_bytes: Option<u64>,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<(W, u64), FileTransferError> {
     let status = response.status();
@@ -175,12 +177,25 @@ async fn write_response<W: AsyncWrite + Unpin>(
         return Err(FileTransferError::UnexpectedStatus(status.as_u16()));
     }
     let expected = response.content_length();
-    let mut written = 0;
+    let check_size = |size| {
+        if max_bytes.is_some_and(|limit| size > limit) {
+            Err(FileTransferError::Destination(
+                io::ErrorKind::FileTooLarge.into(),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    if let Some(size) = expected {
+        check_size(size)?;
+    }
+    let mut written = 0_u64;
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|_| TransportError::Network)?
     {
+        check_size(written.saturating_add(chunk.len() as u64))?;
         destination
             .write_all(&chunk)
             .await

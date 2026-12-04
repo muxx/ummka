@@ -7,6 +7,9 @@ struct Descriptor {
     post_id: String,
     channel_id: String,
     name: String,
+    extension: Option<String>,
+    #[serde(default)]
+    archived: bool,
     #[serde(default)]
     mime_type: String,
 }
@@ -14,6 +17,7 @@ struct Descriptor {
 pub(crate) struct ViewerFile {
     pub(crate) name: String,
     pub(crate) mime: String,
+    pub(crate) extension: Option<String>,
 }
 
 fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
@@ -21,7 +25,8 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
         return None;
     }
     let parsed: Descriptor = serde_json::from_slice(raw).ok()?;
-    if parsed.id != file
+    if parsed.archived
+        || parsed.id != file
         || parsed.post_id != post
         || !super::is_mattermost_id(&parsed.channel_id)
         || parsed.name.trim().is_empty()
@@ -45,11 +50,11 @@ fn descriptor(raw: &[u8], post: &str, file: &str) -> Option<ViewerFile> {
     };
     Some(ViewerFile {
         name: parsed.name,
+        extension: parsed.extension,
         mime,
     })
 }
 
-#[cfg(target_os = "android")]
 pub(crate) enum ViewerFileError {
     Transport(super::TransportError),
     Server {
@@ -60,14 +65,33 @@ pub(crate) enum ViewerFileError {
     InvalidFile,
     Cancelled,
 }
-#[cfg(target_os = "android")]
+impl std::fmt::Display for ViewerFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transport(error) => error.fmt(f),
+            Self::Server {
+                error,
+                history_limited,
+            } => write!(
+                f,
+                "File information refused (HTTP {}, history limited: {history_limited})",
+                error.status_code
+            ),
+            Self::UnexpectedStatus(status) => {
+                write!(f, "Unexpected file information status {status}")
+            }
+            Self::InvalidFile => f.write_str("Invalid file information"),
+            Self::Cancelled => f.write_str("File information read cancelled"),
+        }
+    }
+}
+
 impl From<super::TransportError> for ViewerFileError {
     fn from(cause: super::TransportError) -> Self {
         Self::Transport(cause)
     }
 }
 
-#[cfg(target_os = "android")]
 async fn read(
     mut response: reqwest::Response,
     token: &crate::sessions::SessionToken,
@@ -100,7 +124,6 @@ async fn read(
         .ok_or(ViewerFileError::InvalidFile)
 }
 
-#[cfg(target_os = "android")]
 impl super::RestConnection {
     pub(crate) async fn viewer_file(
         &self,
@@ -173,6 +196,16 @@ mod tests {
             wrong[key] = json!(value);
             assert!(parse(&wrong).is_none(), "{key}");
         }
+        let mut sparse = source.clone();
+        sparse["name"] = json!("notes");
+        sparse["extension"] = json!("md");
+        sparse["mime_type"] = json!("application/octet-stream");
+        let text = parse(&sparse).unwrap();
+        assert!(crate::history::text_document(
+            Some(&text.mime),
+            text.extension.as_deref(),
+            Some(&text.name)
+        ));
         let mut unknown = source;
         unknown.as_object_mut().unwrap().remove("mime_type");
         assert_eq!(parse(&unknown).unwrap().mime, "application/octet-stream");

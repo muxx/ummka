@@ -22,6 +22,7 @@ type Entry = {
   listeners: EventTarget | undefined;
   count: number;
   transfer?: AbortController;
+  whileObserved?: boolean;
 };
 
 type Acquire = (
@@ -113,6 +114,8 @@ export function createOriginalObservations(
         attached = false;
         entry.listeners?.removeEventListener("change", notify);
         entry.count--;
+        if (!entry.count && entry.whileObserved && entry.transfer)
+          entry.transfer.abort();
         release(id, entry);
       };
       try {
@@ -131,8 +134,11 @@ export function createOriginalObservations(
       }
 
       return {
-        start() {
-          if (attached) void start(id, entry);
+        start(lifetime: "account" | "whileObserved" = "account") {
+          if (!attached) return;
+          if (!entry.transfer || lifetime === "account")
+            entry.whileObserved = lifetime === "whileObserved";
+          void start(id, entry);
         },
         cancel() {
           if (

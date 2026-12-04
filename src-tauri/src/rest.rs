@@ -17,7 +17,6 @@ use tokio_util::sync::CancellationToken;
 pub mod file_transfer;
 pub mod file_upload;
 pub mod original_cache;
-#[cfg(any(target_os = "android", test))]
 pub(crate) mod viewer_file;
 
 #[derive(Deserialize)]

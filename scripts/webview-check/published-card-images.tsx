@@ -225,8 +225,42 @@ export async function checkPublishedCardImages(port: string) {
     );
     if (viewer !== trigger.querySelector("img")?.src)
       throw Error("Viewer lost the selected card source");
-    if (dialog.querySelector("footer")?.textContent !== "image/png · Preview")
-      throw Error("Viewer did not show the format of its decoded PNG");
+    const bounds = dialog.getBoundingClientRect();
+    const picture = dialog.querySelector("img")?.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    if (
+      !picture ||
+      !bounds.width ||
+      Math.abs(bounds.width - (viewport?.width ?? innerWidth)) > 2 ||
+      Math.abs(bounds.height - (viewport?.height ?? innerHeight)) > 2 ||
+      picture.left < bounds.left + 15 ||
+      picture.right > bounds.right - 15 ||
+      picture.bottom > bounds.bottom - 15 ||
+      !dialog.querySelector('button[aria-label^="Download "]')
+    ) {
+      throw Error(
+        "The image must fit inside the viewport with padding and native download",
+      );
+    }
+    const control = base + "/api/v4/system/ping?action=";
+    const before = await (
+      await account.fetchApi(control + "replace-card-file")
+    ).json();
+    try {
+      const download = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Download "]',
+      );
+      if (!download) throw Error("The image has no save action");
+      flushSync(() => fireEvent.click(download));
+      await visible('dialog[open] [role="alert"]');
+      const after = await (await account.fetchApi(control + "counts")).json();
+      if (after.files.a !== before.files.a + 1)
+        throw Error("Saving the original must read the signed source again");
+      if (dialog.querySelector("img")?.src !== viewer)
+        throw Error("A changed original replaced the picture already open");
+    } finally {
+      await account.fetchApi(control + "restore-card-file");
+    }
     if (navigator.userAgent.includes("Android")) await nativeBack();
     else flushSync(() => fireEvent.keyDown(dialog, { key: "Escape" }));
     await waitFor(() => {

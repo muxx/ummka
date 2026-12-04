@@ -102,6 +102,7 @@ export function loadWorkspaceConfiguration(
                 ? data.EnableFileAttachments
                 : undefined,
             EnableMobileFileUpload: data.EnableMobileFileUpload,
+            EnableMobileFileDownload: data.EnableMobileFileDownload,
             MaxFileSize:
               typeof data.MaxFileSize === "string"
                 ? data.MaxFileSize

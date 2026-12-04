@@ -16,7 +16,10 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { ImageStage, MediaHeader } from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { PublishedPostLink } from "./PublishedPostLink.tsx";
+import { publishedLinkTarget } from "./published-link-target.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -168,11 +171,8 @@ function imageBounds(role: Role) {
     return { maxWidth: size, maxHeight: size };
   }
   return {
-    maxWidth: Math.max(
-      1,
-      Math.ceil(Math.min(900, window.innerWidth - 24) * scale),
-    ),
-    maxHeight: Math.max(1, Math.ceil(window.innerHeight * 0.65 * scale)),
+    maxWidth: Math.max(1, Math.ceil((window.innerWidth - 32) * scale)),
+    maxHeight: Math.max(1, Math.ceil((window.innerHeight - 88) * scale)),
   };
 }
 
@@ -185,7 +185,9 @@ function CardImageViewer({
   locale,
   format,
   size,
+  save,
 }: {
+  save?: (signal: AbortSignal) => Promise<void>;
   source: string;
   onError: () => void;
   origin: HTMLButtonElement;
@@ -228,7 +230,7 @@ function CardImageViewer({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="attachment-details published-card-viewer"
+      className="media-viewer media-gallery published-card-viewer"
       aria-labelledby={heading}
       aria-describedby={summary}
       onCancel={(event) => {
@@ -236,23 +238,26 @@ function CardImageViewer({
         close();
       }}
     >
-      <header>
-        <h2 id={heading}>{label}</h2>
-        <button type="button" aria-label={copy[locale].close} onClick={close}>
-          <DraftFileIcon name="close" />
-        </button>
-      </header>
-      <div className="published-card-viewer-picture">
+      <MediaHeader
+        heading={heading}
+        name={label}
+        language={locale}
+        close={close}
+        closeLabel={copy[locale].close}
+        save={save}
+      />
+      <ImageStage language={locale}>
         <img
           src={source}
           onError={onError}
           alt={label}
+          draggable={false}
           style={{ aspectRatio: `${size.width} / ${size.height}` }}
         />
-      </div>
-      <footer id={summary} className="published-card-viewer-summary">
+      </ImageStage>
+      <span hidden id={summary}>
         {format} · {copy[locale].preview}
-      </footer>
+      </span>
     </WindowDialog>,
     document.body,
   );
@@ -266,6 +271,7 @@ type ImageState =
       read: ReadFrame;
       size: Size;
       url: string;
+      save?: (signal: AbortSignal) => Promise<void>;
       format: Frame["format"];
     };
 
@@ -274,6 +280,7 @@ export function PublishedCardImage({
   card,
   role,
   hint,
+  site,
   label,
   locale,
 }: {
@@ -281,6 +288,7 @@ export function PublishedCardImage({
   card: number;
   role: Role;
   hint?: Size;
+  site?: string;
   label: string;
   locale: EntryLanguage;
 }) {
@@ -335,6 +343,7 @@ export function PublishedCardImage({
           size: { width: frame.sourceWidth, height: frame.sourceHeight },
           format: frame.format,
           url: frame.url,
+          save: frame.saveOriginal,
         });
       })
       .catch(() => {
@@ -399,30 +408,37 @@ export function PublishedCardImage({
           </span>
         )
       )}
-      <button
-        className={
-          ready ? "published-card-image-open" : "published-card-image-retry"
-        }
-        type="button"
-        tabIndex={ready || failed ? undefined : -1}
-        aria-disabled={!ready && !failed ? true : undefined}
-        aria-label={
-          ready ? text.open(label) : failed ? undefined : text.loading
-        }
-        onClick={(event) => {
-          if (ready) open({ read: state.read, button: event.currentTarget });
-          else if (failed) {
-            setState({ kind: "loading", reservedFailure: true });
-            setRetry((value) => value + 1);
+      {site && ready ? (
+        <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
+          <img src={state.url} alt={label} onError={displayFailed} />
+        </PublishedPostLink>
+      ) : (
+        <button
+          className={
+            ready ? "published-card-image-open" : "published-card-image-retry"
           }
-        }}
-      >
-        {failed && text.retry}
-        {ready && <img src={state.url} alt="" onError={displayFailed} />}
-      </button>
+          type="button"
+          tabIndex={ready || failed ? undefined : -1}
+          aria-disabled={!ready && !failed ? true : undefined}
+          aria-label={
+            ready ? text.open(label) : failed ? undefined : text.loading
+          }
+          onClick={(event) => {
+            if (ready) open({ read: state.read, button: event.currentTarget });
+            else if (failed) {
+              setState({ kind: "loading", reservedFailure: true });
+              setRetry((value) => value + 1);
+            }
+          }}
+        >
+          {failed && text.retry}
+          {ready && <img src={state.url} alt="" onError={displayFailed} />}
+        </button>
+      )}
       {ready && opening && opening.read === read && (
         <CardImageViewer
           source={state.url}
+          save={state.save}
           onError={displayFailed}
           origin={opening.button}
           close={() => open(undefined)}

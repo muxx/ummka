@@ -13,6 +13,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { MediaSave } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
@@ -27,6 +28,7 @@ export type ReaderConnection = Pick<
 >;
 type Props = {
   connection: ReaderConnection;
+  download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
   fileId: string;
   postId: string;
@@ -71,6 +73,7 @@ function disabled(error: unknown) {
 }
 export function PdfReader({
   connection,
+  download,
   online,
   fileId,
   postId,
@@ -314,6 +317,9 @@ export function PdfReader({
         <div className="pdf-title-row">
           <h2 id={heading}>{name}</h2>
           {visible && systemButton(false)}
+          {download && !save && (
+            <MediaSave name={name} language={language} save={download} />
+          )}
           <button
             className="pdf-close"
             ref={closeButton}
@@ -424,4 +430,54 @@ export function PdfReader({
       )}
     </>
   );
+}
+
+export async function saveObservedPdf(
+  connection: ReaderConnection,
+  fileId: string,
+  online: boolean,
+  signal: AbortSignal,
+  download: (signal: AbortSignal) => Promise<unknown>,
+) {
+  signal.throwIfAborted();
+  let observer: ReturnType<ReaderConnection["observeOriginal"]> | undefined;
+  let cancel: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let attempted = false;
+      cancel = () => reject("cancelled");
+      signal.addEventListener("abort", cancel, { once: true });
+      observer = connection.observeOriginal(fileId, (original) => {
+        switch (original.status) {
+          case "ready":
+            resolve();
+            break;
+          case "checking":
+            break;
+          case "receiving":
+            attempted = true;
+            break;
+          case "missing":
+          case "busy":
+          case "failed":
+          case "cancelled":
+            if (online && !attempted) {
+              attempted = true;
+              // Initial notification can run before observeOriginal returns.
+              queueMicrotask(() => {
+                if (!signal.aborted) observer?.start("whileObserved");
+              });
+            } else reject(original.status);
+            break;
+          default:
+            reject(original.status);
+        }
+      });
+    });
+    signal.throwIfAborted();
+    return await download(signal);
+  } finally {
+    if (cancel) signal.removeEventListener("abort", cancel);
+    observer?.close();
+  }
 }

@@ -19,6 +19,7 @@ import {
   CardBodyText,
   IntegrationCardDisclosure,
 } from "./IntegrationCardDisclosure.tsx";
+import { MessageLinkPreview } from "./MessageLinkPreview.tsx";
 import {
   PublishedCardImage,
   useVisibleCardImages,
@@ -651,17 +652,27 @@ export const PublishedPostCards = memo(function PublishedPostCards({
         value={mentionProfiles === undefined ? inherited : mentionProfiles}
       >
         <div className="published-post published-post-cards" ref={host}>
-          {cards.map((card, index) => (
-            <PublishedIntegrationCard
-              // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
-              key={index}
-              card={card}
-              index={index}
-              count={cards.length}
-              locale={locale}
-              images={images}
-            />
-          ))}
+          {cards.map((card, index) =>
+            card.linkPreview && post ? (
+              <MessageLinkPreview
+                key={card.linkPreview.kind}
+                images={images}
+                post={post}
+                card={card}
+                language={locale}
+              />
+            ) : (
+              <PublishedIntegrationCard
+                // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
+                key={index}
+                card={card}
+                index={index}
+                count={cards.length}
+                locale={locale}
+                images={images}
+              />
+            ),
+          )}
         </div>
       </PublishedMentionProfiles>
     </PostReaderOrigin>
