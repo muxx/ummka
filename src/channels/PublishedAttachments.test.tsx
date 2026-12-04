@@ -782,6 +782,11 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   fireEvent.load(image);
   view.rerender(fixture(false));
   expect(dialog.querySelector("img:not([hidden])")).toBe(image);
+  const candidate = dialog.querySelector("img[hidden]");
+  if (!candidate) throw Error("Missing cache-only replacement");
+  fireEvent.error(candidate);
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
+  expect(within(dialog).queryByRole("status")).toBeNull();
   connection.imageSources.peek.mockClear();
   view.rerender(fixture(true));
   expect(read).toHaveBeenCalledTimes(2);
@@ -1186,6 +1191,37 @@ test("revoking download permission aborts the picker and a later grant waits for
   expect(save).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Download" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+});
+
+test("retrying a failed save keeps keyboard focus in the attachment status", async () => {
+  const file = { id: a, name: "bundle.zip", size: 9 };
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(Error("picker failed"))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: null })}
+      connection={{
+        readPostFiles: vi.fn(),
+        saveMessageFile: save,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  const status = within(retry.closest('[role="status"]') as HTMLElement);
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(document.activeElement).toBe(
+    status.getByRole("button", { name: "Close" }),
+  );
 });
 
 test("reports disabled downloads inline for an ordinary file", async () => {

@@ -258,13 +258,15 @@ function FileImage({
     window?.connection.lifetime,
   );
   const [failed, setFailed] = useState<typeof source>();
-  const failedPreview = unavailable || failed === source;
   // Cache-only and signed requests can issue different URLs for the same file.
   // Leave the decoded element in place until its replacement has loaded.
   const previous = window?.connection.lifetime?.aborted
     ? undefined
     : paintedUrl;
-  const incoming = address?.url;
+  const failedRequest = unavailable || failed === source;
+  const retainOfflineFrame = !obtain && Boolean(previous);
+  const failedPreview = failedRequest && !retainOfflineFrame;
+  const incoming = failedRequest ? undefined : address?.url;
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
   const text = attachmentCopy[language];
@@ -301,7 +303,8 @@ function FileImage({
                     setPaintedUrl(url);
                 }}
                 onError={() => {
-                  setPaintedUrl(undefined);
+                  if (!retainOfflineFrame || url === previous)
+                    setPaintedUrl(undefined);
                   setFailed(source);
                 }}
               />
@@ -371,6 +374,7 @@ export function AttachmentPreview({
     )
       button.focus({ preventScroll: true });
   }, []);
+  const focusClose = () => closeButton.current?.focus({ preventScroll: true });
   const heading = useId();
   const [attempt, setAttempt] = useState(window.online ? 1 : 0);
   const [state, setState] = useState<DetailState>({ kind: "loading" });
@@ -475,11 +479,13 @@ export function AttachmentPreview({
         "[data-channel-files], .draft-attachments, li",
       );
     const previousFocus = document.activeElement;
-    modal?.showModal();
-    (
-      modal?.querySelector<HTMLElement>("[data-pdf-focus]") ??
-      closeButton.current
-    )?.focus({ preventScroll: true });
+    if (modal) {
+      modal.showModal();
+      (
+        modal.querySelector<HTMLElement>("[data-pdf-focus]") ??
+        closeButton.current
+      )?.focus({ preventScroll: true });
+    }
     return () => {
       const ownedFocus =
         surface?.contains(document.activeElement) ||
@@ -592,7 +598,10 @@ export function AttachmentPreview({
             <button
               type="button"
               disabled={!online}
-              onClick={() => setAttempt((n) => n + 1)}
+              onClick={() => {
+                focusClose();
+                setAttempt((n) => n + 1);
+              }}
             >
               {status === "failure" ? text.retry : text.load}
             </button>
@@ -601,6 +610,7 @@ export function AttachmentPreview({
           <button
             type="button"
             onClick={() => {
+              focusClose();
               setState({ kind: "idle" });
               setAttempt(0);
             }}
@@ -614,6 +624,7 @@ export function AttachmentPreview({
             <button
               type="button"
               onClick={() => {
+                focusClose();
                 setDownloadError(false);
                 retryDownload((n) => (n ?? 0) + 1);
               }}
@@ -626,7 +637,11 @@ export function AttachmentPreview({
             </button>
           )}
         {jump}
-        <button type="button" onClick={() => window.close(selection.row)}>
+        <button
+          ref={closeButton}
+          type="button"
+          onClick={() => window.close(selection.row)}
+        >
           {text.close}
         </button>
       </div>
@@ -676,7 +691,7 @@ export function AttachmentPreview({
                 <button
                   type="button"
                   onClick={() => {
-                    closeButton.current?.focus({ preventScroll: true });
+                    focusClose();
                     setAttempt((n) => n + 1);
                   }}
                 >
@@ -691,9 +706,7 @@ export function AttachmentPreview({
                 language={language}
                 workspace={workspace}
                 authorized={!cachedImage}
-                onRetry={() =>
-                  closeButton.current?.focus({ preventScroll: true })
-                }
+                onRetry={focusClose}
               />
             )}
           </ImageStage>
