@@ -66,6 +66,7 @@ import { ChannelsWorkspace } from "./ChannelsWorkspace.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import { createAccountRosterCheck } from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
@@ -650,6 +651,15 @@ function mount(
     team,
     online,
     directoryNotice: null,
+    verifyTeamRoster: createAccountRosterCheck(
+      connection.lifetime,
+      (signal) =>
+        (connection as unknown as Connection).refreshJoinedTeams(
+          signal,
+          "passive",
+        ),
+      vi.fn(),
+    ),
     teamChoice: { teams: [], select: vi.fn() },
     sessionIssue: vi.fn(),
     exit: { cleanup: null, run: vi.fn() },

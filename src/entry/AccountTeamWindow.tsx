@@ -21,6 +21,7 @@ import { directConversationNavigation } from "../channels/direct-conversation-na
 import { groupConversationNavigation } from "../channels/group-conversation-navigation.ts";
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
+import { createAccountRosterCheck } from "../channels/read-state-checks.ts";
 import {
   ChannelEventTargetContext,
   useAccountPostObserver,
@@ -77,6 +78,7 @@ export type TeamWorkspace = {
   threadReads: AccountThreadReads;
   directoryNotice: Issue | null;
   directoryCode?: string;
+  verifyTeamRoster: () => void;
   teamChoice: {
     teams: readonly JoinedTeam[];
     select: (team: JoinedTeam) => Promise<boolean>;
@@ -209,6 +211,7 @@ function AccountWindow({
     typeof observeComposerFormatting
   > | null>(null);
   const [bookmarkWrites] = useState(createChannelBookmarkWrites);
+  const rosterCheck = useRef<(() => void) | null>(null);
   const readScope = useRef<AccountThreadReads | null>(null);
   const exiting = useRef<"working" | "cleanup" | null>(null);
   const [cleanup, setCleanup] = useState<SessionCleanup | null>(null);
@@ -295,7 +298,10 @@ function AccountWindow({
       formatting.current?.close();
       formatting.current = null;
     }
+    const rosterOwner = new AbortController();
     function withdraw() {
+      rosterOwner.abort();
+      rosterCheck.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -342,6 +348,26 @@ function AccountWindow({
           return;
         }
         connection.current = acquired;
+        const current = acquired;
+        const active = () => connection.current === current && !exiting.current;
+        rosterCheck.current = createAccountRosterCheck(
+          AbortSignal.any([signal, current.lifetime, rosterOwner.signal]),
+          async (check) => {
+            const published = await current.refreshJoinedTeams(
+              check,
+              "passive",
+            );
+            if (published && !check.aborted && active())
+              await read(current, () => !check.aborted && active());
+            return published;
+          },
+          (error) => {
+            if (!active()) return;
+            const problem = directoryProblem(error);
+            if (typeof problem === "string") invalidation.current?.(problem);
+            else setNotice(problem);
+          },
+        );
         formatting.current = observeComposerFormatting(acquired);
         readScope.current = threadReads.bind(serverUrl, userId, acquired);
         initial = await read(acquired);
@@ -454,6 +480,7 @@ function AccountWindow({
       window.removeEventListener("online", reconnect);
       invalidation.current = null;
       controller.abort();
+      rosterCheck.current = null;
       stopFormatting();
       bookmarkWrites.abort();
       readScope.current?.close();
@@ -856,7 +883,13 @@ function AccountWindow({
       />
     );
   }
-  if (selected && connection.current && readScope.current && !picker) {
+  if (
+    selected &&
+    connection.current &&
+    readScope.current &&
+    rosterCheck.current &&
+    !picker
+  ) {
     return (
       <ChannelEventTargetContext.Provider value={events}>
         <ComposerFormattingPreferences value={formatting.current}>
@@ -878,6 +911,7 @@ function AccountWindow({
             exit: { cleanup, run: runExit },
             directoryNotice: notice,
             directoryCode,
+            verifyTeamRoster: rosterCheck.current,
             teamChoice: {
               teams: orderJoinedTeams(teams, language),
               select: (team) =>

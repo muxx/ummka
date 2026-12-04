@@ -25,7 +25,7 @@ export function createReadStateChecks(
   owner: AbortSignal,
   afterPending: (read: () => Promise<void>) => Promise<void>,
   report: (error: unknown) => void,
-  readRoster: (signal: AbortSignal) => Promise<boolean>,
+  onTeamDenied?: () => void,
 ): ReadStateCheck {
   type Attempt = {
     controller: AbortController;
@@ -93,18 +93,8 @@ export function createReadStateChecks(
           [403, 404].includes(error.response.status)
         ) {
           releaseErrorBody(error);
-          // Hiding a denied open channel retires its event target. Once the
-          // signed denial arrives, the owning workspace must finish checking the roster.
-          const verification = key.startsWith("team/")
-            ? schedule("teamDirectory", readRoster, owner)
-            : undefined;
+          if (key.startsWith("team/")) onTeamDenied?.();
           onDenied?.(error, signal);
-          try {
-            await verification;
-          } catch (cause) {
-            if (!signal.aborted) throw cause;
-            if (!owner.aborted) report(cause);
-          }
           return;
         }
         throw failure;
@@ -114,4 +104,21 @@ export function createReadStateChecks(
     await check(AbortSignal.any([active, delivery]), 1000);
   };
   return schedule;
+}
+
+// Membership verification belongs to the account, even after the team that
+// received the denial closes. Socket receipt delivery can continue meanwhile.
+export function createAccountRosterCheck(
+  owner: AbortSignal,
+  read: (signal: AbortSignal) => Promise<boolean>,
+  report: (error: unknown) => void,
+) {
+  const schedule = createReadStateChecks(owner, (task) => task(), report);
+  return () => {
+    if (!owner.aborted) {
+      void schedule("teamDirectory", read, owner).catch((error) => {
+        if (!owner.aborted) report(error);
+      });
+    }
+  };
 }

@@ -17,7 +17,10 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
-import { createReadStateChecks } from "../channels/read-state-checks.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
@@ -2920,7 +2923,11 @@ test.each(["navigation", "reconnect", "two navigations"] as const)(
       owner.signal,
       (task) => task(),
       vi.fn(),
-      (signal) => account.refreshJoinedTeams(signal, "passive"),
+      createAccountRosterCheck(
+        account.lifetime,
+        (signal) => account.refreshJoinedTeams(signal, "passive"),
+        vi.fn(),
+      ),
     );
     const recover = () =>
       track(
@@ -2937,7 +2944,7 @@ test.each(["navigation", "reconnect", "two navigations"] as const)(
         release();
         await expect(nav).resolves.toBe(true);
         await recovery;
-        expect(roster).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(2));
       } else if (first === "two navigations") {
         const firstRead = navigate();
         await vi.waitFor(() => expect(roster).toHaveBeenCalledOnce());
@@ -2953,7 +2960,7 @@ test.each(["navigation", "reconnect", "two navigations"] as const)(
         expect(signal?.aborted).toBe(true);
         release();
         await recovery;
-        expect(roster).toHaveBeenCalledTimes(3);
+        await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(3));
       }
     } finally {
       release();

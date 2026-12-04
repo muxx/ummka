@@ -3,7 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { channelVisitsFor } from "../channels/channel-visit.ts";
-import { createReadStateChecks } from "../channels/read-state-checks.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "../channels/read-state-checks.ts";
 import {
   accountChannelEvents,
   type ChannelEventNotice,
@@ -109,18 +112,22 @@ test.each([403, 404, 503])(
       release = deferred<void>(),
       retryStarted = deferred<void>(),
       releaseRetry = deferred<void>();
+    const releaseRoster = deferred<void>();
     const joined = status === 403 ? [team] : [team, denied];
     const roster = vi
       .spyOn(directory, "loadAccountDirectory")
-      .mockResolvedValue({
-        teams: joined.map((id) => ({
-          team: { id, name: id, displayName: id, deleteAt: 0 },
-          membership: { teamId: id, userId, deleteAt: 0 },
-        })),
-        preferences: [],
-        formattingBarHidden: { post: false, comment: false, edit: false },
-        emojiTone: "default",
-        recentSchedule: null,
+      .mockImplementation(async () => {
+        await releaseRoster.promise;
+        return {
+          teams: joined.map((id) => ({
+            team: { id, name: id, displayName: id, deleteAt: 0 },
+            membership: { teamId: id, userId, deleteAt: 0 },
+          })),
+          preferences: [],
+          formattingBarHidden: { post: false, comment: false, edit: false },
+          emojiTone: "default",
+          recentSchedule: null,
+        };
       });
     let storedTeams = [team, denied];
     const acknowledgements: string[] = [];
@@ -224,7 +231,11 @@ test.each([403, 404, 503])(
       owner.signal,
       visits.afterPending,
       report,
-      (signal) => account.refreshJoinedTeams(signal, "passive"),
+      createAccountRosterCheck(
+        account.lifetime,
+        (signal) => account.refreshJoinedTeams(signal, "passive"),
+        report,
+      ),
     );
     const publish = vi.fn(),
       following = vi.fn();
@@ -274,7 +285,6 @@ test.each([403, 404, 503])(
       );
       expect(catalog.mock.calls.map((call) => call[2])).toEqual([denied]);
       expect(roster).toHaveBeenCalledTimes(status === 503 ? 0 : 1);
-      expect(storedTeams).toEqual(joined);
       const next = {
         kind: "ownReadChange",
         scope: "teamThreads",
@@ -291,6 +301,8 @@ test.each([403, 404, 503])(
         expect(acknowledgements).toEqual(["read", "next", "after-denial"]),
       );
       expect(following).toHaveBeenCalledExactlyOnceWith(next);
+      releaseRoster.resolve();
+      await vi.waitFor(() => expect(storedTeams).toEqual(joined));
       if (status === 503) {
         await retryStarted.promise;
         send({
@@ -340,6 +352,7 @@ test.each([403, 404, 503])(
         expect.anything(),
       );
     } finally {
+      releaseRoster.resolve();
       total.mockRestore();
       releaseRetry.resolve();
       release.resolve();

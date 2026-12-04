@@ -2,7 +2,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { atDirectoryStep } from "../mattermost/account-directory-error.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
-import { createReadStateChecks } from "./read-state-checks.ts";
+import {
+  createAccountRosterCheck,
+  createReadStateChecks,
+} from "./read-state-checks.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -153,31 +156,48 @@ test("a superseded roster and a transient signed directory step retry without an
   owner.abort();
 });
 
-test("a confirmed team denial keeps account session handling after the open channel retires", async () => {
-  const owner = new AbortController();
-  const channel = new AbortController();
-  const expired = new ResponseError(new Response(null, { status: 401 }));
-  const roster = vi.fn(async (signal: AbortSignal) => {
-    await Promise.resolve();
-    expect(signal.aborted).toBe(false);
-    throw expired;
-  });
-  const report = vi.fn();
-  const check = createReadStateChecks(
-    owner.signal,
-    (task) => task(),
-    report,
-    roster,
-  );
-  await check(
-    "team/open",
-    async () => {
-      throw new ResponseError(new Response(null, { status: 403 }));
-    },
-    channel.signal,
-    () => channel.abort(),
-  );
-  expect(roster).toHaveBeenCalledOnce();
-  expect(report).toHaveBeenCalledExactlyOnceWith(expired);
-  owner.abort();
-});
+test.each(["switch team", "close account"])(
+  "a held roster check follows its account on %s",
+  async (action) => {
+    const account = new AbortController();
+    const workspace = new AbortController();
+    const expired = new ResponseError(new Response(null, { status: 401 }));
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const roster = vi.fn(async (_signal: AbortSignal) => {
+      await held;
+      throw expired;
+    });
+    const report = vi.fn();
+    const check = createReadStateChecks(
+      workspace.signal,
+      (task) => task(),
+      vi.fn(),
+      createAccountRosterCheck(account.signal, roster, report),
+    );
+    await check(
+      "team/open",
+      async () => {
+        throw new ResponseError(new Response(null, { status: 403 }));
+      },
+      workspace.signal,
+      () => workspace.abort(),
+    );
+    expect(roster).toHaveBeenCalledOnce();
+    expect(roster.mock.calls[0][0].aborted).toBe(false);
+    if (action === "close account") account.abort();
+    expect(roster.mock.calls[0][0].aborted).toBe(action === "close account");
+    release();
+    if (action === "switch team")
+      await vi.waitFor(() =>
+        expect(report).toHaveBeenCalledExactlyOnceWith(expired),
+      );
+    else {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(report).not.toHaveBeenCalled();
+    }
+    account.abort();
+  },
+);

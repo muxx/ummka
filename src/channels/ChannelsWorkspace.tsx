@@ -3366,13 +3366,13 @@ export function ChannelsWorkspace({
       lifetime,
       channelVisitsFor(connection).afterPending,
       reportReadFailure,
-      (signal) => connection.refreshJoinedTeams(signal, "passive"),
+      workspace.verifyTeamRoster,
     );
     return () => {
       owner.abort();
       readChecks.current = null;
     };
-  }, [connection, team.id, online]);
+  }, [connection, team.id, online, workspace.verifyTeamRoster]);
   const checkVisibleSidebar = useEffectEvent(async (signal: AbortSignal) => {
     const check = readChecks.current;
     if (!check) return;
