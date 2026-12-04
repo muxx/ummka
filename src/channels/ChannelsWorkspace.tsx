@@ -3385,28 +3385,6 @@ export function ChannelsWorkspace({
       },
     );
   });
-  const refreshReadSidebars = useEffectEvent(
-    (channels: readonly string[] | null, signal: AbortSignal) => {
-      const visits = channelVisitsFor(connection);
-      const check = readChecks.current;
-      if (!check) return Promise.resolve();
-      const visible =
-        channels === null ? checkVisibleSidebar(signal) : undefined;
-      return reconcileReadScopes(signal, [
-        visible,
-        visits.afterPending(async () => {
-          signal.throwIfAborted();
-          await connection.refreshReadSidebars(
-            team.id,
-            channels,
-            signal,
-            visits.publishMany,
-            check,
-          );
-        }),
-      ]);
-    },
-  );
   const receiveHistory = useEffectEvent(
     async (
       notice: Exclude<
@@ -3597,16 +3575,9 @@ export function ChannelsWorkspace({
     async (notice, signal) => {
       if (notice.kind === "ownReadChange") {
         if (
-          notice.scope === "channelViews" ||
-          notice.scope === "channelUnread"
+          notice.scope !== "channelViews" &&
+          notice.scope !== "channelUnread"
         ) {
-          await refreshReadSidebars(
-            notice.scope === "channelViews"
-              ? Object.keys(notice.channelTimes)
-              : [notice.channelId],
-            signal,
-          );
-        } else {
           // A shared D/G thread can be marked from any team. Read this team's
           // signed list and totals even when the event names another team.
           await inbox.model?.refreshReadState(signal);
@@ -3617,7 +3588,7 @@ export function ChannelsWorkspace({
       if (notice.kind === "reconcile") {
         await reconcileReadScopes(signal, [
           history,
-          refreshReadSidebars(null, signal),
+          checkVisibleSidebar(signal),
           inbox.model?.refreshReadState(signal),
         ]);
       } else await history;
@@ -3657,6 +3628,7 @@ export function ChannelsWorkspace({
     if (!eventSlot || !eventLocation) return;
     const owner = new AbortController();
     const target = {
+      teamId: team.id,
       signal: owner.signal,
       apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
         receive(...args),
@@ -3708,7 +3680,14 @@ export function ChannelsWorkspace({
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
     };
-  }, [eventSlot, eventLocation, retryEvents, connection, timeline.viewport]);
+  }, [
+    eventSlot,
+    eventLocation,
+    retryEvents,
+    connection,
+    team.id,
+    timeline.viewport,
+  ]);
 
   const readingBackVisible =
     page === "conversation" &&

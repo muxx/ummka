@@ -2808,6 +2808,7 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       publish: (marks: readonly ChannelVisitReceipt[]) => void,
       check: ReadStateCheck,
+      visibleTeam: string | null = teamId,
     ) {
       return withAccountLifetime(async (lifetime) => {
         const owner = new AbortController();
@@ -2820,7 +2821,7 @@ export async function openAccountRestConnection(
         const checks =
           channels === null
             ? Object.keys(targets)
-                .filter((id) => id !== teamId)
+                .filter((id) => id !== visibleTeam)
                 .map((id) =>
                   check(
                     `team/${id}`,

@@ -227,6 +227,12 @@ function AccountWindow({
     (issue: "session" | "unauthorized") => invalidation.current?.(issue),
     [],
   );
+  function reportAccountRead(error: unknown) {
+    if (exiting.current) return;
+    const problem = directoryProblem(error);
+    if (typeof problem === "string") sessionIssue(problem);
+    else setNotice(problem);
+  }
   const writes = useRef(Promise.resolve());
   const enqueue: MessageNavigation["enqueue"] = useCallback((work) => {
     const result = writes.current.then(work);
@@ -237,21 +243,26 @@ function AccountWindow({
     return result;
   }, []);
   const selectedTeamId = directory?.selectedTeam;
-  const eventAccount = selectedTeamId && !picker ? connection.current : null;
+  const eventAccount = directory?.teams.length ? connection.current : null;
   const events = useAccountPostObserver(
     eventAccount,
     sessionIssue,
     policy.retry,
+    {
+      preferredTeam: selectedTeamId ?? directory?.teams[0]?.id,
+      verifyRoster: () => rosterCheck.current?.(),
+      report: reportAccountRead,
+    },
   );
   const { scheduledPosts } = events;
   const schedulingEnabled = policy.server.value?.scheduledPostsEnabled === true;
   useLayoutEffect(() => {
     scheduledPosts.retainForSelection(
-      schedulingEnabled && eventAccount && selectedTeamId
+      schedulingEnabled && eventAccount && selectedTeamId && !picker
         ? { account: eventAccount, teamId: selectedTeamId }
         : null,
     );
-  }, [scheduledPosts, schedulingEnabled, eventAccount, selectedTeamId]);
+  }, [scheduledPosts, schedulingEnabled, eventAccount, selectedTeamId, picker]);
   const selection = useRef(false);
   const readVersion = useRef(0);
   const retryRemoval = useRef<(() => void) | null>(null);

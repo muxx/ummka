@@ -75,6 +75,7 @@ import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
+  useAccountPostObserver,
 } from "./use-account-post-observer.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
@@ -178,10 +179,29 @@ function deferred<T>() {
 
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 
+function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
+  const events = useAccountPostObserver(
+    workspace.connection,
+    workspace.sessionIssue,
+    undefined,
+    {
+      preferredTeam: workspace.team.id,
+      verifyRoster: workspace.verifyTeamRoster,
+      report: vi.fn(),
+    },
+  );
+  return (
+    <ChannelEventTargetContext.Provider value={events}>
+      <ChannelsWorkspace workspace={workspace} language="en" />
+    </ChannelEventTargetContext.Provider>
+  );
+}
+
 function mount(
   collapsed: boolean,
   online = true,
   options: {
+    accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
     direct?: "D" | "G";
@@ -341,6 +361,9 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    observeChannelEvents: vi
+      .fn<Connection["observeChannelEvents"]>()
+      .mockResolvedValue(undefined),
     ...emptyNavigationDrafts(),
     ...((options.workingDrafts || options.fileActions) && {
       openDraftFileWorkspace: vi.fn(async () => ({
@@ -712,6 +735,8 @@ function mount(
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
   const renderWorkspace = (online: boolean) => {
+    if (options.accountEvents)
+      return <ObservedWorkspace workspace={{ ...workspace, online }} />;
     const content = (
       <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
     );
@@ -731,6 +756,13 @@ function mount(
   let reactionObservation = 1000;
   return {
     ...connection,
+    deliverAccountNotice(
+      notice: Parameters<Parameters<Connection["observeChannelEvents"]>[0]>[0],
+      signal = new AbortController().signal,
+    ) {
+      const [receive] = connection.observeChannelEvents.mock.calls[0];
+      return receive(notice, signal);
+    },
     refreshSavedProfiles: profileRefresh.mock,
     saved,
     writeSavedPost,
@@ -6598,23 +6630,6 @@ test("a denied live channel read removes the open messages and the thread compos
   expect(target.signal.aborted).toBe(true);
   const sidebar = slot.current;
   if (!sidebar) throw Error("No team event consumer after channel denial");
-  await act(async () =>
-    sidebar.apply(
-      {
-        kind: "ownReadChange",
-        scope: "channelViews",
-        channelTimes: { [design]: 125 },
-      },
-      sidebar.signal,
-    ),
-  );
-  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
-    team.id,
-    [design],
-    sidebar.signal,
-    expect.any(Function),
-    expect.any(Function),
-  );
 });
 
 function liveWorkspace(collapsed = true, second = false, viewer?: string) {
@@ -14854,27 +14869,28 @@ test.each([403, 404])(
 );
 
 test("personal channel events refresh the signed sidebar even while only the Threads list is open", async () => {
-  const { account, target } = liveWorkspace();
+  const account = mount(true, true, { accountEvents: true });
   inboxRow(account);
   fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
   await screen.findByRole("button", { name: /Review this build/ });
-  const owner = target();
+  const delivery = new AbortController();
   await act(async () =>
-    owner.apply(
+    account.deliverAccountNotice(
       {
         kind: "ownReadChange",
         scope: "channelViews",
         channelTimes: { [general]: 125 },
       },
-      owner.signal,
+      delivery.signal,
     ),
   );
   expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
     team.id,
     [general],
-    owner.signal,
+    expect.any(AbortSignal),
     expect.any(Function),
     expect.any(Function),
+    team.id,
   );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
@@ -14930,7 +14946,7 @@ test.each(["thread notice", "reconnect"])(
 );
 
 test("a held background catalog allows a manual unread write in the open channel", async () => {
-  const { account, target } = liveWorkspace();
+  const account = mount(true, true, { accountEvents: true });
   const button = await rowActions(root.message);
   const entered = deferred<void>();
   const held = deferred<void>();
@@ -14940,10 +14956,10 @@ test("a held background catalog allows a manual unread write in the open channel
   });
   account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
   account.recordChannelUnread.mockResolvedValue(null);
-  const owner = target();
+
   let pending!: Promise<void>;
   await act(async () => {
-    pending = owner.apply({ kind: "reconcile" }, owner.signal);
+    pending = account.deliverAccountNotice({ kind: "reconcile" });
   });
   await entered.promise;
   try {
@@ -14968,8 +14984,7 @@ test("a held background catalog allows a manual unread write in the open channel
 });
 
 test("the open DM accepts current member and message counts from a later background catalog", async () => {
-  const slot: { current: OpenEventTarget | null } = { current: null };
-  const account = mount(true, true, { direct: "D", eventSlot: slot });
+  const account = mount(true, true, { direct: "D", accountEvents: true });
   await screen.findByText(root.message);
   const saved: TeamSidebar = await account.readTeamSidebar();
   function snapshot(order: string, total: number, mentions: number) {
@@ -15005,11 +15020,9 @@ test("the open DM accepts current member and message counts from a later backgro
       publish(personalReadReceipts(snapshot("42", 4, 0)));
     },
   );
-  const owner = slot.current;
-  if (!owner) throw Error("Missing mounted observer");
   let done!: Promise<void>;
   await act(async () => {
-    done = owner.apply({ kind: "reconcile" }, owner.signal);
+    done = account.deliverAccountNotice({ kind: "reconcile" });
   });
   try {
     expect(
@@ -15054,3 +15067,46 @@ test("returning to Threads reads signed state once even without a socket notice"
   expect(account.refreshTeamSidebar).toHaveBeenCalledOnce();
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
+
+test.each([403, 404])(
+  "reconnect commits an accessible team's counters after a %i withdraws the open team's panel",
+  async (status) => {
+    const account = mount(true, true, { accountEvents: true });
+    await screen.findByText(root.message);
+    const started = deferred<void>(),
+      held = deferred<void>();
+    const commit = vi.fn();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    account.refreshTeamSidebar.mockImplementationOnce(async () => {
+      await started.promise;
+      throw new ResponseError(new Response(null, { status }));
+    });
+    account.refreshReadSidebars.mockImplementationOnce(
+      async (_preferred, _channels, signal, _publish, _check, visible) => {
+        expect(visible).toBe(team.id);
+        started.resolve();
+        await held.promise;
+        signal.throwIfAborted();
+        commit();
+      },
+    );
+    let done!: Promise<void>;
+    await act(async () => {
+      done = account.deliverAccountNotice({ kind: "reconcile" });
+    });
+    try {
+      await waitFor(() =>
+        expect(account.refreshJoinedTeams).toHaveBeenCalledOnce(),
+      );
+      expect(screen.queryByText(root.message)).toBeNull();
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => {
+        held.resolve();
+        await done;
+      });
+    }
+    expect(commit).toHaveBeenCalledOnce();
+    expect(account.refreshReadSidebars).toHaveBeenCalledOnce();
+  },
+);

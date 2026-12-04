@@ -57,6 +57,13 @@ function fixture(snapshot: JoinedTeams | null) {
     readSavedProfiles: vi
       .fn()
       .mockResolvedValue({ profiles: {}, usernames: {} }),
+    refreshReadSidebars: vi
+      .fn<
+        Awaited<
+          ReturnType<typeof openAccountRestConnection>
+        >["refreshReadSidebars"]
+      >()
+      .mockResolvedValue(undefined),
     observeChannelEvents: vi.fn<
       Awaited<
         ReturnType<typeof openAccountRestConnection>
@@ -768,4 +775,22 @@ test("a signed roster verification outlives switching teams and publishes the re
   await act(async () => held.resolve(true));
   expect(screen.queryByRole("button", { name: first.displayName })).toBeNull();
   expect(screen.getByRole("button", { name: "Открыта Бета" })).toBeTruthy();
+});
+
+test("a reconnect while choosing a team verifies every retained catalog", async () => {
+  const account = fixture({ teams: [first, second], selectedTeam: null });
+  render(view());
+  await waitFor(() =>
+    expect(account.observeChannelEvents).toHaveBeenCalledOnce(),
+  );
+  const [receive, signal] = account.observeChannelEvents.mock.calls[0];
+  await act(async () => receive({ kind: "reconcile" }, signal));
+  expect(account.refreshReadSidebars).toHaveBeenCalledExactlyOnceWith(
+    first.id,
+    null,
+    expect.any(AbortSignal),
+    expect.any(Function),
+    expect.any(Function),
+    null,
+  );
 });
