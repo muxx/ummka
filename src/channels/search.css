@@ -435,12 +435,15 @@
     background: var(--row-hover);
   }
 }
-.search-drawer-layer[data-layout="screen"] .search-condition {
+.search-drawer-layer[data-layout="screen"]
+  :is(
+    .search-condition,
+    .panel-tabs__tab,
+    .search-file-jump,
+    .window-select__trigger
+  ) {
+  min-inline-size: 44px;
   min-block-size: 44px;
-}
-.search-drawer-layer[data-layout="screen"] .search-file-jump {
-  width: 44px;
-  height: 44px;
 }
 .search-drawer-layer[data-layout="screen"]
   .search-scope
@@ -776,6 +779,12 @@ dialog.search-query-editor[data-layout="screen"] {
   min-height: 68px;
   padding-inline: 16px;
 }
+.search-drawer-layer[data-layout="screen"] .channels-pane-head {
+  padding-inline-start: var(--compact-window-controls-inset, 16px);
+}
+.channels-frame[data-mobile] .search-drawer-return {
+  min-block-size: 44px;
+}
 .search-drawer-heading {
   flex: 1;
   min-width: 0;
@@ -789,6 +798,9 @@ dialog.search-query-editor[data-layout="screen"] {
   font-size: 0.82rem;
 }
 .search-drawer-return {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 44px;
   flex: none;
   padding: 4px 8px;
   border: 1px solid currentColor;
@@ -797,6 +809,26 @@ dialog.search-query-editor[data-layout="screen"] {
   color: var(--on-topbar);
   font: inherit;
   font-size: 0.8rem;
+}
+
+.search-drawer-return svg {
+  display: var(--search-return-glyph, none);
+}
+.search-drawer-return span {
+  display: var(--search-return-label, inline);
+}
+/* Fixed toolbar controls, a 44px search opener, and the localized return label. */
+@container (width < calc(288px + 7rem)) {
+  .channels-bar {
+    --search-return-glyph: block;
+    --search-return-label: none;
+  }
+}
+@container (width < calc(365px + 7rem)) {
+  .channels-frame[data-macos-overlay] .channels-bar {
+    --search-return-glyph: block;
+    --search-return-label: none;
+  }
 }
 
 .search-result-card.search-open-result {

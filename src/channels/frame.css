@@ -52,6 +52,9 @@
   color: var(--on-topbar);
   user-select: none;
 }
+.channels-frame[data-macos-overlay] {
+  --compact-window-controls-inset: 88px;
+}
 .channels-frame[data-macos-overlay] .channels-bar {
   --bar-inset: 80px;
 }
@@ -534,7 +537,7 @@
       var(--topbar);
   }
   .channels-frame[data-macos-overlay] .channels-bar {
-    --bar-inset: 88px;
+    --bar-inset: var(--compact-window-controls-inset);
     flex-basis: 46px;
   }
   .channels-frame:has(.channels-panes[data-page="navigation"]) .channels-bar {

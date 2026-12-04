@@ -6162,6 +6162,26 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
 
+test("moving focus from the toolbar into the reading pane folds results and keeps the query", async () => {
+  vi.stubGlobal("innerWidth", 1560);
+  vi.stubGlobal("innerHeight", 900);
+  const { account } = fixture();
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  const accountButton =
+    document.querySelector<HTMLElement>(".channels-account");
+  const composer = screen.getByRole("textbox", { name: /Message #/ });
+  accountButton?.focus();
+  expect(document.activeElement).toBe(accountButton);
+  await act(async () => composer.focus());
+  expect(document.activeElement).toBe(composer);
+  const resume = screen.getByRole("button", { name: /^Back to results,/ });
+  expect(resume.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(resume);
+  await screen.findByRole("button", { name: "Search root snippet" });
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
 test.each(["Escape", "Collapse"])(
   "folding via %s cancels a held destination but keeps the result list",
   async (action) => {

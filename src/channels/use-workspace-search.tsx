@@ -527,6 +527,7 @@ export function useWorkspaceSearch(
         ref={returnButton}
         type="button"
         className="search-drawer-return"
+        data-tooltip={text.back}
         aria-expanded={!collapsed}
         aria-label={`${text.back}, ${entry.query.terms}`}
         onClick={() => {
@@ -534,7 +535,20 @@ export function useWorkspaceSearch(
           else fold(true);
         }}
       >
-        {text.back}
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 5h16M4 10h10M4 15h5m5-2-3 3 3 3m-3-3h9v-5" />
+        </svg>
+        <span>{text.back}</span>
       </button>
     ),
     resume: collapsed && entry ? () => setCollapsed(false) : null,

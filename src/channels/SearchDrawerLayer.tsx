@@ -69,8 +69,13 @@ export function SearchDrawerLayer({
       }
     }
     function outside(e: Event) {
+      // Route restoration also focuses non-interactive headings in the feed.
+      // Let the user's next tab stop or pointer press fold the results.
       if (
         e instanceof FocusEvent &&
+        e.target instanceof HTMLElement &&
+        e.target.tabIndex < 0 &&
+        !e.target.isContentEditable &&
         !(e.relatedTarget instanceof Node && cover?.contains(e.relatedTarget))
       )
         return;
