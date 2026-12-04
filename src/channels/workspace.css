@@ -316,7 +316,7 @@
 .workspace-presence-menu .presence-confirm-message[role="alert"] {
   color: var(--error);
 }
-.workspace-presence-announcement {
+.workspace-announcement {
   position: absolute;
   inset-block-start: 0;
   width: 1px;
