@@ -363,13 +363,6 @@ export type AccountSignOut =
   | { status: "superseded" }
   | { status: "server_confirmed_local_removal_failed"; cause: string };
 
-// Suggestion callers handle HTTP status only. The mention API also serves
-// callers that read an error payload, so release bodies at the search boundary.
-async function rethrowSuggestionError(error: unknown): Promise<never> {
-  if (error instanceof ResponseError) await releaseErrorBody(error);
-  throw error;
-}
-
 export async function openAccountRestConnection(
   serverUrl: string,
   userId: string,
@@ -464,6 +457,24 @@ export async function openAccountRestConnection(
   ) {
     const active = accountSignal(signal);
     return readWhileOpen(() => read(active), active);
+  }
+  function readSearchSuggestions<T>(
+    teamId: string,
+    signal: AbortSignal | undefined,
+    read: (active: AbortSignal) => Promise<T>,
+  ) {
+    return withAccountLifetime(async (active) => {
+      if (!isMattermostId(teamId))
+        throw new TypeError("Invalid Mattermost search team.");
+      try {
+        return await read(active);
+      } catch (error) {
+        // Search consumes only the status; mention callers may read the body.
+        if (error instanceof ResponseError) await releaseErrorBody(error);
+        active.throwIfAborted();
+        throw error;
+      }
+    }, signal);
   }
   type RecentScheduleLease = {
     reservation: number;
@@ -2363,29 +2374,23 @@ export async function openAccountRestConnection(
       );
     },
     readSearchAuthors(teamId: string, prefix: string, signal?: AbortSignal) {
-      return withAccountLifetime(async (active) => {
-        if (!isMattermostId(teamId))
-          throw new TypeError("Invalid Mattermost search team.");
+      return readSearchSuggestions(teamId, signal, async (active) => {
         const result = await readMentionPeople(
           new UsersApi(config),
           teamId,
           undefined,
           prefix,
           active,
-        ).catch(rethrowSuggestionError);
+        );
         return result.users;
-      }, signal);
+      });
     },
     readSearchChannels(teamId: string, prefix: string, signal?: AbortSignal) {
-      return withAccountLifetime(async (active) => {
-        if (!isMattermostId(teamId))
-          throw new TypeError("Invalid Mattermost search team.");
-        const response = await channels
-          .autocompleteChannelsForTeamForSearchRaw(
-            { teamId, name: prefix },
-            { signal: active },
-          )
-          .catch(rethrowSuggestionError);
+      return readSearchSuggestions(teamId, signal, async (active) => {
+        const response = await channels.autocompleteChannelsForTeamForSearchRaw(
+          { teamId, name: prefix },
+          { signal: active },
+        );
         if (response.raw.status !== 200) {
           await response.raw.body?.cancel();
           throw new TypeError("Incomplete Mattermost channel suggestions.");
@@ -2396,7 +2401,7 @@ export async function openAccountRestConnection(
             "Unexpected team in Mattermost channel suggestions.",
           );
         return rows;
-      }, signal);
+      });
     },
     readMentionPeople(
       teamId: string,

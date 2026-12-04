@@ -343,6 +343,38 @@ describe.each([
   );
 });
 
+test.each(["readSearchAuthors", "readSearchChannels"] as const)(
+  "%s preserves the caller's abort reason while waiting for headers",
+  async (method) => {
+    fixture(() => ({ body: [] }));
+    const implemented = ipc.getMockImplementation();
+    expect.assert(implemented !== undefined);
+    const account = await openAccountRestConnection(base, viewer);
+    const controller = new AbortController();
+    let exchange: number | undefined;
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "send_rest_request") {
+        exchange = (args as { exchange: number }).exchange;
+        controller.abort();
+      }
+      return implemented(op, args);
+    });
+    try {
+      const pending = account[method](team, "ze", controller.signal);
+      const error = await pending.catch((cause: unknown) => cause);
+      expect(controller.signal.reason).toMatchObject({ name: "AbortError" });
+      expect(error).toBe(controller.signal.reason);
+      expect(exchange).toBeDefined();
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: account.rid,
+        exchange,
+      });
+    } finally {
+      await account.close();
+    }
+  },
+);
+
 test("searches members of the selected team and its joined conversations through their search routes", async () => {
   const calls: URL[] = [];
   const room = {
@@ -373,7 +405,11 @@ test("searches members of the selected team and its joined conversations through
     calls.push(url);
     return {
       body: url.pathname.endsWith("/users/autocomplete")
-        ? { users: [{ id: inside, username: "zeta" }] }
+        ? {
+            users: "zeta".startsWith(url.searchParams.get("name") ?? "")
+              ? [{ id: inside, username: "zeta" }]
+              : [],
+          }
         : [
             room,
             { ...room, id: remote, name: "release-notes", display_name: "" },
@@ -387,6 +423,12 @@ test("searches members of the selected team and its joined conversations through
     expect(
       (await account.readSearchAuthors(team, "")).map((p) => p.username),
     ).toEqual(["zeta"]);
+    expect(
+      (await account.readSearchAuthors(team, "ze")).map((p) => p.username),
+    ).toEqual(["zeta"]);
+    await expect(account.readSearchAuthors(team, "missing")).resolves.toEqual(
+      [],
+    );
     expect(
       (await account.readSearchChannels(team, "rel")).map((c) => [
         c.id,
@@ -407,6 +449,8 @@ test("searches members of the selected team and its joined conversations through
       ]),
     ).toEqual([
       ["users/autocomplete", { in_team: team, name: "", limit: "25" }],
+      ["users/autocomplete", { in_team: team, name: "ze", limit: "25" }],
+      ["users/autocomplete", { in_team: team, name: "missing", limit: "25" }],
       [`teams/${team}/channels/search_autocomplete`, { name: "rel" }],
     ]);
     await expect(account.readSearchChannels(inside, "rel")).rejects.toThrow(
@@ -418,7 +462,7 @@ test("searches members of the selected team and its joined conversations through
     await expect(
       account.readSearchChannels(team, "rel", AbortSignal.abort()),
     ).rejects.toThrow();
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(5);
   } finally {
     await account.close();
   }
