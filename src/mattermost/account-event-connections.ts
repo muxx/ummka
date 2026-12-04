@@ -62,18 +62,19 @@ function shareAccountEvents(
     running = connection
       .observeChannelEvents(
         async (notice, delivery) => {
-          delay = 1000;
           const target = view;
           if (!signal.aborted && !delivery.aborted)
             listener.notice(account, notice, delivery);
-          if (!target || target[1].aborted) return;
           try {
-            await attached;
-            if (view === target && !target[1].aborted && !delivery.aborted)
-              await target[0](notice, delivery);
+            if (target && !target[1].aborted) {
+              await attached;
+              if (view === target && !target[1].aborted && !delivery.aborted)
+                await target[0](notice, delivery);
+            }
+            delay = 1000;
           } catch (error) {
             // Leaving a view cannot cancel the account's native receipt.
-            if (!target[1].aborted) throw error;
+            if (!target?.[1].aborted) throw error;
           }
         },
         signal,
@@ -154,7 +155,10 @@ export function accountEventConnections(listener: AccountEventListener) {
   };
   const entries = new Map<string, Entry>();
   let discovery = new AbortController();
-  const background = new Map<string, () => void>();
+  const background = new Map<
+    string,
+    { retry: () => void; lookup: AbortController }
+  >();
 
   function remove(serverUrl: string, entry: Entry, removed = true) {
     if (entries.get(serverUrl) !== entry) return;
@@ -192,7 +196,7 @@ export function accountEventConnections(listener: AccountEventListener) {
           owner.signal,
           () => {
             remove(serverUrl, entry);
-            background.get(serverUrl)?.();
+            background.get(serverUrl)?.retry();
           },
         );
       })
@@ -211,6 +215,9 @@ export function accountEventConnections(listener: AccountEventListener) {
       if (current?.raw?.rid === rid) remove(serverUrl, current);
     },
     acquire(serverUrl: string, userId: string) {
+      // A foreground login supersedes an earlier background credential read.
+      background.get(serverUrl)?.lookup.abort();
+      background.delete(serverUrl);
       const entry = ensure(serverUrl, userId);
       const { ready } = entry;
       entry.leases++;
@@ -241,7 +248,6 @@ export function accountEventConnections(listener: AccountEventListener) {
       discovery.abort();
       discovery = new AbortController();
       background.clear();
-      const { signal } = discovery;
       for (const [server, entry] of entries)
         if (
           !servers.includes(server) ||
@@ -250,6 +256,8 @@ export function accountEventConnections(listener: AccountEventListener) {
           remove(server, entry);
       for (const server of servers) {
         if (server === selected) continue;
+        const lookup = new AbortController();
+        const signal = AbortSignal.any([discovery.signal, lookup.signal]);
         let timer: ReturnType<typeof setTimeout> | undefined;
         let pending = false;
         let delay = 1000;
@@ -274,7 +282,7 @@ export function accountEventConnections(listener: AccountEventListener) {
               pending = false;
             });
         }
-        background.set(server, retry);
+        background.set(server, { retry, lookup });
         window.addEventListener("online", retry, { signal });
         signal.addEventListener("abort", () => clearTimeout(timer), {
           once: true,
