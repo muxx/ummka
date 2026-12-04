@@ -1674,6 +1674,7 @@ export async function openAccountRestConnection(
                   historyChanges.sourceChanged(change.channelId, {
                     kind: change.kind,
                     postId: change.postId,
+                    rootId: change.rootId,
                   });
               }
             }

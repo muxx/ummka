@@ -391,6 +391,7 @@ test.each([false, true])(
       const apply = vi
         .fn(async () => {})
         .mockRejectedValueOnce("network")
+        .mockResolvedValueOnce(undefined)
         .mockImplementationOnce(() => snapshot.promise);
       const watching = lease.observeChannelEvents(apply, mounted.signal);
       await vi.advanceTimersByTimeAsync(0);
@@ -413,22 +414,40 @@ test.each([false, true])(
         );
       await receipt("first");
       await receipt("second");
-      expect(listener.notice).toHaveBeenCalledTimes(2);
+      await receive(
+        {
+          kind: "posts",
+          changes: [
+            { kind: "deleted", channelId: "c", postId: "first", rootId: null },
+          ],
+        },
+        mounted.signal,
+      );
+      expect(listener.notice).toHaveBeenCalledTimes(3);
       expect(apply).toHaveBeenCalledTimes(1);
       if (detach) mounted.abort();
       await vi.advanceTimersByTimeAsync(1000);
       if (!detach) {
         await receipt("during-snapshot");
-        expect(apply).toHaveBeenCalledTimes(2);
+        expect(apply).toHaveBeenCalledTimes(3);
+        expect(apply.mock.calls[1]).toEqual([
+          expect.objectContaining({
+            kind: "posts",
+            changes: [
+              expect.objectContaining({ kind: "deleted", postId: "first" }),
+            ],
+          }),
+          expect.any(AbortSignal),
+        ]);
       }
       snapshot.resolve();
       await vi.advanceTimersByTimeAsync(0);
       if (detach) expect(apply).toHaveBeenCalledOnce();
       else {
-        expect(apply).toHaveBeenCalledTimes(4);
-        expect(apply.mock.calls[2]).toEqual([
+        expect(apply).toHaveBeenCalledTimes(5);
+        expect(apply.mock.calls[3]).toEqual([
           expect.objectContaining({
-            changes: ["first", "second"].map((postId) =>
+            changes: ["second"].map((postId) =>
               expect.objectContaining({ postId }),
             ),
           }),

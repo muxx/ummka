@@ -398,6 +398,7 @@ function mount(
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
+    notifySourceChanged: changes.sourceChanged,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,
@@ -10278,6 +10279,56 @@ const removedOpenRoot = {
   postId: root.id,
   rootId: null,
 };
+
+test("a signed deletion locks the open draft while history reconciliation is still blocked", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  const pane = within(await openThread());
+  const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const text = "Keep the last line to copy";
+  fireEvent.change(field, { target: { value: text } });
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  account.refreshChannelHistory.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    throw Error("offline");
+  });
+  const mounted = target();
+  const snapshot = mounted
+    .apply({ kind: "reconcile" }, mounted.signal)
+    .catch(() => {});
+  try {
+    await entered.promise;
+    act(() =>
+      account.notifySourceChanged(general, {
+        kind: "deleted",
+        postId: root.id,
+        rootId: null,
+      }),
+    );
+    const locked = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked).toBe(field);
+    expect(locked.readOnly).toBe(true);
+    locked.select();
+    expect(locked.value.slice(locked.selectionStart, locked.selectionEnd)).toBe(
+      text,
+    );
+    expect(
+      pane.getByRole<HTMLButtonElement>("button", { name: "Send message" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.keyDown(locked, { key: "Enter" });
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await act(async () => snapshot);
+  }
+});
 
 test("the current unsaved reply stays selectable after the signed root deletion", async () => {
   const { account, openThread, deliver } = liveWorkspace();

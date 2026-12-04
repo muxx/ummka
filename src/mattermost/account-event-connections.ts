@@ -35,11 +35,16 @@ function channelViewDelivery(
   const backlog: Notice[] = [];
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
+  const removed = new Map<string, Post>();
   function preservePosts(notice: Notice | undefined) {
     if (notice?.kind !== "posts") return;
     for (const change of notice.changes) {
-      if (change.kind === "created") posted.set(change.postId, change);
-      else if (change.kind === "deleted") posted.delete(change.postId);
+      if (change.kind === "created" && !removed.has(change.postId))
+        posted.set(change.postId, change);
+      else if (change.kind === "deleted") {
+        posted.delete(change.postId);
+        removed.set(change.postId, change);
+      }
     }
   }
   function compact(inFlight?: Notice) {
@@ -58,6 +63,7 @@ function channelViewDelivery(
       clearTimeout(timer);
       backlog.length = 0;
       posted.clear();
+      removed.clear();
     },
     { once: true },
   );
@@ -68,8 +74,13 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        if (snapshot) notice = { kind: "reconcile" };
-        else if (posted.size) {
+        if (removed.size) {
+          notice = { kind: "posts", changes: [...removed.values()] };
+          removed.clear();
+        } else if (snapshot) {
+          notice = { kind: "reconcile" };
+          snapshot = false;
+        } else if (posted.size) {
           notice = { kind: "posts", changes: [...posted.values()] };
           posted.clear();
         } else notice = backlog.shift();
@@ -77,7 +88,6 @@ function channelViewDelivery(
           delay = 1000;
           return;
         }
-        snapshot = false;
         await apply(notice, stop);
       }
     } catch (error) {
