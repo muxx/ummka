@@ -225,3 +225,45 @@ test("a background stream recovers without a view or connectivity change and ret
     vi.useRealTimers();
   }
 });
+
+test("the mounted view receives posts after a recoverable reader restart", async () => {
+  vi.useFakeTimers();
+  try {
+    const first = deferred<void>();
+    let send!: Parameters<Account["observeChannelEvents"]>[0];
+    const observeChannelEvents = vi
+      .fn<Account["observeChannelEvents"]>()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementation(async (apply, signal) => {
+        send = apply;
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      });
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime: new AbortController().signal,
+      close: vi.fn(async () => {}),
+      observeChannelEvents,
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const mounted = new AbortController();
+    const view = vi.fn(async () => {});
+    const watching = lease.observeChannelEvents(view, mounted.signal);
+    first.reject("event_stream_failed");
+    await vi.advanceTimersByTimeAsync(1000);
+    const event = { kind: "posts", changes: [] } as const;
+    await send({ ...event, changes: [] }, mounted.signal);
+    expect(view).toHaveBeenLastCalledWith(event, mounted.signal);
+    mounted.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});

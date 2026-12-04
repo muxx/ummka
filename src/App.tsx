@@ -121,8 +121,14 @@ function EntryRoute({
   useEffect(() => {
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
-    getDeviceLaunchContext((serverUrl) => {
-      if (active) setPreparingServer(serverUrl);
+    let registry:
+      | { serverUrl: string | null; installations: string[] }
+      | undefined;
+    getDeviceLaunchContext((serverUrl, installations) => {
+      if (active) {
+        registry = { serverUrl, installations };
+        setPreparingServer(serverUrl);
+      }
     }).then(
       (result) => {
         if (!active) return;
@@ -139,7 +145,15 @@ function EntryRoute({
         } else setPrepared({ launch: result, routed: false });
       },
       () => {
-        if (active) setPrepared({ launch: "failed", routed: false });
+        if (active) {
+          if (registry)
+            accounts?.reconcile(
+              registry.installations,
+              registry.serverUrl,
+              null,
+            );
+          setPrepared({ launch: "failed", routed: false });
+        }
       },
     );
     return () => {

@@ -7244,3 +7244,26 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   );
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
+
+test.skipIf(!usesMacOSOverlay)(
+  "an unreadable selected login still opens the other signed server",
+  async () => {
+    const { getDeviceLaunchContext } = await vi.importActual<
+      typeof import("../mattermost/device-launch.ts")
+    >("../mattermost/device-launch.ts");
+    vi.mocked(getCurrentAccountId).mockImplementation(async (url) => {
+      if (url === base) throw "credential_storage_unavailable";
+      return sessions.get(url) ?? null;
+    });
+    fixture({ launch: getDeviceLaunchContext });
+    await screen.findByText(
+      "Couldn’t read or save this device’s account data.",
+    );
+    await waitFor(() =>
+      expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+        nested,
+        otherUser,
+      ),
+    );
+  },
+);
