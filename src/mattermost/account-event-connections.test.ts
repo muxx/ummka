@@ -267,3 +267,86 @@ test("the mounted view receives posts after a recoverable reader restart", async
     vi.useRealTimers();
   }
 });
+
+test("foreground acquisition supersedes an earlier identity lookup on that server", async () => {
+  const identity = deferred<string>();
+  vi.mocked(getCurrentAccountId).mockReturnValue(identity.promise);
+  const close = vi.fn(async () => {});
+  vi.mocked(openAccountRestConnection).mockResolvedValue({
+    rid: 1,
+    lifetime: new AbortController().signal,
+    close,
+    observeChannelEvents: () => new Promise<void>(() => {}),
+  } as unknown as Account);
+  const pool = accountEventConnections({
+    opened: vi.fn(),
+    closed: vi.fn(),
+    notice: vi.fn(),
+  });
+  pool.reconcile(["north", "south"], "north", true);
+  const current = await pool.acquire("south", "new");
+  identity.resolve("old");
+  await identity.promise;
+  expect(openAccountRestConnection).toHaveBeenCalledExactlyOnceWith(
+    "south",
+    "new",
+  );
+  expect(close).not.toHaveBeenCalled();
+  await current.close();
+  pool.close();
+});
+
+test("replaying a failed receipt backs off until the view successfully applies one", async () => {
+  vi.useFakeTimers();
+  try {
+    let fail!: (cause: unknown) => void;
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const observeChannelEvents = vi.fn<Account["observeChannelEvents"]>(
+      (apply) => {
+        receive = apply;
+        return new Promise((_, reject) => {
+          fail = reject;
+        });
+      },
+    );
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      rid: 1,
+      lifetime: new AbortController().signal,
+      close: vi.fn(async () => {}),
+      observeChannelEvents,
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const mounted = new AbortController();
+    const view = vi.fn(async (notice: Parameters<typeof receive>[0]) => {
+      if (notice.kind === "posts") throw "network";
+    });
+    const watching = lease.observeChannelEvents(view, mounted.signal);
+    async function replay() {
+      await receive({ kind: "posts", changes: [] }, mounted.signal).catch(fail);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    await replay();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(2);
+    await replay();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(3);
+    await receive({ kind: "reconcile" }, mounted.signal);
+    await replay();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observeChannelEvents).toHaveBeenCalledTimes(4);
+    mounted.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
