@@ -173,3 +173,24 @@ test("live delivery checks signed channel membership independently of the team u
     "Cannot verify current membership",
   );
 });
+
+test("all five failed policy responses release their native bodies", async () => {
+  const cancel = vi.fn();
+  const fetchApi = vi.fn(
+    async () => new Response(new ReadableStream({ cancel }), { status: 503 }),
+  );
+  const config = new Configuration({
+    basePath: "https://winter.test/api/v4",
+    fetchApi,
+  });
+  const signed = accountDesktopUnread(
+    config,
+    "u".repeat(26),
+    {} as Parameters<typeof accountDesktopUnread>[2],
+  );
+  await expect(
+    signed.read(null, new AbortController().signal),
+  ).rejects.toBeInstanceOf(ResponseError);
+  expect(fetchApi).toHaveBeenCalledTimes(5);
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(5));
+});
