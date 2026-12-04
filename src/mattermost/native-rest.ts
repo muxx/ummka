@@ -1449,7 +1449,11 @@ export async function openAccountRestConnection(
                 notice.collapsed,
               );
             } else if (notice.kind === "reconcile") {
-              historyChanges.reconcileSources();
+              historyChanges.reconcileSources(
+                notice.joinedTeams
+                  ? { kind: "roster", teams: new Set(notice.joinedTeams) }
+                  : { kind: "reconcile" },
+              );
             } else if (notice.kind === "ownChannelMembership") {
               historyChanges.sourceChanged(notice.channelId, {
                 kind: notice.change,

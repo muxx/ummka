@@ -34,7 +34,7 @@ export type ChannelPostChange = {
 
 export type ChannelHistoryNotice =
   | { kind: "posts"; changes: ChannelPostChange[] }
-  | { kind: "reconcile" };
+  | { kind: "reconcile"; joinedTeams?: string[] };
 
 export type ChannelReactionNotice = {
   kind: "reactions";

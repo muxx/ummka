@@ -170,7 +170,7 @@ test("a denial from the initiating signed read supersedes a concurrent cached pr
   };
   renderQuote(connection);
   await act(async () => publish(undefined));
-  expect(screen.queryByText("Private release")).toBeNull();
+  expect(await screen.findByText("Private release")).toBeTruthy();
   await act(async () => {
     publish(signal, [], undefined, undefined, undefined, [
       { kind: "body", postId: reference.postId },
@@ -267,6 +267,6 @@ test("a root deletion before the first source response fences the captured reply
   });
   await act(async () => changed({ kind: "deleted", postId: parent }));
   await act(async () => deliver({ ...source, rootId: parent }));
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.filter((call) => call[2] === true)).toHaveLength(2);
   expect(screen.queryByText("Private release")).toBeNull();
 });

@@ -54,13 +54,14 @@ fn record_team_departure(tx: &rusqlite::Transaction, team: &str) -> rusqlite::Re
 }
 
 impl AccountHistory {
-    pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<(), HistoryError> {
+    pub(crate) fn remove_departed_team(&mut self, team: &str) -> Result<Vec<String>, HistoryError> {
         self.write(|tx| {
             record_team_departure(tx, team)?;
             // A roster requested before the departure cannot reauthorize cached quotes.
             tx.execute("UPDATE team_directory SET pending=NULL WHERE owner=1", [])?;
             tx.execute("DELETE FROM joined_team WHERE team_id=?1", [team])?;
-            Ok(())
+            let mut query = tx.prepare_cached("SELECT name FROM joined_team")?;
+            query.query_map([], |row| row.get(0))?.collect()
         })
     }
 
