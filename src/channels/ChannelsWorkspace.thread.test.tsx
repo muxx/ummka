@@ -15637,7 +15637,7 @@ test("a successful discussion mark preserves the visible error for another row",
   await act(async () => succeeded.resolve());
   expect(
     (await screen.findByText("Marked as unread.")).closest(
-      ".post-action-announcement",
+      ".workspace-announcement",
     ),
   ).toBeTruthy();
   expect(error.isConnected).toBe(true);
