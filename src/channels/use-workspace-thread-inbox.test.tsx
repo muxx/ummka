@@ -378,6 +378,9 @@ function ReturnScreen({
       <button type="button" onClick={inbox.closeThread}>
         Back to list
       </button>
+      <button type="button" onClick={() => inbox.model?.refreshReadState()}>
+        Receive read notice
+      </button>
       <ThreadInboxPane
         model={inbox.model}
         state={inbox.state}
@@ -670,3 +673,75 @@ test.each([false, true])(
     }
   },
 );
+
+test("revealing the compact list focuses its opener before the viewport anchor arrives", async () => {
+  const post = { ...root, id: "a".repeat(26), message: "Visible opener" };
+  const first = { ...row, id: post.id, post, lastReplyAt: 4 };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+    .mockImplementationOnce(async () => {
+      await held;
+      return { items: [row], nextBefore: null };
+    });
+  const view = renderReturnScreen(read, post, first.id, true);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /Visible opener/ }),
+    );
+    const tab = screen.getByRole("tab", { name: /^Followed/ });
+    tab.focus();
+    await act(async () => {
+      release();
+      await held;
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("tabpanel").scrollTop).toBe(90),
+    );
+    expect(document.activeElement).toBe(tab);
+  } finally {
+    release();
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a compact list revealed during a failed personal read refresh restores its viewport after retry", async () => {
+  const ready = { items: [row], nextBefore: null };
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce(ready)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValueOnce(ready);
+  const view = renderReturnScreen(read, root, root.id, true);
+  const bounds = measureReturnAnchor();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await screen.findByRole("button", { name: /Previously readable root/ });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Receive read notice" }),
+    );
+    await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    const list = screen.getByRole("tabpanel");
+    expect(list.scrollTop).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(list.scrollTop).toBe(90));
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    bounds.mockRestore();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

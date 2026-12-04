@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import { accountPresence } from "../mattermost/account-presence.ts";
-import { ChannelsFrame } from "./ChannelsFrame";
+import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
 import {
   type MentionProfiles,
   PublishedMentionProfiles,
@@ -435,6 +435,15 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
   try {
     const props = {
       ...frame(),
+      children: (
+        <ConversationPaneVisible.Consumer>
+          {(visible) => (
+            <button type="button" data-visible={visible}>
+              Open replies
+            </button>
+          )}
+        </ConversationPaneVisible.Consumer>
+      ),
       inboxPlaceholder: {
         title: "Discussion",
         message: "Choose a discussion",
@@ -442,6 +451,7 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
     };
     const { rerender } = render(<ChannelsFrame {...props} />);
     const row = screen.getByRole("button", { name: "Open replies" });
+    expect(row.dataset.visible).toBe("true");
     row.focus();
     rerender(
       <ChannelsFrame
@@ -455,6 +465,7 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
         }}
       />,
     );
+    expect(row.dataset.visible).toBe("false");
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: "Replies" }),
     );

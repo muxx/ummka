@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  createContext,
   type ReactNode,
   type RefObject,
   useContext,
@@ -37,6 +38,8 @@ import {
 import { usePaneWidths } from "./use-pane-widths.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
+
+export const ConversationPaneVisible = createContext(true);
 
 type FrameLabels = {
   navigation: string;
@@ -800,7 +803,11 @@ export function ChannelsFrame({
             </header>
             {conversationNotice}
             {!returnInThread && resultReturn}
-            <div className="channels-conversation-body">{children}</div>
+            <div className="channels-conversation-body">
+              <ConversationPaneVisible value={conversationVisible}>
+                {children}
+              </ConversationPaneVisible>
+            </div>
             {composer}
           </main>
         </PublishedMentionProfiles>
