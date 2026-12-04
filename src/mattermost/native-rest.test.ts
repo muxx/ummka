@@ -21,6 +21,7 @@ import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import * as pictures from "./account-profile-image.ts";
@@ -5477,6 +5478,39 @@ test("only a committed signed username or an exact omission reaches the alias ob
     expect(matched).not.toHaveBeenCalled();
   } finally {
     lookup.mockRestore();
+    ipc.mockResolvedValueOnce(undefined);
+    await account.close();
+  }
+});
+
+test("settled observer attempts detach from the account lifetime on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  const receive = vi.fn().mockRejectedValue("event_stream_failed");
+  const bridge = vi
+    .spyOn(eventBridge, "accountChannelEvents")
+    .mockReturnValue({ observeChannelEvents: receive, sendTyping: vi.fn() });
+  ipc.mockResolvedValueOnce(27);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  try {
+    const add = vi.spyOn(account.lifetime, "addEventListener");
+    const remove = vi.spyOn(account.lifetime, "removeEventListener");
+    const owner = new AbortController();
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await expect(
+        account.observeChannelEvents(async () => {}, owner.signal),
+      ).rejects.toBe("event_stream_failed");
+    }
+    expect(receive).toHaveBeenCalledTimes(4);
+    expect(add.mock.calls.length).toBe(remove.mock.calls.length);
+  } finally {
+    bridge.mockRestore();
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
     ipc.mockResolvedValueOnce(undefined);
     await account.close();
   }
