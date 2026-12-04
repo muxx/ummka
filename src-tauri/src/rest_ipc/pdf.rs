@@ -34,8 +34,7 @@ impl Drop for OpenDocument {
 }
 
 impl OpenDocument {
-    fn new(document: Document, pages: i32, session: &Session) -> Self {
-        let lifetime = session.lifetime.child_token();
+    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
         let native = Arc::new(Mutex::new(Some(document)));
         let end = lifetime.clone();
         let retained = native.clone();
@@ -84,30 +83,71 @@ pub(crate) struct PageResult<T> {
     page: T,
 }
 
+#[cfg(any(target_os = "macos", target_os = "android"))]
+async fn selected_pdf_file(
+    doc: &Arc<crate::device_document::SelectedDocument>,
+    cache_dir: &std::path::Path,
+) -> Result<std::fs::File, PdfError> {
+    use tauri::http::StatusCode;
+    super::draft_image::seekable(doc, cache_dir, 256 * 1024 * 1024)
+        .await
+        .map_err(|status| match status {
+            StatusCode::GONE => PdfError::Missing,
+            StatusCode::PAYLOAD_TOO_LARGE => PdfError::Size,
+            _ => PdfError::Storage,
+        })
+}
+
 #[tauri::command]
 pub(crate) async fn open_cached_pdf<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     file_id: String,
+    workspace: Option<ResourceId>,
 ) -> Result<OpenResult, PdfError> {
-    if !is_mattermost_id(&file_id) {
+    if workspace.is_none() && !is_mattermost_id(&file_id) {
         return Err(PdfError::Invalid);
     }
     let owner = session(&webview, rid)?;
     let sessions = webview.state::<AccountSessions>();
-    let file = owner
-        .with_history(&sessions, move |view| Ok(view.open_original(&file_id)))
-        .await?
-        .map_err(|error| match error {
-            OriginalError::History(crate::history::HistoryError::StaleOwner)
-            | OriginalError::Cancelled => PdfError::Closed,
-            _ => PdfError::Storage,
-        })?
-        .ok_or(PdfError::Missing)?;
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    let selected = workspace
+        .map(|rid| uuid::Uuid::parse_str(&file_id).map(|id| (rid, id)))
+        .transpose()
+        .map_err(|_| PdfError::Invalid)?;
+    let cached = async {
+        owner
+            .with_history(&sessions, move |view| Ok(view.open_original(&file_id)))
+            .await?
+            .map_err(|error| match error {
+                OriginalError::History(crate::history::HistoryError::StaleOwner)
+                | OriginalError::Cancelled => PdfError::Closed,
+                _ => PdfError::Storage,
+            })?
+            .ok_or(PdfError::Missing)
+    };
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    let (file, lifetime) = if let Some((workspace, id)) = selected {
+        let (doc, grant) = super::media_save::selected_source(&owner, workspace, id)
+            .map_err(|_| PdfError::Missing)?;
+        let dir = webview
+            .path()
+            .app_cache_dir()
+            .map_err(|_| PdfError::Storage)?;
+        let file = tokio::select! {
+            biased; _ = grant.cancelled() => return Err(PdfError::Closed),
+            result = selected_pdf_file(&doc, &dir) => result?,
+        };
+        (file, grant)
+    } else {
+        (cached.await?, owner.lifetime.child_token())
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    let (file, lifetime) = (cached.await?, owner.lifetime.child_token());
     let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
-    let document = OpenDocument::new(native, pages, &owner);
+    let document = OpenDocument::new(native, pages, lifetime);
     document.check(&owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
     Ok(OpenResult {
@@ -230,6 +270,22 @@ mod tests {
     const PEER_ROOT: &str = "UMMKA_TEST_PDF_REVOKE_ROOT";
     const INSTALLATION: &str = "https://pdf-owner.example.test";
     const USER: &str = "Abc01234567890123456789012";
+
+    #[tokio::test]
+    async fn a_removed_selected_pdf_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("selected.pdf");
+        std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let url = objc2_foundation::NSURL::from_file_path(&path).unwrap();
+        let doc = crate::device_document::SelectedDocument::from_panel_url(url)
+            .await
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            selected_pdf_file(&doc, dir.path()).await,
+            Err(PdfError::Missing)
+        ));
+    }
 
     #[test]
     fn retire_pdf_owner_in_peer() {

@@ -57,6 +57,13 @@ pub(super) async fn check(
             assert_digest(&mut original?)?;
             expect_text(thumbnail?, "Cache/v/thumbnail")?;
             assert!(cache.open_representation(IMAGE, Preview).await?.is_none());
+            expect_text(
+                cache
+                    .open_display_representation(IMAGE, Preview)
+                    .await?
+                    .ok_or("missing cached thumbnail")?,
+                "Cache/v/thumbnail",
+            )?;
             let queued = cache.obtain_representation(IMAGE, Preview, &cancel);
             tokio::pin!(queued);
             tokio::select! {
@@ -78,6 +85,13 @@ pub(super) async fn check(
         cache.obtain_representation(IMAGE, Preview, &cancel),
         cache.obtain_representation(IMAGE, Preview, &cancel),
     );
+    expect_text(
+        cache
+            .open_display_representation(IMAGE, Preview)
+            .await?
+            .ok_or("missing cached preview")?,
+        "Cache/v/preview",
+    )?;
     expect_text(left?, "Cache/v/preview")?;
     expect_text(right?, "Cache/v/preview")?;
     for (representation, text) in [

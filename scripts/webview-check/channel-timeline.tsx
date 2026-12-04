@@ -420,7 +420,7 @@ export async function checkChannelTimeline() {
             <DisplayPreferences
               value={{ useMilitaryTime, oneClickReactionsEnabled: true }}
             >
-              <PublishedReaderWindow value={{ limit: 3, open: () => {} }}>
+              <PublishedReaderWindow value={{ limit: 3, open: () => () => {} }}>
                 <GroupedMessageActions>
                   <ChannelTimeline
                     channelId={groupedChannel}

@@ -36,6 +36,10 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import {
+  HistoricalPrivateMessage,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
@@ -704,6 +708,11 @@ function ThreadContent({
       : undefined) ??
     (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
+  const notices = usePrivateMessages(
+    !inaccessible && state.down.status === "end"
+      ? { channelId: post.channelId, rootId: reader.rootId }
+      : undefined,
+  );
   useEffect(() => {
     if (inaccessible === "session" || inaccessible === "unauthorized")
       sessionIssue(inaccessible);
@@ -1061,6 +1070,7 @@ function ThreadContent({
           )}
           {outgoing.localNotice}
           <TimelineDays
+            notices={notices}
             surface="thread"
             messages={messages}
             locale={locale}
@@ -1096,6 +1106,14 @@ function ThreadContent({
               <p className="timeline-empty">{text.empty}</p>
             )}
         </ThreadFeed>
+        {!inaccessible && !deletedRoot && (
+          <HistoricalPrivateMessage
+            liveFeed={state.down.status === "end" ? feedRef : undefined}
+            key={reader.rootId}
+            place={{ channelId: post.channelId, rootId: reader.rootId }}
+            locale={locale}
+          />
+        )}
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />
         )}
@@ -1357,6 +1375,9 @@ class ThreadFeed extends Component<FeedProps> {
     },
   };
   private readonly pane = createRef<HTMLElement>();
+  getScrollPane() {
+    return this.pane.current;
+  }
   private clearArrival?: () => void;
   private lastArrival?: number;
   private lastCorrection?: TimelineScrollCorrection;

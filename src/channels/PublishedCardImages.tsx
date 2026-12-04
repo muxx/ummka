@@ -246,7 +246,7 @@ function CardImageViewer({
         closeLabel={copy[locale].close}
         save={save}
       />
-      <ImageStage language={locale}>
+      <ImageStage language={locale} close={close}>
         <img
           src={source}
           onError={onError}

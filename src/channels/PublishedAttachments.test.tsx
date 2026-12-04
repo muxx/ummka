@@ -15,7 +15,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
-import { MediaDownloads } from "./MediaViewer.tsx";
+import { ImageStage, MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
@@ -74,7 +74,7 @@ function Timeline({
     "# General",
     resultFile,
   );
-  useWorkspaceBack(Boolean(files.selected), null);
+  useWorkspaceBack(files.backOwner ?? false, null);
   return (
     <AttachmentWindow value={files}>
       <ChannelTimeline
@@ -116,7 +116,11 @@ function setup(
       ) => Promise<PublishedFile[]>
     >();
   const sessionIssue = vi.fn();
-  const connection = { readPostFiles, ...reader };
+  const connection = {
+    readPostFiles,
+    readMessageDocument: vi.fn().mockResolvedValue("# Sample document"),
+    ...reader,
+  };
   const owner = { connection, sessionIssue };
   const result = render(
     <Timeline
@@ -172,7 +176,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
   const post = message({
     fileIds: [b, a],
     files: [
-      { id: a, name: "same.txt", size: 1024, mimeType: "text/plain" },
+      { id: a, name: "same.md", size: 1024, mimeType: "text/plain" },
       {
         id: c,
         name: "photo.png",
@@ -180,7 +184,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
         width: 20,
         height: 30,
       },
-      { id: b, name: "same.txt", size: 0, archived: true },
+      { id: b, name: "same.md", size: 0, archived: true },
     ],
   });
   const f = setup([post], "ru", false);
@@ -188,9 +192,10 @@ test("renders only server-observed cards, orders by identity, and restores the c
   expect(cards.map((el) => el.dataset.fileId)).toEqual([b, a, c]);
   expect(cards[0].getAttribute("aria-label")).toContain("0 Б, В архиве");
   fireEvent.click(cards[1]);
-  const modal = screen.getByRole("dialog", { name: "same.txt" });
-  expect(within(modal).getByText("1 КБ")).toBeTruthy();
-  expect(within(modal).getByText("TXT")).toBeTruthy();
+  const modal = screen.getByRole("dialog", { name: "same.md" });
+  expect(
+    await within(modal).findByRole("heading", { name: "Sample document" }),
+  ).toBeTruthy();
   const close = within(modal).getByRole("button", { name: "Закрыть" });
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Escape" });
@@ -210,13 +215,13 @@ test("60 file-only posts do not fetch before activation and the open reads only 
   expect(f.readPostFiles).not.toHaveBeenCalled();
   f.readPostFiles.mockResolvedValueOnce([
     { id: b, name: "two.txt" },
-    { id: a, name: "first.txt" },
+    { id: a, name: "first.md" },
   ]);
   const trigger = screen.getAllByRole("button", {
     name: "Open attachment 1, details on server",
   })[0];
   fireEvent.click(trigger);
-  expect(await screen.findByRole("dialog", { name: "first.txt" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "first.md" })).toBeTruthy();
   expect(f.readPostFiles).toHaveBeenCalledTimes(1);
   expect(f.readPostFiles).toHaveBeenCalledWith(
     room,
@@ -275,7 +280,10 @@ test("distinguishes missing, forbidden, retryable errors and offline metadata", 
   f.readPostFiles.mockResolvedValueOnce([]);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("File details are unavailable.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  fireEvent.click(close);
+  await waitFor(() => expect(document.activeElement).toBe(trigger()));
   f.readPostFiles.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 403 })),
   );
@@ -284,7 +292,10 @@ test("distinguishes missing, forbidden, retryable errors and offline metadata", 
     await screen.findByText("You don’t have access to this file."),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const dismiss = screen.getByRole("button", { name: "Close" });
+  dismiss.focus();
+  fireEvent.keyDown(dismiss, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger()));
   f.readPostFiles.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 404 })),
   );
@@ -307,9 +318,9 @@ test("ignores an old selection after another card or account has taken focus", a
   fireEvent.click(screen.getByRole("button", { name: /Open attachment 1/ }));
   const one = f.readPostFiles.mock.calls[0][2];
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  f.readPostFiles.mockResolvedValueOnce([{ id: b, name: "second.txt" }]);
+  f.readPostFiles.mockResolvedValueOnce([{ id: b, name: "second.md" }]);
   fireEvent.click(screen.getByRole("button", { name: /Open attachment 2/ }));
-  const dialog = await screen.findByRole("dialog", { name: "second.txt" });
+  const dialog = await screen.findByRole("dialog", { name: "second.md" });
   await act(async () => done([{ id: a, name: "old.txt" }]));
   expect(one?.aborted).toBe(true);
   expect(screen.queryByText("old.txt")).toBeNull();
@@ -341,13 +352,15 @@ test("cancelling an in-flight metadata read keeps the dialog open and discards i
   await act(async () => deliver([{ id: a, name: "obsolete" }]));
   expect(screen.queryByText("obsolete")).toBeNull();
   f.readPostFiles.mockResolvedValueOnce([
-    { id: a, name: "report", mimeType: "text/plain" },
+    { id: a, name: "report.md", mimeType: "text/markdown" },
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Load details" }));
-  const details = await screen.findByRole("dialog", { name: "report" });
-  expect(within(details).getByText("text/plain")).toBeTruthy();
+  const details = await screen.findByRole("dialog", { name: "report.md" });
+  expect(
+    await within(details).findByRole("heading", { name: "Sample document" }),
+  ).toBeTruthy();
   f.change([message({ fileIds: [a] })], false);
-  expect(screen.getByRole("dialog", { name: "report" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "report.md" })).toBeTruthy();
 });
 
 test("announces the server-details cue in the language of an unnamed attachment", () => {
@@ -480,7 +493,10 @@ test("replacing the account closes the open PDF even when the address and file I
   expect(next.connection.openCachedPdf).not.toHaveBeenCalled();
   fireEvent.click(pdfTrigger());
   await screen.findByRole("document", { name: /Pages of/ });
-  expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(a);
+  expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(
+    a,
+    undefined,
+  );
 });
 
 test("cancelling a transfer keeps the file missing and retries only on explicit action", async () => {
@@ -584,7 +600,7 @@ test.each([true, false])(
       parseFloat(button.style.getPropertyValue("--photo-height")),
     ).toBeCloseTo((100 * 156) / 310);
     expect(button.querySelector("img")?.src).toBe(
-      "ummka-image://localhost/thumbnail",
+      "ummka-image://localhost/preview",
     );
     fireEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "sky.png" });
@@ -626,6 +642,7 @@ function FilesPanel({
         language="en"
         file={{ id: a, name: "sky.png", hasPreviewImage: true }}
         index={0}
+        showMessage={() => {}}
         read={read}
       />
     </AttachmentWindow>
@@ -715,16 +732,211 @@ test("an open Files preview stays cache-only on reconnect until its access is co
   await act(async () =>
     denied(new ResponseError(new Response(null, { status: 403 }), "Denied")),
   );
-  expect(dialog.querySelector("img")).toBeNull();
-  expect(
-    within(dialog).getByText("You don’t have access to this file."),
-  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
   rerender(<FilesPanel connection={connection} read={read} />);
   rerender(<FilesPanel connection={connection} read={read} online />);
   expect(read).toHaveBeenCalledTimes(2);
-  expect(dialog.querySelector("img")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("a Files gallery opened online rechecks its signed descriptor after disconnect", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  let deny!: (error: Error) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ file, postId: a })
+    .mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+  const address = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const onlineAddress = { ...address, url: "ummka-image://localhost/signed" };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    imageSources: {
+      peek: vi.fn((source) =>
+        source.request?.access === "obtain" ? onlineAddress : address,
+      ),
+      acquire: vi.fn(async (source) =>
+        source.request?.access === "obtain" ? onlineAddress : address,
+      ),
+    },
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel connection={connection} read={read} online={online} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "sky.png" });
+  const image = within(dialog).getByAltText("");
+  fireEvent.load(image);
+  within(dialog).getByRole("button", { name: "Go to message" }).focus();
+  view.rerender(fixture(false));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("button", { name: "Close" }),
+    ),
+  );
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
+  const candidate = dialog.querySelector("img[hidden]");
+  if (!candidate) throw Error("Missing cache-only replacement");
+  fireEvent.error(candidate);
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
+  expect(within(dialog).queryByRole("status")).toBeNull();
+  connection.imageSources.peek.mockClear();
+  view.rerender(fixture(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
+  expect(connection.imageSources.peek).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({
+        access: "obtain",
+        variant: "preview",
+      }),
+    }),
+  );
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+});
+
+test("Channel Files keeps an open signed document with a source post absent from local history", async () => {
+  const file = { id: a, name: "guide.md", mimeType: "text/markdown" };
+  const read = vi.fn().mockResolvedValue({ file, postId: b });
+  const readMessageDocument = vi
+    .fn()
+    .mockResolvedValueOnce("# Manual")
+    .mockRejectedValueOnce(Error("Access unavailable"));
+  const connection = {
+    readMessageDocument,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel online={online} connection={connection} read={read} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const h = await screen.findByRole("heading", { name: "Manual" });
+  const reader = screen.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 111;
+  view.rerender(fixture(false));
+  expect(screen.queryByRole("heading", { name: "Manual" })).toBe(h);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(reader.scrollTop).toBe(111);
+  view.rerender(fixture(true));
+  await act(async () => {});
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: "Manual" })).toBe(h);
+  expect(reader.scrollTop).toBe(111);
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    b,
+    a,
+    true,
+    expect.any(AbortSignal),
+    undefined,
+  );
+});
+
+test("Channel Files checks the signed descriptor before reusing a locally authorized cached document", async () => {
+  const file = { id: a, name: "guide.md", mimeType: "text/markdown" };
+  let deny!: (error: Error) => void;
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ file, postId: b })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          deny = reject;
+        }),
+    );
+  const readMessageDocument = vi.fn().mockResolvedValue("# Cached manual");
+  const connection = {
+    readMessageDocument,
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  };
+  const fixture = (online: boolean) => (
+    <FilesPanel online={online} connection={connection} read={read} />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const heading = await screen.findByRole("heading", { name: "Cached manual" });
+  const reader = screen.getByRole("region", { name: "File contents" });
+  reader.scrollTop = 111;
+  view.rerender(fixture(false));
+  view.rerender(fixture(true));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { name: "Cached manual" })).toBe(heading);
+  expect(reader.scrollTop).toBe(111);
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+  expect(readMessageDocument).toHaveBeenCalledTimes(1);
+});
+
+test("retrying a failed signed read keeps the same gallery open", async () => {
+  const file = { id: a, name: "sky.png", hasPreviewImage: true };
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("disconnected"))
+    .mockResolvedValue({ file, postId: null });
+  const image = {
+    url: "ummka-image://localhost/cache",
+    result: async () => null,
+  };
+  const connection = {
+    lifetime: new AbortController().signal,
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    imageSources: { peek: () => image, acquire: async () => image },
+  };
+  const view = render(<FilesPanel connection={connection} read={read} />);
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const gallery = screen.getByRole("dialog");
+  view.rerender(<FilesPanel connection={connection} read={read} online />);
+  const retry = await within(gallery).findByRole("button", {
+    name: "Try again",
+  });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(
+      within(gallery).queryByRole("button", { name: "Try again" }),
+    ).toBeNull(),
+  );
+  expect(document.activeElement).toBe(
+    within(gallery).getByRole("button", { name: "Close" }),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("dialog")).toBe(gallery);
+});
 test.each([true, false])(
   "a failed attachment preview reports its status (online %s)",
   (online) => {
@@ -772,16 +984,73 @@ test.each([true, false])(
   },
 );
 
-test("reconnect retains a painted cached preview after the server authorizes it", async () => {
+test("the image stage dismisses only on the click completing a background tap", () => {
+  const close = vi.fn();
+  const view = render(
+    <ImageStage close={close} language="en">
+      <img src="/photo.png" alt="Mountains" />
+    </ImageStage>,
+  );
+  const image = view.getByRole("img");
+  const stage = image.parentElement;
+  if (!stage) throw Error("Missing image stage");
+  stage.setPointerCapture = vi.fn();
+  vi.spyOn(image, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(50, 50, 100, 100),
+  );
+  const pointer = { pointerId: 1, button: 0, clientX: 20, clientY: 20 };
+  const click = { ...pointer, detail: 1 };
+  fireEvent.click(stage, click);
+  fireEvent.pointerDown(stage, pointer);
+  fireEvent.pointerCancel(stage, pointer);
+  fireEvent.click(stage, click);
+  fireEvent.pointerDown(stage, { ...pointer, clientX: 60, clientY: 60 });
+  fireEvent.pointerUp(stage, { ...pointer, clientX: 60, clientY: 60 });
+  fireEvent.click(stage, { ...click, clientX: 60, clientY: 60 });
+  fireEvent.pointerDown(stage, pointer);
+  fireEvent.pointerUp(stage, pointer);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(stage, click);
+  fireEvent.click(stage, click);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test("reconnect keeps the offline image until the authorized exact preview arrives", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.callback([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const read = vi.fn(async () => ({ file, postId: null }));
   const address = {
     url: "ummka-image://localhost/cache",
     result: async () => null,
   };
+  const larger = { ...address, url: "ummka-image://localhost/full" };
+  let release!: () => void;
+  const full = new Promise<typeof larger>((resolve) => {
+    release = () => resolve(larger);
+  });
   const imageSources = {
-    peek: vi.fn(() => address),
-    acquire: vi.fn(async () => address),
+    peek: vi.fn((source) =>
+      source.request?.access === "obtain" ? undefined : address,
+    ),
+    acquire: vi.fn(async (source) =>
+      source.request?.access === "obtain" ? full : address,
+    ),
   };
   const connection = {
     lifetime: new AbortController().signal,
@@ -799,12 +1068,33 @@ test("reconnect retains a painted cached preview after the server authorizes it"
   const dialog = within(screen.getByRole("dialog", { name: "sky.png" }));
   const image = dialog.getByAltText("");
   fireEvent.load(image);
+  const stage = image.closest<HTMLElement>(".media-stage");
+  if (!stage) throw Error("Missing image stage");
+  stage.setPointerCapture = vi.fn();
+  const tap = () => {
+    fireEvent.pointerDown(stage, {
+      pointerId: 1,
+      button: 0,
+      clientX: 0,
+      clientY: 0,
+    });
+    fireEvent.pointerUp(stage, {
+      pointerId: 1,
+      button: 0,
+      clientX: 0,
+      clientY: 0,
+    });
+  };
+  tap();
+  tap();
+  expect(image.style.transform).toContain("scale(2)");
   await act(async () =>
     rerender(<FilesPanel connection={connection} read={read} online />),
   );
   expect(read).toHaveBeenCalledOnce();
   expect(dialog.getByAltText("")).toBe(image);
-  expect(imageSources.acquire).not.toHaveBeenCalledWith(
+  expect(image.getAttribute("src")).toBe(address.url);
+  expect(imageSources.acquire).toHaveBeenCalledWith(
     expect.objectContaining({
       request: expect.objectContaining({
         access: "obtain",
@@ -813,6 +1103,18 @@ test("reconnect retains a painted cached preview after the server authorizes it"
     }),
     expect.any(AbortSignal),
   );
+  await act(async () => release());
+  const candidate = dialog
+    .getAllByAltText("")
+    .find((element) => element !== image);
+  expect(candidate?.getAttribute("src")).toBe(larger.url);
+  expect(candidate?.hasAttribute("hidden")).toBe(true);
+  expect(image.isConnected && !image.hasAttribute("hidden")).toBe(true);
+  if (!candidate) throw Error("Missing replacement image");
+  fireEvent.load(candidate);
+  expect(dialog.getByAltText("")).toBe(candidate);
+  expect(candidate.hasAttribute("hidden")).toBe(false);
+  await waitFor(() => expect(candidate.style.transform).toContain("scale(2)"));
 });
 
 type FilePanelProps = React.ComponentProps<typeof ChannelFilesPanel>;
@@ -850,6 +1152,56 @@ function ChannelFileListing({
     </AttachmentWindow>
   );
 }
+
+test("Channel Files rechecks signed PDF access on reconnect and closes the cached native document on denial", async () => {
+  const file = { id: a, name: "Guide.pdf", extension: "pdf" };
+  const page = {
+    items: [{ ...file, channelId: room, postId: b }],
+    isEnd: true,
+    firstInaccessibleFileTime: 0,
+  } as Awaited<ReturnType<FilePanelProps["account"]["readFileSearchPage"]>>;
+  let deny!: (error: Error) => void;
+  const account = {
+    readFileSearchPage: vi.fn().mockResolvedValue(page),
+    readChannelIdentity: vi.fn(),
+    readChannelFile: vi
+      .fn()
+      .mockResolvedValueOnce({ file, postId: b })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            deny = reject;
+          }),
+      ),
+  };
+  const r = readerFixture(async () => true);
+  const connection = { ...r.connection, readPostFiles: vi.fn() };
+  const fixture = (online: boolean) => (
+    <ChannelFileListing
+      connection={connection}
+      account={account}
+      online={online}
+    />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open attachment Guide.pdf/ }),
+  );
+  const pages = await screen.findByRole("document", { name: /Pages of/ });
+  view.rerender(fixture(false));
+  expect(screen.getByRole("document")).toBe(pages);
+  view.rerender(fixture(true));
+  expect(account.readChannelFile).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("document")).toBe(pages);
+  expect(r.connection.openCachedPdf).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "Save file…" })).toBeNull();
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+  expect(r.doc.close).toHaveBeenCalledTimes(1);
+});
 
 test("channel Files keeps confirmed rows and a cached preview through reconnect", async () => {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
@@ -946,7 +1298,75 @@ test("gallery navigation reaches a fifth image and returns focus to the tile tha
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-test("downloads disabled still opens ordinary file details", async () => {
+test("revoking download permission aborts the picker and a later grant waits for a new click", async () => {
+  const save = vi.fn(
+    (
+      _post: string | null,
+      _file: string,
+      _name: string,
+      _online: boolean,
+      _signal?: AbortSignal,
+    ) => new Promise<never>(() => {}),
+  );
+  const connection = {
+    readPostFiles: vi.fn(),
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+    saveMessageFile: save,
+  };
+  const read = async () => ({
+    postId: null,
+    file: { id: a, name: "backup.zip", extension: "zip" },
+  });
+  const panel = (allowed: boolean) => (
+    <MediaDownloads value={allowed}>
+      <FilesPanel connection={connection} read={read} online />
+    </MediaDownloads>
+  );
+  const view = render(panel(true));
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  view.rerender(panel(false));
+  expect(save.mock.calls[0][4]?.aborted).toBe(true);
+  expect(screen.getByText("Downloads are disabled by the server")).toBeTruthy();
+  view.rerender(panel(true));
+  expect(save).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Download" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+});
+
+test("retrying a failed save keeps keyboard focus in the attachment status", async () => {
+  const file = { id: a, name: "bundle.zip", size: 9 };
+  const save = vi
+    .fn()
+    .mockRejectedValueOnce(Error("picker failed"))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: null })}
+      connection={{
+        readPostFiles: vi.fn(),
+        saveMessageFile: save,
+        observeOriginal: vi.fn(),
+        openCachedPdf: vi.fn(),
+      }}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
+  );
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  const status = within(retry.closest('[role="status"]') as HTMLElement);
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(document.activeElement).toBe(
+    status.getByRole("button", { name: "Close" }),
+  );
+});
+
+test("reports disabled downloads inline for an ordinary file", async () => {
   const post = message({
     files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
   });
@@ -962,7 +1382,9 @@ test("downloads disabled still opens ordinary file details", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment index.html/ }),
   );
-  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(
+    await screen.findByText("Downloads are disabled by the server"),
+  ).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: /Download index.html/ }),
   ).toBeNull();
@@ -1002,8 +1424,8 @@ test("a plain file tile and its download button both save exactly one original",
   await act(async () => fireEvent.click(actions[1]));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(save.mock.calls).toEqual([
-    [post.id, a, "index.html", true, expect.any(AbortSignal)],
-    [post.id, a, "index.html", true, expect.any(AbortSignal)],
+    [post.id, a, "index.html", true, expect.any(AbortSignal), undefined],
+    [post.id, a, "index.html", true, expect.any(AbortSignal), undefined],
   ]);
 });
 
@@ -1055,10 +1477,7 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
       { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
     ]);
     fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
-    const download = await screen.findByRole("button", {
-      name: "Download notes.txt",
-    });
-    fireEvent.click(download);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
     const signal = save.mock.calls[0][4] as AbortSignal;
     expect(signal.aborted).toBe(false);
     await act(async () =>
@@ -1091,6 +1510,7 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
     a,
     true,
     expect.any(AbortSignal),
+    undefined,
   );
 });
 

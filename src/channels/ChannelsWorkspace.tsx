@@ -4118,8 +4118,9 @@ export function ChannelsWorkspace({
       online,
       nameFormat: settings?.nameFormat ?? ("username" as const),
       team: team.name,
+      timeZone: own?.timeZone,
     }),
-    [connection, online, settings?.nameFormat, team.name],
+    [connection, online, settings?.nameFormat, team.name, own?.timeZone],
   );
   const mediaPreferences = useMemo(
     () => ({
@@ -4451,7 +4452,7 @@ export function ChannelsWorkspace({
   }
   const backWorkspace = workspaceBack();
   useWorkspaceBack(
-    overlayOpen,
+    attachments.backOwner ?? overlayOpen,
     backWorkspace,
     readingBackVisible &&
       !drawerOpener &&

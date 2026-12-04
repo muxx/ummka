@@ -1484,6 +1484,7 @@ test("opens a native account by installation and user ID", async () => {
     "openCachedPdf",
     "openCardImageView",
     "openDraftFileWorkspace",
+    "openDraftPreview",
     ...(process.env.TAURI_ENV_PLATFORM === "android"
       ? ["openOriginalInViewer"]
       : []),

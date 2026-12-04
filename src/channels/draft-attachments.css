@@ -229,9 +229,7 @@ button.draft-attachment__name:hover span,
 .draft-attachment__retry:hover:not([aria-disabled="true"]) {
   text-decoration: underline;
 }
-.draft-file-details .attachment-body {
-  padding-block-start: 14px;
-}
+
 .draft-wrap[data-thread-attachments] {
   padding-inline: 12px;
 }

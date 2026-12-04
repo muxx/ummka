@@ -239,6 +239,12 @@ export function collectionWindowFixture() {
         },
         ...links.values(),
       ]);
+    } else if (path === `files/${bookmarkFile.id}`) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res
+        .writeHead(200, { "Content-Type": "text/markdown" })
+        .end("# Check list\n");
     } else if (path === `files/${bookmarkFile.id}/info`) {
       send(bookmarkFile);
     } else if (path === `teams/${team}/files/search`) {

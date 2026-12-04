@@ -105,6 +105,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             channels_links::acknowledge_channels_link,
             rest_ipc::open_rest_connection,
             #[cfg(any(target_os = "macos", target_os = "android"))]
+            rest_ipc::media_save::open_draft_preview,
+            #[cfg(any(target_os = "macos", target_os = "android"))]
             rest_ipc::media_save::prepare_message_media,
             rest_ipc::media_save::close_message_media,
             rest_ipc::media_save::save_message_media,

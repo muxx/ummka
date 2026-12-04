@@ -36,14 +36,37 @@ export function composerFilePickerFixture(
       signal("composer-held-thumbnail", "received");
       return "composer-held-thumbnail";
     }
+    const ready = `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}`;
+    if (url.pathname === `${ready}/info`) {
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, { "Content-Type": "application/json" }).end(
+        JSON.stringify({
+          id: composerFileIds["composer-ready"],
+          user_id: member,
+          channel_id: town,
+          post_id: "",
+          name: "composer-ready.png",
+          mime_type: "image/png",
+          extension: "png",
+          size: pixels.length,
+          width: 2,
+          height: 1,
+          has_preview_image: true,
+        }),
+      );
+      return "composer-ready-info";
+    }
     if (
-      url.pathname ===
-      `/browser-action-check/api/v4/files/${composerFileIds["composer-ready"]}/thumbnail`
+      url.pathname === `${ready}/thumbnail` ||
+      url.pathname === `${ready}/preview`
     ) {
       assert.equal(req.method, "GET");
       assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
       res.writeHead(200, { "Content-Type": "image/png" }).end(pixels);
-      return "composer-ready-thumbnail";
+      return url.pathname.endsWith("/preview")
+        ? "composer-ready-preview"
+        : "composer-ready-thumbnail";
     }
     if (url.pathname !== "/browser-action-check/api/v4/files") return;
     assert.equal(req.method, "POST");

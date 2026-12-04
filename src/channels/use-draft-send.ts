@@ -1,6 +1,7 @@
 import {
   type RefObject,
   useCallback,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import type { MentionConfirmation } from "./DraftPostConfirmation.tsx";
 import type { ActionFeedback } from "./draft-action-feedback.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
+import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import {
   prepareVisiblePost,
   type VisiblePostContext,
@@ -58,7 +60,9 @@ export function useDraftSend(
   field: RefObject<HTMLTextAreaElement | null>,
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
+  announce?: (message: string) => void,
 ) {
+  const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
   const [busy, setBusy] = useState(false);
@@ -136,6 +140,7 @@ export function useDraftSend(
     if (message !== undefined && message !== editor.getSnapshot().message)
       editor.edit(message);
     setFeedback(null);
+    announce?.("");
     const controller = new AbortController();
     const signal = ownedSignal(controller);
     const action: ActiveSend = { controller };
@@ -165,7 +170,7 @@ export function useDraftSend(
           signal,
         );
         if (!signal.aborted) {
-          setFeedback(answer);
+          present(answer);
           await editor.refresh();
         }
         return;
@@ -189,6 +194,24 @@ export function useDraftSend(
     } finally {
       if (!action.confirmPost) finish(controller);
     }
+  }
+  function present(feedback: ActionFeedback) {
+    if (
+      personal &&
+      feedback.kind === "command" &&
+      feedback.answer.kind === "answered" &&
+      feedback.answer.result.kind === "executed"
+    ) {
+      const response = feedback.answer.result.response;
+      if (response.responseType === "ephemeral" && response.text) {
+        personal.add(editor.location, response.text);
+        announce?.(response.text);
+        if (feedback.answer.settlement === "storageUnavailable")
+          setFeedback({ ...feedback, delivered: true });
+        return;
+      }
+    }
+    setFeedback(feedback);
   }
   async function resolveAttempt(
     action: PendingCommandAction,
@@ -215,6 +238,7 @@ export function useDraftSend(
     setBusy(true);
     setRunningCommand(action === "repeat");
     setFeedback(null);
+    announce?.("");
     try {
       const result = await context.resolveAttempt(
         editor.location,
@@ -222,7 +246,7 @@ export function useDraftSend(
         action,
       );
       if (!signal.aborted) {
-        setFeedback(result);
+        present(result);
         if (
           result.kind === "command" &&
           result.answer.kind === "answered" &&

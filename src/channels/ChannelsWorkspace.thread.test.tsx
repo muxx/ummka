@@ -71,6 +71,7 @@ import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { emptyNavigationDrafts } from "./navigation-drafts.test-utils.ts";
+import * as privateSystem from "./PrivateSystemMessages.tsx";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
@@ -226,6 +227,7 @@ function mount(
     writable?: boolean;
     directDesign?: boolean;
     privateChannel?: boolean;
+    privateReplies?: ReturnType<typeof privateSystem.privateMessages>;
     type?: string;
     second?: boolean;
     presence?: Connection["presence"];
@@ -791,6 +793,12 @@ function mount(
     const content = (
       <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
     );
+    if (options.privateReplies)
+      return (
+        <privateSystem.PrivateMessages value={options.privateReplies}>
+          {content}
+        </privateSystem.PrivateMessages>
+      );
     return options.eventSlot || options.workingDrafts ? (
       <ChannelEventTargetContext.Provider value={context}>
         {content}
@@ -3258,6 +3266,51 @@ test("the selected platform owns Back only while its thread is open", async () =
   );
   expect(document.activeElement).toBe(opener);
 });
+
+test.each([100, 500])(
+  "a private answer remains visible at thread scroll offset %i",
+  async (offset) => {
+    const personal = privateSystem.privateMessages();
+    mount(true, true, { privateReplies: personal });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText(reply.message);
+    const pane = thread.getByRole("region", { name: "Replies" });
+    let top = offset;
+    const height = () =>
+      1000 + (pane.querySelector(".private-system-message") ? 100 : 0);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, height() - 500);
+        },
+      },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 390, 500),
+    );
+    act(() =>
+      personal.add({ channelId: general, rootId: root.id }, "Images expanded"),
+    );
+    expect(within(pane).getByText("Images expanded")).toBeTruthy();
+    expect(pane.scrollTop).toBe(offset === 500 ? 600 : offset);
+    expect(thread.getAllByText("Images expanded")).toHaveLength(
+      offset === 500 ? 1 : 2,
+    );
+    if (offset === 100) {
+      pane.scrollTop = 600;
+      fireEvent.scroll(pane);
+      expect(thread.getAllByText("Images expanded")).toHaveLength(1);
+    }
+  },
+);
 
 test("the composer preview batches names that occur only in a local draft", async () => {
   const people = ["draft-first", "draft-second"].map((username, index) =>
@@ -11883,11 +11936,7 @@ async function invokeOwnAction(
   return opener;
 }
 
-test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
-  const overlay = vi
-    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
-    .mockReturnValue(!isAndroid);
-  onTestFinished(() => overlay.mockRestore());
+function readyEditFiles(retainedFileIds: string[] = []) {
   const close = vi.fn(async () => {});
   const file = {
     id: "local-id",
@@ -11908,7 +11957,7 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       },
       read: async () => ({
         files: attached ? [file] : [],
-        retainedFileIds: [],
+        retainedFileIds,
         channelDenial: null,
       }),
       startUpload: async () => file,
@@ -11919,6 +11968,67 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
       close,
     };
   });
+  return { openEdit, close };
+}
+
+test.each(["retained", "added"] as const)(
+  "Escape from a %s attachment returns to the unsaved message edit",
+  async (kind) => {
+    const overlay = vi
+      .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+      .mockReturnValue(!isAndroid);
+    onTestFinished(() => overlay.mockRestore());
+    const retained = kind === "retained" ? ["a".repeat(26)] : [];
+    const { openEdit } = readyEditFiles(retained);
+    const account = mount(true, true, {
+      contents: { message: root.message, attachments: { fileIds: retained } },
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: { openEdit },
+    });
+    const pending =
+      deferred<Awaited<ReturnType<Connection["readPostFiles"]>>>();
+    account.readPostFiles.mockReturnValue(pending.promise);
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(field, { target: { value: "Unfinished edit" } });
+    const form = field.form;
+    if (!form) throw Error("Missing message editor");
+    if (kind === "added")
+      fireEvent.click(
+        await within(form).findByRole("button", { name: "Attach a file" }),
+      );
+    const tile = await waitFor(() => {
+      const button = form.querySelector<HTMLButtonElement>(
+        ".draft-attachment__name",
+      );
+      if (!button) throw Error("Missing attachment tile");
+      return button;
+    });
+    vi.spyOn(tile, "getClientRects").mockReturnValue([
+      new DOMRect(0, 0, 80, 32),
+    ] as unknown as DOMRectList);
+    tile.focus();
+    fireEvent.click(tile);
+    const close = await within(form).findByRole("button", { name: "Close" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.getByRole("textbox", { name: "Edit message" })).toBe(field);
+    expect(field.value).toBe("Unfinished edit");
+    expect(close.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(tile));
+    fireEvent.keyDown(tile, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Edit message" })).toBeNull();
+  },
+);
+
+test("an unsaved post edit keeps its attached file while channel pages replace its row", async () => {
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  onTestFinished(() => overlay.mockRestore());
+  const { openEdit, close } = readyEditFiles();
   const account = mount(true, true, {
     directoryPermissions: [...ownPostRights, "upload_file"],
     fileActions: { openEdit },
