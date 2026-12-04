@@ -36,6 +36,7 @@ async function controlStep(
     | "inbox-hidden"
     | "inbox-back"
     | "inbox-verify"
+    | "inbox-bulk-verify"
     | "directory-create-tap"
     | "directory-create-ime-back"
     | "directory-create-list-back"
@@ -323,6 +324,50 @@ export async function checkThreadInboxWindow(url: string) {
     await controlStep(url, "inbox-verify");
   }
 
+  async function checkBulkRead() {
+    openChannelNavigation(host, "Channels");
+    click(await ui.findByRole("button", { name: /^Threads/ }));
+    const all = await ui.findByRole("button", {
+      name: "Mark all discussions as read",
+    });
+    await waitFor(() => {
+      if (all.getAttribute("aria-disabled") === "true")
+        throw Error("Waiting for the signed unread total");
+    });
+    click(all);
+    const prompt = () =>
+      ui.getByRole("dialog", { name: "Mark all discussions as read?" });
+    if (
+      android &&
+      (prompt().dataset.presentation !== "task" ||
+        Math.abs(prompt().getBoundingClientRect().bottom - window.innerHeight) >
+          1)
+    )
+      throw Error(
+        "Android bulk read confirmation must sit at the bottom of the window",
+      );
+    if (android) await controlStep(url, "inbox-back");
+    else click(within(prompt()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      if (document.activeElement !== all || ui.queryByRole("dialog"))
+        throw Error("Cancel must restore focus to the Threads header action");
+    });
+    click(all);
+    click(within(prompt()).getByRole("button", { name: "Mark as read" }));
+    await waitFor(() => {
+      if (
+        all.getAttribute("aria-disabled") !== "true" ||
+        !ui.queryByText("Discussions you follow", { exact: true }) ||
+        host.querySelector("[data-inbox-id][data-unread]")
+      )
+        throw Error("Waiting for signed bulk readback");
+    });
+    await controlStep(url, "inbox-bulk-verify");
+    openChannelNavigation(host, "Channels");
+    click(ui.getByRole("button", { name: "Town Square" }));
+    await ui.findByText("Town fixture message");
+  }
+
   async function checkCreation() {
     await checkCreateChannelWindow(
       host,
@@ -440,6 +485,7 @@ export async function checkThreadInboxWindow(url: string) {
   try {
     // The channel checks reuse this signed window, each with its own deadline.
     await fixtureStep("thread-inbox-window", checkInbox);
+    await checkBulkRead();
     await fixtureStep("channel-create-window", checkCreation);
     await fixtureStep("channel-edit-window", checkEditing);
     await fixtureStep("channel-archive-window", checkArchiving);

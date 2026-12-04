@@ -6,6 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
@@ -142,6 +143,226 @@ test.each([true, false])(
   },
 );
 
+function channelJoin(id: string, at: number) {
+  return {
+    ...post(id, at, id),
+    type: "system_join_channel",
+    channelEvent: {
+      kind: "member" as const,
+      memberId: id,
+      memberName: id,
+      actorName: id,
+    },
+    threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: [] },
+  };
+}
+
+test("older pages join consecutive members across hours and keep the first timestamp", () => {
+  const day = Date.UTC(2026, 9, 29);
+  const joins = [121, 511, 539, 549, 566, 1079, 1132].map((minute, i) =>
+    channelJoin("member" + i, day + minute * 60_000),
+  );
+  const previous = channelJoin("yesterday", day - 60_000);
+  const next = channelJoin("tomorrow", day + 86_400_000);
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline([...joins.slice(3), next]));
+  expect(screen.getByRole("button", { name: "and 3 others" })).toBeTruthy();
+  view.rerender(timeline([previous, ...joins, next]));
+  const rows = screen.getAllByRole("article", { name: "System event" });
+  expect(rows).toHaveLength(3);
+  const summary = rows[1];
+  expect(summary.dataset.postId).toBe("member0");
+  expect(summary.textContent).toContain(
+    "@member0 and 6 others joined the channel.",
+  );
+  expect(summary.querySelector("time")?.dateTime).toBe(
+    new Date(joins[0].createAt).toISOString(),
+  );
+  view.rerender(timeline([...joins.slice(3), next]));
+  fireEvent.click(screen.getByRole("button", { name: "and 3 others" }));
+  view.rerender(timeline([previous, ...joins, next]));
+  const extended = screen.getByText("@member0").closest("article");
+  expect(extended?.textContent).toContain(
+    "@member0, @member1, @member2, @member3, @member4, @member5, and @member6 joined the channel.",
+  );
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+});
+
+test("the focused join disclosure follows its group through pagination and a new reply", async () => {
+  const user = userEvent.setup();
+  const joins = Array.from({ length: 5 }, (_, i) =>
+    channelJoin(`p${i}`, i + 1),
+  );
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline(joins.slice(1)));
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  screen.getByRole("button", { name: "and 3 others" }).focus();
+  view.rerender(timeline(joins));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "and 4 others" }),
+  );
+  view.rerender(
+    timeline([
+      {
+        ...joins[0],
+        threadSummary: { ...joins[0].threadSummary, replyCount: 1 },
+      },
+      ...joins.slice(1),
+    ]),
+  );
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "and 3 others" }),
+  );
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+  expect(screen.getByText("@p4")).toBeTruthy();
+});
+
+test("keyboard focus follows the revealed names across older pages with uncached profiles", async () => {
+  const user = userEvent.setup();
+  const joins = Array.from({ length: 4 }, (_, i) =>
+    channelJoin(`p${i}`, i + 1),
+  );
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline(joins.slice(1)));
+  Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+    value: 400,
+  });
+  screen.getByRole("button", { name: "and 2 others" }).focus();
+  await user.keyboard("{Enter}");
+  const focusedNames = () => screen.getByText("@p3").closest('[tabindex="-1"]');
+  expect(focusedNames()?.tagName).toBe("SPAN");
+  expect(document.activeElement).toBe(focusedNames());
+  view.rerender(timeline(joins));
+  expect(focusedNames()?.tagName).toBe("SPAN");
+  expect(document.activeElement).toBe(focusedNames());
+});
+
+test("revealed joins stay visible when a reply separates the original first event", () => {
+  const members = Array.from({ length: 4 }, (_, i) =>
+    channelJoin("p" + i, 200 + i),
+  );
+  const earlier = Array.from({ length: 3 }, (_, i) =>
+    channelJoin("early" + i, 100 + i),
+  );
+  const show = (rows: ReturnType<typeof channelJoin>[]) => (
+    <ChannelTimeline
+      {...base}
+      onOpenThread={() => {}}
+      page={page(...[...rows].reverse())}
+    />
+  );
+  const view = render(show(members));
+  fireEvent.click(screen.getByRole("button", { name: "and 3 others" }));
+  view.rerender(show([...earlier, ...members]));
+  const discussed = {
+    ...members[0],
+    threadSummary: {
+      ...members[0].threadSummary,
+      replyCount: 1,
+      lastReplyAt: 300,
+    },
+  };
+  view.rerender(show([...earlier, discussed, ...members.slice(1)]));
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events).toHaveLength(3);
+  expect(events[0].textContent).toContain(
+    "@early0, @early1, and @early2 joined the channel.",
+  );
+  expect(
+    within(events[1]).getByRole("button", { name: /Open thread/ }),
+  ).toBeTruthy();
+  expect(events[2].textContent).toContain(
+    "@p1, @p2, and @p3 joined the channel.",
+  );
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+});
+
+test("joins preserve both names in a pair and separate conversations and discussed events", () => {
+  const joins = Array.from({ length: 6 }, (_, i) =>
+    channelJoin("p" + i, 100 + i),
+  );
+  const open = vi.fn();
+  const discussed = {
+    ...joins[2],
+    threadSummary: { replyCount: 1, lastReplyAt: 200, participantIds: [] },
+  };
+  const chat = post("hello", 103.5);
+  render(
+    <ChannelTimeline
+      {...base}
+      onOpenThread={open}
+      page={page(
+        joins[5],
+        joins[4],
+        chat,
+        joins[3],
+        discussed,
+        joins[1],
+        joins[0],
+      )}
+    />,
+  );
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events).toHaveLength(4);
+  expect(events[0].textContent).toContain("@p0 and @p1 joined the channel.");
+  fireEvent.click(
+    within(events[1]).getByRole("button", { name: /Open thread/ }),
+  );
+  expect(open).toHaveBeenCalledWith(discussed);
+  expect(events[3].textContent).toContain("@p4 and @p5 joined the channel.");
+});
+
+test("the first join after a history gap starts a new group at that marker", () => {
+  const events = ["first", "second", "third"].map((id, i) =>
+    channelJoin(id, i + 1),
+  );
+  const history = { ...page(...events.reverse()), gapsBefore: ["second"] };
+  const { container } = render(
+    <ChannelTimeline {...base} offline page={history} />,
+  );
+  const rows = screen.getAllByRole("article", { name: "System event" });
+  expect(rows.map((row) => row.dataset.postId)).toEqual(["first", "second"]);
+  expect(container.querySelector(".timeline-gap")?.nextElementSibling).toBe(
+    rows[1],
+  );
+  expect(rows[1].textContent).toContain(
+    "@second and @third joined the channel.",
+  );
+});
+
+test("joins on opposite sides of the unread marker stay in separate rows", () => {
+  const joins = Array.from({ length: 7 }, (_, i) =>
+    channelJoin("p" + i, 100 + i),
+  );
+  render(
+    <ChannelTimeline
+      {...base}
+      initialUnreadId="p3"
+      page={page(...joins.reverse())}
+    />,
+  );
+  const events = screen.getAllByRole("article", { name: "System event" });
+  expect(events.map((row) => row.dataset.postId)).toEqual(["p0", "p3"]);
+  expect(
+    within(events[0]).getByRole("button", { name: "and 2 others" }),
+  ).toBeTruthy();
+  expect(
+    within(events[1]).getByRole("button", { name: "and 3 others" }),
+  ).toBeTruthy();
+  expect(
+    events[1].previousElementSibling?.hasAttribute("data-live-unread"),
+  ).toBe(true);
+});
+
 test("respects hidden guest labels on joins and grouped invitations", () => {
   const events = ["first", "second", "third", "join"].map((id, i) => ({
     ...post(id, i + 10),
@@ -188,6 +409,55 @@ test("an unrepresentable event date ends a group of additions", () => {
   );
 });
 
+test("the first fresh ordinary message continues its author below an existing unread divider", () => {
+  const unread = createLiveUnread();
+  const [first, second, fresh] = ["first", "second", "fresh"].map((id, i) => ({
+    ...post(id, i + 1),
+    fromWebhook: false,
+    displayPriority: "standard" as const,
+    aiAttribution: { kind: "none" } as const,
+  }));
+  const timeline = (...posts: LocalChannelWindow["posts"]) => (
+    <ChannelTimeline
+      {...base}
+      unread={unread}
+      initialUnreadId={first.id}
+      page={page(...posts)}
+    />
+  );
+  const view = render(timeline(second, first));
+  act(() =>
+    unread.record(
+      [
+        {
+          kind: "created",
+          postId: fresh.id,
+          channelId: fresh.channelId,
+          rootId: null,
+          audience: { mentioned: false, following: false },
+          notification: { image: false, otherFile: false },
+        },
+      ],
+      [fresh],
+      [],
+      "reader",
+      "away",
+      true,
+    ),
+  );
+  view.rerender(timeline(fresh, second, first));
+  const divider = view.container.querySelector("[data-live-unread]");
+  expect(divider?.nextElementSibling?.getAttribute("data-post-id")).toBe(
+    first.id,
+  );
+  expect(screen.getByRole("button", { name: "New messages" })).toBeTruthy();
+  expect(
+    view.container
+      .querySelector('article[data-post-id="fresh"]')
+      ?.hasAttribute("data-continuation"),
+  ).toBe(true);
+});
+
 test("groups fresh additions on the same side of the live unread divider", () => {
   const unread = createLiveUnread();
   const rows = ["a", "b", "c", "d", "e"].map((id, i) => ({
@@ -224,9 +494,9 @@ test("groups fresh additions on the same side of the live unread divider", () =>
     />,
   );
   expect(screen.getAllByRole("article", { name: "System event" })).toHaveLength(
-    2,
+    1,
   );
-  expect(screen.getByRole("button", { name: "and 3 others" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "and 4 others" })).toBeTruthy();
   expect(view.container.querySelectorAll("[data-live-unread]")).toHaveLength(1);
 });
 

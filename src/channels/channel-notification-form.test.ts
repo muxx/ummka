@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 import { ChannelNotificationForm } from "./channel-notification-form.ts";
 
 test("group mentions expand only when inherited, each device keeps its source", () => {
@@ -139,4 +140,60 @@ test("a silent account, missing settings and reopening honor each source", () =>
   expect(reopened.section("desktop").level.value).toBe("mention");
   expect(reopened.changes).toEqual({});
   expect(reopened.section("push").level.value).toBe("all");
+});
+
+test.each([undefined, "", "default"])(
+  "an inherited account melody %j resolves to Bing",
+  (desktopNotificationSound) => {
+    const form = new ChannelNotificationForm("O", {
+      account: { desktopNotificationSound },
+      channel: {},
+    });
+    expect(form.sound).toEqual({
+      value: "Bing",
+      account: "Bing",
+      inherited: true,
+    });
+    expect(form.changes).toEqual({});
+  },
+);
+
+test("enabled mode and melody inherit independently", () => {
+  const form = new ChannelNotificationForm("O", {
+    account: { desktopSound: "false", desktopNotificationSound: "Hello" },
+    channel: { desktopSound: "on", desktopNotificationSound: "" },
+  });
+  expect(form.sound).toEqual({
+    value: "Hello",
+    account: "off",
+    inherited: false,
+  });
+  form.resetSection("desktop");
+  expect(form.sound).toEqual({ value: "off", account: "off", inherited: true });
+  expect(form.changes).toEqual({ desktopSound: "default" });
+});
+
+test("reverting to an inherited melody leaves empty saved fields untouched", () => {
+  const form = new ChannelNotificationForm("O", {
+    account: { desktopSound: "true", desktopNotificationSound: "Hello" },
+    channel: { desktopSound: "", desktopNotificationSound: "" },
+  });
+  form.setSound("Ripple");
+  form.setSound("Hello");
+  expect(form.sound.inherited).toBe(true);
+  expect(form.changes).toEqual({});
+});
+
+test("disabling playback keeps the stored melody in the resolved settings", () => {
+  expect(
+    desktopNotificationSound(
+      { desktopSound: "true", desktopNotificationSound: "Hello" },
+      { desktopSound: "off", desktopNotificationSound: "Legacy tone" },
+    ),
+  ).toEqual({
+    enabled: false,
+    melody: "Legacy tone",
+    account: { enabled: true, melody: "Hello" },
+    inherited: false,
+  });
 });

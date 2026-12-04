@@ -194,6 +194,14 @@ export function threadInboxWindowFixture(
         visits.indexOf("unfollow") < visits.indexOf("follow") && following,
       );
       assert(visits.lastIndexOf("totals") > visits.indexOf("follow"));
+      // A second signed session makes the discussion unread before the list reopens.
+      viewed = 561;
+      res.writeHead(204).end();
+    } else if (path === "system/ping" && query.step === "inbox-bulk-verify") {
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(visits.filter((v) => v === "bulk-read").length, 1);
+      const refreshed = visits.slice(visits.indexOf("bulk-read") + 1);
+      assert(refreshed.includes("totals") && refreshed.includes("followed"));
       res.writeHead(204).end();
     } else if (path === "system/ping" && query.step?.startsWith("directory-")) {
       assert.equal(req.method, "GET");
@@ -543,6 +551,10 @@ export function threadInboxWindowFixture(
         },
         up ? "before" : "after",
       );
+    } else if (path === `users/me/teams/${team}/threads/read`) {
+      assert.equal(await text(req), "");
+      viewed = 563;
+      send({ status: "OK" }, "bulk-read", "PUT");
     } else if (path.startsWith(mark)) {
       assert.equal(await text(req), "");
       const next = Number(path.slice(mark.length));

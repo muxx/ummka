@@ -108,11 +108,85 @@ export async function publishFollowedThreads(
   return page;
 }
 
+export const threadBulkWaitMs = 30_000;
+
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
 ) {
   const api = new ThreadsApi(config);
+  const writes = new Map<Promise<void>, string | null>();
+  function write<T>(
+    threadId: string | null,
+    send: (options: NativeRequestInit) => Promise<T>,
+    caller?: AbortSignal,
+    onNativeSend?: () => void,
+  ) {
+    // A team operation (null) includes personal threads from every team.
+    const waiting = [...writes]
+      .filter(
+        ([, earlier]) =>
+          threadId === null || earlier === null || earlier === threadId,
+      )
+      .map(([done]) => done);
+    const preparation = new AbortController();
+    const signal = preparation.signal;
+    const ownerClosed = () => preparation.abort(caller?.reason);
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    function release() {
+      caller?.removeEventListener("abort", ownerClosed);
+      writes.delete(done);
+      finish();
+    }
+    writes.set(done, threadId);
+
+    let sent = false;
+    let interrupt!: (reason: unknown) => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      interrupt = reject;
+    });
+    const abort = () => {
+      if (!sent) release();
+      interrupt(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    let timer = setTimeout(
+      () =>
+        preparation.abort(new Error("Thread write timed out before dispatch")),
+      threadBulkWaitMs,
+    );
+    const options: NativeRequestInit = {
+      signal,
+      onNativeSend() {
+        signal.throwIfAborted();
+        sent = true;
+        clearTimeout(timer);
+        // A dispatched exchange keeps its place even after the UI deadline.
+        if (threadId === null)
+          timer = setTimeout(
+            () => interrupt(new Error("Bulk thread receipt timed out")),
+            threadBulkWaitMs,
+          );
+        onNativeSend?.();
+      },
+    };
+    caller?.addEventListener("abort", ownerClosed, { once: true });
+    if (caller?.aborted) ownerClosed();
+    const start = () =>
+      whileOpen(async () => {
+        signal.throwIfAborted();
+        return send(options);
+      }, signal);
+    const request = waiting.length ? Promise.all(waiting).then(start) : start();
+    void request.then(release, release);
+    return Promise.race([request, interrupted]).finally(() => {
+      signal.removeEventListener("abort", abort);
+      clearTimeout(timer);
+    });
+  }
   return {
     publishFollowedThreads,
     setThreadFollowing(
@@ -165,31 +239,35 @@ export function accountFollowedThreads(
     markFollowedThreadRead(
       teamId: string,
       threadId: string,
-      timestamp: number,
+      readAt?: number,
       signal?: AbortSignal,
       onNativeSend?: () => void,
     ) {
-      return whileOpen(async () => {
-        signal?.throwIfAborted();
-        if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))
-          throw new TypeError("Invalid Mattermost thread read target.");
-        const options: NativeRequestInit = { signal, onNativeSend };
-        const response = await api.updateThreadReadForUserRaw(
-          { ...scope(teamId), threadId, timestamp },
-          options,
-        );
-        const result = threadReadState(await response.value());
-        signal?.throwIfAborted();
-        if (
-          response.raw.status !== 200 ||
-          result.id !== threadId ||
-          result.lastViewedAt !== timestamp
-        )
-          throw new TypeError(
-            "Mattermost did not confirm the requested thread read state.",
+      return write(
+        threadId,
+        async (options) => {
+          const timestamp = readAt === undefined ? Date.now() : readAt;
+          if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))
+            throw new TypeError("Invalid Mattermost thread read target.");
+          const response = await api.updateThreadReadForUserRaw(
+            { ...scope(teamId), threadId, timestamp },
+            options,
           );
-        return result;
-      }, signal);
+          const result = threadReadState(await response.value());
+          signal?.throwIfAborted();
+          if (
+            response.raw.status !== 200 ||
+            result.id !== threadId ||
+            result.lastViewedAt !== timestamp
+          )
+            throw new TypeError(
+              "Mattermost did not confirm the requested thread read state.",
+            );
+          return result;
+        },
+        signal,
+        onNativeSend,
+      );
     },
     markThreadUnreadFromPost(
       teamId: string,
@@ -197,42 +275,49 @@ export function accountFollowedThreads(
       signal?: AbortSignal,
       onNativeSend?: () => void,
     ) {
-      return whileOpen(async () => {
-        signal?.throwIfAborted();
-        if (
-          !isMattermostId(post?.id) ||
-          (post.rootId !== null && !isMattermostId(post.rootId)) ||
-          post.rootId === post.id
-        )
-          throw new TypeError("Invalid Mattermost thread unread target.");
-        const threadId = post.rootId ?? post.id;
-        const options: NativeRequestInit = { signal, onNativeSend };
-        const response = await api.setThreadUnreadByPostIdRaw(
-          { ...scope(teamId), threadId, postId: post.id },
-          options,
-        );
-        const result = threadReadState(await response.value());
-        signal?.throwIfAborted();
-        if (response.raw.status !== 200 || result.id !== threadId)
-          throw new TypeError(
-            "Mattermost did not confirm the requested unread thread state.",
+      return write(
+        post?.rootId ?? post?.id ?? "",
+        async (options) => {
+          if (
+            !isMattermostId(post?.id) ||
+            (post.rootId !== null && !isMattermostId(post.rootId)) ||
+            post.rootId === post.id
+          )
+            throw new TypeError("Invalid Mattermost thread unread target.");
+          const threadId = post.rootId ?? post.id;
+          const response = await api.setThreadUnreadByPostIdRaw(
+            { ...scope(teamId), threadId, postId: post.id },
+            options,
           );
-        return result;
-      }, signal);
+          const result = threadReadState(await response.value());
+          signal?.throwIfAborted();
+          if (response.raw.status !== 200 || result.id !== threadId)
+            throw new TypeError(
+              "Mattermost did not confirm the requested unread thread state.",
+            );
+          return result;
+        },
+        signal,
+        onNativeSend,
+      );
     },
     markTeamThreadsRead(teamId: string, signal?: AbortSignal) {
-      return whileOpen(async () => {
-        signal?.throwIfAborted();
-        const response = await api.updateThreadsReadForUserRaw(scope(teamId), {
-          signal,
-        });
-        const result = await response.value();
-        signal?.throwIfAborted();
-        if (response.raw.status !== 200 || result?.status !== "OK")
-          throw new TypeError(
-            "Mattermost did not confirm team thread read state.",
+      return write(
+        null,
+        async (options) => {
+          const response = await api.updateThreadsReadForUserRaw(
+            scope(teamId),
+            options,
           );
-      }, signal);
+          const result = await response.value();
+          signal?.throwIfAborted();
+          if (response.raw.status !== 200 || result?.status !== "OK")
+            throw new TypeError(
+              "Mattermost did not confirm team thread read state.",
+            );
+        },
+        signal,
+      );
     },
     readFollowedThreads(query: PageQuery, signal?: AbortSignal) {
       return whileOpen(async () => {

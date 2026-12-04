@@ -21,18 +21,61 @@ type Receipt = (receipt: ChannelVisitReceipt | null, error?: unknown) => void;
 // Mattermost records the current channel on the session. A delayed write for
 // the previous route must settle before the next write is dispatched.
 export function channelVisitQueue(account: View) {
-  let tail = Promise.resolve();
+  const session = Symbol("active channel");
+  type Key = string | typeof session;
+  const writes = new Map<Promise<void>, ReadonlySet<Key>>();
   let intended: string | null = null;
   let active: string | null = null;
   let generation = 0;
-  function enqueue<T>(operation: () => Promise<T>) {
-    const next = tail.then(operation);
-    // A failed operation must still release the next navigation or manual mark.
-    tail = next.then(
-      () => {},
-      () => {},
-    );
+  function afterPending<T>(operation: () => Promise<T>, keys?: readonly Key[]) {
+    const earlier = [...writes]
+      .filter(([, held]) => !keys || keys.some((key) => held.has(key)))
+      .map(([done]) => done);
+    return Promise.all(earlier).then(operation);
+  }
+  let withdrawVisit: (() => void) | undefined;
+  function schedule<T>(
+    keys: readonly Key[],
+    operation: (dispatched: () => void) => Promise<T>,
+    {
+      visit = false,
+      after = keys,
+      beforeSend,
+    }: {
+      visit?: boolean;
+      after?: readonly Key[];
+      beforeSend?: AbortSignal;
+    } = {},
+  ) {
+    const next = afterPending(() => {
+      if (withdrawVisit === release) withdrawVisit = undefined;
+      beforeSend?.throwIfAborted();
+      return operation(dispatched);
+    }, after);
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    function dispatched() {
+      beforeSend?.removeEventListener("abort", release);
+    }
+    function release() {
+      dispatched();
+      writes.delete(done);
+      finish();
+    }
+    writes.set(done, new Set(keys));
+    if (beforeSend?.aborted) release();
+    else beforeSend?.addEventListener("abort", release, { once: true });
+    if (visit) withdrawVisit = release;
+    void next.then(release, release);
     return next;
+  }
+  function enqueue<T>(operation: () => Promise<T>, channel?: string | null) {
+    // A post mark waits for departure but does not change the active channel.
+    return channel
+      ? schedule([channel], operation, { after: [session, channel] })
+      : schedule([session], operation);
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
@@ -68,8 +111,13 @@ export function channelVisitQueue(account: View) {
     enqueue,
     // Passive retries wait for writes already in flight. SQLite reserves the
     // observation order before each GET so later writes can still proceed.
-    afterPending<T>(read: () => Promise<T>) {
-      return tail.then(read);
+    afterPending,
+    markChannels<T>(
+      ids: readonly string[],
+      operation: (dispatched: () => void) => Promise<T>,
+      beforeSend?: AbortSignal,
+    ) {
+      return schedule(ids, operation, { beforeSend });
     },
     publish,
     publishMany,
@@ -88,6 +136,8 @@ export function channelVisitQueue(account: View) {
     ) {
       const target = channel === null ? null : teamId + "/" + channel;
       if (!online) {
+        withdrawVisit?.();
+        withdrawVisit = undefined;
         generation++;
         intended = null;
         return;
@@ -95,20 +145,25 @@ export function channelVisitQueue(account: View) {
       if (intended === target && (channel !== null || active === null)) return;
       intended = target;
       const request = ++generation;
-      void enqueue(async () => {
-        if (generation !== request || (channel === null && active === null))
-          return;
-        // A lost response can still have changed the server's active channel.
-        if (channel !== null) active = channel;
-        try {
-          const mark = await account.recordChannelVisit(teamId, channel);
-          active = channel;
-          if (mark) publish(mark);
-          if (generation === request && channel !== null) receipt(mark);
-        } catch (error) {
-          if (generation === request) receipt(null, error);
-        }
-      });
+      withdrawVisit?.();
+      void schedule(
+        channel ? [session, channel] : [session],
+        async () => {
+          if (generation !== request || (channel === null && active === null))
+            return;
+          // A lost response can still have changed the server's active channel.
+          if (channel !== null) active = channel;
+          try {
+            const mark = await account.recordChannelVisit(teamId, channel);
+            active = channel;
+            if (mark) publish(mark);
+            if (generation === request && channel !== null) receipt(mark);
+          } catch (error) {
+            if (generation === request) receipt(null, error);
+          }
+        },
+        { visit: true },
+      );
     },
     get intended() {
       return intended;
@@ -132,6 +187,8 @@ export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
   const marks = useSyncExternalStore(queue.subscribe, queue.snapshot);
   return useMemo(() => {
     if (!sidebar || !marks.size) return sidebar;
+    const memberOrders = { ...sidebar.memberOrders };
+    const totalOrders = { ...sidebar.totalOrders };
     let changed = false;
     const channels = sidebar.data.channels.map((channel) => {
       const mark = marks.get(channel.id);
@@ -147,11 +204,18 @@ export function useVisitedSidebar(account: View, sidebar: TeamSidebar | null) {
           ? mark.totals.counts
           : undefined;
       if (!member && !totals) return channel;
+      if (member) memberOrders[channel.id] = mark.order;
+      if (totals && mark.totals) totalOrders[channel.id] = mark.totals.order;
       changed = true;
       return { ...channel, ...member, ...totals };
     });
     return changed
-      ? { ...sidebar, data: { ...sidebar.data, channels } }
+      ? {
+          ...sidebar,
+          memberOrders,
+          totalOrders,
+          data: { ...sidebar.data, channels },
+        }
       : sidebar;
   }, [sidebar, marks]);
 }
@@ -258,7 +322,6 @@ export function useChannelVisit(
     queue.select(teamId, null, true, receive);
     try {
       return await queue.enqueue(async () => {
-        if (current.current !== scope) return;
         try {
           const mark = await account.recordChannelUnread(
             teamId,
@@ -285,7 +348,7 @@ export function useChannelVisit(
           } else setManual(uncertain);
           throw error;
         }
-      });
+      }, channel);
     } finally {
       scope.pending = false;
     }

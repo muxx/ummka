@@ -36,7 +36,7 @@ import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import {
   EventIcon,
-  type GroupedMember,
+  type MemberEventGroup,
   SystemEventText,
   useEventProfileFocus,
 } from "./SystemEvent.tsx";
@@ -210,7 +210,7 @@ export function TimelinePost({
   addressed,
   continuation = false,
   hasContinuation = false,
-  eventMembers,
+  eventGroup,
   inThread,
   mentionProfiles,
   threadInbox,
@@ -233,7 +233,7 @@ export function TimelinePost({
   addressed?: boolean;
   continuation?: boolean;
   hasContinuation?: boolean;
-  eventMembers?: readonly GroupedMember[];
+  eventGroup?: MemberEventGroup;
   inThread?: boolean;
   mentionProfiles?: MentionProfiles | null;
   threadInbox?: boolean;
@@ -269,6 +269,7 @@ export function TimelinePost({
   const verification =
     !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
   const system = !post.outgoing && isChannelSystemEvent(post.type);
+  const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
   const workspaceProfiles = useContext(PublishedMentionProfiles);
@@ -638,7 +639,7 @@ export function TimelinePost({
               post={eventPost}
               author={author}
               locale={locale}
-              members={eventMembers}
+              eventGroup={eventGroup}
             />
             {timestamp && <> {timestamp}</>}
           </div>

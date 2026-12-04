@@ -87,25 +87,28 @@ export function useAccountPostObserver(
       const state = readSettings();
       const team = state?.preferredTeam;
       if (!team) return;
-      const check: ReadStateCheck =
-        ids === null
-          ? (key, read, delivery, denied) =>
-              state.check(key, read, delivery, denied, "throughRetries")
-          : state.check;
-      return visits.afterPending(() => {
+      const refresh = () => {
         signal.throwIfAborted();
         return current.refreshReadSidebars(
           team,
           ids,
           signal,
           visits.publishMany,
-          check,
+          (key, read, delivery, denied) =>
+            state.check(
+              key,
+              read,
+              delivery,
+              denied,
+              ids === null ? "throughRetries" : "afterChannelWrites",
+            ),
           (id) => {
             const target = catalog.current;
             return target?.teamId === id ? target.view : undefined;
           },
         );
-      });
+      };
+      return ids === null ? visits.afterPending(refresh) : refresh();
     }
     function startCatalogs(delivery: AbortSignal) {
       unfinished?.controller.abort();

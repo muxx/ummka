@@ -110,6 +110,18 @@ pub(crate) fn cancel_sidebar_load<R: Runtime>(
     Ok(())
 }
 
+#[tauri::command]
+pub(crate) async fn reserve_channel_read_order<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<String, ExchangeError> {
+    session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), |db| {
+            db.reserve_channel_read_order()
+        })
+        .await
+}
+
 struct PendingMember(ChannelMemberLoad);
 impl Resource for PendingMember {}
 

@@ -8,6 +8,10 @@ export function isChannelSystemEvent(type: string) {
   return type.startsWith("system_") && type !== "system_auto_responder";
 }
 
+export function isChannelJoin(type: string) {
+  return type === "system_join_channel" || type === "system_guest_join_channel";
+}
+
 export function channelEventDetails(
   type: string,
   userId: string,

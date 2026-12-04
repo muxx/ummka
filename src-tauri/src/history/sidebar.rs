@@ -504,6 +504,10 @@ impl AccountHistory {
         })
     }
 
+    pub fn reserve_channel_read_order(&mut self) -> Result<String, HistoryError> {
+        self.write(|tx| Ok(super::posts::reserve_observation(tx)?.to_string()))
+    }
+
     pub fn begin_channel_member_load(
         &mut self,
         team: String,

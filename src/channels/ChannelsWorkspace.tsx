@@ -59,6 +59,11 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
+import {
+  BulkReadConfirmation,
+  bulkReadCopy,
+  bulkReadStatus,
+} from "./BulkReadConfirmation.tsx";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
 import { useCompactChannelField } from "./ChannelFieldText.tsx";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
@@ -172,8 +177,11 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
-
-import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
+import {
+  SidebarActionIcon,
+  SidebarActionMenu,
+  SidebarMenuItem,
+} from "./SidebarActionMenu.tsx";
 import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
@@ -234,6 +242,7 @@ import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useTeamThreadRead } from "./use-team-thread-read.ts";
 import {
   useObserveWorkingDrafts,
   useWorkingDraftList,
@@ -926,6 +935,7 @@ export function ChannelsWorkspace({
     access: storedDirectory.access,
     sessionIssue,
   });
+  const visited = useVisitedSidebar(connection, storedSnapshot);
   const sidebarActions = useSidebarActions(
     connection,
     team.id,
@@ -937,14 +947,10 @@ export function ChannelsWorkspace({
       language,
       reloadPreferences: policy.reloadUser,
     },
-    storedSnapshot,
+    visited,
   );
   const { available, departed } = sidebarActions;
-  const availableSnapshot = useMemo(
-    () => available(storedSnapshot),
-    [available, storedSnapshot],
-  );
-  const snapshot = useVisitedSidebar(connection, availableSnapshot);
+  const snapshot = useMemo(() => available(visited), [available, visited]);
   const published = useMemo(() => available(stored), [available, stored]);
   const directory = {
     ...storedDirectory,
@@ -989,7 +995,7 @@ export function ChannelsWorkspace({
           : undefined,
     [directoryDenied, status, publishedChannelIds],
   );
-  const displaySidebar = useVisitedSidebar(connection, sidebarActions.display);
+  const displaySidebar = sidebarActions.display;
   const favorite = useChannelFavorites({
     connection,
     teamId: team.id,
@@ -1218,6 +1224,47 @@ export function ChannelsWorkspace({
     )
       inbox.close();
   });
+  const bulk = useTeamThreadRead(connection, team.id, sessionIssue);
+  const bulkText = bulkReadCopy[language];
+  const [bulkPrompt, setBulkPrompt] = useState<{
+    scope: typeof bulk.scope;
+    opener: HTMLButtonElement;
+    title: string;
+    description: string;
+    send: () => void;
+  } | null>(null);
+  if (bulkPrompt && (!online || bulkPrompt.scope !== bulk.scope))
+    setBulkPrompt(null);
+  const threadsAttempt = bulk.phase;
+  const threadsStatus = bulkReadStatus(threadsAttempt, language);
+  const checkThreads = threadsAttempt === "unknown";
+  const busyThreads =
+    threadsAttempt === "writing" || threadsAttempt === "checking";
+  function markAllThreads(opener: HTMLButtonElement) {
+    const model = inbox.model;
+    if (
+      !online ||
+      !model ||
+      busyThreads ||
+      (!checkThreads && !inbox.state?.totals.value?.totalUnreadThreads)
+    )
+      return;
+    const run = () => {
+      void bulk.run(
+        (signal) => connection.markTeamThreadsRead(team.id, signal),
+        model.checkReadState,
+      );
+    };
+    if (checkThreads) run();
+    else
+      setBulkPrompt({
+        scope: bulk.scope,
+        opener,
+        title: bulkText.teamQuestion,
+        description: bulkText.teamScope(teamName),
+        send: run,
+      });
+  }
   const inboxText = threadInboxCopy[language];
   const counts = inbox.state?.totals.value;
   const inboxName = [
@@ -2599,6 +2646,7 @@ export function ChannelsWorkspace({
     serverUrl,
     online: online && !directoryDenied,
     catalogReady: status === "ready",
+    separateUnreads: settings?.separateUnreads ?? false,
     collapsedThreads: settings.collapsedThreads,
     snapshot: displaySidebar,
     actions: sidebarActions,
@@ -5012,55 +5060,74 @@ export function ChannelsWorkspace({
           </>
         }
         informationButton={
-          !draftVisible &&
-          channel &&
-          infoAvailable && (
-            <>
-              {headerMembers && (
-                <HeaderMembersButton
+          inbox.visible ? (
+            <button
+              type="button"
+              className="channels-icon-action pane-header-action"
+              aria-label={checkThreads ? bulkText.check : bulkText.team}
+              data-tooltip={checkThreads ? bulkText.check : bulkText.team}
+              aria-haspopup={checkThreads ? undefined : "dialog"}
+              aria-disabled={
+                !online ||
+                busyThreads ||
+                (!checkThreads && !counts?.totalUnreadThreads) ||
+                undefined
+              }
+              onClick={(event) => markAllThreads(event.currentTarget)}
+            >
+              <SidebarActionIcon name="checks" />
+            </button>
+          ) : (
+            !draftVisible &&
+            channel &&
+            infoAvailable && (
+              <>
+                {headerMembers && (
+                  <HeaderMembersButton
+                    language={language}
+                    expanded={membersFromHeader}
+                    control={membersButton}
+                    count={
+                      memberCount.value.status === "ready"
+                        ? memberCount.value.value
+                        : null
+                    }
+                    onClick={() => {
+                      if (membersFromHeader) return closeInfo();
+                      if (membersButton.current)
+                        openChannelInfo(
+                          membersButton.current,
+                          "members",
+                          "memberCount",
+                        );
+                    }}
+                  />
+                )}
+                <ChannelInformationButton
                   language={language}
-                  expanded={membersFromHeader}
-                  control={membersButton}
-                  count={
-                    memberCount.value.status === "ready"
-                      ? memberCount.value.value
-                      : null
-                  }
+                  expanded={pinsFromInfo || (infoOpen && !infoChannel.direct)}
+                  control={infoButton}
                   onClick={() => {
-                    if (membersFromHeader) return closeInfo();
-                    if (membersButton.current)
-                      openChannelInfo(
-                        membersButton.current,
-                        "members",
-                        "memberCount",
-                      );
+                    if (infoOpen && !infoChannel.direct) return closeInfo();
+                    if (pinsFromInfo && !collectionDestination)
+                      return closeCollection();
+                    if (infoButton.current) openChannelInfo(infoButton.current);
                   }}
                 />
-              )}
-              <ChannelInformationButton
-                language={language}
-                expanded={pinsFromInfo || (infoOpen && !infoChannel.direct)}
-                control={infoButton}
-                onClick={() => {
-                  if (infoOpen && !infoChannel.direct) return closeInfo();
-                  if (pinsFromInfo && !collectionDestination)
-                    return closeCollection();
-                  if (infoButton.current) openChannelInfo(infoButton.current);
-                }}
-              />
-              {hasQuickActions && (
-                <ChannelQuickActionsButton
-                  kind={channel.kind}
-                  language={language}
-                  button={quickActionsButton}
-                  open={channelMenuOpen === "quick"}
-                  show={() => {
-                    if (channelFavorite) reopenFavoriteMenu();
-                    setChannelMenuOpen("quick");
-                  }}
-                />
-              )}
-            </>
+                {hasQuickActions && (
+                  <ChannelQuickActionsButton
+                    kind={channel.kind}
+                    language={language}
+                    button={quickActionsButton}
+                    open={channelMenuOpen === "quick"}
+                    show={() => {
+                      if (channelFavorite) reopenFavoriteMenu();
+                      setChannelMenuOpen("quick");
+                    }}
+                  />
+                )}
+              </>
+            )
           )
         }
         channelHeading={
@@ -5098,7 +5165,10 @@ export function ChannelsWorkspace({
                       </h1>
                     </div>
                     <span className="panel-heading__detail">
-                      {inboxText.description}
+                      <span role="status" aria-atomic="true">
+                        {threadsStatus}
+                      </span>
+                      {!threadsStatus && inboxText.description}
                     </span>
                   </div>
                 )
@@ -6191,6 +6261,19 @@ export function ChannelsWorkspace({
           )}
         </ConversationRoute>
       </ChannelsFrame>
+      {online && bulkPrompt?.scope === bulk.scope && (
+        <BulkReadConfirmation
+          language={language}
+          opener={bulkPrompt.opener}
+          title={bulkPrompt.title}
+          description={bulkPrompt.description}
+          cancel={() => setBulkPrompt(null)}
+          confirm={() => {
+            setBulkPrompt(null);
+            bulkPrompt.send();
+          }}
+        />
+      )}
       {quickSwitch.dialog}
       {activeRecipient && settings && (
         <StartConversationDialog
