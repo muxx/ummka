@@ -504,6 +504,42 @@ test("opens a standalone file from search and returns to its name without fetchi
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
 });
 
+test.each(["preview", "tab"])(
+  "choosing another %s cancels a held file message jump",
+  async (action) => {
+    const { account } = fixture();
+    const original = account.readFileAnchor.getMockImplementation();
+    if (!original) throw Error("Missing file anchor fixture");
+    let signal: AbortSignal | undefined;
+    let release!: () => void;
+    account.readFileAnchor.mockImplementationOnce(async (id, request) => {
+      signal = request;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return original(id, request);
+    });
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name: "Files" }));
+    fireEvent.click(
+      await results.findByRole("button", {
+        name: "Show message with file first.pdf",
+      }),
+    );
+    await waitFor(() => expect(signal).toBeDefined());
+    if (action === "preview")
+      fireEvent.click(results.getByRole("button", { name: "bookmark.pdf" }));
+    else fireEvent.click(results.getByRole("button", { name: /^Messages/ }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => release());
+    if (action === "preview")
+      await screen.findByRole("dialog", { name: "bookmark.pdf" });
+    else await results.findByRole("button", { name: "Search root snippet" });
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
+  },
+);
+
 test("restores the second file for one post and keeps bookmarks without a post action", async () => {
   const { account } = fixture();
   const results = await search();

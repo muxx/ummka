@@ -726,6 +726,7 @@ export function useWorkspaceSearch(
           language={language}
           online={online}
           channelName={(id) => names.channel(id, entry.query.scope === null)}
+          cancelOpening={navigation.cancelOpening}
           readFile={(channel, id, signal) =>
             connection.readChannelFile(channel, id, signal)
           }

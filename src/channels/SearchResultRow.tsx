@@ -210,8 +210,10 @@ export function SearchFileResult({
   online,
   restored,
   open,
+  cancelOpening,
   readFile,
 }: ResultContext & {
+  cancelOpening: () => void;
   readFile: SearchAccount["readChannelFile"];
   row: Omit<FileInfo, "postId"> & { id: string; postId: string | null };
   pattern: RegExp | null;
@@ -240,7 +242,11 @@ export function SearchFileResult({
           [where && id, date && id + "-date"].filter(Boolean).join(" ") ||
           undefined
         }
-        onClick={(event) => viewer?.open(id, row.id, event.currentTarget)}
+        onClick={(event) => {
+          if (!viewer) return;
+          cancelOpening();
+          viewer.open(id, row.id, event.currentTarget);
+        }}
       >
         <ResultIcon
           name={

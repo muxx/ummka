@@ -687,6 +687,28 @@ test("all-team search removes scoped filters, retains the date and skips recent 
   expect(account.readPostSearchPage.mock.calls[0]?.[0].teamId).toBeNull();
 });
 
+test("resuming a refined search restores scrolling without a focused result", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск from:anya");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Убрать фильтр от Анна" }),
+  );
+  const result = await screen.findByRole("button", {
+    name: "Готово к выпуску",
+  });
+  const list = result.closest(".search-result-list");
+  if (!list) throw Error("Missing results list");
+  list.scrollTop = 367;
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть результаты" }));
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  const resumed = await screen.findByRole("button", {
+    name: "Готово к выпуску",
+  });
+  expect(resumed.closest(".search-result-list")?.scrollTop).toBe(367);
+  expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
+});
+
 test("removes one condition with the keyboard, preserves literal phrases and restores focus", async () => {
   const account = fixture();
   const user = userEvent.setup();

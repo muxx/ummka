@@ -88,6 +88,7 @@ export function SearchResultsPanel({
   dismiss,
   channelName,
   readFile,
+  cancelOpening,
   authorName,
   authorProfile,
   activate,
@@ -128,6 +129,7 @@ export function SearchResultsPanel({
   language: EntryLanguage;
   edit: MouseEventHandler<HTMLButtonElement>;
   dismiss: () => void;
+  cancelOpening: () => void;
   readFile: SearchAccount["readChannelFile"];
   channelName: (id: string) => string | undefined;
   authorName: (id: string) => string | undefined;
@@ -226,8 +228,8 @@ export function SearchResultsPanel({
       (destination &&
         destination.index >= 0 &&
         options?.item(Math.min(destination.index, options.length - 1)));
+    if (pane && destination) pane.scrollTop = destination.scroll;
     if (pane && destination && row) {
-      pane.scrollTop = destination.scroll;
       row.focus({ preventScroll: true });
       if (destination.reveal || !exact) {
         const rowBounds = row.getBoundingClientRect();
@@ -237,7 +239,7 @@ export function SearchResultsPanel({
             ? rowBounds.top - area.top
             : Math.max(0, rowBounds.bottom - area.bottom);
       }
-    } else if (target) {
+    } else if (!destination && target) {
       const chips =
         controls.current?.querySelectorAll<HTMLButtonElement>(
           ".search-condition",
@@ -251,7 +253,6 @@ export function SearchResultsPanel({
       (next ?? summary.current)?.focus({ preventScroll: true });
     } else {
       heading.current?.focus({ preventScroll: true });
-      if (pane && destination) pane.scrollTop = destination.scroll;
     }
   }, []);
   useLayoutEffect(() => {
@@ -385,7 +386,10 @@ export function SearchResultsPanel({
                 disabled={
                   !session || (!online && state?.[kind].status === "idle")
                 }
-                onClick={() => void session?.select(kind)}
+                onClick={() => {
+                  if (kind !== selected) cancelOpening();
+                  void session?.select(kind);
+                }}
               >
                 {text[kind]}
                 {state &&
@@ -574,6 +578,7 @@ export function SearchResultsPanel({
               : state?.files.items.map((row) => (
                   <SearchFileResult
                     readFile={readFile}
+                    cancelOpening={cancelOpening}
                     key={row.id}
                     row={row}
                     author={row.userId ? authorName(row.userId) : undefined}
