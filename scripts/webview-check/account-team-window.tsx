@@ -457,9 +457,9 @@ export async function checkSavedTeamWindow(
     searchTrigger.focus();
     flushSync(() => fireEvent.click(searchTrigger));
     const search = within(
-      await ui.findByRole("dialog", { name: "Что вы ищете?" }, nativeWait),
+      await ui.findByRole("dialog", { name: "Поиск сообщений" }, nativeWait),
     );
-    const terms = search.getByRole<HTMLInputElement>("searchbox");
+    const terms = search.getByRole<HTMLInputElement>("combobox");
     if (document.activeElement !== terms || search.queryByText("Файлы"))
       throw Error(
         "Restored search lost focus or ignored the saved file policy",

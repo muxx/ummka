@@ -479,7 +479,7 @@ async function checkBrowserSearchAndChannels(
   searchTrigger.focus();
   flushSync(() => fireEvent.click(searchTrigger));
   const dialog = within(await ui.findByRole("dialog"));
-  const terms = dialog.getByRole<HTMLInputElement>("searchbox");
+  const terms = dialog.getByRole<HTMLInputElement>("combobox");
   if (document.activeElement !== terms)
     throw Error("The online search dialog did not focus the query");
   checkModalScroll(terms);
@@ -660,7 +660,7 @@ async function checkBrowserSearchAndChannels(
     fireEvent.click(ui.getByRole("button", { name: "Run command" })),
   );
   const emptySearch = within(await ui.findByRole("dialog"));
-  const emptyQuery = emptySearch.getByRole<HTMLInputElement>("searchbox");
+  const emptyQuery = emptySearch.getByRole<HTMLInputElement>("combobox");
   if (emptyQuery.value || document.activeElement !== emptyQuery)
     throw Error(
       "A search command without arguments did not open the empty input",

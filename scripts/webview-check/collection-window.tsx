@@ -439,9 +439,23 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
         2,
       );
     }
+    const search = within(header)
+      .getByRole("button", { name: "Search in this conversation" })
+      .getBoundingClientRect();
+    checkPixels("Conversation search width", search.width, isAndroid ? 44 : 32);
     checkPixels(
-      "Gap between Members and Channel info",
-      box.left - headerMembers.getBoundingClientRect().right,
+      "Conversation search height",
+      search.height,
+      isAndroid ? 44 : 32,
+    );
+    checkPixels(
+      "Gap between Members and Search",
+      search.left - headerMembers.getBoundingClientRect().right,
+      2,
+    );
+    checkPixels(
+      "Gap between Search and Channel info",
+      box.left - search.right,
       2,
     );
     click(headerMembers);

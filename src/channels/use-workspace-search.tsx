@@ -12,6 +12,7 @@ import {
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultSource } from "../entry/use-result-browser.ts";
+import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -20,10 +21,13 @@ import type {
   SearchDraft,
   SearchInput,
 } from "./SearchDialog.tsx";
+import type { SearchRoomName } from "./SearchFilterField.tsx";
+import { SearchMark } from "./SearchMark.tsx";
 import type { SearchPanelFocus, SearchSession } from "./SearchResultsPanel.tsx";
 import {
   changeSearchScope,
   removeSearchConditions,
+  searchChannelValue,
 } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
 import {
@@ -107,6 +111,8 @@ export function useWorkspaceSearch(
   },
   language: EntryLanguage,
   names: {
+    format?: NameFormat;
+    roomName: SearchRoomName;
     channel: (id: string) => string | undefined;
     author: (id: string) => string | undefined;
     authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
@@ -126,7 +132,7 @@ export function useWorkspaceSearch(
     cancelOpening: () => void;
     stop: () => void;
     clear: () => void;
-    beforeOpen?: () => void;
+    beforeSearch?: () => void;
     showResults?: () => void;
   },
 ) {
@@ -138,6 +144,7 @@ export function useWorkspaceSearch(
   const text = searchCopy[language];
   const [form, setForm] = useState<SearchForm | null>(null);
   const nextFormId = useRef(0);
+  const closeChoices = useRef<(() => boolean) | null>(null);
   const open = form !== null;
   const [pending, setPending] = useState<SearchOwner | null>(null);
   const [issues, setIssues] = useState<Partial<Record<SearchOwner, string>>>(
@@ -308,7 +315,8 @@ export function useWorkspaceSearch(
     else trigger.current?.focus();
     setForm(null);
   }
-  function abandonDestination() {
+  function leaveSearchSource() {
+    navigation.beforeSearch?.();
     navigation.cancelOpening();
     clearPosition();
   }
@@ -348,10 +356,13 @@ export function useWorkspaceSearch(
     setIssues((current) => ({ ...current, dialog: undefined }));
     setForm({ id: ++nextFormId.current, initial, slot, opener });
   }
-  function edit(slot: DraftSlot, opener: HTMLElement | null) {
-    navigation.beforeOpen?.();
-    abandonDestination();
-    openForm(slot.current ?? currentQuery(), slot, opener);
+  function edit(
+    slot: DraftSlot,
+    opener: HTMLElement | null,
+    initial = slot.current ?? currentQuery(),
+  ) {
+    navigation.cancelOpening();
+    openForm(initial, slot, opener);
   }
   async function run(query: SearchInput, options: SearchRun) {
     const { owner, removed = [] } = options;
@@ -365,7 +376,6 @@ export function useWorkspaceSearch(
         !isAvailableScope(knownTeams, query.scope?.id ?? null))
     )
       return false;
-    abandonDestination();
     const focus = options.owner === "results" ? options.focus : undefined;
     const interrupted = !panel && request.current?.owner === "results";
     setIssues((current) => ({
@@ -383,6 +393,7 @@ export function useWorkspaceSearch(
       draft: entry?.query === query ? entry.draft : { current: null },
     };
     if (panel) {
+      leaveSearchSource();
       result.current?.close();
       result.current = null;
       setRestore(null);
@@ -429,6 +440,7 @@ export function useWorkspaceSearch(
         includeDeletedChannels: settings.archivedChannels,
         timeZoneOffsetSeconds: offset,
       });
+      if (!panel) leaveSearchSource();
       result.current?.close();
       result.current = session;
       setRestore(null);
@@ -506,13 +518,30 @@ export function useWorkspaceSearch(
       return true;
     },
     dismiss,
+    closeDialog,
     leaveResults,
     abortPending: navigation.cancelOpening,
     back: open
-      ? closeDialog
+      ? () => {
+          if (!closeChoices.current?.()) closeDialog();
+        }
       : !collapsed && entry && entry.policyKey === policyKey
         ? dismiss
         : null,
+    openInConversation(
+      room: Parameters<typeof searchChannelValue>[0] | null,
+      opener: HTMLElement | null,
+    ) {
+      if (!room) {
+        edit(retainedDraft, opener);
+        return;
+      }
+      edit({ current: null }, opener, {
+        scope: team,
+        kind: "posts",
+        terms: `in:${searchChannelValue(room)} `,
+      });
+    },
     async fromCommand(
       terms: string,
       origin: AbortSignal,
@@ -526,7 +555,6 @@ export function useWorkspaceSearch(
         onOpened();
         return true;
       }
-      navigation.beforeOpen?.();
       const query = { ...currentQuery(), terms: argument };
       openForm(query, { current: null }, opener);
       return run(query, { owner: "dialog", origin, onOpened });
@@ -540,19 +568,7 @@ export function useWorkspaceSearch(
         aria-label={text.open}
         onClick={(event) => edit(retainedDraft, event.currentTarget)}
       >
-        <svg
-          aria-hidden="true"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        >
-          <circle cx="10" cy="10" r="6.5" />
-          <path d="m15 15 5 5" />
-        </svg>
+        <SearchMark />
         <span>
           {entry?.query.terms || text.open}
           {entry?.query.terms && scopeLabel && ` · ${scopeLabel}`}
@@ -565,6 +581,10 @@ export function useWorkspaceSearch(
           key={form.id}
           account={connection}
           team={team}
+          anchor={trigger}
+          closeChoices={closeChoices}
+          nameFormat={names.format ?? "username"}
+          roomName={names.roomName}
           initial={form.initial}
           allTeams={allTeams}
           teams={teams}

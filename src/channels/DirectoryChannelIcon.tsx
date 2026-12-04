@@ -1,12 +1,18 @@
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 
-const marks = { public: "hash", private: "lock", archived: "archive" } as const;
+const marks = {
+  public: "hash",
+  private: "lock",
+  archived: "archive",
+  direct: "direct",
+  group: "group",
+} as const;
 
 export function DirectoryChannelIcon({
   kind,
   size = 18,
 }: {
-  kind: "public" | "private" | "archived";
+  kind: keyof typeof marks;
   size?: number;
 }) {
   return (
