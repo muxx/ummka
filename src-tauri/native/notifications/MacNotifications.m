@@ -69,18 +69,24 @@ void ummka_post_notification(const char *json, void *context, Reply reply) {
 
 void ummka_delivered_posts(const char *server, const char *user, void *context,
                              void (*reply)(void *, const char *)) {
-    NSString *installation = @(server), *recipient = @(user);
+    NSString *installation = server ? @(server) : nil, *recipient = user ? @(user) : nil;
     [UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *items) {
         NSMutableArray *posts = [NSMutableArray new];
+        NSMutableSet *recipients = [NSMutableSet new];
         for (UNNotification *item in items) {
             NSDictionary *owner = item.request.content.userInfo;
+            if (!installation) {
+                if ([owner[@"server"] length] && [owner[@"user"] length])
+                    [recipients addObject:@{@"server":owner[@"server"], @"user":owner[@"user"]}];
+                continue;
+            }
             if ([owner[@"server"] isEqual:installation] && [owner[@"user"] isEqual:recipient] &&
                 [owner[@"post"] length] && [owner[@"team"] length] && [owner[@"channel"] length]) {
                 [posts addObject:@{@"teamId":owner[@"team"], @"channelId":owner[@"channel"],
                                    @"postId":owner[@"post"], @"rootId":owner[@"thread"] ?: @""}];
             }
         }
-        NSData *bytes = [NSJSONSerialization dataWithJSONObject:posts options:0 error:NULL];
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:(installation ? posts : recipients.allObjects) options:0 error:NULL];
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
         reply(context, json.UTF8String);
     }];

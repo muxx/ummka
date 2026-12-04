@@ -103,3 +103,8 @@ Underline inline links on hover and keyboard focus. A link distinguished by colo
 ## Review in context
 
 Use the same populated channel in both appearances. Include Cyrillic and Latin text, a long message, a link, code, an attachment and a thread. Follow a link, read the neighboring messages, open the replies and return. Repeat with the keyboard, larger text, reduced motion, a narrow viewport and the narrowest column the panes allow. Change appearance midway and check that reading can continue from the same line.
+
+
+## macOS notifications
+
+When the window opens, verify the recipients of delivered cards against the saved login for each installation. Remove cards belonging to a confirmed missing or replaced login. If the credential store is unavailable, keep its cards. Order cleanup and delivery for the same installation and user so signing back in preserves new cards.

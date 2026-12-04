@@ -65,9 +65,18 @@ export function App({ language }: { language: EntryLanguage }) {
   useEffect(() => () => accounts?.close(), [accounts]);
   useEffect(() => {
     if (!notifications) return;
+    const owner = new AbortController();
+    void notifications.reconcileRecipients(owner.signal).catch(() => {
+      if (!owner.signal.aborted)
+        console.warn(
+          "Could not verify the owners of delivered Mac notifications",
+        );
+    });
     window.addEventListener("focus", notifications.refreshPermission);
-    return () =>
+    return () => {
+      owner.abort();
       window.removeEventListener("focus", notifications.refreshPermission);
+    };
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [entry, setEntry] = useState<{

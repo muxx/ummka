@@ -39,6 +39,7 @@ import type { SidebarSelectionReceipt } from "./mattermost/team-sidebar.ts";
 vi.mock("./mattermost/mac-notifications.ts", () => ({
   macNotifications: () => ({
     listener: { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() },
+    reconcileRecipients: async () => {},
     refreshPermission: vi.fn(),
     registerReading: () => () => {},
   }),

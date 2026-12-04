@@ -97,11 +97,20 @@ pub(crate) async fn delivered_mac_posts<R: Runtime>(
 ) -> Result<Value, &'static str> {
     let session = session(&webview, rid).map_err(|_| "unknown_connection")?;
     let owner = session.http.account().ok_or("unsigned_connection")?;
+    let server = CString::new(owner.installation()).map_err(|_| "invalid_account")?;
+    let user = CString::new(owner.user_id()).map_err(|_| "invalid_account")?;
+    delivered(Some((server, user))).await
+}
+
+#[tauri::command]
+pub(crate) async fn delivered_mac_recipients() -> Result<Value, &'static str> {
+    delivered(None).await
+}
+
+async fn delivered(recipient: Option<(CString, CString)>) -> Result<Value, &'static str> {
     if APP.get().is_none() {
         return Ok(json!([]));
     }
-    let server = CString::new(owner.installation()).map_err(|_| "invalid_account")?;
-    let user = CString::new(owner.user_id()).map_err(|_| "invalid_account")?;
     let (send, receive) = oneshot::channel::<Result<Value, &'static str>>();
     extern "C" fn complete_posts(context: *mut c_void, raw: *const c_char) {
         // The native callback returns once, while its UTF-8 buffer is alive.
@@ -118,8 +127,12 @@ pub(crate) async fn delivered_mac_posts<R: Runtime>(
     }
     unsafe {
         ummka_delivered_posts(
-            server.as_ptr(),
-            user.as_ptr(),
+            recipient
+                .as_ref()
+                .map_or(std::ptr::null(), |(server, _)| server.as_ptr()),
+            recipient
+                .as_ref()
+                .map_or(std::ptr::null(), |(_, user)| user.as_ptr()),
             Box::into_raw(Box::new(send)).cast(),
             complete_posts,
         )

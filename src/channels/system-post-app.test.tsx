@@ -221,6 +221,7 @@ beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === "read_desktop_window_chrome")
       return { mode: "windowed", revision: 1 };
+    if (cmd === "delivered_mac_recipients") return [];
     if (cmd === "list_installations") return [...saved];
     if (cmd === "read_installation_selection")
       return { selected, installations: [...saved] };
@@ -301,16 +302,8 @@ test("cold root waits until the focused row enters the actual viewport; the next
 test.each([false, true])(
   "cold link switches accounts and releases connections at the platform boundary (resolved before switch: %s)",
   async (beforeSwitch) => {
-    const releaseInbox = deferred();
+    const releaseInbox = holdSystemInbox();
     const releaseOld = deferred();
-    const native = vi.mocked(invoke);
-    const originalInvoke = native.getMockImplementation();
-    if (!originalInvoke) throw Error("Missing system-link fixture");
-    native.mockImplementationOnce(async (cmd, args) => {
-      expect(cmd).toBe("pending_channels_link");
-      await releaseInbox.promise;
-      return originalInvoke(cmd, args);
-    });
     queue.push({ id: "cold-switch", href: href(root.id, nested) });
     const { account, view } = boot();
     const open = vi.mocked(openAccountRestConnection);
@@ -367,16 +360,8 @@ test.each([
 ] as const)(
   "cold link uses the correct saved connection (%s)",
   async (timing) => {
-    const inbox = deferred();
+    const inbox = holdSystemInbox();
     const slowRead = deferred();
-    const native = vi.mocked(invoke);
-    const originalInvoke = native.getMockImplementation();
-    if (!originalInvoke) throw Error("Missing native inbox");
-    native.mockImplementationOnce(async (cmd, args) => {
-      expect(cmd).toBe("pending_channels_link");
-      await inbox.promise;
-      return originalInvoke(cmd, args);
-    });
     const delivery = "cold-link-under-lock";
     const destination = timing === "same account" ? base : nested;
     if (destination === base) saved = [base];

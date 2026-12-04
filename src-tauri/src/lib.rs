@@ -110,6 +110,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::mac_notifications::clear_mac_notifications,
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::delivered_mac_posts,
+            #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::delivered_mac_recipients,
             external_post_link::open_external_post_link,
             channels_links::pending_channels_link,
             channels_links::acknowledge_channels_link,

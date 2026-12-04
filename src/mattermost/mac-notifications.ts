@@ -14,6 +14,7 @@ import type {
 } from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
+import { getCurrentAccountId } from "./native-rest.ts";
 import { missingThreadMembership } from "./thread-read-coordination.ts";
 
 type Created = Extract<ChannelPostChange, { kind: "created" }>;
@@ -516,6 +517,21 @@ export function macNotifications(locale: EntryLanguage) {
   };
   return {
     listener,
+    async reconcileRecipients(signal: AbortSignal) {
+      const owners = await invoke<{ server: string; user: string }[]>(
+        "delivered_mac_recipients",
+      );
+      await Promise.all(
+        owners.map(({ server, user }) =>
+          writeCenter(server, user, async () => {
+            signal.throwIfAborted();
+            const current = await getCurrentAccountId(server);
+            signal.throwIfAborted();
+            if (current !== user) await clear(server, user);
+          }),
+        ),
+      );
+    },
     refreshPermission() {
       permission = undefined;
       if (accounts.size) void authorize();

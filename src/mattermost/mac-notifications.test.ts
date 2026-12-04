@@ -732,3 +732,34 @@ test.each([false, true])(
     a.listener.closed(next.login.serverUrl, next.login.userId, false);
   },
 );
+
+test("cold startup removes cards only for a confirmed missing or replaced recipient", async () => {
+  const owners = ["gone", "other", "active", "locked"].map((name) => ({
+    server: `https://${name}.test`,
+    user: "old",
+  }));
+  const cleared: unknown[] = [];
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_recipients") return owners as never;
+    if (name === "get_current_account_id") {
+      const url = (args as { serverUrl: string }).serverUrl;
+      if (url === owners[3].server)
+        throw Error("credential storage unavailable");
+      return (
+        url === owners[0].server
+          ? null
+          : url === owners[1].server
+            ? "new"
+            : "old"
+      ) as never;
+    }
+    if (name === "clear_mac_notifications")
+      cleared.push((args as { filter: unknown }).filter);
+    return true as never;
+  });
+  const a = macNotifications("en");
+  await expect(
+    a.reconcileRecipients(new AbortController().signal),
+  ).rejects.toThrow("credential storage unavailable");
+  await vi.waitFor(() => expect(cleared).toEqual(owners.slice(0, 2)));
+});

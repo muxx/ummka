@@ -87,6 +87,7 @@ fn main() {
         "post_mac_notification",
         "clear_mac_notifications",
         "delivered_mac_posts",
+        "delivered_mac_recipients",
         "get_current_account_id",
         "list_account_ids",
         "forget_local_account",
