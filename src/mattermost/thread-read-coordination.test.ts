@@ -561,10 +561,11 @@ test("late cleanup for the old bound connection keeps a new DM visit and its con
   const newReply = deferred<Response>();
   proof.request.mockReturnValueOnce(newReply.promise);
   const manual = next.manual(unreadCommand(), next.getUncertainty());
+  // Both bindings use the same transport, so its earlier DM write settles first.
+  oldReply.resolve(proof.applyRead(timestamp(proof)));
   await sent(proof, 2);
   proof.account.close();
   proof.visit.detach();
-  oldReply.resolve(proof.applyRead(timestamp(proof)));
   newReply.resolve(proof.applyRead(20));
   expect(await manual).toMatchObject({ kind: "confirmed" });
   expect(next.getUncertainty()).toBeUndefined();
