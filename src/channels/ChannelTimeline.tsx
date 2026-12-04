@@ -1076,7 +1076,6 @@ export function ChannelTimeline({
               openThreadPostId,
               marker ?? undefined,
               live.first,
-              ...(page?.gapsBefore ?? []),
             ])
           }
           locale={locale}

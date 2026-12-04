@@ -321,6 +321,24 @@ test("joins preserve both names in a pair and separate conversations and discuss
   expect(events[3].textContent).toContain("@p4 and @p5 joined the channel.");
 });
 
+test("the first join after a history gap starts a new group at that marker", () => {
+  const events = ["first", "second", "third"].map((id, i) =>
+    channelJoin(id, i + 1),
+  );
+  const history = { ...page(...events.reverse()), gapsBefore: ["second"] };
+  const { container } = render(
+    <ChannelTimeline {...base} offline page={history} />,
+  );
+  const rows = screen.getAllByRole("article", { name: "System event" });
+  expect(rows.map((row) => row.dataset.postId)).toEqual(["first", "second"]);
+  expect(container.querySelector(".timeline-gap")?.nextElementSibling).toBe(
+    rows[1],
+  );
+  expect(rows[1].textContent).toContain(
+    "@second and @third joined the channel.",
+  );
+});
+
 test("joins on opposite sides of the unread marker stay in separate rows", () => {
   const joins = Array.from({ length: 7 }, (_, i) =>
     channelJoin("p" + i, 100 + i),

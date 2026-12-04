@@ -237,7 +237,8 @@ export function TimelineDays({
             (next.userId !== first.userId ||
               next.createAt - first.createAt >= 300_000)) ||
           next.channelId !== first.channelId ||
-          (nextIndex > index && nextIndex === boundary?.index) ||
+          (nextIndex > index &&
+            (nextIndex === boundary?.index || gapsBefore?.includes(next.id))) ||
           separateEvents.has(next.id) ||
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&
