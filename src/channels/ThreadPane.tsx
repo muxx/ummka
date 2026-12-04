@@ -1614,7 +1614,10 @@ class ThreadFeed extends Component<FeedProps> {
       // The root can occupy the entire viewport. Keep its requested offset
       // while a smaller range prevents the browser from applying it.
       this.lastCorrection = { top: pane.scrollTop, remainder: 0 };
-      this.readingPlace = place;
+      const visible = pane.scrollTop === place.top ? this.capturePlace() : null;
+      this.readingPlace = visible?.id
+        ? { ...visible, atEnd: place.atEnd }
+        : place;
     }
   }
 

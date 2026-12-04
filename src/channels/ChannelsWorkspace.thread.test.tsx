@@ -2108,6 +2108,27 @@ test.each([
         );
       }
 
+      // When the root shrinks and the first reply reaches the reading line,
+      // later root changes keep that reply at the same offset.
+      quoteHeight = 137;
+      replyOffset = 1200;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      const resizeRoot = () =>
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+      replyOffset = 180;
+      resizeRoot();
+      expect(row.getBoundingClientRect().top).toBe(20);
+      replyOffset += 137;
+      quoteHeight += 137;
+      resizeRoot();
+      expect(row.getBoundingClientRect().top).toBe(20);
       const startMarker = pane.firstElementChild,
         endMarker = pane.lastElementChild;
       if (!startMarker || !endMarker) throw Error("Missing range markers");
