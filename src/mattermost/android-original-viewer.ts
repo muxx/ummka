@@ -4,7 +4,7 @@ type ViewerResult = "chooser_opened" | "missing" | "no_viewer" | "cancelled";
 
 export async function openAndroidOriginal(
   rid: number,
-  postId: string,
+  postId: string | null,
   fileId: string,
   signal?: AbortSignal,
 ): Promise<ViewerResult> {

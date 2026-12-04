@@ -1,11 +1,16 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
+import "./workspace-dom.test-utils.ts";
 import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
+import {
+  AttachmentWindow,
+  useAttachmentWindow,
+} from "./PublishedAttachments.tsx";
 
 test("taking a selected image out of a composer retires the native reader before its thumbnail resolves", async () => {
   let see: (() => void) | undefined;
@@ -40,6 +45,7 @@ test("taking a selected image out of a composer retires the native reader before
     };
     const props = {
       imageAccount,
+      channelId: "c".repeat(26),
       online: true,
       files: [file],
       language: "en" as const,
@@ -78,4 +84,87 @@ test("taking a selected image out of a composer retires the native reader before
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+function DraftPreviewFixture({
+  file,
+  connection,
+}: {
+  file: DraftFile;
+  connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
+}) {
+  const owner = useAttachmentWindow(
+    { connection, online: true, sessionIssue: vi.fn() },
+    "c".repeat(26),
+    "General",
+  );
+  return (
+    <AttachmentWindow value={owner}>
+      <DraftAttachmentList
+        channelId={"c".repeat(26)}
+        online
+        files={[file]}
+        language="en"
+        thread={false}
+        disabled={false}
+        notice={null}
+        field={{ current: null }}
+        remove={async () => true}
+        retry={async () => true}
+      />
+    </AttachmentWindow>
+  );
+}
+
+test("a draft Markdown attachment opens the same reader before and after upload", async () => {
+  const local: DraftFile = {
+    id: "local-key",
+    workspace: 9,
+    document: { name: "notes.md", mimeType: "text/markdown", size: "20" },
+    upload: { kind: "selected" },
+  };
+  const remote = "f".repeat(26);
+  const readMessageDocument = vi.fn().mockResolvedValue("# Draft contents");
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readMessageDocument,
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={local} />,
+  );
+  const page = within(document.body);
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "notes.md" }),
+  );
+  const dialog = page.getByRole("dialog", { name: "notes.md" });
+  await within(dialog).findByRole("heading", { name: "Draft contents" });
+  expect(readMessageDocument).toHaveBeenLastCalledWith(
+    null,
+    local.id,
+    true,
+    expect.any(AbortSignal),
+    9,
+  );
+  view.rerender(
+    <DraftPreviewFixture
+      connection={connection}
+      file={{
+        ...local,
+        upload: { kind: "ready", id: remote, name: "notes.md", size: "20" },
+      }}
+    />,
+  );
+  await vi.waitFor(() =>
+    expect(readMessageDocument).toHaveBeenLastCalledWith(
+      null,
+      remote,
+      true,
+      expect.any(AbortSignal),
+      undefined,
+    ),
+  );
+  expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
+  view.unmount();
 });

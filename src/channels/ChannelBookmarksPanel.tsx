@@ -39,7 +39,7 @@ import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import {
   AttachmentWindow,
-  ChannelFileDetails,
+  ChannelFilePreview,
 } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import "./channel-bookmarks.css";
@@ -380,7 +380,7 @@ function BookmarkRow({
         />
       )}
       {d.kind === "file" && d.fileName !== null && (
-        <ChannelFileDetails
+        <ChannelFilePreview
           row={row}
           file={{ id: d.fileId, name: d.fileName }}
           language={language}

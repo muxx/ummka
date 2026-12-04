@@ -153,9 +153,11 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
 export function PostBodyDisclosure({
   children,
   locale,
+  maxHeight,
 }: {
   children: ReactNode;
   locale: EntryLanguage;
+  maxHeight?: number;
 }) {
   const id = useId();
   const { permits, measure: measureMentions } = useDisclosureMentions();
@@ -167,7 +169,7 @@ export function PostBodyDisclosure({
   const owner = useContext(TimelineLayoutScrollOwner);
   const [expanded, setExpanded] = useState(false);
   const [measured, setMeasured] = useState(() => ({
-    limit: heightLimit(),
+    limit: Math.min(maxHeight ?? Infinity, heightLimit()),
     overflow: false,
   }));
   const lastMeasurement = useRef(measured);
@@ -189,7 +191,7 @@ export function PostBodyDisclosure({
     (text: HTMLDivElement, bounds: DOMRect) => {
       const { height, width, top } = bounds;
       if (!width && lastMeasurement.current.overflow) return;
-      const limit = heightLimit();
+      const limit = Math.min(maxHeight ?? Infinity, heightLimit());
       if (!width || height <= limit || expanded) measureMentions(text);
       else if (
         folded &&
@@ -202,7 +204,7 @@ export function PostBodyDisclosure({
   const publishSize = useEffectEvent((text: HTMLDivElement) => {
     const bounds = text.getBoundingClientRect();
     const { height, width } = bounds;
-    const limit = heightLimit();
+    const limit = Math.min(maxHeight ?? Infinity, heightLimit());
     publishMentions(text, bounds);
     if (!width) return;
     const overflow = height > limit;

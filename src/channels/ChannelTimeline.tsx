@@ -1081,6 +1081,7 @@ export function ChannelTimeline({
         {boundary("older")}
         {localNotice}
         <TimelineDays
+          privatePlace={page?.newer.kind === "end" ? { channelId } : undefined}
           messages={ordered}
           separateEvents={
             new Set([

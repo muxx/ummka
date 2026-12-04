@@ -116,7 +116,11 @@ function setup(
       ) => Promise<PublishedFile[]>
     >();
   const sessionIssue = vi.fn();
-  const connection = { readPostFiles, ...reader };
+  const connection = {
+    readPostFiles,
+    readMessageDocument: vi.fn().mockResolvedValue("# Sample document"),
+    ...reader,
+  };
   const owner = { connection, sessionIssue };
   const result = render(
     <Timeline
@@ -172,7 +176,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
   const post = message({
     fileIds: [b, a],
     files: [
-      { id: a, name: "same.txt", size: 1024, mimeType: "text/plain" },
+      { id: a, name: "same.md", size: 1024, mimeType: "text/plain" },
       {
         id: c,
         name: "photo.png",
@@ -180,7 +184,7 @@ test("renders only server-observed cards, orders by identity, and restores the c
         width: 20,
         height: 30,
       },
-      { id: b, name: "same.txt", size: 0, archived: true },
+      { id: b, name: "same.md", size: 0, archived: true },
     ],
   });
   const f = setup([post], "ru", false);
@@ -188,9 +192,10 @@ test("renders only server-observed cards, orders by identity, and restores the c
   expect(cards.map((el) => el.dataset.fileId)).toEqual([b, a, c]);
   expect(cards[0].getAttribute("aria-label")).toContain("0 Б, В архиве");
   fireEvent.click(cards[1]);
-  const modal = screen.getByRole("dialog", { name: "same.txt" });
-  expect(within(modal).getByText("1 КБ")).toBeTruthy();
-  expect(within(modal).getByText("TXT")).toBeTruthy();
+  const modal = screen.getByRole("dialog", { name: "same.md" });
+  expect(
+    await within(modal).findByRole("heading", { name: "Sample document" }),
+  ).toBeTruthy();
   const close = within(modal).getByRole("button", { name: "Закрыть" });
   expect(document.activeElement).toBe(close);
   fireEvent.keyDown(close, { key: "Escape" });
@@ -210,13 +215,13 @@ test("60 file-only posts do not fetch before activation and the open reads only 
   expect(f.readPostFiles).not.toHaveBeenCalled();
   f.readPostFiles.mockResolvedValueOnce([
     { id: b, name: "two.txt" },
-    { id: a, name: "first.txt" },
+    { id: a, name: "first.md" },
   ]);
   const trigger = screen.getAllByRole("button", {
     name: "Open attachment 1, details on server",
   })[0];
   fireEvent.click(trigger);
-  expect(await screen.findByRole("dialog", { name: "first.txt" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "first.md" })).toBeTruthy();
   expect(f.readPostFiles).toHaveBeenCalledTimes(1);
   expect(f.readPostFiles).toHaveBeenCalledWith(
     room,
@@ -307,9 +312,9 @@ test("ignores an old selection after another card or account has taken focus", a
   fireEvent.click(screen.getByRole("button", { name: /Open attachment 1/ }));
   const one = f.readPostFiles.mock.calls[0][2];
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  f.readPostFiles.mockResolvedValueOnce([{ id: b, name: "second.txt" }]);
+  f.readPostFiles.mockResolvedValueOnce([{ id: b, name: "second.md" }]);
   fireEvent.click(screen.getByRole("button", { name: /Open attachment 2/ }));
-  const dialog = await screen.findByRole("dialog", { name: "second.txt" });
+  const dialog = await screen.findByRole("dialog", { name: "second.md" });
   await act(async () => done([{ id: a, name: "old.txt" }]));
   expect(one?.aborted).toBe(true);
   expect(screen.queryByText("old.txt")).toBeNull();
@@ -341,13 +346,15 @@ test("cancelling an in-flight metadata read keeps the dialog open and discards i
   await act(async () => deliver([{ id: a, name: "obsolete" }]));
   expect(screen.queryByText("obsolete")).toBeNull();
   f.readPostFiles.mockResolvedValueOnce([
-    { id: a, name: "report", mimeType: "text/plain" },
+    { id: a, name: "report.md", mimeType: "text/markdown" },
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Load details" }));
-  const details = await screen.findByRole("dialog", { name: "report" });
-  expect(within(details).getByText("text/plain")).toBeTruthy();
+  const details = await screen.findByRole("dialog", { name: "report.md" });
+  expect(
+    await within(details).findByRole("heading", { name: "Sample document" }),
+  ).toBeTruthy();
   f.change([message({ fileIds: [a] })], false);
-  expect(screen.getByRole("dialog", { name: "report" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "report.md" })).toBeTruthy();
 });
 
 test("announces the server-details cue in the language of an unnamed attachment", () => {
@@ -480,7 +487,10 @@ test("replacing the account closes the open PDF even when the address and file I
   expect(next.connection.openCachedPdf).not.toHaveBeenCalled();
   fireEvent.click(pdfTrigger());
   await screen.findByRole("document", { name: /Pages of/ });
-  expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(a);
+  expect(next.connection.openCachedPdf).toHaveBeenCalledExactlyOnceWith(
+    a,
+    undefined,
+  );
 });
 
 test("cancelling a transfer keeps the file missing and retries only on explicit action", async () => {
@@ -584,7 +594,7 @@ test.each([true, false])(
       parseFloat(button.style.getPropertyValue("--photo-height")),
     ).toBeCloseTo((100 * 156) / 310);
     expect(button.querySelector("img")?.src).toBe(
-      "ummka-image://localhost/thumbnail",
+      "ummka-image://localhost/preview",
     );
     fireEvent.click(button);
     const dialog = screen.getByRole("dialog", { name: "sky.png" });
@@ -715,14 +725,12 @@ test("an open Files preview stays cache-only on reconnect until its access is co
   await act(async () =>
     denied(new ResponseError(new Response(null, { status: 403 }), "Denied")),
   );
-  expect(dialog.querySelector("img")).toBeNull();
-  expect(
-    within(dialog).getByText("You don’t have access to this file."),
-  ).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
   rerender(<FilesPanel connection={connection} read={read} />);
   rerender(<FilesPanel connection={connection} read={read} online />);
   expect(read).toHaveBeenCalledTimes(2);
-  expect(dialog.querySelector("img")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test.each([true, false])(
@@ -946,7 +954,7 @@ test("gallery navigation reaches a fifth image and returns focus to the tile tha
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-test("downloads disabled still opens ordinary file details", async () => {
+test("reports disabled downloads inline for an ordinary file", async () => {
   const post = message({
     files: [{ id: a, name: "index.html", mimeType: "text/html", size: 12 }],
   });
@@ -962,7 +970,9 @@ test("downloads disabled still opens ordinary file details", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment index.html/ }),
   );
-  expect(await screen.findByRole("dialog")).toBeTruthy();
+  expect(
+    await screen.findByText("Downloads are disabled by the server"),
+  ).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: /Download index.html/ }),
   ).toBeNull();
@@ -1002,8 +1012,8 @@ test("a plain file tile and its download button both save exactly one original",
   await act(async () => fireEvent.click(actions[1]));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(save.mock.calls).toEqual([
-    [post.id, a, "index.html", true, expect.any(AbortSignal)],
-    [post.id, a, "index.html", true, expect.any(AbortSignal)],
+    [post.id, a, "index.html", true, expect.any(AbortSignal), undefined],
+    [post.id, a, "index.html", true, expect.any(AbortSignal), undefined],
   ]);
 });
 
@@ -1055,10 +1065,7 @@ test("resolving a bare attachment ID offers download and closing the viewer canc
       { id: a, name: "notes.txt", mimeType: "text/plain", size: 5 },
     ]);
     fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
-    const download = await screen.findByRole("button", {
-      name: "Download notes.txt",
-    });
-    fireEvent.click(download);
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
     const signal = save.mock.calls[0][4] as AbortSignal;
     expect(signal.aborted).toBe(false);
     await act(async () =>
@@ -1091,6 +1098,7 @@ test("a bare file ID resolved to Markdown opens the document from its tile", asy
     a,
     true,
     expect.any(AbortSignal),
+    undefined,
   );
 });
 

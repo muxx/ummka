@@ -104,9 +104,58 @@ function MarkdownSource({ text }: { text: string }) {
   );
 }
 
+function MarkdownDocument({
+  text,
+  language,
+}: {
+  text: string;
+  language: EntryLanguage;
+}) {
+  // Only a closed block on the first line is document metadata. A later rule is Markdown.
+  const front =
+    /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
+      text,
+    );
+  const yaml = front?.[0];
+  return (
+    <>
+      {yaml && (
+        <pre className="media-front-matter">
+          <code>
+            {Array.from(
+              yaml.matchAll(
+                /(?<comment>#[^\n]*)|(?<key>[\w.-]+)(?=:[ \t\r\n])|(?<literal>"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|\b(?:true|false|null|\d+(?:\.\d+)?)\b)|[^\s\w"'#.-]+|[\w.-]+|\s+|./g,
+              ),
+              (match) => {
+                const kind = Object.keys(match.groups ?? {}).find(
+                  (key) => match.groups?.[key] !== undefined,
+                );
+                return kind ? (
+                  <span className={`yaml-${kind}`} key={match.index}>
+                    {match[0]}
+                  </span>
+                ) : (
+                  match[0]
+                );
+              },
+            )}
+          </code>
+        </pre>
+      )}
+      <PublishedPostBody
+        message={text.slice(yaml?.length ?? 0)}
+        locale={language}
+        authorName=""
+        inlineBlocks
+      />
+    </>
+  );
+}
+
 export function MediaDocument({
   read,
   postId,
+  workspace,
   fileId,
   online,
   language,
@@ -114,13 +163,15 @@ export function MediaDocument({
   raw,
 }: {
   read: (
-    postId: string,
+    postId: string | null,
     fileId: string,
     online: boolean,
     signal: AbortSignal,
+    workspace?: number,
   ) => Promise<string>;
-  postId: string;
+  postId: string | null;
   fileId: string;
+  workspace?: number;
   online: boolean;
   language: EntryLanguage;
   format: "md" | "csv";
@@ -130,7 +181,7 @@ export function MediaDocument({
   useEffect(() => {
     const owner = new AbortController();
     setResult(undefined);
-    void read(postId, fileId, online, owner.signal).then(
+    void read(postId, fileId, online, owner.signal, workspace).then(
       (text) => {
         if (!owner.signal.aborted) setResult({ text });
       },
@@ -139,11 +190,12 @@ export function MediaDocument({
       },
     );
     return () => owner.abort();
-  }, [read, postId, fileId, online]);
+  }, [read, postId, fileId, online, workspace]);
   return (
     <section
       key={String(raw)}
       className="media-doc-body"
+      data-table={(format === "csv" && !raw) || undefined}
       aria-label={language === "ru" ? "Содержимое файла" : "File contents"}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need a scroll target even when a document contains no links.
       tabIndex={0}
@@ -168,12 +220,7 @@ export function MediaDocument({
         ) : format === "csv" ? (
           <Csv text={result.text} language={language} />
         ) : (
-          <PublishedPostBody
-            message={result.text}
-            locale={language}
-            authorName=""
-            inlineBlocks
-          />
+          <MarkdownDocument text={result.text} language={language} />
         )}
       </article>
     </section>

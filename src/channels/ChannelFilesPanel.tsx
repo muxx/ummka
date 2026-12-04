@@ -7,6 +7,7 @@ import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFileCard } from "./PublishedAttachments.tsx";
+import { hasFilePreview } from "./post-attachment-cards.ts";
 import { searchCopy } from "./search-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -192,6 +193,18 @@ export function ChannelFilesPanel(props: Props) {
                     }
                     showMessage={showMessage}
                   />
+                  {file.postId && !hasFilePreview(file) && (
+                    <button
+                      className="media-source-message"
+                      type="button"
+                      onClick={(e) => {
+                        if (file.postId)
+                          showMessage(file.postId, e.currentTarget);
+                      }}
+                    >
+                      {language === "ru" ? "К сообщению" : "Go to message"}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

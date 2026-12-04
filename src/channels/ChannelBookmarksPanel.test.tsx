@@ -30,6 +30,7 @@ function fixture() {
     vi.fn<WorkspaceConnection["readChannelBookmarks"]>();
   const account = {
     readChannelBookmarks,
+    readMessageDocument: vi.fn().mockResolvedValue("# Runbook contents"),
     createChannelBookmark:
       vi.fn<WorkspaceConnection["createChannelBookmark"]>(),
     updateChannelBookmark:
@@ -165,7 +166,7 @@ test("server ordering, scoped file preview, restricted files and the installatio
   const details = within(
     await screen.findByRole("dialog", { name: "manual.md" }),
   );
-  await details.findByText("MD");
+  await details.findByRole("heading", { name: "Runbook contents" });
   expect(rows[1].textContent).toContain("text/markdown");
   expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
     channel,

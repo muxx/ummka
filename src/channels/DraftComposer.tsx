@@ -333,7 +333,9 @@ function DraftField({
   const quietId = `${id}-quiet-mention`;
   const resultText =
     feedback && (!pending || answer?.kind === "answered")
-      ? draftActionFeedback(feedback, language)
+      ? feedback.kind === "command" && feedback.delivered
+        ? copy.settlementFailed
+        : draftActionFeedback(feedback, language)
       : "";
   const labelSend = state.message.startsWith("/") ? copy.command : copy.send;
   const fileCopy = composerFileCopy[language];
@@ -735,13 +737,17 @@ function DraftField({
       )}
       {resultText && (
         <div className="draft-feedback">
-          {answer?.kind === "answered" &&
+          {feedback?.kind === "command" &&
+            !feedback.delivered &&
+            answer?.kind === "answered" &&
             answer.result.kind === "executed" &&
             answer.result.response.responseType === "ephemeral" && (
               <small>{copy.onlyYou}</small>
             )}
           <p role="status">{resultText}</p>
-          {answer?.kind === "answered" &&
+          {feedback?.kind === "command" &&
+            !feedback.delivered &&
+            answer?.kind === "answered" &&
             answer.settlement === "storageUnavailable" && (
               <small>{copy.settlementFailed}</small>
             )}
@@ -901,6 +907,7 @@ function DraftField({
         )}
         {!tools.preview && (visibleFiles.length > 0 || files?.notice) && (
           <DraftAttachmentList
+            channelId={editor.location.channelId}
             imageAccount={{
               imageSources: emojiAccount.imageSources,
               lifetime: emojiAccount.lifetime,

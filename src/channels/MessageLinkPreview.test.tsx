@@ -1,3 +1,4 @@
+import "./workspace-dom.test-utils.ts";
 import {
   act,
   cleanup,
@@ -79,10 +80,9 @@ function renderQuote(
     React.ContextType<typeof PermalinkAccount>
   >["connection"],
 ) {
+  const open = vi.fn();
   render(
-    <PublishedLinkNavigation
-      value={{ serverUrl: "https://chat.test", open: vi.fn() }}
-    >
+    <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
       <PermalinkAccount
         value={{
           connection,
@@ -100,6 +100,7 @@ function renderQuote(
       </PermalinkAccount>
     </PublishedLinkNavigation>,
   );
+  return open;
 }
 
 test("reprojecting the same permalink keeps its card mounted and does not issue another read", async () => {
@@ -306,4 +307,25 @@ test("a root deletion before the first source response fences the captured reply
   await act(async () => deliver({ ...source, rootId: parent }));
   expect(read.mock.calls.filter((call) => call[2] === true)).toHaveLength(2);
   expect(screen.queryByText("Private release")).toBeNull();
+});
+
+test("the permalink header and an author's inline link have separate destinations", async () => {
+  const open = renderQuote({
+    readPermalinkPost: vi.fn().mockResolvedValue({
+      ...source,
+      message: "**Release** [notes](https://site.test/notes)",
+    }),
+    readSavedProfiles: vi.fn().mockResolvedValue({ profiles: {} }),
+    readVisibleProfiles: vi.fn().mockResolvedValue([]),
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+  });
+  const title = await screen.findByText("Release");
+  expect(title.tagName).toBe("STRONG");
+  expect(title.closest("a")).toBeNull();
+  fireEvent.click(screen.getByText("notes"));
+  expect(open.mock.calls[0][0]).toBe("https://site.test/notes");
+  const header = document.querySelector(".quote-author");
+  if (!header) throw Error("Missing quote header");
+  fireEvent.click(header);
+  expect(open.mock.calls[1][0]).toContain(reference.postId);
 });

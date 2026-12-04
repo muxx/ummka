@@ -198,6 +198,7 @@ async function checkResources() {
     return;
   }
   if (scenario === "workspace-back") {
+    await fixtureStep("attachment-width", checkAttachmentWidth);
     await checkBrowserAction(ports[0], ports[1]);
     if (import.meta.env.VITE_UMMKA_CHECK_WORKSPACE_BACK !== true)
       await fixtureStep("seed-offline-registry", seedRegistry);

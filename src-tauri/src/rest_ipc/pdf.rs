@@ -34,8 +34,7 @@ impl Drop for OpenDocument {
 }
 
 impl OpenDocument {
-    fn new(document: Document, pages: i32, session: &Session) -> Self {
-        let lifetime = session.lifetime.child_token();
+    fn new(document: Document, pages: i32, lifetime: CancellationToken) -> Self {
         let native = Arc::new(Mutex::new(Some(document)));
         let end = lifetime.clone();
         let retained = native.clone();
@@ -89,25 +88,51 @@ pub(crate) async fn open_cached_pdf<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     file_id: String,
+    workspace: Option<ResourceId>,
 ) -> Result<OpenResult, PdfError> {
-    if !is_mattermost_id(&file_id) {
+    if workspace.is_none() && !is_mattermost_id(&file_id) {
         return Err(PdfError::Invalid);
     }
     let owner = session(&webview, rid)?;
     let sessions = webview.state::<AccountSessions>();
-    let file = owner
-        .with_history(&sessions, move |view| Ok(view.open_original(&file_id)))
-        .await?
-        .map_err(|error| match error {
-            OriginalError::History(crate::history::HistoryError::StaleOwner)
-            | OriginalError::Cancelled => PdfError::Closed,
-            _ => PdfError::Storage,
-        })?
-        .ok_or(PdfError::Missing)?;
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    let selected = workspace
+        .map(|rid| uuid::Uuid::parse_str(&file_id).map(|id| (rid, id)))
+        .transpose()
+        .map_err(|_| PdfError::Invalid)?;
+    let cached = async {
+        owner
+            .with_history(&sessions, move |view| Ok(view.open_original(&file_id)))
+            .await?
+            .map_err(|error| match error {
+                OriginalError::History(crate::history::HistoryError::StaleOwner)
+                | OriginalError::Cancelled => PdfError::Closed,
+                _ => PdfError::Storage,
+            })?
+            .ok_or(PdfError::Missing)
+    };
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    let (file, lifetime) = if let Some((workspace, id)) = selected {
+        let (doc, grant) = super::draft_files::image_selection(&owner, workspace, id)
+            .map_err(|_| PdfError::Missing)?;
+        let dir = webview
+            .path()
+            .app_cache_dir()
+            .map_err(|_| PdfError::Storage)?;
+        let file = tokio::select! {
+            biased; _ = grant.cancelled() => return Err(PdfError::Closed),
+            result = super::draft_image::seekable(&doc, &dir, 256 * 1024 * 1024) => result.map_err(|e| if e == tauri::http::StatusCode::PAYLOAD_TOO_LARGE {PdfError::Size} else {PdfError::Storage})?,
+        };
+        (file, grant)
+    } else {
+        (cached.await?, owner.lifetime.child_token())
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    let (file, lifetime) = (cached.await?, owner.lifetime.child_token());
     let (native, pages) = tauri::async_runtime::spawn_blocking(move || Document::open(file))
         .await
         .map_err(|_| PdfError::Storage)??;
-    let document = OpenDocument::new(native, pages, &owner);
+    let document = OpenDocument::new(native, pages, lifetime);
     document.check(&owner, &sessions).await?;
     let id = owner.open_resources()?.add(document);
     Ok(OpenResult {

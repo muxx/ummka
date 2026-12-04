@@ -23,6 +23,8 @@ pub(crate) enum RasterSource {
     Draft {
         workspace: u32,
         file: uuid::Uuid,
+        #[serde(default)]
+        preview: bool,
     },
     Attachment {
         request: ImageRequest,
@@ -39,7 +41,7 @@ pub(crate) enum RasterSource {
 }
 pub(super) enum Raster {
     #[cfg(any(target_os = "macos", target_os = "android"))]
-    Draft(Arc<crate::device_document::SelectedDocument>),
+    Draft(Arc<crate::device_document::SelectedDocument>, bool),
     Attachment(ImageRequest),
     #[cfg(any(target_os = "macos", target_os = "android"))]
     Card {
@@ -58,11 +60,15 @@ impl RasterSource {
         let invalid = ExchangeError::InvalidExchangeState;
         match self {
             #[cfg(any(target_os = "macos", target_os = "android"))]
-            Self::Draft { workspace, file } => {
+            Self::Draft {
+                workspace,
+                file,
+                preview,
+            } => {
                 let (source, lifetime) =
                     super::draft_files::image_selection(owner, workspace, file)
                         .map_err(|_| invalid)?;
-                Ok((Raster::Draft(source), lifetime))
+                Ok((Raster::Draft(source, preview), lifetime))
             }
             Self::Attachment { request } => {
                 if !crate::rest::is_mattermost_id(&request.file_id)
@@ -146,11 +152,12 @@ impl Raster {
         use StatusCode as S;
         let (width, height, pixels, info) = match self {
             #[cfg(any(target_os = "macos", target_os = "android"))]
-            Self::Draft(source) => {
-                let frame = super::draft_image::thumbnail(
+            Self::Draft(source, preview) => {
+                let frame = super::draft_image::raster(
                     source,
                     cache_dir.ok_or(S::INTERNAL_SERVER_ERROR)?,
                     cancel,
+                    *preview,
                 )
                 .await?;
                 (frame.0, frame.1, frame.2, None)
@@ -205,7 +212,7 @@ impl Raster {
         // Ownership may change while the validated pixels are being encoded.
         match self {
             #[cfg(any(target_os = "macos", target_os = "android"))]
-            Self::Draft(_) => (),
+            Self::Draft(..) => (),
             Self::Attachment(_) => http
                 .original_cache(sessions)
                 .await

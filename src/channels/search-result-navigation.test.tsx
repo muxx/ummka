@@ -513,7 +513,7 @@ test("opens the PDF on the published card addressed from file search and returns
   card.focus();
   fireEvent.click(card);
   await screen.findByRole("document", { name: /Pages of “first.pdf”/u });
-  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile);
+  expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile, undefined);
   expect(acquire).not.toHaveBeenCalled();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "first.pdf" })).toBeNull();
@@ -4008,7 +4008,9 @@ test("opens scoped files from channel info and returns from the message to the s
   const bookmarkDetails = await screen.findByRole("dialog", {
     name: "bookmark.pdf",
   });
-  expect(within(bookmarkDetails).getByText("0 B, empty file")).toBeTruthy();
+  expect(
+    within(bookmarkDetails).getByRole("heading", { name: "bookmark.pdf" }),
+  ).toBeTruthy();
   expect(
     within(bookmarkDetails).queryByRole("button", { name: "Go to message" }),
   ).toBeNull();

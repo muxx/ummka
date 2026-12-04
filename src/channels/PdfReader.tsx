@@ -31,7 +31,9 @@ type Props = {
   download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
   fileId: string;
-  postId: string;
+  postId: string | null;
+  workspace?: number;
+  sourceMessage?: import("react").ReactNode;
   name: string;
   author: string;
   context: string;
@@ -77,6 +79,8 @@ export function PdfReader({
   online,
   fileId,
   postId,
+  sourceMessage,
+  workspace,
   name,
   author,
   context,
@@ -114,6 +118,10 @@ export function PdfReader({
     currentlyOnline.current = online;
   }, [online]);
   useEffect(() => {
+    if (workspace !== undefined) {
+      setState({ status: "ready" });
+      return;
+    }
     let live = true,
       initial = true;
     let handle: ReturnType<ReaderConnection["observeOriginal"]>;
@@ -150,7 +158,7 @@ export function PdfReader({
       controller.current?.abort();
       subscriber.current = null;
     };
-  }, [connection, fileId]);
+  }, [connection, fileId, workspace]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry opens a new native document for the same ready file.
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -158,7 +166,7 @@ export function PdfReader({
     let current: PdfDocument | undefined;
     setFailure(null);
     void connection
-      .openCachedPdf(fileId)
+      .openCachedPdf(fileId, workspace)
       .then(async (doc) => {
         if (!live) {
           await doc.close();
@@ -175,7 +183,7 @@ export function PdfReader({
       setOpened(null);
       if (current) void current.close().catch(() => {});
     };
-  }, [connection, fileId, state.status, attempt]);
+  }, [connection, fileId, state.status, attempt, workspace]);
   const failedPage = useCallback(
     (error: unknown) => setFailure(problem(error)),
     [],
@@ -183,8 +191,10 @@ export function PdfReader({
   useEffect(() => {
     if (state.status === "closed" || failure === "closed") closeSelection();
   }, [state.status, failure]);
-  const save = connection.saveCachedAttachment,
-    show = connection.openOriginalInViewer;
+  const save =
+      workspace === undefined ? connection.saveCachedAttachment : undefined,
+    show =
+      workspace === undefined ? connection.openOriginalInViewer : undefined;
   const hasAction = Boolean(save || show);
   async function systemAction() {
     if (controller.current) return;
@@ -316,6 +326,7 @@ export function PdfReader({
       >
         <div className="pdf-title-row">
           <h2 id={heading}>{name}</h2>
+          {sourceMessage}
           {visible && systemButton(false)}
           {download && !save && (
             <MediaSave name={name} language={language} save={download} />

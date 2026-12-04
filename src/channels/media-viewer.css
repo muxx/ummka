@@ -464,3 +464,68 @@
   height: 100%;
   object-fit: contain;
 }
+
+:root:has(.channels-frame[data-macos-overlay])
+  .media-viewer
+  :is(.media-header, .pdf-title-row) {
+  padding-left: max(80px, env(safe-area-inset-left));
+}
+.media-doc-body[data-table] {
+  padding: clamp(10px, 2vw, 28px);
+}
+.media-doc-body[data-table] .media-paper {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  padding: 0;
+  overflow: visible;
+}
+.media-doc-body[data-table] td {
+  max-width: 52ch;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.media-doc-body[data-table] table {
+  width: 100%;
+}
+.media-front-matter {
+  background: var(--surface);
+  padding: 12px 16px;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+.media-front-matter .yaml-key {
+  color: var(--link);
+}
+.media-front-matter .yaml-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+.media-front-matter .yaml-literal {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.media-source-message {
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--link);
+  background: transparent;
+  padding: 4px 8px;
+  border: 0;
+  cursor: pointer;
+}
+.media-source-message:hover {
+  text-decoration: underline;
+}
+.media-gallery .media-source-message {
+  color: inherit;
+}
+.media-paper .media-front-matter {
+  margin-block-end: 1.25em;
+}
+
+.pdf-reader.media-viewer .pdf-title-row .media-source-message {
+  width: auto;
+  flex-shrink: 0;
+}

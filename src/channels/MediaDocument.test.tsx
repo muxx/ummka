@@ -75,3 +75,26 @@ test("restoring download permission offers a new action after cancelling the old
   view.rerender(content(true));
   expect(button().hasAttribute("disabled")).toBe(false);
 });
+
+test("front matter retains its original lines and highlights YAML only at the start", async () => {
+  const yaml = "\uFEFF---\r\nservice:\r\n  enabled: true # active\r\n...\r\n";
+  const source = yaml + "# Notes\n\n---\n\nBody";
+  const props = {
+    read: vi.fn().mockResolvedValue(source),
+    postId: "p",
+    fileId: "f",
+    format: "md" as const,
+    language: "en" as const,
+    online: true,
+  };
+  const view = render(<MediaDocument {...props} raw={false} />);
+  await within(view.container).findByRole("heading", { name: "Notes" });
+  const block = view.container.querySelector(".media-front-matter");
+  expect(block?.textContent).toBe(yaml);
+  expect(block?.querySelector(".yaml-literal")?.textContent).toBe("true");
+  expect(block?.querySelector(".yaml-comment")?.textContent).toBe("# active\r");
+  expect(view.container.querySelectorAll("hr")).toHaveLength(1);
+  view.rerender(<MediaDocument {...props} raw />);
+  expect(view.container.querySelector("pre")?.textContent).toBe(source);
+  expect(props.read).toHaveBeenCalledOnce();
+});

@@ -1,6 +1,7 @@
 import {
   type RefObject,
   useCallback,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import type { MentionConfirmation } from "./DraftPostConfirmation.tsx";
 import type { ActionFeedback } from "./draft-action-feedback.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
+import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import {
   prepareVisiblePost,
   type VisiblePostContext,
@@ -56,6 +58,7 @@ export function useDraftSend(
   sessionIssue: (issue: "unauthorized") => void,
   report: (error: unknown) => void,
 ) {
+  const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
   const [busy, setBusy] = useState(false);
@@ -161,7 +164,7 @@ export function useDraftSend(
           signal,
         );
         if (!signal.aborted) {
-          setFeedback(answer);
+          present(answer);
           await editor.refresh();
         }
         return;
@@ -185,6 +188,23 @@ export function useDraftSend(
     } finally {
       if (!action.confirmPost) finish(controller);
     }
+  }
+  function present(feedback: ActionFeedback) {
+    if (
+      personal &&
+      feedback.kind === "command" &&
+      feedback.answer.kind === "answered" &&
+      feedback.answer.result.kind === "executed"
+    ) {
+      const response = feedback.answer.result.response;
+      if (response.responseType === "ephemeral" && response.text) {
+        personal.add(editor.location, response.text);
+        if (feedback.answer.settlement === "storageUnavailable")
+          setFeedback({ ...feedback, delivered: true });
+        return;
+      }
+    }
+    setFeedback(feedback);
   }
   async function resolveAttempt(
     action: PendingCommandAction,
@@ -218,7 +238,7 @@ export function useDraftSend(
         action,
       );
       if (!signal.aborted) {
-        setFeedback(result);
+        present(result);
         if (
           result.kind === "command" &&
           result.answer.kind === "answered" &&

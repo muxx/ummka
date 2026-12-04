@@ -22,19 +22,11 @@ export const attachmentCopy = {
     details: "File details",
     inThread: "thread in",
     onServer: "details on server",
-    emptySize: "0 B, empty file",
-    name: "Name",
     close: "Close",
     archived: "Archived",
-    type: "Type",
-    size: "Size",
-    dimensions: "Image",
     pending: "Getting file details",
-    offlineTitle: "File details aren’t saved",
-    idleTitle: "Details haven’t been fetched",
     idle: "The request was cancelled. You can fetch the details again.",
     ready: "You’re online. You can fetch the file details.",
-    serverDetail: "The server will return the name and size.",
     cancel: "Cancel request",
     denied: "You don’t have access to this file.",
     gone: "The message or file is no longer on the server.",
@@ -58,19 +50,11 @@ export const attachmentCopy = {
     details: "Сведения о файле",
     inThread: "тред в",
     onServer: "сведения на сервере",
-    emptySize: "0 Б, файл пустой",
-    name: "Имя",
     close: "Закрыть",
     archived: "В архиве",
-    type: "Тип",
-    size: "Размер",
-    dimensions: "Изображение",
     pending: "Получаем сведения о файле",
-    offlineTitle: "Сведения о файле не сохранены",
-    idleTitle: "Сведения о файле не получены",
     idle: "Запрос отменён. Получить сведения можно снова.",
     ready: "Связь есть — сведения можно получить.",
-    serverDetail: "Сервер пришлёт имя и размер.",
     cancel: "Отменить запрос",
     denied: "Нет доступа к файлу.",
     gone: "Сообщение или файл удалили на сервере.",
@@ -121,6 +105,10 @@ export function textFormat(file: PublishedFile) {
   if (ext === "md" || ext === "csv") return ext;
   if (file.mimeType === "text/markdown") return "md";
   if (file.mimeType === "text/csv") return "csv";
+}
+
+export function hasFilePreview(file: PublishedFile) {
+  return isPicture(file) || isReadablePdf(file) || Boolean(textFormat(file));
 }
 
 export function attachmentName(

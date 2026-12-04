@@ -6,7 +6,7 @@ import type { AttachmentImageRequest } from "./attachment-image.ts";
 import { messageMediaOperation } from "./message-media-operation.ts";
 
 export type ImageTarget =
-  | { kind: "draft"; workspace: number; file: string }
+  | { kind: "draft"; workspace: number; file: string; preview?: boolean }
   | { kind: "team" | "profile"; id: string; version: number }
   | { kind: "emoji"; id: string }
   | { kind: "attachment"; request: AttachmentImageRequest }
@@ -67,7 +67,12 @@ export function accountImageSources(
     const { kind } = source;
     switch (kind) {
       case "draft":
-        return { kind, workspace: source.workspace, file: source.file };
+        return {
+          kind,
+          workspace: source.workspace,
+          file: source.file,
+          preview: source.preview,
+        };
       case "team":
       case "profile":
         return { kind, id: source.id, version: source.version };

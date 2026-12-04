@@ -39,6 +39,10 @@ import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { postFileIds } from "./own-post-presentation.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import {
+  AttachmentPreview,
+  AttachmentWindow,
+} from "./PublishedAttachments.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
@@ -445,6 +449,7 @@ export function OwnPostInlineEditor({
                 <RetainedFile
                   key={id}
                   id={id}
+                  post={form.post}
                   file={metadata.find((item) => item.id === id)}
                   language={language}
                   remove={
@@ -480,6 +485,7 @@ export function OwnPostInlineEditor({
           )}
           {!previewing && files && fileView && (
             <DraftAttachmentList
+              channelId={form.post.channelId}
               language={language}
               thread={form.surface === "thread"}
               online={
@@ -596,6 +602,7 @@ export function OwnPostInlineEditor({
 }
 
 function RetainedFile({
+  post,
   id,
   file,
   language,
@@ -603,11 +610,17 @@ function RetainedFile({
   disabled,
 }: {
   id: string;
+  post: LocalPost;
   file: ReceivedFile | undefined;
   language: EntryLanguage;
   remove?: (button: HTMLButtonElement) => void;
   disabled: boolean;
 }) {
+  const pane = useContext(AttachmentWindow);
+  const row = useId();
+  const close = pane?.close;
+  useLayoutEffect(() => () => close?.(row), [close, row]);
+  const selected = pane?.selected?.row === row ? pane.selected : undefined;
   const name = file?.name ?? ownPublishedPostCopy[language].file;
   return (
     <li
@@ -619,12 +632,36 @@ function RetainedFile({
           name={file?.mimeType?.startsWith("image/") ? "image" : "document"}
         />
       </span>
-      <div className="draft-attachment__name" dir="auto">
+      <button
+        type="button"
+        className="draft-attachment__name"
+        dir="auto"
+        onClick={(e) => pane?.open(row, id, e.currentTarget)}
+      >
         <span>{name}</span>
         {file?.size !== undefined && (
           <small>{draftFileSize(String(file.size), language)}</small>
         )}
-      </div>
+      </button>
+      {selected && pane && (
+        <AttachmentPreview
+          file={file ?? { id }}
+          postId={post.id}
+          selection={selected}
+          window={pane}
+          fallback={name}
+          language={language}
+          read={async (signal) => {
+            const files = await pane.connection.readPostFiles(
+              post.channelId,
+              post.id,
+              signal,
+            );
+            const found = files.find((item) => item.id === id);
+            return found ? { file: found, postId: post.id } : null;
+          }}
+        />
+      )}
       {remove && (
         <button
           type="button"

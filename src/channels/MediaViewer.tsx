@@ -171,13 +171,16 @@ export type GalleryStep = {
 export function ImageStage({
   children,
   step,
+  close,
   language,
 }: {
   children: ReactNode;
   step?: GalleryStep;
+  close: () => void;
   language: EntryLanguage;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
     const change = step?.[direction];
     if (!change) return false;
@@ -216,11 +219,28 @@ export function ImageStage({
       );
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
+    const outside = (x: number, y: number) => {
+      const bounds = box.querySelector("img")?.getBoundingClientRect();
+      return (
+        bounds &&
+        (x < bounds.left ||
+          x > bounds.right ||
+          y < bounds.top ||
+          y > bounds.bottom)
+      );
+    };
+    let background = false;
     const down = (e: PointerEvent) => {
-      if (e.button !== 0 || !box.querySelector("img")) return;
+      if (
+        e.button !== 0 ||
+        (e.target instanceof Element && e.target.closest("button, a"))
+      )
+        return;
       box.setPointerCapture(e.pointerId);
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 1) {
+        background =
+          !box.querySelector("img") || Boolean(outside(e.clientX, e.clientY));
         startX = e.clientX;
         startY = e.clientY;
         pinched = false;
@@ -234,6 +254,8 @@ export function ImageStage({
     const move = (e: PointerEvent) => {
       const last = points.get(e.pointerId);
       if (!last) return;
+      if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 10)
+        background = false;
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 2 && startDistance) {
         scale = Math.min(
@@ -254,6 +276,13 @@ export function ImageStage({
       if (scale === 1 && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
         navigate(dx < 0 ? "next" : "previous");
       } else if (Math.hypot(dx, dy) < 10) {
+        if (
+          background &&
+          (!box.querySelector("img") || outside(e.clientX, e.clientY))
+        ) {
+          dismiss();
+          return;
+        }
         const now = performance.now();
         if (now - lastTap < 350) {
           scale = scale > 1 ? 1 : 2;

@@ -1043,6 +1043,11 @@ function ThreadContent({
           )}
           {outgoing.localNotice}
           <TimelineDays
+            privatePlace={
+              !deletedRoot && !inaccessible && state.down.status === "end"
+                ? { channelId: post.channelId, rootId: reader.rootId }
+                : undefined
+            }
             surface="thread"
             messages={deletedRoot ? [] : [...liveRows, ...outgoing.afterGap]}
             locale={locale}

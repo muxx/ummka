@@ -1614,7 +1614,7 @@ export async function openAccountRestConnection(
     presence,
     ...(isAndroid && {
       openOriginalInViewer(
-        postId: string,
+        postId: string | null,
         fileId: string,
         signal?: AbortSignal,
       ) {
@@ -1734,37 +1734,44 @@ export async function openAccountRestConnection(
     observeOriginal: originals.observe,
     acquireOriginal,
     readMessageDocument(
-      postId: string,
+      postId: string | null,
       fileId: string,
       online: boolean,
       signal: AbortSignal,
+      workspace?: number,
     ) {
       accountLifetime.signal.throwIfAborted();
       return withAbortSignals([signal, accountLifetime.signal], (active) =>
         messageMediaOperation<string>(
           rid,
           "read_message_document",
-          { postId, fileId, online },
+          { postId, fileId, online, workspace },
           active,
         ),
       );
     },
     saveMessageFile(
-      postId: string,
+      postId: string | null,
       fileId: string,
       name: string,
       online: boolean,
       signal?: AbortSignal,
+      workspace?: number,
     ) {
       const owners = signal
         ? [signal, accountLifetime.signal]
         : [accountLifetime.signal];
       return withAbortSignals(owners, async (active) => {
-        if (isAndroid)
+        if (isAndroid || workspace !== undefined)
           return messageMediaOperation<void>(
             rid,
             "save_message_media",
-            { source: { kind: "attachment", postId, fileId } },
+            {
+              source:
+                workspace === undefined
+                  ? { kind: "attachment", postId, fileId }
+                  : { kind: "selected", workspace, file: fileId },
+            },
             active,
           );
         return online
@@ -3122,8 +3129,8 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    openCachedPdf(fileId: string) {
-      return openCachedPdf(rid, fileId, readWhileOpen);
+    openCachedPdf(fileId: string, workspace?: number) {
+      return openCachedPdf(rid, fileId, readWhileOpen, workspace);
     },
     async readPermalinkPost(
       channelId: string,

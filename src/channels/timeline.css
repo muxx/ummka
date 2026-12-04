@@ -577,3 +577,16 @@
     border-radius: 22px;
   }
 }
+
+.private-system-message {
+  color: var(--muted);
+}
+.private-system-message header {
+  flex-wrap: wrap;
+}
+.private-system-message header small {
+  white-space: nowrap;
+}
+.private-system-message .published-post {
+  color: var(--muted);
+}

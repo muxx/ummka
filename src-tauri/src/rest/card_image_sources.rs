@@ -460,7 +460,7 @@ fn post_images(
                     };
                     Some((
                         url,
-                        (dimension("width") - 80.0).hypot(dimension("height") - 80.0),
+                        (dimension("width") - 900.0).hypot(dimension("height") - 640.0),
                     ))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1))

@@ -10,6 +10,7 @@ import type {
 } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
   MediaPreferences,
   PostImageDisclosure,
@@ -19,6 +20,8 @@ import {
   PublishedCardImage,
   type useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
+import { PublishedMentionChannel } from "./PublishedMention.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import {
   PublishedLinkNavigation,
   PublishedPostLink,
@@ -26,7 +29,6 @@ import {
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
-import { publishedPostSummary } from "./published-post-summary.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./message-link-preview.css";
 
@@ -230,21 +232,32 @@ function Permalink({
           </span>
           {quoted.author}{" "}
           <time dateTime={new Date(quoted.post.createAt).toISOString()}>
-            {new Date(quoted.post.createAt).toLocaleTimeString(language, {
+            {new Date(quoted.post.createAt).toLocaleString(language, {
+              day: "numeric",
+              month: "short",
               hour: "numeric",
               hourCycle,
               minute: "2-digit",
             })}
           </time>
         </span>
-        <span className="quote-text">{publishedPostSummary(quoted.post)}</span>
-        {reference.channelName && (
-          <small>
-            {language === "ru" ? "Видно участникам" : "Visible to members of"} ~
-            {reference.channelName}
-          </small>
-        )}
       </PublishedPostLink>
+      <PublishedMentionChannel channelId={reference.channelId}>
+        <PostBodyDisclosure locale={language} maxHeight={110}>
+          <PublishedPostBody
+            source={quoted.post}
+            message={quoted.post.message}
+            locale={language}
+            authorName={quoted.author}
+          />
+        </PostBodyDisclosure>
+      </PublishedMentionChannel>
+      {reference.channelName && (
+        <small>
+          {language === "ru" ? "Видно участникам" : "Visible to members of"} ~
+          {reference.channelName}
+        </small>
+      )}
     </div>
   );
 }

@@ -6,7 +6,7 @@ type Command = Awaited<ReturnType<WorkspaceConnection["submitDraftCommand"]>>;
 type Reaction = Awaited<ReturnType<typeof submitChannelReaction>>;
 export type ActionFeedback =
   | { kind: "search" }
-  | { kind: "command"; answer: Command }
+  | { kind: "command"; answer: Command; delivered?: true }
   | { kind: "changedPendingCommand"; action: "edit" | "clear" }
   | { kind: "reaction"; answer: Reaction; emoji: string }
   | { kind: "localCommand"; trigger: string }

@@ -1,12 +1,12 @@
 import {
   type RefObject,
+  useContext,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type {
   ImageSources,
@@ -25,7 +25,11 @@ import {
   type DraftNotice,
   isFileTransferring,
 } from "./composer-file-workspace.ts";
-import { attachmentCopy } from "./post-attachment-cards.ts";
+import {
+  AttachmentPreview,
+  AttachmentWindow,
+} from "./PublishedAttachments.tsx";
+import type { PublishedFile } from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
@@ -218,20 +222,14 @@ function AttachmentTile({
       data-thumbnail={(Boolean(imageAccount) && image) || undefined}
       data-state={active ? "uploading" : failed ? "failed" : "ready"}
     >
-      {unknown ? (
-        <span className="draft-attachment__name" aria-describedby={status}>
-          {content}
-        </span>
-      ) : (
-        <button
-          className="draft-attachment__name"
-          type="button"
-          aria-describedby={description ? status : undefined}
-          onClick={(event) => open(event.currentTarget)}
-        >
-          {content}
-        </button>
-      )}
+      <button
+        className="draft-attachment__name"
+        type="button"
+        aria-describedby={description ? status : undefined}
+        onClick={(event) => open(event.currentTarget)}
+      >
+        {content}
+      </button>
       <button
         ref={close}
         className="draft-attachment__remove"
@@ -308,96 +306,9 @@ function AttachmentTile({
   );
 }
 
-function DraftFileDetails({
-  file,
-  language,
-  from,
-  close,
-}: {
-  file: DraftAttachment;
-  language: EntryLanguage;
-  from: HTMLButtonElement;
-  close: () => void;
-}) {
-  const text = attachmentCopy[language];
-  const heading = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const modal = dialog.current;
-    if (!modal) return;
-    modal.showModal();
-    closeButton.current?.focus({ preventScroll: true });
-    return () => {
-      modal.close();
-      if (from.isConnected) from.focus({ preventScroll: true });
-    };
-  }, [from]);
-  const selected = "upload" in file ? file : null;
-  const name =
-    "upload" in file
-      ? draftFileName(file)
-      : (file.name ?? composerFileCopy[language].unknownName);
-  const size =
-    "upload" in file
-      ? file.upload.kind === "ready"
-        ? file.upload.size
-        : file.document.size
-      : file.size === null
-        ? null
-        : String(file.size);
-  const type =
-    /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ??
-    selected?.document.mimeType;
-  return (
-    <WindowDialog
-      presentation="screen"
-      className="attachment-details modal-layout draft-file-details"
-      ref={dialog}
-      aria-labelledby={heading}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
-      <header>
-        <h2 id={heading}>{name}</h2>
-        <button
-          ref={closeButton}
-          type="button"
-          aria-label={text.close}
-          onClick={close}
-        >
-          <DraftFileIcon name="close" />
-        </button>
-      </header>
-      <section
-        className="modal-scroll attachment-body"
-        aria-label={text.details}
-      >
-        <dl>
-          <dt>{text.name}</dt>
-          <dd>{name}</dd>
-          {size !== null && (
-            <>
-              <dt>{text.size}</dt>
-              <dd>{draftFileSize(size, language)}</dd>
-            </>
-          )}
-          {type && (
-            <>
-              <dt>{text.type}</dt>
-              <dd>{type}</dd>
-            </>
-          )}
-        </dl>
-      </section>
-    </WindowDialog>
-  );
-}
-
 type Props<File extends DraftAttachment> = {
   imageAccount?: ImageAccount;
+  channelId: string;
   language: EntryLanguage;
   thread: boolean;
   online: boolean;
@@ -412,6 +323,7 @@ type Props<File extends DraftAttachment> = {
 
 export function DraftAttachmentList<File extends DraftAttachment>({
   imageAccount,
+  channelId,
   language,
   thread,
   online,
@@ -425,11 +337,29 @@ export function DraftAttachmentList<File extends DraftAttachment>({
 }: Props<File>) {
   const label = composerFileCopy[language];
   const list = useRef<HTMLUListElement>(null);
-  const [detail, setDetail] = useState<{
-    id: string;
-    button: HTMLButtonElement;
-  } | null>(null);
-  const selected = detail && files.find(({ id }) => id === detail.id);
+  const pane = useContext(AttachmentWindow);
+  const row = useId();
+  const close = pane?.close;
+  useLayoutEffect(() => () => close?.(row), [close, row]);
+  const detail = pane?.selected?.row === row ? pane.selected : null;
+  const selected = detail && files.find(({ id }) => id === detail.fileId);
+  const ready =
+    selected && "upload" in selected && selected.upload.kind === "ready"
+      ? selected.upload
+      : undefined;
+  const workspace =
+    selected && "upload" in selected && !ready ? selected.workspace : undefined;
+  const preview: PublishedFile | undefined = selected
+    ? {
+        id: ready?.id ?? selected.id,
+        name:
+          ("upload" in selected ? draftFileName(selected) : selected.name) ??
+          undefined,
+        mimeType:
+          ("upload" in selected ? selected.document.mimeType : undefined) ??
+          undefined,
+      }
+    : undefined;
   return (
     <>
       {notice && (
@@ -446,14 +376,23 @@ export function DraftAttachmentList<File extends DraftAttachment>({
         >
           {files.map((file, index) => (
             <AttachmentTile
-              imageAccount={imageAccount}
+              imageAccount={
+                imageAccount ??
+                (pane?.connection.imageSources && pane.connection.lifetime
+                  ? {
+                      imageSources: pane.connection.imageSources,
+                      lifetime: pane.connection.lifetime,
+                      online: pane.online,
+                    }
+                  : undefined)
+              }
               key={file.id}
               file={file}
               language={language}
               online={online}
               disabled={disabled}
               holdId={holdId}
-              open={(button) => setDetail({ id: file.id, button })}
+              open={(button) => pane?.open(row, file.id, button)}
               remove={async (trigger) => {
                 const input = field.current;
                 const restore = document.activeElement === trigger;
@@ -483,12 +422,23 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           ))}
         </ul>
       )}
-      {detail && selected && (
-        <DraftFileDetails
-          file={selected}
-          from={detail.button}
+      {pane && detail && preview && (
+        <AttachmentPreview
+          key={detail.fileId}
+          file={preview}
+          workspace={workspace}
+          postId={null}
           language={language}
-          close={() => setDetail(null)}
+          fallback={label.unknownName}
+          read={async (signal) =>
+            (await pane.connection.readChannelFile?.(
+              channelId,
+              preview.id,
+              signal,
+            )) ?? null
+          }
+          selection={detail}
+          window={pane}
         />
       )}
     </>
