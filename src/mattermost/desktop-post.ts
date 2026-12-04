@@ -42,11 +42,6 @@ export async function prepareDesktopPost(
     !isMattermostId(post.userId)
   )
     return;
-  if (
-    (!collapsed || !change.rootId) &&
-    post.createAt <= (membership.lastViewedAt ?? 0)
-  )
-    return;
   const props: Record<string, unknown> = { ...post.props };
   if (post.userId === userId && props.from_webhook !== "true") return;
   if (
@@ -55,6 +50,12 @@ export async function prepareDesktopPost(
   )
     return;
   const force = Boolean(props.force_notification);
+  if (
+    !force &&
+    (!collapsed || !change.rootId) &&
+    post.createAt <= (membership.lastViewedAt ?? 0)
+  )
+    return;
   const oldServer = reply.raw.headers.get("x-version-id")?.startsWith("10.10.");
   if (!force && !oldServer && props.silent_notification === true) return;
   const users = new UsersApi(config);

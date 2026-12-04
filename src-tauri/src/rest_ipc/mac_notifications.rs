@@ -8,6 +8,12 @@ use tokio::sync::oneshot;
 
 type Reply = extern "C" fn(*mut c_void, bool);
 unsafe extern "C" {
+    fn ummka_delivered_threads(
+        server: *const c_char,
+        user: *const c_char,
+        context: *mut c_void,
+        reply: extern "C" fn(*mut c_void, *const c_char),
+    );
     fn ummka_install_notifications(
         open: extern "C" fn(*const c_char, *const c_char, *const c_char),
     );
@@ -82,6 +88,43 @@ pub(crate) async fn authorize_mac_notifications() -> Result<bool, &'static str> 
         return Ok(false);
     }
     result(|context, reply| unsafe { ummka_authorize_notifications(context, reply) }).await
+}
+
+#[tauri::command]
+pub(crate) async fn delivered_mac_threads<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<Value, &'static str> {
+    let session = session(&webview, rid).map_err(|_| "unknown_connection")?;
+    let owner = session.http.account().ok_or("unsigned_connection")?;
+    if APP.get().is_none() {
+        return Ok(json!([]));
+    }
+    let server = CString::new(owner.installation()).map_err(|_| "invalid_account")?;
+    let user = CString::new(owner.user_id()).map_err(|_| "invalid_account")?;
+    let (send, receive) = oneshot::channel::<Result<Value, &'static str>>();
+    extern "C" fn complete_threads(context: *mut c_void, raw: *const c_char) {
+        // The native callback returns once, while its UTF-8 buffer is alive.
+        let sender = unsafe {
+            Box::from_raw(context.cast::<oneshot::Sender<Result<Value, &'static str>>>())
+        };
+        let result = if raw.is_null() {
+            Err("invalid_notification_list")
+        } else {
+            serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes())
+                .map_err(|_| "invalid_notification_list")
+        };
+        let _ = sender.send(result);
+    }
+    unsafe {
+        ummka_delivered_threads(
+            server.as_ptr(),
+            user.as_ptr(),
+            Box::into_raw(Box::new(send)).cast(),
+            complete_threads,
+        )
+    };
+    receive.await.map_err(|_| "notification_cancelled")?
 }
 
 #[derive(Deserialize)]

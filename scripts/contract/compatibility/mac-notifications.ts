@@ -65,6 +65,17 @@ export async function checkMacNotifications(
   );
   assert.equal(card?.postId, post.id);
   assert.ok(card?.body.includes("macOS delivery"));
+  const membership = { channelId, userId: "me" };
+  await signed.updateChannelNotifyProps({
+    ...membership,
+    channelNotifyProps: { markUnread: "mention" },
+  });
+  assert.ok((await unread.read(delta, signal)).mentions < after.mentions);
+  await signed.updateChannelNotifyProps({
+    ...membership,
+    channelNotifyProps: { markUnread: "all" },
+  });
+  assert.equal((await unread.read(delta, signal)).mentions, after.mentions);
   await view();
   const final = await unread.read(delta, signal);
   const member = await signed.getChannelMember({ channelId, userId: "me" });

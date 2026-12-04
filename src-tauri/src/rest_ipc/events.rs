@@ -25,6 +25,10 @@ pub(crate) enum Notice {
         addresses: Vec<PostReactionAddress>,
     },
     OwnChannelMembership(OwnChannelMembership),
+    ChannelMemberUpdated {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+    },
     CollapsePreference {
         collapsed: bool,
     },
@@ -450,6 +454,7 @@ enum Address {
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
     TeamDeparture(String),
+    ChannelMemberUpdated(String),
     CollapsePreference(bool),
     Read(OwnReadChange),
     Draft(OwnDraftChange),
@@ -581,6 +586,12 @@ impl crate::realtime::EventConsumer for WindowSink {
     ) -> Result<Option<Address>, EventConnectionError> {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
+        }
+        if let Some(channel) = event
+            .updated_member_channel(self.account.user_id())
+            .map_err(EventConnectionError::Protocol)?
+        {
+            return Ok(Some(Address::ChannelMemberUpdated(channel)));
         }
         if let Some(collapsed) = event.collapse_preference(self.account.user_id())? {
             return Ok(Some(Address::CollapsePreference(collapsed)));
@@ -720,6 +731,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                     Notice::Reconcile {
                         joined_teams: Some(teams),
                     }
+                }
+                Address::ChannelMemberUpdated(channel_id) => {
+                    Notice::ChannelMemberUpdated { channel_id }
                 }
                 Address::CollapsePreference(collapsed) => Notice::CollapsePreference { collapsed },
                 Address::Read(change) => Notice::OwnReadChange(change),

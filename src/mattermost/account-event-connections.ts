@@ -196,7 +196,7 @@ export function accountEventConnections(listener: AccountEventListener) {
         );
       })
       .catch((error: unknown) => {
-        remove(serverUrl, entry);
+        remove(serverUrl, entry, typeof directoryProblem(error) === "string");
         throw error;
       });
     const entry: Entry = { userId, owner, ready, leases: 0 };

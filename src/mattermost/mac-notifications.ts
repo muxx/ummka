@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { NotificationReadingAddress } from "../channels/use-account-post-observer.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type {
@@ -21,12 +22,16 @@ type Changes = {
   channels: Set<string>;
   threads: boolean;
   full: boolean;
+  reconcileCards: boolean;
+  cleared: ClearFilter[];
   posts: Map<string, Created>;
 };
 const empty = (): Changes => ({
   channels: new Set(),
   threads: false,
   full: false,
+  reconcileCards: false,
+  cleared: [],
   posts: new Map(),
 });
 type ClearFilter = {
@@ -55,9 +60,52 @@ function observeAccount(
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
   const seen = new Set<string>();
   let pending = empty();
+  let processing: Changes | undefined;
   let lastPost = -Infinity;
   let burst = 0;
   let active = false;
+  type Card = NonNullable<
+    Awaited<ReturnType<typeof account.connection.prepareDesktopPost>>
+  >;
+  function cleared(card: Card, filters: ClearFilter[]) {
+    return filters.some(
+      (f) =>
+        (!f.post || f.post === card.postId) &&
+        (!f.channel || f.channel === card.channelId) &&
+        (f.team === undefined || f.team === card.deliveryTeamId) &&
+        (f.thread === undefined || f.thread === card.thread) &&
+        (!f.threadsOnly || Boolean(card.thread)) &&
+        (f.through === undefined ||
+          (!card.force && card.createAt <= f.through)),
+    );
+  }
+  async function reconcileThreads() {
+    type Thread = Parameters<
+      typeof account.connection.readFollowedThreadState
+    >[0];
+    const delivered = await invoke<Thread[]>("delivered_mac_threads", {
+      rid: account.connection.rid,
+    });
+    for (const address of delivered) {
+      signal.throwIfAborted();
+      const scope = { channel: address.channelId, thread: address.rootId };
+      try {
+        const state = await account.connection.readFollowedThreadState(
+          address,
+          signal,
+        );
+        signal.throwIfAborted();
+        dismiss({ ...scope, through: state.lastViewedAt });
+      } catch (error) {
+        if (
+          error instanceof ResponseError &&
+          [403, 404].includes(error.response.status)
+        ) {
+          if (!signal.aborted) dismiss(scope);
+        } else throw error;
+      }
+    }
+  }
   async function flush() {
     active = true;
     try {
@@ -66,6 +114,7 @@ function observeAccount(
         (pending.full || pending.channels.size || pending.threads)
       ) {
         const batch = pending;
+        processing = batch;
         pending = empty();
         try {
           const value = await account.connection.readDesktopUnread(
@@ -76,7 +125,20 @@ function observeAccount(
           );
           signal.throwIfAborted();
           publish(value);
-          if (value.views) dismiss({ views: value.views });
+          if (value.views)
+            void clear(account.serverUrl, account.userId, {
+              views: value.views,
+            }).catch(() =>
+              console.warn("Could not reconcile Mac channel notifications"),
+            );
+          if (batch.full || batch.reconcileCards) {
+            try {
+              await reconcileThreads();
+            } catch {
+              if (!signal.aborted)
+                console.warn("Could not reconcile Mac thread notifications");
+            }
+          }
           for (const change of batch.posts.values()) {
             if (seen.has(change.postId) || !(await authorize())) continue;
             try {
@@ -86,7 +148,12 @@ function observeAccount(
                 signal,
               );
               signal.throwIfAborted();
-              if (!content || reading(content)) continue;
+              if (
+                !content ||
+                reading(content) ||
+                cleared(content, batch.cleared)
+              )
+                continue;
               const delivered = await invoke<boolean>("post_mac_notification", {
                 rid: account.connection.rid,
                 notice: {
@@ -94,9 +161,12 @@ function observeAccount(
                   title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
                 },
               });
-              if (delivered && signal.aborted) {
+              if (
+                delivered &&
+                (signal.aborted || cleared(content, batch.cleared))
+              ) {
                 dismiss({ post: change.postId });
-                return;
+                continue;
               }
               if (delivered) {
                 seen.add(change.postId);
@@ -122,6 +192,7 @@ function observeAccount(
         }
       }
     } finally {
+      processing = undefined;
       active = false;
     }
   }
@@ -129,6 +200,8 @@ function observeAccount(
     if (!active) void flush();
   }
   function dismiss(filter: ClearFilter) {
+    if (pending.posts.size) pending.cleared.push(filter);
+    if (processing?.posts.size) processing.cleared.push(filter);
     void clear(account.serverUrl, account.userId, filter).catch(() =>
       console.warn("Could not clear Mac notifications"),
     );
@@ -186,6 +259,9 @@ function observeAccount(
             });
         }
         break;
+      case "channelMemberUpdated":
+        pending.channels.add(notice.channelId);
+        break;
       case "ownChannelMembership":
         if (notice.change === "left") dismiss({ channel: notice.channelId });
         pending.full = true;
@@ -203,6 +279,7 @@ function observeAccount(
     (channels, threads, viewed) => {
       for (const id of channels) pending.channels.add(id);
       pending.threads ||= threads;
+      pending.reconcileCards ||= threads;
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
           dismiss({ channel: id, through: time, thread: "" });

@@ -30,6 +30,27 @@ fn optional_id<'a>(
 }
 
 impl ServerEvent {
+    pub(crate) fn updated_member_channel(&self, user: &str) -> Result<Option<String>, StreamError> {
+        if self.name != "channel_member_updated"
+            || optional_id(&self.broadcast, "user_id")? != Some(user)
+        {
+            return Ok(None);
+        }
+        let raw = self
+            .data
+            .get("channelMember")
+            .and_then(Value::as_str)
+            .ok_or(StreamError::InvalidFrame)?;
+        let member: Map<String, Value> =
+            serde_json::from_str(raw).map_err(|_| StreamError::InvalidFrame)?;
+        if optional_id(&member, "user_id")? != Some(user) {
+            return Ok(None);
+        }
+        optional_id(&member, "channel_id")?
+            .map(|id| Some(id.to_owned()))
+            .ok_or(StreamError::InvalidFrame)
+    }
+
     pub(super) fn installation_broadcast(&self) -> Result<bool, StreamError> {
         Ok(optional_id(&self.broadcast, "user_id")?.is_none()
             && optional_id(&self.broadcast, "team_id")?.is_none()

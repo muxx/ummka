@@ -2391,10 +2391,16 @@ export async function openAccountRestConnection(
       changes: ChannelNotifyProps,
       signal?: AbortSignal,
     ) {
-      return readWhileOpen(
-        () => updateChannelNotifications(config, channelId, changes, signal),
-        signal,
-      );
+      return readWhileOpen(async () => {
+        const updated = await updateChannelNotifications(
+          config,
+          channelId,
+          changes,
+          signal,
+        );
+        notifyDesktopReads([channelId], false);
+        return updated;
+      }, signal);
     },
     ...accountMentionGroups(config, readWhileOpen),
     readOwnMentionGroups(signal?: AbortSignal) {

@@ -88,6 +88,7 @@ export type ChannelEventNotice =
       rootId: string | null;
       ageMs: number;
     }
+  | { kind: "channelMemberUpdated"; channelId: string }
   | { kind: "collapsePreference"; collapsed: boolean }
   | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
