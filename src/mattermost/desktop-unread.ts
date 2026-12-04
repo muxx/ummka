@@ -278,13 +278,18 @@ export function accountDesktopUnread(
       currentPolicy = undefined;
     },
     async context(channelId: string, signal: AbortSignal) {
-      const current = policy(signal);
-      const [settings, row] = await Promise.all([
+      let current = policy(signal);
+      const [initial, row] = await Promise.all([
         current,
         readRow(channelId, signal),
       ]);
-      if (current !== currentPolicy || !row || row.channel.deleteAt !== 0)
-        return null;
+      if (!row || row.channel.deleteAt !== 0) return null;
+      let settings = initial;
+      while (current !== currentPolicy) {
+        signal.throwIfAborted();
+        current = policy(signal);
+        settings = await current;
+      }
       const teamId = row.channel.teamId || settings.teams[0];
       const team = settings.names.get(teamId);
       if (!team) return null;

@@ -157,6 +157,22 @@ test("live delivery checks signed channel membership independently of the team u
     team: "winter",
     membership: { lastViewedAt: 125 },
   });
+  let confirm!: () => void;
+  const held = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  membership.mockClear().mockImplementationOnce(async () => {
+    await held;
+    return { channelId, userId, lastViewedAt: 125 };
+  });
+  const checking = signed.context(channelId, signal);
+  signed.invalidatePolicy();
+  confirm();
+  await expect(checking).resolves.toMatchObject({
+    team: "winter",
+    membership: { lastViewedAt: 125 },
+  });
+  expect(membership).toHaveBeenCalledOnce();
   const released = [vi.fn(), vi.fn()];
   const denied = released.map(
     (cancel) =>
