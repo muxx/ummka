@@ -153,15 +153,18 @@ export function accountFollowedThreads(
       )
       .map(([done]) => done);
     const start = () => whileOpen(send, signal);
-    const request = waiting.length
-      ? waitForThreadWrite(Promise.all(waiting), signal).then(start)
-      : start();
+    const turn = waiting.length
+      ? waitForThreadWrite(Promise.all(waiting), signal)
+      : undefined;
+    const request = turn ? turn.then(start) : start();
     function release() {
       writes.delete(done);
     }
     const done = request.then(release, release);
     writes.set(done, threadId);
-    return threadId === null ? waitForThreadWrite(request, signal) : request;
+    if (threadId !== null) return request;
+    const receipt = () => waitForThreadWrite(request, signal);
+    return turn ? turn.then(receipt) : receipt();
   }
   return {
     publishFollowedThreads,

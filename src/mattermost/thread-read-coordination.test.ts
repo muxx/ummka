@@ -471,6 +471,47 @@ test("a stalled team exchange offers recovery and a queued write never sends aft
   }
 });
 
+test("a queued bulk read gets the full receipt deadline after its turn starts", async () => {
+  vi.useFakeTimers();
+  try {
+    const proof = fixture(),
+      first = deferred<Response>(),
+      second = deferred<Response>();
+    proof.request
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const earlier = proof.connection.markThreadUnreadFromPost(otherTeam, {
+      id: reply,
+      rootId: root,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const bulk = proof.connection.markTeamThreadsRead(team);
+    let status = "pending";
+    void bulk.then(
+      () => {
+        status = "confirmed";
+      },
+      () => {
+        status = "unknown";
+      },
+    );
+    await vi.advanceTimersByTimeAsync(29_000);
+    first.resolve(proof.applyRead(20));
+    await earlier;
+    await vi.advanceTimersByTimeAsync(2_000);
+    try {
+      expect(status).toBe("pending");
+      expect(proof.writes).toHaveLength(2);
+    } finally {
+      second.resolve(Response.json({ status: "OK" }));
+      await bulk;
+    }
+    expect(status).toBe("confirmed");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);

@@ -293,7 +293,7 @@ export function SidebarCommands({
       keys: readKeys,
       preview: (data) => preview(data),
       write: (signal) =>
-        channelVisitsFor(connection).enqueue(async () => {
+        channelVisitsFor(connection).markChannels(readIds, async () => {
           signal.throwIfAborted();
           const receipt = await connection.markChannelsRead(readIds, signal);
           confirmed = Object.keys(receipt).length;
@@ -309,7 +309,7 @@ export function SidebarCommands({
         return channelVisitsFor(connection).afterPending(() => {
           signal.throwIfAborted();
           return catalog.refresh(signal);
-        });
+        }, readIds);
       },
     });
   }

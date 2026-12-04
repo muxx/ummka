@@ -21,18 +21,43 @@ type Receipt = (receipt: ChannelVisitReceipt | null, error?: unknown) => void;
 // Mattermost records the current channel on the session. A delayed write for
 // the previous route must settle before the next write is dispatched.
 export function channelVisitQueue(account: View) {
-  let tail = Promise.resolve();
+  const session = Symbol("active channel");
+  type Key = string | typeof session;
+  const writes = new Map<Promise<void>, ReadonlySet<Key>>();
   let intended: string | null = null;
   let active: string | null = null;
   let generation = 0;
-  function enqueue<T>(operation: () => Promise<T>) {
-    const next = tail.then(operation);
-    // A failed operation must still release the next navigation or manual mark.
-    tail = next.then(
-      () => {},
-      () => {},
-    );
+  function afterPending<T>(operation: () => Promise<T>, keys?: readonly Key[]) {
+    const earlier = [...writes]
+      .filter(([, held]) => !keys || keys.some((key) => held.has(key)))
+      .map(([done]) => done);
+    return Promise.all(earlier).then(operation);
+  }
+  let withdrawVisit: (() => void) | undefined;
+  function schedule<T>(
+    keys: readonly Key[],
+    operation: () => Promise<T>,
+    visit = false,
+  ) {
+    const next = afterPending(() => {
+      if (withdrawVisit === release) withdrawVisit = undefined;
+      return operation();
+    }, keys);
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    function release() {
+      writes.delete(done);
+      finish();
+    }
+    writes.set(done, new Set(keys));
+    if (visit) withdrawVisit = release;
+    void next.then(release, release);
     return next;
+  }
+  function enqueue<T>(operation: () => Promise<T>, channel?: string | null) {
+    return schedule(channel ? [session, channel] : [session], operation);
   }
   let marks = new Map<string, ChannelVisitReceipt>();
   const listeners = new Set<() => void>();
@@ -68,8 +93,9 @@ export function channelVisitQueue(account: View) {
     enqueue,
     // Passive retries wait for writes already in flight. SQLite reserves the
     // observation order before each GET so later writes can still proceed.
-    afterPending<T>(read: () => Promise<T>) {
-      return tail.then(read);
+    afterPending,
+    markChannels<T>(ids: readonly string[], operation: () => Promise<T>) {
+      return schedule(ids, operation);
     },
     publish,
     publishMany,
@@ -88,6 +114,8 @@ export function channelVisitQueue(account: View) {
     ) {
       const target = channel === null ? null : teamId + "/" + channel;
       if (!online) {
+        withdrawVisit?.();
+        withdrawVisit = undefined;
         generation++;
         intended = null;
         return;
@@ -95,20 +123,25 @@ export function channelVisitQueue(account: View) {
       if (intended === target && (channel !== null || active === null)) return;
       intended = target;
       const request = ++generation;
-      void enqueue(async () => {
-        if (generation !== request || (channel === null && active === null))
-          return;
-        // A lost response can still have changed the server's active channel.
-        if (channel !== null) active = channel;
-        try {
-          const mark = await account.recordChannelVisit(teamId, channel);
-          active = channel;
-          if (mark) publish(mark);
-          if (generation === request && channel !== null) receipt(mark);
-        } catch (error) {
-          if (generation === request) receipt(null, error);
-        }
-      });
+      withdrawVisit?.();
+      void schedule(
+        channel ? [session, channel] : [session],
+        async () => {
+          if (generation !== request || (channel === null && active === null))
+            return;
+          // A lost response can still have changed the server's active channel.
+          if (channel !== null) active = channel;
+          try {
+            const mark = await account.recordChannelVisit(teamId, channel);
+            active = channel;
+            if (mark) publish(mark);
+            if (generation === request && channel !== null) receipt(mark);
+          } catch (error) {
+            if (generation === request) receipt(null, error);
+          }
+        },
+        true,
+      );
     },
     get intended() {
       return intended;
@@ -285,7 +318,7 @@ export function useChannelVisit(
           } else setManual(uncertain);
           throw error;
         }
-      });
+      }, channel);
     } finally {
       scope.pending = false;
     }

@@ -198,6 +198,57 @@ test("a signed visit updates only its visible row until an equally recent catalo
   }
 });
 
+test("a category write waits with selected channels but leaves other visits available", async () => {
+  const calls: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queue = channelVisitQueue({
+    async recordChannelVisit(_team, id) {
+      calls.push(id ?? "leave");
+      return null;
+    },
+  });
+  const bulk = queue.markChannels(["A"], async () => {
+    calls.push("bulk");
+    await held;
+  });
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() => expect(calls).toEqual(["bulk", "B"]));
+    queue.select("team", "A", true, vi.fn());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual(["bulk", "B"]);
+  } finally {
+    release();
+    await bulk;
+  }
+  await vi.waitFor(() => expect(calls).toEqual(["bulk", "B", "A"]));
+});
+
+test("selecting a different channel withdraws a visit still waiting for its category", async () => {
+  const view = vi.fn().mockResolvedValue(null);
+  const queue = channelVisitQueue({ recordChannelVisit: view });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const bulk = queue.markChannels(["A"], () => held);
+  queue.select("team", "A", true, vi.fn());
+  queue.select("team", "B", true, vi.fn());
+  try {
+    await vi.waitFor(() =>
+      expect(view).toHaveBeenCalledExactlyOnceWith("team", "B"),
+    );
+  } finally {
+    release();
+    await bulk;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(view).toHaveBeenCalledTimes(1);
+});
+
 test("a manual mark follows a pending view and departure, before the next channel view", async () => {
   const calls: string[] = [];
   let release!: () => void;
