@@ -7,6 +7,31 @@ type Anchor = { id: string; offset: number; published: boolean };
 // native scroll. Record the applied (possibly clamped) offset at each write.
 const scrollOffsets = new WeakMap<HTMLElement, number>();
 
+// WebKit can send the scroll from a shrinking range before ResizeObserver.
+export function isTimelineRangeClamp(
+  pane: HTMLElement,
+  previous: number | undefined,
+) {
+  return (
+    previous !== undefined &&
+    pane.scrollTop < previous &&
+    pane.scrollTop === Math.max(0, pane.scrollHeight - pane.clientHeight)
+  );
+}
+
+export function observeTimelineContent(
+  resize: ResizeObserver,
+  prior: Set<Element>,
+  pane: HTMLElement,
+  rows: string,
+) {
+  const next = new Set([...pane.children, ...pane.querySelectorAll(rows)]);
+  for (const element of prior)
+    if (!next.has(element)) resize.unobserve(element);
+  for (const element of next) if (!prior.has(element)) resize.observe(element);
+  return next;
+}
+
 export function observeTimelineOffset(pane: HTMLElement) {
   const top = pane.scrollTop;
   const previous = scrollOffsets.get(pane) ?? top;

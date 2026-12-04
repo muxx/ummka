@@ -1810,6 +1810,7 @@ test.each([
     if (!fit) throw Error("The thread viewport should observe its frame");
     let top = before;
     let quoteHeight = 0;
+    let replyOffset = 220;
     const scrollHeight = () =>
       700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
     Object.defineProperties(pane, {
@@ -1827,7 +1828,7 @@ test.each([
       () => new DOMRect(0, 0, 390, pane.clientHeight),
     );
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, 220 - pane.scrollTop, 390, 40),
+      () => new DOMRect(0, replyOffset - pane.scrollTop, 390, 40),
     );
 
     const frame = pane.parentElement;
@@ -1856,6 +1857,49 @@ test.each([
     expect(pane.scrollTop).toBe(
       before === 400 ? delivered + quoteHeight : delivered,
     );
+    if (before === 160) {
+      // The visible reply moves while two cards in one day exchange height.
+      const nested = row.closest(".thread-reply");
+      const resizeRow = nested && fits.get(nested);
+      if (!nested || !resizeRow)
+        throw Error("Missing nested reply size observer");
+      replyOffset += 30;
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 70) },
+        ]),
+      );
+      expect(row.getBoundingClientRect().top).toBe(60);
+
+      // WebKit can deliver a scroll-range clamp before the card resize.
+      pane.scrollTop = pane.scrollHeight - pane.clientHeight - 20;
+      replyOffset = pane.scrollTop + 20;
+      fireEvent.scroll(pane);
+      quoteHeight -= 137;
+      replyOffset -= 137;
+      pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+      fireEvent.scroll(pane);
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+        ]),
+      );
+      expect(row.getBoundingClientRect().top).toBe(20);
+    }
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    try {
+      act(() =>
+        fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 230) }]),
+      );
+      expect(pane.style.height).toBe("230px");
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      expect(pane.style.height).toBe("230px");
+    } finally {
+      visibility.mockRestore();
+    }
   },
 );
 

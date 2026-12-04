@@ -64,6 +64,8 @@ import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
   isReadingVisible,
+  isTimelineRangeClamp,
+  observeTimelineContent,
   restoreTimelineAnchor,
   type TimelineScrollCorrection,
 } from "./timeline-viewport.ts";
@@ -1285,13 +1287,47 @@ class ThreadFeed extends Component<FeedProps> {
   };
 
   private watchContent(pane: HTMLElement) {
-    const next = new Set(pane.children);
-    for (const block of this.observedBlocks)
-      if (!next.has(block)) this.resize?.unobserve(block);
-    for (const block of next)
-      if (!this.observedBlocks.has(block)) this.resize?.observe(block);
-    this.observedBlocks = next;
+    if (this.resize)
+      this.observedBlocks = observeTimelineContent(
+        this.resize,
+        this.observedBlocks,
+        pane,
+        ".thread-reply, [data-published-card]",
+      );
   }
+  private restoreLayout = (size?: DOMRectReadOnly) => {
+    const pane = this.pane.current;
+    if (!pane) return;
+    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    const saved = this.readingPlace;
+    const place =
+      saved && pane.scrollTop === Math.min(saved.top, end)
+        ? saved
+        : this.capturePlace();
+    if (size?.width && size.height) {
+      pane.style.width = `${size.width}px`;
+      pane.style.height = `${size.height}px`;
+    }
+    if (!pane.clientHeight || !isReadingVisible(pane)) return;
+    if (place)
+      this.restorePlace(
+        pane,
+        place,
+        place.atEnd && this.props.state.down.status === "end",
+      );
+    this.rememberPlace();
+    this.observeUnread();
+  };
+  private onVisibilityChange = () => {
+    const pane = this.pane.current;
+    if (!pane) return;
+    if (isReadingVisible(pane)) {
+      this.restoreLayout(this.frame.current?.getBoundingClientRect());
+    } else if (this.readingPlace) {
+      // Replies received while away remain below the last visible reply.
+      this.readingPlace = { ...this.readingPlace, atEnd: false };
+    }
+  };
   private readonly pane = createRef<HTMLElement>();
   private clearArrival?: () => void;
   private lastArrival?: number;
@@ -1319,39 +1355,15 @@ class ThreadFeed extends Component<FeedProps> {
     const frame = this.frame.current;
     const pane = this.pane.current;
     if (frame && pane) {
-      const fit = ({ width, height }: DOMRectReadOnly) => {
-        if (!width || !height) return;
-        const inline = `${width}px`;
-        const block = `${height}px`;
-        if (pane.style.width === inline && pane.style.height === block) return;
-        // Measure against the previous line wrapping before sizing the feed.
-        const place = this.capturePlace();
-        pane.style.width = inline;
-        pane.style.height = block;
-        if (place)
-          this.restorePlace(
-            pane,
-            place,
-            place.atEnd && this.props.state.down.status === "end",
-          );
-      };
-      fit(frame.getBoundingClientRect());
+      this.restoreLayout(frame.getBoundingClientRect());
+      pane.ownerDocument.addEventListener(
+        "visibilitychange",
+        this.onVisibilityChange,
+      );
       this.resize = new ResizeObserver((entries) => {
-        if (!pane.clientHeight || !isReadingVisible(pane)) return;
-        const place = this.readingPlace;
-        const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-        const samePosition =
-          place && pane.scrollTop === Math.min(place.top, end);
-        const frameEntry = entries.find((entry) => entry.target === frame);
-        if (frameEntry) fit(frameEntry.contentRect);
-        if (samePosition)
-          this.restorePlace(
-            pane,
-            place,
-            place.atEnd && this.props.state.down.status === "end",
-          );
-        this.rememberPlace();
-        this.observeUnread();
+        this.restoreLayout(
+          entries.find((entry) => entry.target === frame)?.contentRect,
+        );
       });
       this.resize.observe(frame);
       this.watchContent(pane);
@@ -1439,6 +1451,10 @@ class ThreadFeed extends Component<FeedProps> {
   }
 
   componentWillUnmount() {
+    this.pane.current?.ownerDocument.removeEventListener(
+      "visibilitychange",
+      this.onVisibilityChange,
+    );
     this.resize?.disconnect();
     this.clearArrival?.();
   }
@@ -1631,7 +1647,10 @@ class ThreadFeed extends Component<FeedProps> {
           onWheel={this.markUserScroll}
           onKeyDown={this.markUserScroll}
           onScroll={() => {
-            this.rememberPlace();
+            const pane = this.pane.current;
+            if (!pane || isTimelineRangeClamp(pane, this.readingPlace?.top))
+              return;
+            if (this.readingPlace?.top !== pane.scrollTop) this.rememberPlace();
             this.observeUnread();
           }}
           data-reading-end={this.props.state.down.status === "end" || undefined}

@@ -42,7 +42,9 @@ import type {
 } from "./timeline-reader.ts";
 import {
   isReadingVisible,
+  isTimelineRangeClamp,
   measureTimeline,
+  observeTimelineContent,
   observeTimelineOffset,
   restoreTimelineAnchor,
   setTimelineScrollTop,
@@ -337,17 +339,12 @@ class TimelineScroller extends Component<ScrollProps> {
     const resize = this.resize;
     if (!resize) return;
     // Two cards can change height while the entire row retains its size.
-    const content = new Set<Element>([
-      ...pane.children,
-      ...pane.querySelectorAll(
-        ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
-      ),
-    ]);
-    for (const old of this.observedContent)
-      if (!content.has(old)) resize.unobserve(old);
-    for (const item of content)
-      if (!this.observedContent.has(item)) resize.observe(item);
-    this.observedContent = content;
+    this.observedContent = observeTimelineContent(
+      resize,
+      this.observedContent,
+      pane,
+      ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
+    );
   }
 
   private viewportChanged() {
@@ -855,13 +852,7 @@ class TimelineScroller extends Component<ScrollProps> {
             const top = pane.scrollTop;
             const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
-            // WebKit can deliver the scroll from a shrinking range before its resize notification.
-            if (
-              previous !== undefined &&
-              top < previous &&
-              top === Math.max(0, pane.scrollHeight - pane.clientHeight)
-            )
-              return;
+            if (isTimelineRangeClamp(pane, previous)) return;
             if (movement && this.focusFrame === undefined)
               this.requestNearEdge(
                 pane,
