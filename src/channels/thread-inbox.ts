@@ -142,6 +142,11 @@ export function openThreadInbox(
     Record<ThreadInboxTab, ThreadInboxPlace["position"]>
   > = {};
   const refreshNeeded = new Set<ThreadInboxTab>();
+  // A failed replacement can leave an older page on screen. Retry the request
+  // that failed, independently of the visible page's next cursor.
+  const pageRequests: Partial<
+    Record<ThreadInboxTab, { before?: string; refreshing: boolean }>
+  > = {};
   const requestedEarlier = new Map<
     ThreadInboxTab,
     {
@@ -203,6 +208,7 @@ export function openThreadInbox(
     for (const filter of tabs) {
       pages[filter] = blank(status);
       cursors[filter].clear();
+      delete pageRequests[filter];
       delete positions[filter];
     }
     counts = { status, value: null };
@@ -696,6 +702,7 @@ export function openThreadInbox(
     return run(
       filter,
       async (signal) => {
+        pageRequests[filter] = { before, refreshing };
         // Revalidate the entire loaded portion before replacing the visible list.
         const earlier = before ? undefined : requestedEarlier.get(filter);
         const depth =
@@ -1025,8 +1032,8 @@ export function openThreadInbox(
         ? Promise.resolve()
         : fetchPage(
             tab,
-            page.refreshing ? undefined : (page.nextBefore ?? undefined),
-            page.refreshing,
+            pageRequests[tab]?.before,
+            pageRequests[tab]?.refreshing,
             transferFocus,
           );
     },
@@ -1059,7 +1066,7 @@ export function openThreadInbox(
       if (closed) return Promise.resolve();
       cancelReads();
       for (const filter of tabs) {
-        pages[filter] = { ...pages[filter], status: "idle" };
+        pages[filter] = { ...pages[filter], status: "idle", nextBefore: null };
         cursors[filter].clear();
       }
       counts = { ...counts, status: "idle" };

@@ -381,6 +381,62 @@ test.each(["read", "unfollow", "follow"] as const)(
   },
 );
 
+test.each(["follow", "read during pagination"] as const)(
+  "a keyboard retry repeats the failed first page after %s",
+  async (action) => {
+    const { model, read } = setup();
+    const first = { ...item("a", "Original"), lastReplyAt: 40 };
+    const newer = { ...item("n", "Newly followed"), lastReplyAt: 50 };
+    const earlier = { ...item("e", "Earlier discussion"), lastReplyAt: 30 };
+    read.mockResolvedValueOnce({ items: [first], nextBefore: first.id });
+    await act(() => model.show("followed"));
+    let release: (() => void) | undefined;
+    if (action !== "follow") {
+      read.mockImplementationOnce(async () => {
+        await new Promise<void>((done) => {
+          release = done;
+        });
+        return { items: [], nextBefore: null };
+      });
+      const edge = screen.getByRole("button", {
+        name: "Show earlier discussions",
+      });
+      edge.focus();
+      fireEvent.click(edge);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    }
+    read
+      .mockRejectedValueOnce(Error("offline"))
+      .mockResolvedValueOnce({ items: [newer, first], nextBefore: first.id })
+      .mockResolvedValueOnce({ items: [earlier], nextBefore: null });
+    try {
+      await act(() =>
+        action === "follow"
+          ? model.confirmFollow()
+          : model.confirmRead({ ...first, lastViewedAt: 50 }),
+      );
+      const retry = screen.getByRole("button", { name: "Try again" });
+      retry.focus();
+      fireEvent.click(retry);
+      await screen.findByRole("button", { name: /Newly followed/ });
+      const requests = read.mock.calls.map(([q]) => q.before);
+      expect(requests.slice(action === "follow" ? 1 : 2)).toEqual(
+        action === "follow"
+          ? [undefined, undefined]
+          : [undefined, undefined, first.id],
+      );
+      if (action !== "follow")
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: /Earlier discussion/ }),
+          ),
+        );
+    } finally {
+      await act(async () => release?.());
+    }
+  },
+);
+
 test("a page of inaccessible roots keeps the server boundary and a visible attachment-only root can be opened", async () => {
   const { model, read } = setup(),
     hidden = { ...item("b", "Private body"), post: null },
