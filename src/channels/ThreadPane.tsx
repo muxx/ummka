@@ -57,6 +57,7 @@ import { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ParkedThreadWindow, ThreadReadingPlace } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
+  compareReplies,
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
@@ -1525,7 +1526,12 @@ class ThreadFeed extends Component<FeedProps> {
     const append =
       previous.state.down.status === "end" &&
       this.props.state.down.status === "end"
-        ? appendedMessagePosition(pane, previous.messages, this.props.messages)
+        ? appendedMessagePosition(
+            pane,
+            previous.messages,
+            this.props.messages,
+            compareReplies,
+          )
         : undefined;
     return {
       place: append ? { ...place, atEnd: append === "end" } : place,

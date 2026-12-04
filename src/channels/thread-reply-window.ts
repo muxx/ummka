@@ -145,7 +145,7 @@ function visibleRow(
   };
 }
 
-function compareReplies(
+export function compareReplies(
   a: Pick<LocalPost, "id" | "createAt">,
   b: Pick<LocalPost, "id" | "createAt">,
 ) {

@@ -7908,6 +7908,61 @@ test.each([
   },
 );
 
+test.each([
+  { id: "z".repeat(26), at: 200, top: 840 },
+  { id: "a".repeat(26), at: 200, top: 591 },
+  { id: "a".repeat(26), at: 201, top: 840 },
+])(
+  "reconciliation replaces a missing reply tail and respects thread order ($id, $at)",
+  async ({ id, at, top }) => {
+    const { account, openThread, target } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const thread = within(await openThread());
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const previous = (await thread.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!previous) throw Error("Missing previously rendered reply");
+    const peer = {
+      ...reply,
+      id,
+      userId: foreign,
+      message: "Replacement reply",
+      createAt: at,
+      updateAt: at,
+    };
+    account.readThreadPage.mockResolvedValue({ ...page, replies: [peer] });
+    const height = () =>
+      pane.querySelector(`[data-post-id="${id}"]`) ? 1040 : 800;
+    let offset = 591;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => offset,
+        set: (value: number) => {
+          offset = Math.min(value, height() - 200);
+        },
+      },
+    });
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (_el, requested) => Math.min(requested, height() - 200),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(previous, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 595 - offset, 390, 80),
+    );
+    fireEvent.scroll(pane);
+    const owner = target();
+    await act(async () => owner.apply({ kind: "reconcile" }, owner.signal));
+    await thread.findByText(peer.message);
+    expect(thread.queryByText(reply.message)).toBeNull();
+    expect(offset).toBe(top);
+  },
+);
+
 test("a reopened inbox thread follows only its mounted end after resuming", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get");
   visibility.mockReturnValue("visible");

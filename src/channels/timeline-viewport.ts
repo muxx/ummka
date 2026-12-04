@@ -171,6 +171,8 @@ export function appendedMessagePosition(
   pane: HTMLElement,
   previous: readonly RowIdentity[],
   next: readonly RowIdentity[],
+  compareMissingTail = (a: RowIdentity, b: RowIdentity) =>
+    a.createAt - b.createAt,
 ) {
   const prior = previous.at(-1),
     tail = next.at(-1);
@@ -196,7 +198,9 @@ export function appendedMessagePosition(
     .slice(boundary + 1)
     .some(
       (row) =>
-        (boundary >= 0 || !published || row.createAt > published.createAt) &&
+        (boundary >= 0 ||
+          !published ||
+          compareMissingTail(row, published) > 0) &&
         !known.has(row.id) &&
         !(row.localId && known.has(row.localId)),
     );
