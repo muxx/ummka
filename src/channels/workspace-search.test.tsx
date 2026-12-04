@@ -1573,6 +1573,25 @@ test("accepts a team author by keyboard without submitting and dismisses choices
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("one backdrop click closes the editor with visible choices and restores its opener", async () => {
+  render(<Window account={fixture()} />);
+  const opener = screen.getByRole("button", { name: "Поиск" });
+  const { form, input } = await open();
+  fireEvent.change(input, { target: { value: "on:2024-02-2" } });
+  await within(form).findByRole("listbox");
+  const point = {
+    pointerId: 1,
+    isPrimary: true,
+    clientX: -2,
+    clientY: -2,
+    button: 0,
+  };
+  fireEvent.pointerDown(form, point);
+  fireEvent.pointerUp(form, point);
+  fireEvent.click(form, { ...point, detail: 1 });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
 test("a refine chip preserves the selected text and announces an empty async response", async () => {
   const account = fixture();
   const read =

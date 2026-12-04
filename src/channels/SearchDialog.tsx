@@ -310,6 +310,7 @@ export function SearchDialog({
       ref={dialog}
       className="channels-search-dialog search-query-editor modal-layout"
       aria-labelledby={title}
+      onBackdropDismiss={close}
       onCancel={(e) => {
         e.preventDefault();
         if (!closeChoices.current?.()) close();

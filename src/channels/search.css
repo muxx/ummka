@@ -458,7 +458,7 @@
   border: 1px solid var(--divider);
   border-radius: 8px;
 }
-.search-value:focus-within {
+[data-keyboard-navigation] .search-value:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
@@ -592,7 +592,9 @@ dialog.search-query-editor[data-layout="screen"] {
 .search-query-editor[data-layout="screen"] .search-kind-switch button,
 .search-query-editor[data-layout="screen"] .search-clear,
 .search-query-editor[data-layout="screen"] .search-hints button,
-.search-query-editor[data-layout="screen"] .search-options button {
+.search-query-editor[data-layout="screen"] .search-options button,
+.search-query-editor[data-layout="screen"] .search-recent button {
+  min-width: 44px;
   min-height: 44px;
 }
 .search-query-editor[data-layout="screen"] header {
