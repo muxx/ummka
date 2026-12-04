@@ -71,7 +71,11 @@ export function useWorkspaceThreadInbox(
     place: ThreadInboxPlace;
     seeking: boolean;
   }>();
-  const restoring = listReturn?.seeking ? listReturn.place : undefined;
+  const finishListReturn = useCallback((place: ThreadInboxPlace) => {
+    setListReturn((current) =>
+      current?.place === place ? undefined : current,
+    );
+  }, []);
   const [selection, setSelection] = useState<Selection | null>(null);
   const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
@@ -281,7 +285,11 @@ export function useWorkspaceThreadInbox(
       opening.current = null;
     }
     setListReturn({ place, seeking: true });
-    if (!visible || selection?.id !== post.id) {
+    if (
+      !visible ||
+      selection?.id !== post.id ||
+      inbox.getSnapshot().tab !== place.tab
+    ) {
       inbox.select(post.id);
       setVisible(true);
       visited.current = true;
@@ -302,15 +310,16 @@ export function useWorkspaceThreadInbox(
     return true;
   }
   useEffect(() => {
-    if (!restoring || !inbox || !state) return;
+    if (!listReturn || !inbox || !state) return;
+    const { place: restoring, seeking } = listReturn;
     const { tab, page } = state;
     if (tab !== restoring.tab) {
-      setListReturn(undefined);
+      finishListReturn(restoring);
       return;
     }
     // A retry or a signed refresh can still deliver the missing anchor. The
     // access and navigation handlers cancel the return when it no longer applies.
-    if (page.status !== "ready") return;
+    if (!seeking || page.status !== "ready") return;
     const rowCount = page.rows?.length ?? 0;
     if (
       page.nextBefore &&
@@ -327,7 +336,7 @@ export function useWorkspaceThreadInbox(
         ? { place: restoring, seeking: false }
         : current,
     );
-  }, [inbox, restoring, state]);
+  }, [inbox, listReturn, state, finishListReturn]);
   function show() {
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
@@ -546,7 +555,8 @@ export function useWorkspaceThreadInbox(
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
     returnPlace: listReturn?.place,
-    restoring: Boolean(restoring),
+    restoring: Boolean(listReturn?.seeking),
+    finishListReturn,
     selection:
       active && denied
         ? deniedSelection(

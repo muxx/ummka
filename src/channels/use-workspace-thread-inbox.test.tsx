@@ -382,6 +382,7 @@ function ReturnScreen({
         selected={inbox.selectedId}
         threadOpen={Boolean(inbox.selection)}
         place={inbox.returnPlace}
+        finishListReturn={inbox.finishListReturn}
         restoring={inbox.restoring}
         choose={inbox.choose}
         locale="en"
@@ -591,3 +592,42 @@ test.each(["reveal list", "activate selected thread"])(
     }
   },
 );
+
+test("choosing Unread while Back reveals a pending Followed return keeps the new tab", async () => {
+  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi.fn<WorkspaceConnection["readFollowedThreads"]>(
+    async (query) => {
+      if (query.unread) return { items: [row], nextBefore: null };
+      if (!query.before) return { items: [first], nextBefore: first.id };
+      await held;
+      return { items: [row], nextBefore: null };
+    },
+  );
+  const view = renderReturnScreen(read);
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    const unread = screen.getByRole("tab", { name: /^Unread/ });
+    fireEvent.click(unread);
+    expect(unread.getAttribute("aria-selected")).toBe("true");
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(unread.getAttribute("aria-selected")).toBe("true");
+    expect(read.mock.calls.map(([q]) => q.unread)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  } finally {
+    release();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

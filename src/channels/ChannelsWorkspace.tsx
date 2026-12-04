@@ -6017,6 +6017,7 @@ export function ChannelsWorkspace({
                 )
               }
               place={inbox.returnPlace}
+              finishListReturn={inbox.finishListReturn}
               capture={(place) => {
                 inboxList.current = place;
               }}

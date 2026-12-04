@@ -214,6 +214,7 @@ export function ThreadInboxPane({
   compact = false,
   choose,
   place,
+  finishListReturn,
   capture,
   locale,
   author,
@@ -235,6 +236,7 @@ export function ThreadInboxPane({
     onOpen: () => void,
   ) => void;
   place?: ThreadInboxPlace;
+  finishListReturn: (place: ThreadInboxPlace) => void;
   capture?: (place: ThreadInboxPlace) => void;
   locale: EntryLanguage;
   author: TimelineAuthor;
@@ -294,7 +296,10 @@ export function ThreadInboxPane({
       });
   }, [selected, selectionOffset]);
   useLayoutEffect(() => {
-    if (place) origin.current = place;
+    if (place) {
+      origin.current = null;
+      lastSelection.current = undefined;
+    }
     restored.current = undefined;
   }, [place]);
   useLayoutEffect(() => {
@@ -341,32 +346,33 @@ export function ThreadInboxPane({
     });
   }
   useLayoutEffect(() => {
-    const place = origin.current;
+    const opener = place ?? origin.current;
     if (!visible) {
       if (!selected && !threadOpen) origin.current = null;
       return;
     }
-    if (selected || threadOpen || restoring || !place) return;
-    if (place.tab !== tab) {
-      void model.show(place.tab);
+    if (selected || threadOpen || restoring || !opener) return;
+    if (opener.tab !== tab) {
+      if (!place) void model.show(opener.tab);
       return;
     }
     if (page.status === "idle" || page.status === "loading") return;
     origin.current = null;
+    if (place) finishListReturn(place);
     const current = lastSelection.current;
     lastSelection.current = undefined;
     const list = scroller.current;
     queueMicrotask(() => {
       if (!list?.isConnected) return;
-      restoreList(list, place.position);
+      restoreList(list, opener.position);
       const selectedRow =
-        current === place.id
+        current === opener.id
           ? undefined
           : rows.find((row) => row.id === current);
       const target =
         selectedRow ??
-        rows.find((row) => row.id === place.id) ??
-        rows[Math.min(place.index, rows.length - 1)];
+        rows.find((row) => row.id === opener.id) ??
+        rows[Math.min(opener.index, rows.length - 1)];
       const control = target
         ? list.querySelector<HTMLElement>(`[data-inbox-id="${target.id}"]`)
         : document.getElementById(`${prefix}-${tab}`);
@@ -374,6 +380,8 @@ export function ThreadInboxPane({
     });
   }, [
     model,
+    place,
+    finishListReturn,
     page.status,
     rows,
     selected,

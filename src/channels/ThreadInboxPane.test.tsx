@@ -65,6 +65,7 @@ function Harness({
     <ThreadInboxPane
       model={model}
       selected={place?.id}
+      finishListReturn={() => {}}
       place={place}
       restoring={restoring}
       state={state}
