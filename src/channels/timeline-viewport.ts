@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { clampedTimelineOffset } from "./timeline-scroll-range.ts";
 
 export type TimelineViewport = RefObject<HTMLElement | null>;
 type Anchor = { id: string; offset: number; published: boolean };
@@ -40,12 +41,12 @@ export function isTimelineRangeClamp(
     Math.abs(top - Math.min(previous.top, maxTop)) > 1
   )
     return false;
-  return (
+  const shrank =
     maxTop < previous.maxTop ||
     (maxTop === previous.maxTop &&
       previous.extent !== undefined &&
-      timelineExtent(pane) < previous.extent)
-  );
+      timelineExtent(pane) < previous.extent);
+  return shrank && clampedTimelineOffset(pane, previous.top) === top;
 }
 
 export function isTimelineScrollPosition(

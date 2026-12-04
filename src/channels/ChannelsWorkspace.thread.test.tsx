@@ -77,6 +77,7 @@ import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
@@ -1981,6 +1982,15 @@ test.each([
     let replyOffset = 220;
     const scrollHeight = () =>
       700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
+    // jsdom has no layout engine. The fixture controls the native scroll limit.
+    let fractionalEdge = false;
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (element, requested) =>
+        Math.min(
+          requested,
+          scrollHeight() - element.clientHeight - (fractionalEdge ? 0.5 : 0),
+        ),
+    );
     Object.defineProperties(pane, {
       clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
       scrollHeight: { get: () => Math.round(scrollHeight()) },
@@ -2078,6 +2088,31 @@ test.each([
         expect(pane.scrollTop).toBe(restoredTop);
       }
 
+      // A smaller range can still contain the old offset. The wheel movement
+      // before ResizeObserver belongs to the reader.
+      quoteHeight = 137;
+      replyOffset = 180;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      quoteHeight = 160 - 560;
+      fireEvent.wheel(pane, { deltaY: -1 });
+      pane.scrollTop = 159;
+      fireEvent.scroll(pane);
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+        ]),
+      );
+      quoteHeight = 137;
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+        ]),
+      );
+      expect(pane.scrollTop).toBe(697);
+
       // A clamp scroll and a one-pixel user scroll can both arrive before resize.
       for (const rootOnly of [true, false]) {
         quoteHeight = 137;
@@ -2167,6 +2202,7 @@ test.each([
       }
 
       // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
+      fractionalEdge = true;
       for (const scrollFirst of [true, false]) {
         for (const nearEdge of [false, true]) {
           quoteHeight = 137;
