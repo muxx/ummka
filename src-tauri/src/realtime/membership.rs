@@ -148,3 +148,27 @@ impl ServerEvent {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod notify_props_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn member_preferences_only_refresh_the_signed_recipient() {
+        let user = "u".repeat(26);
+        let channel = "c".repeat(26);
+        let mut event = ServerEvent {
+            name: "channel_member_updated".into(),
+            data: Map::from_iter([(
+                "channelMember".into(),
+                Value::String(json!({"channel_id":channel,"user_id":user}).to_string()),
+            )]),
+            broadcast: Map::from_iter([("user_id".into(), Value::String(user.clone()))]),
+        };
+        assert_eq!(event.updated_member_channel(&user).unwrap(), Some(channel));
+        assert_eq!(event.updated_member_channel(&"x".repeat(26)).unwrap(), None);
+        event.data.clear();
+        assert!(event.updated_member_channel(&user).is_err());
+    }
+}
