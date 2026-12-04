@@ -517,6 +517,7 @@ export function useWorkspaceSearch(
       return true;
     },
     dismiss,
+    closeDialog,
     leaveResults,
     abortPending: navigation.cancelOpening,
     back: open

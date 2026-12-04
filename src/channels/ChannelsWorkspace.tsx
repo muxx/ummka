@@ -4066,7 +4066,7 @@ export function ChannelsWorkspace({
     event.preventDefault();
     if (event.repeat) return;
     if (search.dialog) {
-      search.back?.();
+      search.closeDialog();
       return;
     }
     search.openInConversation(

@@ -16886,7 +16886,10 @@ test.each([
       name: "Search messages",
     });
     expect(keyboard.value).toBe(`in:${value} `);
-    fireEvent.keyDown(keyboard, { key: "Escape" });
+    fireEvent.change(keyboard, { target: { value: "on:2024-02-2" } });
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(keyboard, shortcut);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toBe("local message draft");
     expect(account.readPostSearchPage).not.toHaveBeenCalled();
