@@ -264,6 +264,7 @@ export function SearchDialog({
       const screen = isMobile || window.innerWidth <= 740;
       modal.dataset.layout = screen ? "screen" : "anchored";
       if (screen || !trigger) {
+        modal.style.removeProperty("--search-editor-top");
         modal.style.removeProperty("inset");
         modal.style.removeProperty("width");
         return;
@@ -274,7 +275,8 @@ export function SearchDialog({
         12,
         Math.min(r.left, window.innerWidth - width - 12),
       );
-      modal.style.inset = `${r.bottom + 6}px auto auto ${left}px`;
+      modal.style.setProperty("--search-editor-top", `${r.bottom + 6}px`);
+      modal.style.inset = `var(--search-editor-top) auto auto ${left}px`;
       modal.style.width = width + "px";
     }
     place();
