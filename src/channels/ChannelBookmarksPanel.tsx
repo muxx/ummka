@@ -203,17 +203,6 @@ function BookmarkActions({
         e.preventDefault();
         dismiss();
       }}
-      onPointerDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        if (
-          e.clientX < r.left ||
-          e.clientX > r.right ||
-          e.clientY < r.top ||
-          e.clientY > r.bottom
-        )
-          dismiss();
-      }}
     >
       <header>
         <h2 id={id}>{title}</h2>

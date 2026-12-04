@@ -81,18 +81,8 @@ export function SidebarCategoryEditor({
         event.preventDefault();
         if (!busy) dismiss(true);
       }}
-      onClick={(event) => {
-        if (busy || event.target !== event.currentTarget || event.detail === 0)
-          return;
-        const { left, right, top, bottom } =
-          event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          dismiss(false);
+      onBackdropDismiss={() => {
+        if (!busy) dismiss(false);
       }}
     >
       <header>

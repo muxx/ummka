@@ -445,20 +445,7 @@ function ActionDialog({
         dismiss();
       }}
       onPointerMove={rememberPointer}
-      onPointerDown={(event) => {
-        rememberPointer(event);
-        if (event.target !== event.currentTarget || event.button !== 0) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < bounds.left ||
-          event.clientX > bounds.right ||
-          event.clientY < bounds.top ||
-          event.clientY > bounds.bottom
-        ) {
-          event.preventDefault();
-          dismiss();
-        }
-      }}
+      onPointerDown={rememberPointer}
     >
       <div className="post-actions-heading">
         <span

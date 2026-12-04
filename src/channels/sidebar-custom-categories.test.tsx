@@ -2457,6 +2457,31 @@ test("switching teams checks a pending group read before allowing another write"
   );
 });
 
+test("the direct message picker dismisses from the backdrop and restores the draft and opener", async () => {
+  start({ group: true });
+  const composer = await draft();
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  const opener = screen.getByRole("button", { name: "Direct message actions" });
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "New direct message",
+  });
+  dialog.getBoundingClientRect = () => new DOMRect(200, 200, 500, 500);
+  const inside = { clientX: 220, clientY: 220, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(dialog, inside);
+  fireEvent.pointerUp(dialog, inside);
+  fireEvent.click(dialog, inside);
+  expect(dialog.hasAttribute("open")).toBe(true);
+  const backdrop = { ...inside, clientX: 190 };
+  fireEvent.pointerDown(dialog, backdrop);
+  fireEvent.pointerUp(dialog, backdrop);
+  fireEvent.click(dialog, backdrop);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(composer.value).toBe("Keep this draft");
+});
+
 test("a team-menu recipient picker returns to its visible opener after resize", async () => {
   const { resize } = start();
   await draft();

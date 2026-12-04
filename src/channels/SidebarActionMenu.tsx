@@ -214,18 +214,7 @@ export function SidebarActionMenu({
         options[next]?.focus();
         event.preventDefault();
       }}
-      onClick={(event) => {
-        if (event.target !== event.currentTarget || event.detail === 0) return;
-        const { left, top, right, bottom } =
-          event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          close();
-      }}
+      onBackdropDismiss={close}
     >
       <header>
         {back ? (

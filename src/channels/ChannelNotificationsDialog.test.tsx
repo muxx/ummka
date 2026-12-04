@@ -229,6 +229,17 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
   expect(play).not.toHaveBeenCalled();
 
   fireEvent.click(sound);
+  const choices = screen.getByRole("dialog", { name: "Sound" });
+  const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(choices, backdrop);
+  fireEvent.pointerUp(choices, backdrop);
+  fireEvent.click(choices, backdrop);
+  expect(screen.queryByRole("dialog", { name: "Sound" })).toBeNull();
+  expect(sound.closest("dialog")?.open).toBe(true);
+  expect(document.activeElement).toBe(sound);
+  expect(play).not.toHaveBeenCalled();
+
+  fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(button("Sound Ripple")).toBe(sound);
   expect(document.activeElement).toBe(sound);

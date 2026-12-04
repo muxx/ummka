@@ -245,18 +245,7 @@ export function BookmarkEditor({
       ref={dialog}
       className="directory-join-dialog bookmark-editor modal-layout"
       aria-labelledby={id}
-      onClick={(event) => {
-        const node = event.currentTarget;
-        if (event.target !== node) return;
-        const { left, right, top, bottom } = node.getBoundingClientRect();
-        if (
-          event.clientX < left ||
-          event.clientX > right ||
-          event.clientY < top ||
-          event.clientY > bottom
-        )
-          dismiss();
-      }}
+      onBackdropDismiss={dismiss}
       onCancel={(e) => {
         e.preventDefault();
         back();

@@ -961,6 +961,7 @@ function ReactionPeople({
           : "post-reaction-people"
       }
       aria-label={profile ? scope.text.profile : scope.text.participants}
+      onBackdropDismiss={() => close()}
       onPointerDownCapture={() => {
         pressedInDialog.current = true;
       }}

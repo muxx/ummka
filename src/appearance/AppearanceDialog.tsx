@@ -96,11 +96,6 @@ function contrastProblem({ roles: [foreground, background] }: PaletteError) {
   return "text";
 }
 
-function outside(dialog: HTMLDialogElement, x: number, y: number) {
-  const rect = dialog.getBoundingClientRect();
-  return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
-}
-
 export default function AppearanceDialog({
   language,
   close,
@@ -132,7 +127,6 @@ export default function AppearanceDialog({
     setColors(saved);
     setError(null);
   }
-  const pressedBackdrop = useRef(false);
   useLayoutEffect(() => {
     const node = dialog.current;
     const button = opener.current;
@@ -170,20 +164,6 @@ export default function AppearanceDialog({
       onCancel={(event) => {
         event.preventDefault();
         close();
-      }}
-      onPointerDown={(event) => {
-        pressedBackdrop.current =
-          event.target === dialog.current &&
-          outside(event.currentTarget, event.clientX, event.clientY);
-      }}
-      onPointerUp={(event) => {
-        if (
-          pressedBackdrop.current &&
-          event.target === dialog.current &&
-          outside(event.currentTarget, event.clientX, event.clientY)
-        )
-          close();
-        pressedBackdrop.current = false;
       }}
     >
       <header>
