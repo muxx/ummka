@@ -1150,6 +1150,56 @@ function ChannelFileListing({
   );
 }
 
+test("Channel Files rechecks signed PDF access on reconnect and closes the cached native document on denial", async () => {
+  const file = { id: a, name: "Guide.pdf", extension: "pdf" };
+  const page = {
+    items: [{ ...file, channelId: room, postId: b }],
+    isEnd: true,
+    firstInaccessibleFileTime: 0,
+  } as Awaited<ReturnType<FilePanelProps["account"]["readFileSearchPage"]>>;
+  let deny!: (error: Error) => void;
+  const account = {
+    readFileSearchPage: vi.fn().mockResolvedValue(page),
+    readChannelIdentity: vi.fn(),
+    readChannelFile: vi
+      .fn()
+      .mockResolvedValueOnce({ file, postId: b })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            deny = reject;
+          }),
+      ),
+  };
+  const r = readerFixture(async () => true);
+  const connection = { ...r.connection, readPostFiles: vi.fn() };
+  const fixture = (online: boolean) => (
+    <ChannelFileListing
+      connection={connection}
+      account={account}
+      online={online}
+    />
+  );
+  const view = render(fixture(true));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open attachment Guide.pdf/ }),
+  );
+  const pages = await screen.findByRole("document", { name: /Pages of/ });
+  view.rerender(fixture(false));
+  expect(screen.getByRole("document")).toBe(pages);
+  view.rerender(fixture(true));
+  expect(account.readChannelFile).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("document")).toBe(pages);
+  expect(r.connection.openCachedPdf).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "Save file…" })).toBeNull();
+  await act(async () =>
+    deny(new ResponseError(new Response(null, { status: 403 }), "Denied")),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("You don’t have access to this file.")).toBeTruthy();
+  expect(r.doc.close).toHaveBeenCalledTimes(1);
+});
+
 test("channel Files keeps confirmed rows and a cached preview through reconnect", async () => {
   const file = { id: a, name: "sky.png", hasPreviewImage: true };
   const page = {

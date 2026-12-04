@@ -33,7 +33,8 @@ type Props = {
   fileId: string;
   postId: string | null;
   workspace?: number;
-  sourceMessage?: import("react").ReactNode;
+  checkingAccess: boolean;
+  headerAction?: import("react").ReactNode;
   name: string;
   author: string;
   context: string;
@@ -79,7 +80,8 @@ export function PdfReader({
   online,
   fileId,
   postId,
-  sourceMessage,
+  headerAction,
+  checkingAccess,
   workspace,
   name,
   author,
@@ -195,7 +197,7 @@ export function PdfReader({
       workspace === undefined ? connection.saveCachedAttachment : undefined,
     show =
       workspace === undefined ? connection.openOriginalInViewer : undefined;
-  const hasAction = Boolean(save || show);
+  const hasAction = !checkingAccess && Boolean(save || show);
   async function systemAction() {
     if (controller.current) return;
     setNotice(null);
@@ -327,7 +329,7 @@ export function PdfReader({
       >
         <div className="pdf-title-row">
           <h2 id={heading}>{name}</h2>
-          {sourceMessage}
+          {headerAction}
           {visible && systemButton(false)}
           {download && !save && (
             <MediaSave name={name} language={language} save={download} />

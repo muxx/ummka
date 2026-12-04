@@ -394,7 +394,7 @@ export function AttachmentPreview({
     !online &&
     !known &&
     state.kind === "ready" &&
-    (isPicture(state.file) || textFormat(state.file))
+    hasFilePreview(state.file)
   ) {
     setCachedDescriptor(state);
     setState({ kind: "loading" });
@@ -442,6 +442,7 @@ export function AttachmentPreview({
     (state.kind === "loading" || state.kind === "failure")
       ? cachedDescriptor
       : null;
+  const checkingAccess = online && !!heldDescriptor;
   const descriptor = state.kind === "ready" ? state : heldDescriptor;
   const displayed = known ? file : descriptor?.file;
   const name = displayed?.name?.trim() || fallback;
@@ -461,7 +462,7 @@ export function AttachmentPreview({
   const saveFile = window.connection.saveMessageFile;
   const resolvedPost = postId ?? descriptor?.postId ?? null;
   const save =
-    displayed && !displayed.archived && !(online && heldDescriptor) && saveFile
+    displayed && !displayed.archived && !checkingAccess && saveFile
       ? (signal: AbortSignal) =>
           window.saveOriginal(resolvedPost, displayed, name, signal, workspace)
       : undefined;
@@ -590,7 +591,7 @@ export function AttachmentPreview({
     </button>
   );
   const refreshFailure =
-    online && heldDescriptor && state.kind === "failure" ? (
+    checkingAccess && state.kind === "failure" ? (
       <span className="attachment-status">
         <span role="status">{text.failure}</span>
         <button type="button" onClick={() => setAttempt((n) => n + 1)}>
@@ -734,7 +735,7 @@ export function AttachmentPreview({
             closeRef={focusNewClose}
             save={save}
           >
-            {jump}
+            {refreshFailure ?? jump}
             <div className="media-modes">
               <button
                 type="button"
@@ -758,7 +759,6 @@ export function AttachmentPreview({
               </button>
             </div>
           </MediaHeader>
-          {refreshFailure}
           <MediaDocument
             signedDescriptor={!known}
             workspace={workspace}
@@ -774,10 +774,11 @@ export function AttachmentPreview({
       ) : pdf ? (
         <PdfReader
           workspace={workspace}
-          sourceMessage={jump}
+          headerAction={refreshFailure ?? jump}
+          checkingAccess={checkingAccess}
           download={save}
           connection={window.connection}
-          online={online}
+          online={online && !heldDescriptor}
           places={window.places}
           fileId={file.id}
           postId={resolvedPost}
