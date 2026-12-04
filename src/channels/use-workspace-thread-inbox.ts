@@ -412,7 +412,12 @@ export function useWorkspaceThreadInbox(
     const removedRoot = row.removedRoot && inbox.removedRoot(row.id);
     const address = removedRoot ?? row.post;
     if (!address || (!removedRoot && inbox.isRootUnavailable(row.id))) return;
-    if (selection?.id === row.id && selection.row && !selection.issue) return;
+    if (
+      selection?.id === row.id &&
+      !selection.issue &&
+      (selection.row || selection.confirmedRoot)
+    )
+      return;
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();

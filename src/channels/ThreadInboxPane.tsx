@@ -308,7 +308,7 @@ export function ThreadInboxPane({
     }
   }, [place, restoring, selected, tab, page.status]);
   function openRow(row: ThreadInboxRow, index: number) {
-    if (!origin.current) {
+    if (!origin.current || (place && place.id !== row.id)) {
       const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
       origin.current = {
         tab,

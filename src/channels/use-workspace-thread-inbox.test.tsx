@@ -343,10 +343,16 @@ test.each(["same cursor", "moved cursor", "visible opener"])(
 );
 
 const ignoreSessionIssue = () => {};
-function ReturnScreen({ account }: { account: WorkspaceConnection }) {
+function ReturnScreen({
+  account,
+  opener,
+}: {
+  account: WorkspaceConnection;
+  opener: LocalPost;
+}) {
   const place = {
     tab: "followed" as const,
-    id: root.id,
+    id: opener.id,
     index: 1,
     restoreRowLimit: 3,
     position: { id: root.id, top: 90, offset: 10 },
@@ -362,7 +368,7 @@ function ReturnScreen({ account }: { account: WorkspaceConnection }) {
   if (!inbox.model || !inbox.state) return null;
   return (
     <>
-      <button type="button" onClick={() => inbox.resume(root, place)}>
+      <button type="button" onClick={() => inbox.resume(opener, place)}>
         Back
       </button>
       <button type="button" onClick={inbox.closeThread}>
@@ -384,7 +390,10 @@ function ReturnScreen({ account }: { account: WorkspaceConnection }) {
   );
 }
 
-function renderReturnScreen(read: WorkspaceConnection["readFollowedThreads"]) {
+function renderReturnScreen(
+  read: WorkspaceConnection["readFollowedThreads"],
+  opener: LocalPost = root,
+) {
   const account = {
     publishFollowedThreads,
     readFollowedThreads: read,
@@ -403,7 +412,7 @@ function renderReturnScreen(read: WorkspaceConnection["readFollowedThreads"]) {
       disconnect() {}
     },
   );
-  return render(<ReturnScreen account={account} />);
+  return render(<ReturnScreen account={account} opener={opener} />);
 }
 
 test("choosing a visible row cancels the saved scroll while the return page is pending", async () => {
@@ -433,6 +442,7 @@ test("choosing a visible row cancels the saved scroll while the return page is p
     post: otherPost,
   });
   const view = renderReturnScreen(read);
+  const bounds = measureReturnAnchor();
   try {
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -444,8 +454,13 @@ test("choosing a visible row cancels the saved scroll while the return page is p
       await held;
     });
     expect(list.scrollTop).toBe(12);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    });
+    expect(list.scrollTop).toBe(12);
   } finally {
     release();
+    bounds.mockRestore();
     view.unmount();
     vi.unstubAllGlobals();
   }
@@ -495,53 +510,70 @@ test("retrying a temporary anchor-page failure completes the saved return positi
   }
 });
 
-test("Back from the thread reveals its list and finishes a pending three-page return", async () => {
-  const first = { ...row, id: "a".repeat(26), lastReplyAt: 4 };
-  const middle = { ...row, id: "b".repeat(26), lastReplyAt: 3 };
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const read = vi
-    .fn<WorkspaceConnection["readFollowedThreads"]>()
-    .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
-    .mockImplementationOnce(async () => {
-      await held;
-      return { items: [middle], nextBefore: middle.id };
-    })
-    .mockResolvedValueOnce({ items: [row], nextBefore: null });
-  const view = renderReturnScreen(read);
-  const bounds = measureReturnAnchor();
-  try {
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    const list = screen.getByRole("tabpanel");
-    let top = 0;
-    Object.defineProperty(list, "scrollTop", {
-      get: () => top,
-      set: (value: number) => {
-        const limit = list.querySelector(`[data-inbox-id="${root.id}"]`)
-          ? 200
-          : 25;
-        top = Math.min(value, limit);
-      },
+test.each(["reveal list", "activate selected thread"])(
+  "%s preserves a pending three-page return",
+  async (action) => {
+    const firstPost = {
+      ...root,
+      id: "a".repeat(26),
+      message: "Visible opener",
+    };
+    const first = { ...row, id: firstPost.id, post: firstPost, lastReplyAt: 4 };
+    const middle = { ...row, id: "b".repeat(26), lastReplyAt: 3 };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    list.scrollTop = 12;
-    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
-    await act(async () => {
+    const read = vi
+      .fn<WorkspaceConnection["readFollowedThreads"]>()
+      .mockResolvedValueOnce({ items: [first], nextBefore: first.id })
+      .mockImplementationOnce(async () => {
+        await held;
+        return { items: [middle], nextBefore: middle.id };
+      })
+      .mockResolvedValueOnce({ items: [row], nextBefore: null });
+    const view = renderReturnScreen(
+      read,
+      action === "reveal list" ? root : firstPost,
+    );
+    const bounds = measureReturnAnchor();
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      const list = screen.getByRole("tabpanel");
+      let top = 0;
+      Object.defineProperty(list, "scrollTop", {
+        get: () => top,
+        set: (value: number) => {
+          const limit = list.querySelector(`[data-inbox-id="${root.id}"]`)
+            ? 200
+            : 25;
+          top = Math.min(value, limit);
+        },
+      });
+      list.scrollTop = 12;
+      if (action === "reveal list")
+        fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      else {
+        const current = screen.getByRole("button", { name: /Visible opener/ });
+        expect(current.getAttribute("aria-current")).toBe("true");
+        fireEvent.click(current);
+      }
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => expect(list.scrollTop).toBe(90));
+      expect(read.mock.calls.map(([q]) => q.before)).toEqual([
+        undefined,
+        first.id,
+        middle.id,
+      ]);
+    } finally {
       release();
-      await held;
-    });
-    await waitFor(() => expect(list.scrollTop).toBe(90));
-    expect(read.mock.calls.map(([q]) => q.before)).toEqual([
-      undefined,
-      first.id,
-      middle.id,
-    ]);
-  } finally {
-    release();
-    bounds.mockRestore();
-    view.unmount();
-    vi.unstubAllGlobals();
-  }
-});
+      bounds.mockRestore();
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  },
+);
