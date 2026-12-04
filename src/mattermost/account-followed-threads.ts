@@ -108,32 +108,60 @@ export async function publishFollowedThreads(
   return page;
 }
 
+export const threadBulkWaitMs = 30_000;
+
+// A stalled server exchange can still commit. Bound how long its caller waits
+// while the account retains the exchange to order later conflicting writes.
+function waitForThreadWrite<T>(request: Promise<T>, signal?: AbortSignal) {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => finish(() => reject(signal?.reason));
+    const timer = setTimeout(
+      () =>
+        finish(() => reject(new Error("Timed out waiting for thread write"))),
+      threadBulkWaitMs,
+    );
+    function finish(settle: () => void) {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      settle();
+    }
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    request.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
 ) {
   const api = new ThreadsApi(config);
-  const writes = new Set<Promise<void>>();
-  let teamWrite: Promise<void> | undefined;
+  const writes = new Map<Promise<void>, string | null>();
   function write<T>(
-    scope: "thread" | "team",
+    threadId: string | null,
     send: () => Promise<T>,
     signal?: AbortSignal,
   ) {
-    // A team write includes personal threads from every team. Individual
-    // writes to unrelated threads can proceed together between team writes.
-    const waiting =
-      scope === "team" ? [...writes] : teamWrite ? [teamWrite] : [];
+    // A team operation (null) includes personal threads from every team.
+    const waiting = [...writes]
+      .filter(
+        ([, earlier]) =>
+          threadId === null || earlier === null || earlier === threadId,
+      )
+      .map(([done]) => done);
     const start = () => whileOpen(send, signal);
-    const request = waiting.length ? Promise.all(waiting).then(start) : start();
+    const request = waiting.length
+      ? waitForThreadWrite(Promise.all(waiting), signal).then(start)
+      : start();
     function release() {
       writes.delete(done);
-      if (teamWrite === done) teamWrite = undefined;
     }
     const done = request.then(release, release);
-    writes.add(done);
-    if (scope === "team") teamWrite = done;
-    return request;
+    writes.set(done, threadId);
+    return threadId === null ? waitForThreadWrite(request, signal) : request;
   }
   return {
     publishFollowedThreads,
@@ -192,7 +220,7 @@ export function accountFollowedThreads(
       onNativeSend?: () => void,
     ) {
       return write(
-        "thread",
+        threadId,
         async () => {
           signal?.throwIfAborted();
           if (!isMattermostId(threadId) || !isMattermostTime(timestamp, 1))
@@ -224,7 +252,7 @@ export function accountFollowedThreads(
       onNativeSend?: () => void,
     ) {
       return write(
-        "thread",
+        post?.rootId ?? post?.id ?? "",
         async () => {
           signal?.throwIfAborted();
           if (
@@ -252,7 +280,7 @@ export function accountFollowedThreads(
     },
     markTeamThreadsRead(teamId: string, signal?: AbortSignal) {
       return write(
-        "team",
+        null,
         async () => {
           signal?.throwIfAborted();
           const response = await api.updateThreadsReadForUserRaw(

@@ -1,8 +1,44 @@
-import { useLayoutEffect, useMemo, useReducer } from "react";
+import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Phase = "writing" | "checking" | "unknown" | "forbidden" | "complete";
+
+function createAttempt() {
+  let phase: Phase | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    snapshot: () => phase,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    set(next: Phase) {
+      phase = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+const accounts = new WeakMap<
+  AbortSignal,
+  Map<string, ReturnType<typeof createAttempt>>
+>();
+function attemptFor(lifetime: AbortSignal, team: string) {
+  let teams = accounts.get(lifetime);
+  if (!teams) {
+    teams = new Map();
+    accounts.set(lifetime, teams);
+  }
+  let attempt = teams.get(team);
+  if (!attempt) {
+    attempt = createAttempt();
+    teams.set(team, attempt);
+  }
+  return attempt;
+}
 
 export function useTeamThreadRead(
   connection: WorkspaceConnection,
@@ -14,18 +50,20 @@ export function useTeamThreadRead(
       connection,
       teamId,
       signal: null as AbortSignal | null,
-      phase: undefined as Phase | undefined,
+      attempt: attemptFor(connection.lifetime, teamId),
     }),
     [connection, teamId],
   );
-  const [, changed] = useReducer((n: number) => n + 1, 0);
+  const phase = useSyncExternalStore(
+    scope.attempt.subscribe,
+    scope.attempt.snapshot,
+  );
   useLayoutEffect(() => {
     const owner = new AbortController();
     scope.signal = AbortSignal.any([owner.signal, scope.connection.lifetime]);
     return () => {
       owner.abort();
       scope.signal = null;
-      scope.phase = undefined;
     };
   }, [scope]);
   async function run(
@@ -33,7 +71,7 @@ export function useTeamThreadRead(
     check: (signal: AbortSignal) => Promise<boolean>,
   ) {
     const signal = scope.signal;
-    const prior = scope.phase;
+    const prior = scope.attempt.snapshot();
     if (
       !signal ||
       signal.aborted ||
@@ -41,27 +79,33 @@ export function useTeamThreadRead(
       prior === "checking"
     )
       return;
-    function set(phase: Phase) {
-      if (signal?.aborted) return;
-      scope.phase = phase;
-      changed();
-    }
+    const { set } = scope.attempt;
     try {
       if (prior !== "unknown") {
         set("writing");
         // The confirmed write also covers personal threads in other teams.
         await write(scope.connection.lifetime);
-        signal.throwIfAborted();
+        if (signal.aborted) {
+          set("unknown");
+          return;
+        }
       }
       set("checking");
-      const confirmed = await check(signal);
-      set(confirmed ? "complete" : "unknown");
+      const confirmed = await check(
+        AbortSignal.any([signal, AbortSignal.timeout(threadBulkWaitMs)]),
+      );
+      set(confirmed && !signal.aborted ? "complete" : "unknown");
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        set("unknown");
+        return;
+      }
       const issue = workspaceFailure(error, "network");
-      if (issue === "session" || issue === "unauthorized") sessionIssue(issue);
-      else set(issue === "forbidden" ? "forbidden" : "unknown");
+      if (issue === "session" || issue === "unauthorized") {
+        set("unknown");
+        sessionIssue(issue);
+      } else set(issue === "forbidden" ? "forbidden" : "unknown");
     }
   }
-  return { scope, phase: scope.phase, run };
+  return { scope, phase, run };
 }

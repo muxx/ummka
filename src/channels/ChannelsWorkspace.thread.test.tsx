@@ -15198,8 +15198,15 @@ test("bulk thread reading names its scope, handles a lost receipt and only check
     items: [{ ...inboxItem(post), unreadReplies: 0 }],
     nextBefore: null,
   });
+  expect(document.activeElement).toBe(check);
+  await act(async () => account.setDirectoryScope({ teamId: foreign }));
+  await act(async () => account.setDirectoryScope({ teamId: team.id }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  const recovery = await screen.findByRole("button", {
+    name: "Check read status",
+  });
   const reads = account.readFollowedThreadTotals.mock.calls.length;
-  fireEvent.click(check);
+  fireEvent.click(recovery);
   await waitFor(() =>
     expect(account.readFollowedThreadTotals.mock.calls.length).toBeGreaterThan(
       reads,

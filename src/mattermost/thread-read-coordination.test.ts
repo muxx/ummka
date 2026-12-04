@@ -405,6 +405,72 @@ test("an uncertain manual write keeps its place ahead of an already requested bu
   expect(proof.fetchApi).toHaveBeenCalledTimes(2);
 });
 
+test("a later write to the same personal thread waits across team changes", async () => {
+  const proof = fixture(),
+    held = deferred<Response>(),
+    entered = deferred<void>();
+  proof.request.mockImplementationOnce(async () => {
+    entered.resolve();
+    return held.promise;
+  });
+  const first = proof.connection.markThreadUnreadFromPost(team, {
+    id: reply,
+    rootId: root,
+  });
+  await entered.promise;
+  const next = proof.connection.markFollowedThreadRead(otherTeam, root, 180);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(proof.writes).toHaveLength(1);
+  } finally {
+    held.resolve(proof.applyRead(20));
+    await Promise.all([first, next]);
+  }
+  expect(proof.writes.map((write) => write.method)).toEqual(["POST", "PUT"]);
+});
+
+test("a stalled team exchange offers recovery and a queued write never sends after its wait expires", async () => {
+  vi.useFakeTimers();
+  try {
+    const proof = fixture(),
+      held = deferred<Response>(),
+      entered = deferred<void>();
+    proof.request.mockImplementationOnce(async () => {
+      entered.resolve();
+      return held.promise;
+    });
+    const bulk = proof.connection.markTeamThreadsRead(team);
+    const outcome = bulk.then(
+      () => "confirmed",
+      () => "unknown",
+    );
+    await entered.promise;
+    const queued = proof.connection.markThreadUnreadFromPost(otherTeam, {
+      id: reply,
+      rootId: root,
+    });
+    const result = queued.then(
+      () => "sent",
+      () => "blocked",
+    );
+    await vi.advanceTimersByTimeAsync(31_000);
+    let status = "";
+    void Promise.all([outcome, result]).then((values) => {
+      status = values.join("/");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    try {
+      expect(status).toBe("unknown/blocked");
+    } finally {
+      held.resolve(Response.json({ status: "OK" }));
+      await Promise.all([outcome, result]);
+    }
+    expect(proof.writes).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
   const deadline = createThreadReadCoordination(5);
