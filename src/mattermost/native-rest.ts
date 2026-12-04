@@ -469,8 +469,9 @@ export async function openAccountRestConnection(
       try {
         return await read(active);
       } catch (error) {
-        // Search consumes only the status; mention callers may read the body.
-        if (error instanceof ResponseError) await releaseErrorBody(error);
+        // The caller owns its abort reason, even when it carries a response.
+        if (error instanceof ResponseError && error !== active.reason)
+          await releaseErrorBody(error);
         active.throwIfAborted();
         throw error;
       }

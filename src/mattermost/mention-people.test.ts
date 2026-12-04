@@ -375,6 +375,32 @@ test.each(["readSearchAuthors", "readSearchChannels"] as const)(
   },
 );
 
+test("cancelling search with a mention refusal preserves its caller-owned body", async () => {
+  fixture(() => ({ status: 403, body: { message: "private conversation" } }));
+  const account = await openAccountRestConnection(base, viewer);
+  try {
+    const refusal = await account
+      .readMentionPeople(team, channel, "a")
+      .catch((error: unknown) => error);
+    expect.assert(refusal instanceof ResponseError);
+    const implemented = ipc.getMockImplementation();
+    expect.assert(implemented !== undefined);
+    const controller = new AbortController();
+    ipc.mockImplementation(async (op, args) => {
+      if (op === "send_rest_request") controller.abort(refusal);
+      return implemented(op, args);
+    });
+    await expect(
+      account.readSearchAuthors(team, "ze", controller.signal),
+    ).rejects.toBe(refusal);
+    await expect(refusal.response.json()).resolves.toEqual({
+      message: "private conversation",
+    });
+  } finally {
+    await account.close();
+  }
+});
+
 test("searches members of the selected team and its joined conversations through their search routes", async () => {
   const calls: URL[] = [];
   const room = {
