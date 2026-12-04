@@ -1733,6 +1733,30 @@ export async function openAccountRestConnection(
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
+    async openDraftPreview(
+      workspace: number,
+      file: string,
+      signal: AbortSignal,
+    ) {
+      signal.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      const target = await invoke<{ id: string; workspace?: number }>(
+        "open_draft_preview",
+        { rid, workspace, file },
+      );
+      const operation = target.workspace;
+      if (operation !== undefined) {
+        const close = () => {
+          void invoke("close_message_media", { rid, operation }).catch(
+            () => {},
+          );
+        };
+        if (signal.aborted) close();
+        else signal.addEventListener("abort", close, { once: true });
+      }
+      signal.throwIfAborted();
+      return target;
+    },
     readMessageDocument(
       postId: string | null,
       fileId: string,

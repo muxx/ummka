@@ -65,9 +65,13 @@ impl RasterSource {
                 file,
                 preview,
             } => {
-                let (source, lifetime) =
+                let (source, lifetime) = if preview {
+                    super::media_save::selected_source(owner, workspace, file)
+                        .map_err(|_| invalid)?
+                } else {
                     super::draft_files::image_selection(owner, workspace, file)
-                        .map_err(|_| invalid)?;
+                        .map_err(|_| invalid)?
+                };
                 Ok((Raster::Draft(source, preview), lifetime))
             }
             Self::Attachment { request } => {

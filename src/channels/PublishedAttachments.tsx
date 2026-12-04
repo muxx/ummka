@@ -59,6 +59,7 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
         TeamWorkspace["connection"],
         | "imageSources"
         | "lifetime"
+        | "openDraftPreview"
         | "readMessageDocument"
         | "saveMessageFile"
         | "readChannelFile"

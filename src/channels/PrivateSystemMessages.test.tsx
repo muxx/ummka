@@ -1,6 +1,10 @@
 import { act, render, within } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
+import {
+  HistoricalPrivateMessage,
+  PrivateMessages,
+  privateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import "./workspace-dom.test-utils.ts";
 
@@ -41,3 +45,28 @@ test("private answers appear in the originating conversation and retire with the
   view.rerender(timeline(privateMessages(), channel));
   expect(result.queryByText("Channel answer")).toBeNull();
 });
+
+test.each([undefined, "thread"])(
+  "commands stay visible in a historical window (%s)",
+  (rootId) => {
+    const account = privateMessages();
+    const place = { channelId: "room", rootId };
+    account.add(place, "Previous answer");
+    const view = render(
+      <PrivateMessages value={account}>
+        <HistoricalPrivateMessage place={place} locale="en" />
+      </PrivateMessages>,
+    );
+    const result = within(view.container);
+    expect(result.queryByText("Previous answer")).toBeNull();
+    act(() => account.add(place, "Images expanded"));
+    expect(result.getByRole("status").textContent).toContain("Images expanded");
+    act(() => account.add({ channelId: "other" }, "Different channel"));
+    expect(result.queryByText("Different channel")).toBeNull();
+    act(() => account.add(place, "Images collapsed"));
+    expect(result.getByRole("status").textContent).toContain(
+      "Images collapsed",
+    );
+    expect(result.queryByText("Images expanded")).toBeNull();
+  },
+);

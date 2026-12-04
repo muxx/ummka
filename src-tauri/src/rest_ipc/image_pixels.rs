@@ -230,7 +230,11 @@ pub(super) async fn representation(
     let cache = http.original_cache(sessions).await?;
     let variant = request.variant.into();
     let file = match request.access {
-        Access::Cache => cache.open_representation(&request.file_id, variant).await?,
+        Access::Cache => {
+            cache
+                .open_display_representation(&request.file_id, variant)
+                .await?
+        }
         Access::Obtain => Some(
             cache
                 .obtain_representation(&request.file_id, variant, cancel)

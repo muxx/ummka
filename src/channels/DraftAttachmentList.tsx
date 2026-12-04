@@ -1,6 +1,7 @@
 import {
   type RefObject,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -347,18 +348,47 @@ export function DraftAttachmentList<File extends DraftAttachment>({
     selected && "upload" in selected && selected.upload.kind === "ready"
       ? selected.upload
       : undefined;
-  const workspace = detail?.draftWorkspace;
-  const preview: PublishedFile | undefined = selected
-    ? {
-        id: workspace !== undefined ? selected.id : (ready?.id ?? selected.id),
-        name:
-          ("upload" in selected ? draftFileName(selected) : selected.name) ??
-          undefined,
-        mimeType:
-          ("upload" in selected ? selected.document.mimeType : undefined) ??
-          undefined,
-      }
-    : undefined;
+  const openDraft = pane?.connection.openDraftPreview;
+  const local =
+    selected && detail?.draftWorkspace !== undefined ? detail : null;
+  const [held, setHeld] = useState<{
+    selection: NonNullable<typeof detail>;
+    source: { id: string; workspace?: number } | null;
+  }>();
+  useEffect(() => {
+    if (!local || local.draftWorkspace === undefined) return;
+    const owner = new AbortController();
+    const finish = (source: { id: string; workspace?: number } | null) => {
+      if (!owner.signal.aborted) setHeld({ selection: local, source });
+    };
+    if (openDraft)
+      void openDraft(local.draftWorkspace, local.fileId, owner.signal).then(
+        finish,
+        () => finish(null),
+      );
+    else finish(null);
+    return () => owner.abort();
+  }, [local, openDraft]);
+  const source = local
+    ? held?.selection === local
+      ? held.source
+      : undefined
+    : selected
+      ? { id: ready?.id ?? selected.id, workspace: undefined }
+      : undefined;
+  const workspace = source?.workspace;
+  const preview: PublishedFile | undefined =
+    selected && source
+      ? {
+          id: source.id,
+          name:
+            ("upload" in selected ? draftFileName(selected) : selected.name) ??
+            undefined,
+          mimeType:
+            ("upload" in selected ? selected.document.mimeType : undefined) ??
+            undefined,
+        }
+      : undefined;
   return (
     <>
       {notice && (
@@ -430,12 +460,17 @@ export function DraftAttachmentList<File extends DraftAttachment>({
           ))}
         </ul>
       )}
+      {local && held?.selection === local && held.source === null && (
+        <p role="alert" className="draft-attachment-note">
+          {label.unavailable}
+        </p>
+      )}
       {pane && detail && preview && (
         <AttachmentPreview
           key={detail.fileId}
           file={preview}
           workspace={workspace}
-          postId={null}
+          postId={workspace === undefined ? undefined : null}
           language={language}
           fallback={label.unknownName}
           read={async (signal) =>

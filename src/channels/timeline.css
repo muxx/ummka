@@ -590,3 +590,9 @@
 .private-system-message .published-post {
   color: var(--text);
 }
+
+.historical-private-message {
+  flex: 0 1 auto;
+  max-height: 25dvh;
+  overflow: auto;
+}

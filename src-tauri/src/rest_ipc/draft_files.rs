@@ -636,11 +636,16 @@ fn snapshot_workspace(
     })
 }
 
-pub(super) fn image_selection(
+pub(super) enum PreviewSelection {
+    Local(Arc<SelectedDocument>, CancellationToken),
+    Uploaded(String),
+}
+
+pub(super) fn preview_selection(
     account: &Session,
     workspace: ResourceId,
     file: Uuid,
-) -> Result<(Arc<SelectedDocument>, CancellationToken), DraftFilesError> {
+) -> Result<PreviewSelection, DraftFilesError> {
     with_workspace(account, workspace, |owner| {
         let state = owner.state.lock().unwrap();
         let entry = state
@@ -649,12 +654,29 @@ pub(super) fn image_selection(
             .flat_map(|draft| &draft.entries)
             .find(|entry| entry.id == file)
             .ok_or(DraftFilesError::UnknownFile)?;
-        let source = match &entry.state {
-            EntryState::Ready(_, source) => source,
-            state => state.source().ok_or(DraftFilesError::SourceUnavailable)?,
-        };
-        Ok((source.clone(), entry.lifetime.child_token()))
+        if let EntryState::Ready(receipt) = &entry.state {
+            return Ok(PreviewSelection::Uploaded(receipt.id.clone()));
+        }
+        let source = entry
+            .state
+            .source()
+            .ok_or(DraftFilesError::SourceUnavailable)?;
+        Ok(PreviewSelection::Local(
+            source.clone(),
+            entry.lifetime.child_token(),
+        ))
     })?
+}
+
+pub(super) fn image_selection(
+    account: &Session,
+    workspace: ResourceId,
+    file: Uuid,
+) -> Result<(Arc<SelectedDocument>, CancellationToken), DraftFilesError> {
+    match preview_selection(account, workspace, file)? {
+        PreviewSelection::Local(doc, grant) => Ok((doc, grant)),
+        PreviewSelection::Uploaded(_) => Err(DraftFilesError::SourceUnavailable),
+    }
 }
 
 pub fn source<R: Runtime>(

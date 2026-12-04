@@ -23,6 +23,7 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
+import { HistoricalPrivateMessage } from "./PrivateSystemMessages.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
@@ -1141,6 +1142,14 @@ export function ChannelTimeline({
         )}
         {boundary("newer")}
       </TimelineScroller>
+      {page?.newer.kind !== "end" && (
+        <HistoricalPrivateMessage
+          key={channelId}
+          place={{ channelId }}
+          locale={locale}
+          timeZone={timeZone}
+        />
+      )}
     </div>
   );
 }

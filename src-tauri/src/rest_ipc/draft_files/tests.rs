@@ -46,7 +46,7 @@ fn address(root: Option<&str>) -> DraftAddress {
     DraftAddress::new("c".repeat(26), root.map(|letter| letter.repeat(26))).unwrap()
 }
 
-pub(super) async fn document(path: &Path, bytes: &[u8]) -> Arc<SelectedDocument> {
+async fn document(path: &Path, bytes: &[u8]) -> Arc<SelectedDocument> {
     fs::write(path, bytes).unwrap();
     SelectedDocument::from_panel_url(NSURL::from_file_path(path).unwrap())
         .await

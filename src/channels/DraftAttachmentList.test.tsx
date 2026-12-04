@@ -4,6 +4,7 @@ import type {
   ImageAddress,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
 import "./workspace-dom.test-utils.ts";
 import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
@@ -90,7 +91,7 @@ function DraftPreviewFixture({
   file,
   connection,
 }: {
-  file: DraftFile;
+  file: DraftAttachment;
   connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
 }) {
   const owner = useAttachmentWindow(
@@ -130,6 +131,13 @@ test("a draft Markdown attachment opens the same reader before and after upload"
     openCachedPdf: vi.fn(),
     observeOriginal: vi.fn(),
     readMessageDocument,
+    openDraftPreview: vi
+      .fn()
+      .mockResolvedValue({ id: local.id, workspace: 99 }),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { id: remote, name: "notes.md", mimeType: "text/markdown" },
+    }),
   };
   const view = render(
     <DraftPreviewFixture connection={connection} file={local} />,
@@ -138,14 +146,14 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   fireEvent.click(
     within(view.container).getByRole("button", { name: "notes.md" }),
   );
-  const dialog = page.getByRole("dialog", { name: "notes.md" });
+  const dialog = await page.findByRole("dialog", { name: "notes.md" });
   await within(dialog).findByRole("heading", { name: "Draft contents" });
   expect(readMessageDocument).toHaveBeenLastCalledWith(
     null,
     local.id,
     true,
     expect.any(AbortSignal),
-    9,
+    99,
   );
   view.rerender(
     <DraftPreviewFixture
@@ -159,13 +167,13 @@ test("a draft Markdown attachment opens the same reader before and after upload"
   expect(readMessageDocument).toHaveBeenCalledTimes(1);
   expect(page.getByRole("dialog", { name: "notes.md" })).toBe(dialog);
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(connection.openDraftPreview.mock.calls[0][2].aborted).toBe(true);
   fireEvent.click(
     within(view.container).getByRole("button", { name: "notes.md" }),
   );
-  await within(page.getByRole("dialog", { name: "notes.md" })).findByRole(
-    "heading",
-    { name: "Draft contents" },
-  );
+  await within(
+    await page.findByRole("dialog", { name: "notes.md" }),
+  ).findByRole("heading", { name: "Draft contents" });
   expect(readMessageDocument).toHaveBeenLastCalledWith(
     null,
     remote,
@@ -174,4 +182,32 @@ test("a draft Markdown attachment opens the same reader before and after upload"
     undefined,
   );
   view.unmount();
+});
+
+test("a restored draft resolves the signed type of an extensionless document", async () => {
+  const file = { id: "f".repeat(26), name: "runbook", size: 25 };
+  const connection = {
+    readPostFiles: vi.fn(),
+    openCachedPdf: vi.fn(),
+    observeOriginal: vi.fn(),
+    readChannelFile: vi.fn().mockResolvedValue({
+      postId: null,
+      file: { ...file, mimeType: "text/markdown" },
+    }),
+    readMessageDocument: vi.fn().mockResolvedValue("# Recovery"),
+    saveMessageFile: vi.fn(),
+  };
+  const view = render(
+    <DraftPreviewFixture connection={connection} file={file} />,
+  );
+  fireEvent.click(
+    within(view.container).getByRole("button", { name: "runbook" }),
+  );
+  await within(document.body).findByRole("heading", { name: "Recovery" });
+  expect(connection.readChannelFile).toHaveBeenCalledWith(
+    "c".repeat(26),
+    file.id,
+    expect.any(AbortSignal),
+  );
+  expect(connection.saveMessageFile).not.toHaveBeenCalled();
 });

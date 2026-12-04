@@ -36,6 +36,7 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import { HistoricalPrivateMessage } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
@@ -1083,6 +1084,13 @@ function ThreadContent({
               <p className="timeline-empty">{text.empty}</p>
             )}
         </ThreadFeed>
+        {!inaccessible && !deletedRoot && state.down.status !== "end" && (
+          <HistoricalPrivateMessage
+            key={reader.rootId}
+            place={{ channelId: post.channelId, rootId: reader.rootId }}
+            locale={locale}
+          />
+        )}
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />
         )}

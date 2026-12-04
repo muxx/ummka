@@ -165,7 +165,7 @@ pub(super) fn write_owned_draft(
             if let Some(selection) = state.drafts.get_mut(address) {
                 let before = selection.entries.len();
                 selection.entries.retain(|entry| {
-                !matches!(&entry.state, EntryState::Ready(upload, _) if upload.id == *file_id)
+                !matches!(&entry.state, EntryState::Ready(upload) if upload.id == *file_id)
             });
                 if selection.entries.is_empty() {
                     state.drafts.remove(address);
@@ -216,7 +216,7 @@ fn file_summary(selection: &DraftSelection) -> WorkingDraftFiles {
             .entries
             .iter()
             .map(|entry| match &entry.state {
-                EntryState::Ready(file, _) => Some(file.id.clone()),
+                EntryState::Ready(file) => Some(file.id.clone()),
                 _ => None,
             })
             .collect(),

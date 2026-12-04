@@ -42,7 +42,66 @@ pub(crate) enum Error {
 
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 
-struct MediaAction(CancellationToken);
+type Document = std::sync::Arc<crate::device_document::SelectedDocument>;
+struct MediaAction {
+    cancel: CancellationToken,
+    selection: Option<(uuid::Uuid, Document)>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct DraftPreview {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<ResourceId>,
+}
+
+#[tauri::command]
+pub(crate) fn open_draft_preview<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    workspace: ResourceId,
+    file: uuid::Uuid,
+) -> Result<DraftPreview, Error> {
+    let owner = session(&webview, rid).map_err(|_| Error::Unavailable)?;
+    match super::draft_files::preview_selection(&owner, workspace, file)
+        .map_err(|_| Error::Unavailable)?
+    {
+        super::draft_files::PreviewSelection::Uploaded(id) => Ok(DraftPreview {
+            id,
+            workspace: None,
+        }),
+        super::draft_files::PreviewSelection::Local(doc, cancel) => {
+            let resource = owner
+                .open_resources()
+                .map_err(|_| Error::Cancelled)?
+                .add(MediaAction {
+                    cancel,
+                    selection: Some((file, doc)),
+                });
+            Ok(DraftPreview {
+                id: file.to_string(),
+                workspace: Some(resource),
+            })
+        }
+    }
+}
+
+pub(super) fn selected_source(
+    owner: &super::Session,
+    handle: ResourceId,
+    file: uuid::Uuid,
+) -> Result<(Document, CancellationToken), Error> {
+    let action = owner
+        .open_resources()
+        .map_err(|_| Error::Cancelled)?
+        .get::<MediaAction>(handle)
+        .map_err(|_| Error::Unavailable)?;
+    let (id, source) = action.selection.as_ref().ok_or(Error::Unavailable)?;
+    if *id != file || action.cancel.is_cancelled() {
+        return Err(Error::Unavailable);
+    }
+    Ok((source.clone(), action.cancel.child_token()))
+}
 impl Resource for MediaAction {}
 
 #[tauri::command]
@@ -55,7 +114,10 @@ pub(crate) fn prepare_message_media<R: Runtime>(
     Ok(owner
         .open_resources()
         .map_err(|_| Error::Cancelled)?
-        .add(MediaAction(cancel)))
+        .add(MediaAction {
+            cancel,
+            selection: None,
+        }))
 }
 
 #[tauri::command]
@@ -70,7 +132,7 @@ pub(crate) fn close_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .take::<MediaAction>(operation)
     {
-        action.0.cancel();
+        action.cancel.cancel();
     }
     Ok(())
 }
@@ -91,7 +153,7 @@ pub(crate) async fn save_message_media<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.0;
+    let cancel = &action.cancel;
     #[cfg(target_os = "android")]
     if !owner
         .http
@@ -103,8 +165,8 @@ pub(crate) async fn save_message_media<R: Runtime>(
     }
     let (reader, name, mime, lifetime): (Reader, String, String, CancellationToken) = match source {
         Source::Selected { workspace, file } => {
-            let (doc, grant) = super::draft_files::image_selection(&owner, workspace, file)
-                .map_err(|_| Error::Unavailable)?;
+            let (doc, grant) =
+                selected_source(&owner, workspace, file).map_err(|_| Error::Unavailable)?;
             let info = doc.info();
             let input = doc.open().await.map_err(|_| Error::Unavailable)?;
             (
@@ -195,11 +257,11 @@ pub(crate) async fn read_message_document<R: Runtime>(
         .map_err(|_| Error::Cancelled)?
         .get::<MediaAction>(operation)
         .map_err(|_| Error::Cancelled)?;
-    let cancel = &action.0;
+    let cancel = &action.cancel;
     if let Some(workspace) = workspace {
         let id = uuid::Uuid::parse_str(&file_id).map_err(|_| Error::Unavailable)?;
-        let (source, grant) = super::draft_files::image_selection(&owner, workspace, id)
-            .map_err(|_| Error::Unavailable)?;
+        let (source, grant) =
+            selected_source(&owner, workspace, id).map_err(|_| Error::Unavailable)?;
         let info = source.info();
         if !crate::history::text_document(info.mime_type.as_deref(), None, Some(&info.name)) {
             return Err(Error::Unavailable);

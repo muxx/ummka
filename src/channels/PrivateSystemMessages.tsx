@@ -1,4 +1,9 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
@@ -44,6 +49,29 @@ export function usePrivateMessages(place?: DraftLocation) {
     store && place ? store.read(place) : empty,
   );
 }
+export function HistoricalPrivateMessage({
+  place,
+  locale,
+  timeZone,
+}: {
+  place: DraftLocation;
+  locale: EntryLanguage;
+  timeZone?: string;
+}) {
+  const messages = usePrivateMessages(place);
+  const [initialId] = useState(() => messages.at(-1)?.id ?? 0);
+  const latest = messages.at(-1);
+  return latest && latest.id > initialId ? (
+    <div className="historical-private-message" role="status">
+      <PrivateSystemMessage
+        notice={latest}
+        locale={locale}
+        timeZone={timeZone}
+      />
+    </div>
+  ) : null;
+}
+
 export function PrivateSystemMessage({
   notice,
   locale,
