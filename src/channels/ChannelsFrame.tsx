@@ -87,7 +87,11 @@ type FrameProps = {
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
   ) => ReactNode;
-  searchDrawer?: { content: ReactNode; collapse: () => void };
+  searchDrawer?: {
+    queryKey: string | undefined;
+    content: ReactNode;
+    collapse: () => void;
+  };
   sidePanel?: ReactNode;
   standalonePanel?: boolean;
   language?: EntryLanguage;
@@ -304,6 +308,7 @@ export function ChannelsFrame({
     };
     if (
       !isAndroid ||
+      searchDrawer ||
       (!paneChanged && !(enteringAddress && addressFromDialog)) ||
       !root.current ||
       root.current.clientWidth > 740
@@ -360,6 +365,7 @@ export function ChannelsFrame({
       cancel?.();
     };
   }, [
+    searchDrawer,
     visiblePage,
     contentPage,
     workspaceSection,
@@ -699,7 +705,11 @@ export function ChannelsFrame({
         data-page={visiblePage}
         data-android-route={
           isAndroid
-            ? JSON.stringify([routePending ? "pending" : visiblePage, routeId])
+            ? JSON.stringify(
+                searchDrawer
+                  ? ["search", searchDrawer.queryKey]
+                  : [routePending ? "pending" : visiblePage, routeId],
+              )
             : undefined
         }
         data-drawer-open={drawerOpen || undefined}

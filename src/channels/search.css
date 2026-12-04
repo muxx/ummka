@@ -716,6 +716,18 @@ dialog.search-query-editor[data-layout="screen"] {
   }
 }
 @media (max-width: 740px) {
+  .channels-frame[data-android] .search-drawer-layer {
+    animation: none;
+  }
+  .search-results-pane .pane-header-actions {
+    display: contents;
+  }
+  .search-results-pane .search-drawer-fold {
+    order: -1;
+  }
+  .search-results-pane .search-drawer-fold svg {
+    rotate: 180deg;
+  }
   .search-results-pane .pane-header-actions button {
     min-width: 44px;
     min-height: 44px;
@@ -723,4 +735,28 @@ dialog.search-query-editor[data-layout="screen"] {
   .search-results-pane button[aria-label] svg {
     flex: none;
   }
+}
+.search-count {
+  margin-inline-start: 6px;
+  border-radius: 12px;
+  padding: 0 6px;
+  color: var(--muted);
+  background: var(--row-hover);
+  font-size: 0.72rem;
+}
+.search-result-tabs [aria-pressed="true"] .search-count {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.search-kind-label {
+  margin: 8px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.search-file-open {
+  cursor: pointer;
+}
+.search-file-open:hover {
+  background: var(--row-hover);
 }

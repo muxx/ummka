@@ -66,7 +66,10 @@ export function syncAndroidSystemBars() {
       }
     } else if (!screen && returnedToOpener) {
       if (pane && pane.clientWidth <= 740) {
-        const target = visibleAndroidPane(pane);
+        const target =
+          pane.parentElement?.querySelector<HTMLElement>(
+            ".search-drawer-layer .search-results-pane",
+          ) ?? visibleAndroidPane(pane);
         if (target) animateAndroidScreen(target, "back");
       }
     }

@@ -10,12 +10,14 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { animateAndroidScreen } from "../appearance/android-screen-motion.ts";
+import { isAndroid } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
-
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import type { SearchAccount } from "./SearchDialog.tsx";
 import { SearchFileResult, SearchPostResult } from "./SearchResultRow.tsx";
 import { SearchScopeNote, SearchScopeSelect } from "./SearchScopeSelect.tsx";
 import { type SearchCondition, searchConditions } from "./search-conditions.ts";
@@ -28,6 +30,11 @@ export type SearchKind = "posts" | "files";
 export type SearchPanelFocus =
   | { kind: "filter"; index: number }
   | { kind: "scope" };
+
+// Traversal indexes message links; opening or folding on a filename indexes all files.
+function placeSelector(id: string) {
+  return id.endsWith(":name") ? "[data-search-place]" : "[data-search-result]";
+}
 
 const subscribeNothing = () => () => {};
 const noResults = () => null;
@@ -78,6 +85,7 @@ export function SearchResultsPanel({
   edit,
   dismiss,
   channelName,
+  readFile,
   authorName,
   authorProfile,
   activate,
@@ -118,6 +126,7 @@ export function SearchResultsPanel({
   language: EntryLanguage;
   edit: MouseEventHandler<HTMLButtonElement>;
   dismiss: () => void;
+  readFile: SearchAccount["readChannelFile"];
   channelName: (id: string) => string | undefined;
   authorName: (id: string) => string | undefined;
   authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
@@ -151,16 +160,26 @@ export function SearchResultsPanel({
   const waitingFocus = useRef<{ kind: SearchKind; rowCount: number } | null>(
     null,
   );
+  useLayoutEffect(() => {
+    const pane = heading.current?.closest("aside");
+    if (pane && isAndroid && window.innerWidth <= 740)
+      return animateAndroidScreen(
+        pane,
+        opening.current.restore ? "back" : "forward",
+      );
+  }, []);
   const lastRow = useRef("");
   useLayoutEffect(() => {
     place.current = () => {
       const pane = list.current;
       if (!pane) return null;
       const rows = Array.from(
-        pane.querySelectorAll<HTMLElement>("[data-search-result]"),
+        pane.querySelectorAll<HTMLElement>(placeSelector(lastRow.current)),
       );
       const index = rows.findIndex(
-        (row) => row.dataset.searchResult === lastRow.current,
+        (row) =>
+          (row.dataset.searchPlace ?? row.dataset.searchResult) ===
+          lastRow.current,
       );
       return {
         id: lastRow.current,
@@ -189,13 +208,15 @@ export function SearchResultsPanel({
   useEffect(() => {
     const { restore: destination, focus: target } = opening.current;
     const pane = list.current;
-    const options = pane?.querySelectorAll<HTMLButtonElement>(
-      "[data-search-result]",
-    );
+    const options =
+      destination &&
+      pane?.querySelectorAll<HTMLButtonElement>(placeSelector(destination.id));
     const exact =
       destination &&
-      pane?.querySelector<HTMLButtonElement>(
-        `[data-search-result="${CSS.escape(destination.id)}"]`,
+      Array.from(options ?? []).find(
+        (row) =>
+          (row.dataset.searchPlace ?? row.dataset.searchResult) ===
+          destination.id,
       );
     const row =
       exact ??
@@ -251,7 +272,7 @@ export function SearchResultsPanel({
     waitingFocus.current = null;
     if (active !== document.body && active !== waitingNotice.current) return;
     const matches = list.current?.querySelectorAll<HTMLButtonElement>(
-      "[data-search-result]",
+      ".search-result-card",
     );
     const result =
       matches?.item(waiting.rowCount) ?? matches?.item(matches.length - 1);
@@ -263,7 +284,7 @@ export function SearchResultsPanel({
       waitingFocus.current = {
         kind: selected,
         rowCount:
-          list.current?.querySelectorAll("[data-search-result]").length ?? 0,
+          list.current?.querySelectorAll(".search-result-card").length ?? 0,
       };
     if (action === "more") void session.more();
     else void session.retry();
@@ -275,9 +296,12 @@ export function SearchResultsPanel({
       className="search-results-pane"
       aria-labelledby={id}
       onFocusCapture={(event) => {
-        const row = event.target.closest<HTMLElement>("[data-search-result]");
-        if (row?.dataset.searchResult)
-          lastRow.current = row.dataset.searchResult;
+        const row = event.target.closest<HTMLElement>(
+          "[data-search-result], [data-search-place]",
+        );
+        if (row)
+          lastRow.current =
+            row.dataset.searchPlace ?? row.dataset.searchResult ?? "";
       }}
     >
       <header className="channels-pane-head">
@@ -308,7 +332,7 @@ export function SearchResultsPanel({
             </svg>
           </button>
           <button
-            className="channels-icon-action"
+            className="channels-icon-action search-drawer-fold"
             type="button"
             aria-label={text.fold}
             onClick={fold}
@@ -341,7 +365,7 @@ export function SearchResultsPanel({
         className="channels-pane-body search-result-list"
         aria-busy={loading}
       >
-        {filesAllowed && (
+        {filesAllowed ? (
           <fieldset
             className="panel-tabs search-result-tabs"
             aria-label={text.results}
@@ -359,11 +383,22 @@ export function SearchResultsPanel({
               >
                 {text[kind]}
                 {state &&
-                  state[kind].items.length > 0 &&
-                  " · " + state[kind].items.length}
+                  (state[kind].items.length > 0 ||
+                    state[kind].status === "ready") && (
+                    <span className="search-count">
+                      {state[kind].items.length}
+                    </span>
+                  )}
               </button>
             ))}
           </fieldset>
+        ) : (
+          <p className="search-kind-label">
+            {text.posts}
+            {state?.posts.status === "ready" || state?.posts.items.length
+              ? ` · ${state.posts.items.length}`
+              : ""}
+          </p>
         )}
         <div className="search-result-conditions" ref={controls}>
           {teams && (
@@ -532,6 +567,7 @@ export function SearchResultsPanel({
                 ))
               : state?.files.items.map((row) => (
                   <SearchFileResult
+                    readFile={readFile}
                     key={row.id}
                     row={row}
                     author={row.userId ? authorName(row.userId) : undefined}
@@ -539,7 +575,9 @@ export function SearchResultsPanel({
                     language={language}
                     pattern={patterns.file}
                     online={online}
-                    restored={restore?.id === row.id}
+                    restored={
+                      restore?.id === row.id || restore?.id === row.id + ":name"
+                    }
                     open={(button) =>
                       activate(
                         { kind: "file", id: row.id },

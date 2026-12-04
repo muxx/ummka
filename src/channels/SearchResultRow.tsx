@@ -3,6 +3,10 @@ import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import {
+  AttachmentWindow,
+  ChannelFileDetails,
+} from "./PublishedAttachments.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import {
   type MentionProfiles,
@@ -15,6 +19,7 @@ import {
   type CompactPostText,
   compactTextRange,
 } from "./published-post-excerpt.ts";
+import type { SearchAccount } from "./SearchDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { markedText, searchPostFragment } from "./search-result-text.ts";
 
@@ -205,7 +210,9 @@ export function SearchFileResult({
   online,
   restored,
   open,
+  readFile,
 }: ResultContext & {
+  readFile: SearchAccount["readChannelFile"];
   row: Omit<FileInfo, "postId"> & { id: string; postId: string | null };
   pattern: RegExp | null;
   online: boolean;
@@ -213,6 +220,7 @@ export function SearchFileResult({
   open: Open;
 }) {
   const id = useId();
+  const viewer = useContext(AttachmentWindow);
   const text = searchCopy[language];
   const name =
     typeof row.name === "string" && row.name.trim() ? row.name : text.unnamed;
@@ -223,7 +231,17 @@ export function SearchFileResult({
       className="search-result-row search-file-result"
       aria-current={restored || undefined}
     >
-      <div className="search-result-card">
+      <button
+        type="button"
+        className="search-result-card search-file-open"
+        data-search-place={row.id + ":name"}
+        aria-label={name}
+        aria-describedby={
+          [where && id, date && id + "-date"].filter(Boolean).join(" ") ||
+          undefined
+        }
+        onClick={(event) => viewer?.open(id, row.id, event.currentTarget)}
+      >
         <ResultIcon
           name={
             typeof row.mimeType === "string" &&
@@ -249,7 +267,16 @@ export function SearchFileResult({
             {shortDate[language].format(date)}
           </time>
         )}
-      </div>
+      </button>
+      {viewer && (
+        <ChannelFileDetails
+          previewContext={where}
+          row={id}
+          file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
+          language={language}
+          read={(signal) => readFile(row.channelId ?? null, row.id, signal)}
+        />
+      )}
       {row.postId && (
         <button
           type="button"

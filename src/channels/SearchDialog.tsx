@@ -32,6 +32,7 @@ export type SearchAccount = Pick<
   | "rememberTeamSearch"
   | "readSearchTimezone"
   | "readPostSearchPage"
+  | "readChannelFile"
   | "readFileSearchPage"
 >;
 export type SearchInput = {

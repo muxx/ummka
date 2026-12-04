@@ -113,7 +113,7 @@ export function useWorkspaceSearch(
   names: {
     format?: NameFormat;
     roomName: SearchRoomName;
-    channel: (id: string) => string | undefined;
+    channel: (id: string, allTeams?: boolean) => string | undefined;
     author: (id: string) => string | undefined;
     authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
     condition: (
@@ -297,7 +297,7 @@ export function useWorkspaceSearch(
       restoreTrigger.current = null;
       (opener.isConnected ? opener : trigger.current)?.focus();
     }
-  }, [open]);
+  }, [open, entry]);
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
     previousPolicy.current = policyKey;
@@ -311,7 +311,7 @@ export function useWorkspaceSearch(
     if (result.current) {
       result.current.close();
       result.current = null;
-      if (!open) trigger.current?.focus();
+      if (!open) restoreTrigger.current = trigger.current;
     }
     setEntry(null);
   }, [policyKey, open, stop]);
@@ -329,9 +329,8 @@ export function useWorkspaceSearch(
       setPending(null);
     }
     setIssues((current) => ({ ...current, dialog: undefined }));
-    // The modal makes its opener inert until React commits the dismissal.
-    if (form) restoreTrigger.current = form.opener ?? trigger.current;
-    else trigger.current?.focus();
+    // The modal or compact drawer keeps its opener inert until dismissal commits.
+    restoreTrigger.current = form?.opener ?? trigger.current;
     setForm(null);
   }
   function abandonDestination() {
@@ -512,7 +511,6 @@ export function useWorkspaceSearch(
     session,
     policyKey,
     panelKey,
-    restoring: Boolean(restore),
     rows: denied ? undefined : tab?.items,
     collapse,
     collapseOutside: () => fold(false),
@@ -705,7 +703,10 @@ export function useWorkspaceSearch(
           filesAllowed={settings?.files === true}
           language={language}
           online={online}
-          channelName={names.channel}
+          channelName={(id) => names.channel(id, entry.query.scope === null)}
+          readFile={(channel, id, signal) =>
+            connection.readChannelFile(channel, id, signal)
+          }
           authorName={names.author}
           authorProfile={names.authorProfile}
           edit={(event) => edit(entry.draft, event.currentTarget)}

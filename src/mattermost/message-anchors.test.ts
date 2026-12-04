@@ -93,7 +93,13 @@ test("reads only the addressed file and preserves standalone and empty files", a
         userId: "u".repeat(26),
       }),
     });
-    expect(await account.readChannelFile(channelId, id, signal)).toStrictEqual({
+    expect(
+      await account.readChannelFile(
+        linked === undefined ? null : channelId,
+        id,
+        signal,
+      ),
+    ).toStrictEqual({
       file,
       postId: linked || null,
     });
@@ -120,7 +126,10 @@ test("rejects malformed input, mismatched file addresses and invalid metadata", 
       value: async () => ({ id: fileId, channelId, ...invalid }),
     });
     await expect(
-      account.readChannelFile(channelId, fileId),
+      account.readChannelFile(
+        invalid.channelId === postId ? channelId : null,
+        fileId,
+      ),
     ).rejects.toBeInstanceOf(TypeError);
   }
 });

@@ -440,6 +440,66 @@ test.skipIf(!isAndroid)(
   },
 );
 
+test("distinguishes identically named team rooms and resolves each unknown room once", async () => {
+  const { account } = fixture();
+  const foreign = "x".repeat(26);
+  const unknown = "y".repeat(26);
+  account.readChannelIdentity.mockImplementation(async (id) => ({
+    id,
+    kind: "O",
+    teamId: id === foreign ? summer : "q".repeat(26),
+    name: "design",
+    displayName: "Design",
+    deleteAt: 0,
+  }));
+  account.readPostSearchPage.mockResolvedValue({
+    items: [design, foreign, foreign, unknown].map((channelId, index) => ({
+      id: String(index + 1).repeat(26),
+      channelId,
+      message: "match " + index,
+      cards: [],
+    })),
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+    matches: null,
+  });
+  const result = await search(true);
+  await result.findByText("# Design · Winter");
+  await waitFor(() =>
+    expect(result.getAllByText("# Design · Summer")).toHaveLength(2),
+  );
+  expect(result.getByText("# Design")).toBeTruthy();
+  expect(
+    account.readChannelIdentity.mock.calls.filter(([id]) => id === foreign),
+  ).toHaveLength(1);
+});
+
+test("opens a standalone file from search and returns to its name without fetching the page again", async () => {
+  const { account } = fixture();
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  const filename = await results.findByRole("button", { name: "bookmark.pdf" });
+  // jsdom provides no layout boxes, even for an unobscured button.
+  vi.spyOn(filename, "getClientRects").mockReturnValue([
+    new DOMRect(0, 0, 180, 44),
+  ] as unknown as DOMRectList);
+  filename.focus();
+  fireEvent.click(filename);
+  const details = within(
+    await screen.findByRole("dialog", { name: "bookmark.pdf" }),
+  );
+  expect(await details.findByText("0 B, empty file")).toBeTruthy();
+  expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
+    design,
+    bookmark,
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(details.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(filename));
+  expect(account.readFileAnchor).not.toHaveBeenCalled();
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
+});
+
 test("restores the second file for one post and keeps bookmarks without a post action", async () => {
   const { account } = fixture();
   const results = await search();
@@ -467,6 +527,43 @@ test("restores the second file for one post and keeps bookmarks without a post a
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
 });
 
+test.each(["pdf", "png"])(
+  "previews a found %s through the authorized file without jumping to its message",
+  async (ext) => {
+    const { account } = fixture();
+    const name = "first." + ext;
+    account.readChannelFile.mockResolvedValue({
+      file: { id: firstFile, name, extension: ext, size: 512 },
+      postId: root.id,
+    });
+    const openCachedPdf = vi.fn().mockResolvedValue({
+      pages: 1,
+      readPageSize: vi.fn(),
+      readPage: vi.fn(),
+      renderPageRegion: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    Object.assign(account, {
+      observeOriginal: createOriginalObservations(async () => true, vi.fn())
+        .observe,
+      openCachedPdf,
+    });
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name: "Files" }));
+    fireEvent.click(await results.findByRole("button", { name: "first.pdf" }));
+    const modal = await screen.findByRole("dialog", { name });
+    if (ext === "pdf") {
+      await within(modal).findByRole("document", { name: /Pages of/ });
+      expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(firstFile);
+    } else expect(modal.classList.contains("media-gallery")).toBe(true);
+    expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
+      design,
+      firstFile,
+      expect.any(AbortSignal),
+    );
+    expect(account.readFileAnchor).not.toHaveBeenCalled();
+  },
+);
 test("opens the PDF on the published card addressed from file search and returns to the same result", async () => {
   const { account } = fixture();
   const published = {
@@ -4717,6 +4814,10 @@ test.skipIf(!isAndroid)(
 test.skipIf(!isAndroid)(
   "the drawer distinguishes new searches from returning to the same search results",
   async () => {
+    vi.stubGlobal("innerWidth", 390);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     fixture({ collapsed: true });
     const bear = await screen.findByRole("button", { name: "Open channels" });
     const motion = compactScreenMotion();
@@ -4741,10 +4842,15 @@ test.skipIf(!isAndroid)(
     const pane = match.closest("aside");
     expect(pane).toBeInstanceOf(HTMLElement);
     expect(motion).toHaveBeenLastCalledWith(pane, "forward");
-    fireEvent.click(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(motion).toHaveBeenLastCalledWith(pane, "back");
-    fireEvent.click(bear);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    await act(async () => nativeBack?.());
+    expect(pane?.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    const returned = await screen.findByRole("complementary", {
+      name: "Search results",
+    });
+    expect(motion).toHaveBeenLastCalledWith(returned, "back");
+    await act(async () => nativeBack?.());
     await search(false, "second query");
     await waitFor(() => expect(pane?.isConnected).toBe(false));
     const replyMatch = await screen.findByRole("button", {
@@ -4828,22 +4934,23 @@ test.skipIf(!isAndroid)(
 );
 
 test.skipIf(!isAndroid)(
-  "Back dismisses the drawer above Directory search results before leaving the results",
+  "Android Back folds full-screen search to reveal the same Directory",
   async () => {
+    vi.stubGlobal("innerWidth", 390);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     fixture();
     fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
     fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+    const directory = await screen.findByRole("main", { name: "Directory" });
     const results = await search();
     const match = await results.findByRole("button", {
       name: "Search reply snippet",
     });
-    const bear = screen.getByRole("button", { name: "Open channels" });
-    fireEvent.click(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(bear.getAttribute("aria-expanded")).toBe("false");
-    expect(match.isConnected).toBe(true);
-    expect(document.activeElement).toBe(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
+    expect(directory.isConnected).toBe(true);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    await act(async () => nativeBack?.());
     expect(match.isConnected).toBe(false);
     await screen.findByRole("main", { name: "Directory" });
   },

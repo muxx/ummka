@@ -2252,7 +2252,11 @@ export async function openAccountRestConnection(
         signal,
       );
     },
-    readChannelFile(channelId: string, fileId: string, signal?: AbortSignal) {
+    readChannelFile(
+      channelId: string | null,
+      fileId: string,
+      signal?: AbortSignal,
+    ) {
       return readWhileOpen(
         () => readChannelFile(files, channelId, fileId, signal),
         signal,

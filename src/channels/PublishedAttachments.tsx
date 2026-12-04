@@ -263,6 +263,7 @@ function FileImage({
 
 function FileDetails({
   postId,
+  previewContext,
   read,
   showMessage,
   file,
@@ -274,6 +275,7 @@ function FileDetails({
   window,
 }: {
   postId?: string;
+  previewContext?: string;
   read: (
     signal: AbortSignal,
   ) => Promise<{ file: PublishedFile; postId: string | null } | null>;
@@ -357,7 +359,7 @@ function FileDetails({
     const article = button.closest<HTMLElement>("[data-post-id]");
     const pane =
       article?.closest<HTMLElement>(".timeline-scroll") ??
-      button.closest<HTMLElement>("[data-channel-files]");
+      button.closest<HTMLElement>("[data-channel-files], .search-result-list");
     const previousFocus = document.activeElement;
     modal.showModal();
     (
@@ -419,21 +421,22 @@ function FileDetails({
         ? "idle"
         : "ready"
       : state.kind;
-  const pdf = postId && displayed && isReadablePdf(displayed);
-  const picture = postId && displayed && isPicture(displayed);
-  const format = postId && displayed && textFormat(displayed);
+  const resolvedPost = postId ?? (state.kind === "ready" ? state.postId : null);
+  const mediaPost = previewContext !== undefined ? resolvedPost : postId;
+  const pdf = mediaPost && displayed && isReadablePdf(displayed);
+  const picture = mediaPost && displayed && isPicture(displayed);
+  const format = mediaPost && displayed && textFormat(displayed);
   const readDocument = window.connection.readMessageDocument;
   const [raw, setRaw] = useState(false);
   const saveFile = window.connection.saveMessageFile;
-  const resolvedPost = postId ?? (state.kind === "ready" ? state.postId : null);
   const save =
     resolvedPost && displayed && !displayed.archived && saveFile
       ? (signal: AbortSignal) =>
           window.saveOriginal(resolvedPost, displayed, name, signal)
       : undefined;
-  const context = inThread
-    ? `${text.inThread} ${window.roomTitle}`
-    : window.roomTitle;
+  const context =
+    previewContext ??
+    (inThread ? `${text.inThread} ${window.roomTitle}` : window.roomTitle);
   return createPortal(
     <WindowDialog
       presentation="screen"
@@ -478,7 +481,7 @@ function FileDetails({
             />
           </ImageStage>
         </>
-      ) : format && postId && readDocument ? (
+      ) : format && mediaPost && readDocument ? (
         <>
           <MediaHeader
             hasModes
@@ -514,7 +517,7 @@ function FileDetails({
           </MediaHeader>
           <MediaDocument
             read={readDocument}
-            postId={postId}
+            postId={mediaPost}
             fileId={file.id}
             online={online}
             language={language}
@@ -529,7 +532,7 @@ function FileDetails({
           online={online}
           places={window.places}
           fileId={file.id}
-          postId={postId}
+          postId={mediaPost}
           name={name}
           author={authorName ?? ""}
           context={context}
@@ -1020,12 +1023,14 @@ export function ChannelFileCard({
 
 export function ChannelFileDetails({
   row,
+  previewContext,
   file,
   read,
   showMessage,
   language,
 }: {
   row: string;
+  previewContext?: string;
   file: PublishedFile;
   read: (
     signal: AbortSignal,
@@ -1042,6 +1047,7 @@ export function ChannelFileDetails({
   return (
     <FileDetails
       key={file.id}
+      previewContext={previewContext}
       file={file}
       read={read}
       showMessage={showMessage}

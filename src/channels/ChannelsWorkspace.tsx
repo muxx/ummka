@@ -1427,12 +1427,14 @@ export function ChannelsWorkspace({
           settings?.nameFormat ?? "username",
           language,
         ),
-      channel: (id) => {
+      channel: (id, allTeams) => {
         const room = resultRooms.get(id);
-        if (room?.title)
-          return room.kind === "O" || room.kind === "P"
-            ? `# ${room.title}`
-            : room.title;
+        if (!room?.title) return undefined;
+        if (room.kind !== "O" && room.kind !== "P") return room.title;
+        const teamLabel = allTeams
+          ? room.team || (room.current ? team.displayName || team.name : "")
+          : "";
+        return [`# ${room.title}`, teamLabel].filter(Boolean).join(" · ");
       },
       author: (id) => author(id)?.name,
       authorProfile: (id) => profiles.byId.get(id),
@@ -1678,7 +1680,7 @@ export function ChannelsWorkspace({
   const resultRooms = useMemo(() => {
     const result = new Map<
       string,
-      { title: string; kind: string; team?: string }
+      { title: string; kind: string; team?: string; current: boolean }
     >();
     if (!resultChannelIds.size) return result;
     for (const room of [...extraRooms.values(), ...(channels ?? [])]) {
@@ -1697,6 +1699,7 @@ export function ChannelsWorkspace({
       result.set(room.id, {
         title,
         kind: room.kind,
+        current: !("teamId" in room) || room.teamId === team.id,
         ...(other && { team: other.displayName || other.name }),
       });
     }
@@ -5436,7 +5439,11 @@ export function ChannelsWorkspace({
         }
         searchDrawer={
           visibleSearchPanel
-            ? { content: visibleSearchPanel, collapse: search.collapseOutside }
+            ? {
+                queryKey: search.panelKey,
+                content: visibleSearchPanel,
+                collapse: search.collapseOutside,
+              }
             : undefined
         }
         sidePanelHidden={fileDestination}
@@ -5915,15 +5922,9 @@ export function ChannelsWorkspace({
             ? (infoChannel.stage === "overview" &&
                 Boolean(infoChannel.returnedFrom)) ||
               (infoChannel.stage === "files" && Boolean(infoChannel.fileOrigin))
-            : collections.view
-              ? Boolean(collections.restore)
-              : search.restoring
+            : Boolean(collections.view && collections.restore)
         }
-        panelRoute={
-          infoOpen
-            ? infoChannel?.stage
-            : (collections.view?.key ?? search.panelKey)
-        }
+        panelRoute={infoOpen ? infoChannel.stage : collections.view?.key}
         dismissNavigation={
           drawerOpener
             ? { label: closeText.closeList, run: dismissDrawer }
