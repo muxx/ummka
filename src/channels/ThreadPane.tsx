@@ -1532,6 +1532,7 @@ class ThreadFeed extends Component<FeedProps> {
     const place: Place = {
       top: pane.scrollTop,
       atEnd:
+        pane.hasAttribute("data-reading-end") &&
         isReadingVisible(pane) &&
         pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
     };

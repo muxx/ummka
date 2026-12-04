@@ -1208,6 +1208,57 @@ test("a search accepted from a reply clears only that draft when the results rep
   }
 });
 
+test("paging the last replies keeps the reading line at the bottom of a partial thread", async () => {
+  const account = mount(false);
+  const held = deferred<typeof page>();
+  const extra = {
+    ...reply,
+    id: "k".repeat(26),
+    createAt: reply.createAt + 1,
+    message: "Newer page reply",
+  };
+  account.readThreadPage.mockImplementation(async ({ direction }) =>
+    direction === "down" ? held.promise : { ...page, replies: [] },
+  );
+  const source = (await screen.findByText(reply.message)).closest("article");
+  if (!source) throw Error("Missing flat channel reply");
+  fireEvent.click(within(source).getByRole("button", { name: "Open thread" }));
+  const panel = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const row = (await panel.findByText(reply.message)).closest("article");
+  const feed = row?.closest<HTMLElement>(".thread-feed");
+  if (!row || !feed) throw Error("Missing partial reply feed");
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  let top = 0;
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => (panel.queryByText(extra.message) ? 950 : 700) },
+    scrollTop: {
+      get: () => top,
+      set: (n: number) => {
+        top = Math.min(n, feed.scrollHeight - feed.clientHeight);
+      },
+    },
+  });
+  vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, 300),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 420 - top, 390, 40),
+  );
+  fireEvent.wheel(feed, { deltaY: 400 });
+  feed.scrollTop = 400;
+  fireEvent.scroll(feed);
+  expect(feed.hasAttribute("data-reading-end")).toBe(false);
+  await act(async () => held.resolve({ ...page, replies: [extra] }));
+  await panel.findByText(extra.message);
+  expect(feed.hasAttribute("data-reading-end")).toBe(true);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(top).toBe(400);
+  expect(row.getBoundingClientRect().top).toBe(20);
+});
+
 test("opens a flat reply around its timestamp and ID, then discards both responses when the channel changes", async () => {
   const connection = mount(false);
   let resolve!: (result: typeof page) => void;
