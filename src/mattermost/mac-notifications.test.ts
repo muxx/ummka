@@ -333,7 +333,18 @@ test("a failed startup snapshot retries without another post and remote bulk rea
     count = 1;
     a.listener.notice(
       login,
-      { kind: "followedThreadsChanged" },
+      {
+        kind: "ownReadChange",
+        scope: "channelUnread",
+        channelId: "dm",
+        postId: "reply",
+        lastViewedAt: 49,
+        msgCount: 0,
+        msgCountRoot: 0,
+        mentionCount: 1,
+        mentionCountRoot: 0,
+        urgentMentionCount: 0,
+      },
       connection.lifetime,
     );
     await vi.advanceTimersByTimeAsync(0);

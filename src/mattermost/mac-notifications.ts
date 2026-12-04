@@ -418,9 +418,11 @@ function observeAccount(
             pending.channels.add(id);
             channelViewed(id, notice.channelTimes[id]);
           }
-        else if (notice.scope === "channelUnread")
+        else if (notice.scope === "channelUnread") {
           pending.channels.add(notice.channelId);
-        else if (collapsed) {
+          // Legacy clients can mark a reply unread through the channel endpoint.
+          pending.threads ||= collapsed;
+        } else if (collapsed) {
           pending.threads = true;
           if (notice.scope === "thread")
             dismiss({
