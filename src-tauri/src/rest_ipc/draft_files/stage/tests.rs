@@ -18,6 +18,7 @@ use rusqlite::params;
 use std::{future::ready, sync::mpsc, time::Duration};
 use tauri::{App, WebviewWindow, WebviewWindowBuilder, test::MockRuntime};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 const SERVER: &str = "https://stage-draft.example.test";
 const USER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -97,6 +98,7 @@ impl Fixture {
             let selection = state_map.drafts.entry(self.draft.clone()).or_default();
             selection.edited_at = edit_time();
             selection.entries.push(Entry {
+                lifetime: CancellationToken::new(),
                 id,
                 document: DocumentInfo {
                     name: "selected.txt".into(),
@@ -229,6 +231,7 @@ async fn the_collection_combines_only_current_member_drafts_and_keeps_literal_te
             let selection = state.drafts.entry(draft).or_default();
             selection.edited_at = date;
             selection.entries.extend(names.iter().map(|name| Entry {
+                lifetime: CancellationToken::new(),
                 id: Uuid::new_v4(),
                 document: DocumentInfo {
                     name: (*name).into(),

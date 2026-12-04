@@ -41,6 +41,9 @@ static UmmkaPdfStatus read_image(CGImageSourceRef source, int32_t max_w, int32_t
     else if (card && CFEqual(type, CFSTR("com.compuserve.gif"))) format = UMMKA_CARD_GIF;
     else if (card && CFEqual(type, CFSTR("org.webmproject.webp"))) format = UMMKA_CARD_WEBP;
     else if (card && CFEqual(type, CFSTR("public.avif"))) format = UMMKA_CARD_AVIF;
+    else if (card && (CFEqual(type, CFSTR("public.heic")) || CFEqual(type, CFSTR("public.heif")))) format = UMMKA_CARD_HEIF;
+    else if (card && CFEqual(type, CFSTR("com.microsoft.bmp"))) format = UMMKA_CARD_BMP;
+    else if (card && CFEqual(type, CFSTR("public.tiff"))) format = UMMKA_CARD_TIFF;
     else return UmmkaPdfInvalid;
     NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     double w = [info[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];

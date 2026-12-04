@@ -18,7 +18,9 @@ function Tile({
 }
 
 test("a retained picker image waits for its own tile to intersect", async () => {
-  let intersect!: (entries: { isIntersecting: boolean }[]) => void;
+  let intersect!: (
+    entries: { isIntersecting?: boolean; intersectionRatio?: number }[],
+  ) => void;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -41,7 +43,7 @@ test("a retained picker image waits for its own tile to intersect", async () => 
     await act(async () => intersect([{ isIntersecting: false }]));
     expect(view.container.querySelector("img")).toBeNull();
     expect(sources.acquire).not.toHaveBeenCalled();
-    await act(async () => intersect([{ isIntersecting: true }]));
+    await act(async () => intersect([{ intersectionRatio: 1 }]));
     expect(view.container.querySelector("img")?.src).toBe(image.url);
     expect(sources.acquire).toHaveBeenCalledOnce();
   } finally {

@@ -37,13 +37,14 @@
   list-style: none;
 }
 .draft-attachment {
+  position: relative;
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  flex: 1 1 196px;
+  flex: 1 1 12.25rem;
   min-width: 0;
-  max-width: 272px;
+  max-width: 17rem;
   padding: 2px 2px 6px 9px;
   border: 1px solid var(--divider);
   border-radius: 8px;
@@ -57,7 +58,7 @@
   background: transparent;
   cursor: pointer;
 }
-.draft-box .draft-attachment__name {
+.draft-attachment[data-draft-file] .draft-attachment__name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -95,12 +96,27 @@
   height: 14px;
 }
 .draft-attachment__status {
+  position: relative;
+  display: block;
   grid-column: 1 / -1;
-  padding-inline-end: 8px;
+  padding-right: 8px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
   font-size: 0.72rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.draft-attachment__status[data-measured] > :first-child {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 8px;
+}
+.draft-attachment__measure {
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
 }
 .draft-attachment[data-state="failed"] .draft-attachment__status {
   color: var(--text);
@@ -113,20 +129,44 @@
   color: var(--error);
 }
 .draft-attachment__progress {
-  grid-column: 1 / -1;
-  height: 3px;
-  margin: 5px 8px 0 0;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
-  border-radius: 2px;
-  background: var(--field-border);
+  border-radius: inherit;
+  pointer-events: none;
 }
 .draft-attachment__progress span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
   background: var(--accent);
 }
-.draft-box .draft-attachment__retry {
+.draft-attachment[data-thumbnail] {
+  flex-basis: 14.5rem;
+  min-height: 54px;
+  padding-left: 51px;
+}
+.draft-attachment__name .draft-attachment__thumbnail {
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.draft-attachment__thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.draft-attachment[data-draft-file] .draft-attachment__retry {
   grid-column: 1 / -1;
   justify-self: start;
   min-height: 21px;
@@ -197,13 +237,19 @@ button.draft-attachment__name:hover span,
 }
 @media (prefers-reduced-motion: no-preference) {
   .draft-attachment__progress span {
-    transition: inline-size 180ms ease-out;
+    transition: width 180ms ease-out;
   }
 }
 @media (max-width: 740px), (pointer: coarse) {
-  .draft-attachment {
+  .draft-attachment[data-retained-file] {
     flex-basis: 100%;
     max-width: none;
+  }
+  .draft-attachment[data-draft-file] {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .draft-attachment[data-draft-file]:not([data-thumbnail]) {
+    min-height: 46px;
   }
   .draft-attach {
     inline-size: 34px;
@@ -211,23 +257,47 @@ button.draft-attachment__name:hover span,
   }
   .draft-attach::after {
     position: absolute;
-    inset: -5px;
+    top: -5px;
+    right: -5px;
+    bottom: -5px;
+    left: -5px;
     content: "";
   }
-  .draft-box .draft-attachment__name,
-  .draft-box .draft-attachment__retry,
+  .draft-attachment[data-draft-file] .draft-attachment__name {
+    grid-column: 1 / -1;
+    width: calc(100% - 44px);
+  }
+  button.draft-attachment__name::after {
+    position: absolute;
+    top: 0;
+    right: 46px;
+    left: 0;
+    height: 44px;
+    content: "";
+  }
+  .draft-attachment__status {
+    grid-row: 2;
+  }
+  .draft-attachment[data-draft-file] .draft-attachment__retry,
   .draft-box .draft-check-files {
     min-height: 44px;
   }
   .draft-box .draft-check-files {
     min-width: 44px;
   }
-  .draft-box .draft-attachment__retry {
+  .draft-attachment[data-draft-file] .draft-attachment__retry {
     padding-inline: 2px;
   }
   .draft-attachment__remove {
     width: 44px;
     height: 44px;
+  }
+  .draft-attachment[data-draft-file] .draft-attachment__remove {
+    position: absolute;
+    z-index: 1;
+    top: 2px;
+    right: 2px;
+    padding: 0 0 16px 16px;
   }
 }
 @media (max-width: 740px) {

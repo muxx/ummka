@@ -34,6 +34,7 @@ async function rejects(pending: Promise<unknown>, expected: string) {
 
 function prepare(
   choice:
+    | "draftPhoto"
     | "pair"
     | "fast"
     | "retry"
@@ -535,6 +536,35 @@ export async function checkDraftFileWorkspace(
 
   const workspace = await account.openDraftFileWorkspace();
   const peer = await account.openDraftFileWorkspace();
+  await prepare("draftPhoto");
+  const [picked] = await workspace.choose(channel, allowed);
+  check(picked?.kind === "added", "Native draft image was not selected");
+  const [photo] = (await workspace.read(channel)).files;
+  check(
+    photo?.workspace !== undefined && photo.id === picked.file.id,
+    "Missing scoped draft image",
+  );
+  const imageOwner = new AbortController();
+  try {
+    const source = await account.imageSources.acquire(
+      { kind: "draft", workspace: photo.workspace, file: photo.id },
+      imageOwner.signal,
+    );
+    const image = new Image();
+    image.src = source.url;
+    await image.decode();
+    check(
+      image.naturalWidth === 2 && image.naturalHeight === 1,
+      "Draft image lost aspect ratio",
+    );
+    await workspace.remove(channel, photo.id);
+    check(
+      (await source.result(imageOwner.signal)) === null,
+      "Removed draft still grants access to local image",
+    );
+  } finally {
+    imageOwner.abort();
+  }
   await rejects(
     workspace.choose(channel, { kind: "denied" }),
     "permission_denied",

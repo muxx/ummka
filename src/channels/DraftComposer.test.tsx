@@ -214,6 +214,13 @@ test("preview shows ready files and a drop restores the draft and queues its fil
     maxFileBytes: "1000",
     checkSize: () => "withinLimit" as const,
   } as const;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const native = {
     choose: vi.fn(),
     startUpload: vi.fn(),
@@ -1951,6 +1958,51 @@ test.each(["channel button", "reply Enter"] as const)(
     await waitFor(() => expect(send.disabled).toBe(true));
   },
 );
+
+test("an online draft reads a retained thumbnail with uploads disabled", async ({
+  onTestFinished,
+}) => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const { connection, rows } = storage();
+  const file = { id: "f".repeat(26), name: "photo.png", size: 72 };
+  rows.set("A/", {
+    message: "Draft",
+    revision: "1",
+    adopted: { files: [file] },
+  });
+  const peek = vi.spyOn(connection.imageSources, "peek");
+  const props = inputs(connection);
+  const draw = (online: boolean) => (
+    <DraftComposer {...props} online={online} upload={{ kind: "denied" }} />
+  );
+  const view = render(draw(true));
+  await screen.findByText("photo.png");
+  const target = {
+    kind: "attachment",
+    request: {
+      fileId: file.id,
+      variant: "thumbnail",
+      maxWidth: 128,
+      maxHeight: 128,
+      access: "obtain",
+    },
+  };
+  expect(peek).toHaveBeenCalledWith(target);
+  view.rerender(draw(false));
+  expect(peek).toHaveBeenCalledWith({
+    ...target,
+    request: { ...target.request, access: "cache" },
+  });
+});
 
 test("removing a retained tile waits for its own text save and keeps later typing and selected neighbors", async () => {
   const { connection, rows } = storage();

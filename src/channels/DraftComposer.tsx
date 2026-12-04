@@ -901,6 +901,11 @@ function DraftField({
         )}
         {!tools.preview && (visibleFiles.length > 0 || files?.notice) && (
           <DraftAttachmentList
+            imageAccount={{
+              imageSources: emojiAccount.imageSources,
+              lifetime: emojiAccount.lifetime,
+              online,
+            }}
             language={language}
             thread={Boolean(editor.location.rootId)}
             online={online && upload?.kind === "allowed" && !files?.denied}

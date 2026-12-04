@@ -93,13 +93,13 @@ export async function checkChannelFilePicker(
     await choose(ui, "composerPair");
     await receipt(control, "received", "composer-slow-1");
     const list = within(await ui.findByRole("list", { name: "Message files" }));
-    await list.findByText(/Uploaded/);
+    await list.findByRole("button", { name: "Remove composer-ready.png" });
     const progress = list.getByRole("progressbar", {
-      name: "Uploading composer-slow.txt",
+      name: "Uploading composer-slow.bmp",
     });
     await waitFor(() =>
       check(
-        progress.getAttribute("aria-valuetext") === "Server processing",
+        progress.getAttribute("aria-valuetext") === "Processing",
         "The held upload must show processing",
       ),
     );
@@ -112,12 +112,39 @@ export async function checkChannelFilePicker(
     );
     check(field.value === sentText, "A pending upload changed the draft text");
     const cancel = list.getByRole("button", {
-      name: "Cancel uploading composer-slow.txt",
+      name: "Cancel uploading composer-slow.bmp",
     });
+    for (const action of [
+      cancel,
+      list.getByRole("button", { name: "composer-ready.png" }),
+    ]) {
+      await waitFor(
+        async () => {
+          const tile = action.closest("li");
+          const image = tile?.querySelector<HTMLImageElement>(
+            ".draft-attachment__thumbnail img",
+          );
+          check(image, "The visible composer tile has no thumbnail");
+          await image.decode();
+          check(
+            image.naturalWidth === 2 && image.naturalHeight === 1,
+            "The composer did not decode the selected image",
+          );
+        },
+        { timeout: 8000 },
+      );
+    }
     cancel.focus();
+    const removeHeld = await list.findByRole("button", {
+      name: "Remove composer-held.png",
+    });
+    removeHeld.scrollIntoView({ block: "nearest" });
+    await receipt(control, "received", "composer-held-thumbnail");
+    removeHeld.click();
+    await receipt(control, "closed", "composer-held-thumbnail");
     cancel.click();
     await receipt(control, "closed", "composer-slow-1");
-    const ready = list.getByRole("button", { name: "composer-ready.txt" });
+    const ready = list.getByRole("button", { name: "composer-ready.png" });
     await waitFor(() => {
       check(
         !list.queryByRole("progressbar") && !send.disabled,
@@ -130,9 +157,9 @@ export async function checkChannelFilePicker(
     });
     ready.click();
     const details = await ui.findByRole("dialog", {
-      name: "composer-ready.txt",
+      name: "composer-ready.png",
     });
-    within(details).getByText("14 B");
+    within(details).getByText("72 B");
     within(details).getByRole("button", { name: "Close" }).click();
     await waitFor(() =>
       check(
