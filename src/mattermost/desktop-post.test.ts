@@ -61,5 +61,9 @@ test("a forced post from another author is eligible after a channel visit", asyn
     },
     new AbortController().signal,
   );
-  expect(result).toMatchObject({ postId, force: true, body: "@writer: Forced" });
+  expect(result).toMatchObject({
+    postId,
+    force: true,
+    body: "@writer: Forced",
+  });
 });
