@@ -755,14 +755,19 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
     url: "ummka-image://localhost/cache",
     result: async () => null,
   };
+  const onlineAddress = { ...address, url: "ummka-image://localhost/signed" };
   const connection = {
     lifetime: new AbortController().signal,
     readPostFiles: vi.fn(),
     observeOriginal: vi.fn(),
     openCachedPdf: vi.fn(),
     imageSources: {
-      peek: vi.fn(() => address),
-      acquire: vi.fn(async () => address),
+      peek: vi.fn((source) =>
+        source.request?.access === "obtain" ? onlineAddress : address,
+      ),
+      acquire: vi.fn(async (source) =>
+        source.request?.access === "obtain" ? onlineAddress : address,
+      ),
     },
   };
   const fixture = (online: boolean) => (
@@ -776,10 +781,11 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   const image = within(dialog).getByAltText("");
   fireEvent.load(image);
   view.rerender(fixture(false));
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
   connection.imageSources.peek.mockClear();
   view.rerender(fixture(true));
   expect(read).toHaveBeenCalledTimes(2);
-  expect(within(dialog).getByAltText("")).toBe(image);
+  expect(dialog.querySelector("img:not([hidden])")).toBe(image);
   expect(connection.imageSources.peek).not.toHaveBeenCalledWith(
     expect.objectContaining({
       request: expect.objectContaining({
@@ -818,13 +824,18 @@ test("retrying a failed signed read keeps the same gallery open", async () => {
   );
   const gallery = screen.getByRole("dialog");
   view.rerender(<FilesPanel connection={connection} read={read} online />);
-  fireEvent.click(
-    await within(gallery).findByRole("button", { name: "Try again" }),
-  );
+  const retry = await within(gallery).findByRole("button", {
+    name: "Try again",
+  });
+  retry.focus();
+  fireEvent.click(retry);
   await waitFor(() =>
     expect(
       within(gallery).queryByRole("button", { name: "Try again" }),
     ).toBeNull(),
+  );
+  expect(document.activeElement).toBe(
+    within(gallery).getByRole("button", { name: "Close" }),
   );
   expect(read).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("dialog")).toBe(gallery);

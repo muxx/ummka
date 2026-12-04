@@ -143,7 +143,6 @@ import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
-import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
 import { ProfileCardSettings } from "./ProfileCard.tsx";
 import {
@@ -4063,8 +4062,6 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (recipientDialog && !activeRecipient) setRecipientDialog(null);
   }, [recipientDialog, activeRecipient]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Ephemeral responses belong to a single signed connection.
-  const personal = useMemo(privateMessages, [connection]);
   const attachments = useAttachmentWindow(
     workspace,
     presentationScope,
@@ -6598,74 +6595,72 @@ export function ChannelsWorkspace({
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>
-              <PrivateMessages value={personal}>
-                <AttachmentWindow value={attachments}>
-                  <PublishedReaderWindow value={reader.value}>
-                    <SearchPostHighlight value={searchHighlight}>
-                      <ComposerEmojiModal value={setComposerEmoji}>
-                        <DisplayPreferences value={policy.user?.display}>
-                          <OwnPublishedPost value={ownPublished}>
-                            <PublishedReactions value={publishedReactions}>
-                              <MediaDownloads
-                                value={
-                                  !isAndroid ||
-                                  (online &&
-                                    policy.server.value?.mobileFileDownload ===
-                                      true)
-                                }
-                              >
-                                <MediaPreferences value={mediaPreferences}>
-                                  <PermalinkAccount value={permalinkAccount}>
-                                    <CardImageConnection value={cardImages}>
-                                      <PostActionScope value={actions}>
-                                        <HideGuestTags
-                                          value={
-                                            policy.server.value
-                                              ?.hideGuestTags === true
-                                          }
-                                        >
-                                          {content}
-                                        </HideGuestTags>
-                                      </PostActionScope>
-                                    </CardImageConnection>
-                                  </PermalinkAccount>
-                                </MediaPreferences>
-                              </MediaDownloads>
-                              <div role="status">
-                                {publishedReactions.notice && (
-                                  <FeedbackNotice>
-                                    {publishedReactions.notice}
-                                  </FeedbackNotice>
-                                )}
-                              </div>
-                            </PublishedReactions>
-                            <OwnPostDialogs
-                              language={language}
-                              connection={connection}
-                              hasDraftFiles={(post) =>
-                                composerFiles?.hasDraftFiles({
-                                  channelId: post.channelId,
-                                  rootId: post.id,
-                                }) ?? false
+              <AttachmentWindow value={attachments}>
+                <PublishedReaderWindow value={reader.value}>
+                  <SearchPostHighlight value={searchHighlight}>
+                    <ComposerEmojiModal value={setComposerEmoji}>
+                      <DisplayPreferences value={policy.user?.display}>
+                        <OwnPublishedPost value={ownPublished}>
+                          <PublishedReactions value={publishedReactions}>
+                            <MediaDownloads
+                              value={
+                                !isAndroid ||
+                                (online &&
+                                  policy.server.value?.mobileFileDownload ===
+                                    true)
                               }
-                            />
-                            <span className="draft-announcement" role="status">
-                              {ownNotice}
-                            </span>
-                          </OwnPublishedPost>
-                        </DisplayPreferences>
-                      </ComposerEmojiModal>
-                    </SearchPostHighlight>
-                    {composerFiles && (
-                      <span className="draft-announcement" role="status">
-                        {fileAnnouncement}
-                      </span>
-                    )}
-                    <PublishedTableScreen reader={reader} />
-                    <PublishedCodeReader reader={reader} />
-                  </PublishedReaderWindow>
-                </AttachmentWindow>
-              </PrivateMessages>
+                            >
+                              <MediaPreferences value={mediaPreferences}>
+                                <PermalinkAccount value={permalinkAccount}>
+                                  <CardImageConnection value={cardImages}>
+                                    <PostActionScope value={actions}>
+                                      <HideGuestTags
+                                        value={
+                                          policy.server.value?.hideGuestTags ===
+                                          true
+                                        }
+                                      >
+                                        {content}
+                                      </HideGuestTags>
+                                    </PostActionScope>
+                                  </CardImageConnection>
+                                </PermalinkAccount>
+                              </MediaPreferences>
+                            </MediaDownloads>
+                            <div role="status">
+                              {publishedReactions.notice && (
+                                <FeedbackNotice>
+                                  {publishedReactions.notice}
+                                </FeedbackNotice>
+                              )}
+                            </div>
+                          </PublishedReactions>
+                          <OwnPostDialogs
+                            language={language}
+                            connection={connection}
+                            hasDraftFiles={(post) =>
+                              composerFiles?.hasDraftFiles({
+                                channelId: post.channelId,
+                                rootId: post.id,
+                              }) ?? false
+                            }
+                          />
+                          <span className="draft-announcement" role="status">
+                            {ownNotice}
+                          </span>
+                        </OwnPublishedPost>
+                      </DisplayPreferences>
+                    </ComposerEmojiModal>
+                  </SearchPostHighlight>
+                  {composerFiles && (
+                    <span className="draft-announcement" role="status">
+                      {fileAnnouncement}
+                    </span>
+                  )}
+                  <PublishedTableScreen reader={reader} />
+                  <PublishedCodeReader reader={reader} />
+                </PublishedReaderWindow>
+              </AttachmentWindow>
             </PublishedEmojiAccount>
           </PublishedLinkNavigation.Provider>
         </PublishedMentionProfiles>

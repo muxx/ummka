@@ -224,6 +224,7 @@ function mount(
     writable?: boolean;
     directDesign?: boolean;
     privateChannel?: boolean;
+    privateReplies?: ReturnType<typeof privateSystem.privateMessages>;
     type?: string;
     second?: boolean;
     presence?: Connection["presence"];
@@ -787,6 +788,12 @@ function mount(
     const content = (
       <ChannelsWorkspace workspace={{ ...workspace, online }} language="en" />
     );
+    if (options.privateReplies)
+      return (
+        <privateSystem.PrivateMessages value={options.privateReplies}>
+          {content}
+        </privateSystem.PrivateMessages>
+      );
     return options.eventSlot || options.workingDrafts ? (
       <ChannelEventTargetContext.Provider value={context}>
         {content}
@@ -2575,11 +2582,7 @@ test.each([100, 500])(
   "a private answer remains visible at thread scroll offset %i",
   async (offset) => {
     const personal = privateSystem.privateMessages();
-    const store = vi
-      .spyOn(privateSystem, "privateMessages")
-      .mockReturnValue(personal);
-    onTestFinished(() => store.mockRestore());
-    mount(true);
+    mount(true, true, { privateReplies: personal });
     fireEvent.click(
       await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
     );

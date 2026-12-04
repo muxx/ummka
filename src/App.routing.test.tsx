@@ -13,6 +13,7 @@ import { ResponseError } from "../vendor/mattermost/index.js";
 import { App } from "./App";
 import { isMobile } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
+import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
 import { workspaceCommandModifier } from "./channels/workspace-dom.test-utils.ts";
 import { tooltipText } from "./controls/tooltip-text.test-utils.ts";
 import { ServerSignIn } from "./entry/ServerSignIn";
@@ -1198,6 +1199,53 @@ test("keeps a typed quick-switch query when saved profile lookup fails", async (
   fireEvent.change(field, { target: { value: "gen" } });
   expect(dialog.getByRole("option", { name: "General" })).toBeTruthy();
   expect(connection.refreshSavedProfiles).not.toHaveBeenCalled();
+});
+
+test("private responses survive a round trip through the team chooser within one signed session", async () => {
+  const { team, connection, channelId } = offlineWorkspace();
+  const summer = {
+    ...team,
+    id: "s".repeat(26),
+    name: "summer",
+    displayName: "Summer HQ",
+  };
+  const joined = { teams: [team, summer], selectedTeam: team.id };
+  connection.readJoinedTeams.mockImplementation(async () => ({ ...joined }));
+  connection.selectJoinedTeam.mockImplementation(async (id: string) => {
+    joined.selectedTeam = id;
+    return true;
+  });
+  const factory = vi.spyOn(privateSystem, "privateMessages");
+  try {
+    render(<App language="en" />);
+    await screen.findByText("Saved in General");
+    const store = factory.mock.results.at(-1)?.value;
+    if (!store) throw Error("Missing session responses");
+    act(() => store.add({ channelId }, "Images collapsed"));
+    await screen.findByText("Images collapsed");
+    for (const [from, to] of [
+      [team, summer],
+      [summer, team],
+    ]) {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Team menu, " + from.displayName }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Teams and servers" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: to.displayName }),
+      );
+      await screen.findByRole("button", {
+        name: "Team menu, " + to.displayName,
+      });
+    }
+    await screen.findByText("Saved in General");
+    expect(screen.getByText("Images collapsed")).toBeTruthy();
+    expect(openAccountRestConnection).toHaveBeenCalledTimes(1);
+  } finally {
+    factory.mockRestore();
+  }
 });
 
 test("a late profile read from the previous team does not replace the current quick-switch group", async () => {

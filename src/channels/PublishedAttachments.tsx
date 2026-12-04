@@ -204,11 +204,13 @@ function FileImage({
   compact = false,
   inlinePhoto,
   workspace,
+  onRetry,
 }: {
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
   authorized?: boolean;
+  onRetry?: () => void;
   compact?: boolean;
   inlinePhoto?: "single" | "grid";
   workspace?: number;
@@ -216,7 +218,7 @@ function FileImage({
   const window = useContext(AttachmentWindow);
   const online = Boolean(window?.online && authorized);
   const [retry, setRetry] = useState(0);
-  const [paintedCacheUrl, setPaintedCacheUrl] = useState<string>();
+  const [paintedUrl, setPaintedUrl] = useState<string>();
   const maxEdge =
     inlinePhoto === "grid"
       ? 768
@@ -257,9 +259,11 @@ function FileImage({
   );
   const [failed, setFailed] = useState<typeof source>();
   const failedPreview = unavailable || failed === source;
-  // Keep the decoded image on screen while the native cache obtains the exact
-  // preview. Only a thumbnail may have been available before reconnecting.
-  const previous = online ? paintedCacheUrl : undefined;
+  // Cache-only and signed requests can issue different URLs for the same file.
+  // Leave the decoded element in place until its replacement has loaded.
+  const previous = window?.connection.lifetime?.aborted
+    ? undefined
+    : paintedUrl;
   const incoming = address?.url;
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
@@ -294,12 +298,10 @@ function FileImage({
                     workspace === undefined &&
                     url === incoming
                   )
-                    setPaintedCacheUrl(
-                      request.access === "cache" ? url : undefined,
-                    );
+                    setPaintedUrl(url);
                 }}
                 onError={() => {
-                  setPaintedCacheUrl(undefined);
+                  setPaintedUrl(undefined);
                   setFailed(source);
                 }}
               />
@@ -315,7 +317,8 @@ function FileImage({
             <button
               type="button"
               onClick={() => {
-                setPaintedCacheUrl(undefined);
+                onRetry?.();
+                setPaintedUrl(undefined);
                 setRetry((count) => count + 1);
               }}
             >
@@ -670,7 +673,13 @@ export function AttachmentPreview({
             {online && cachedImage && state.kind === "failure" ? (
               <span className="attachment-status">
                 <span role="status">{text.failure}</span>
-                <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeButton.current?.focus({ preventScroll: true });
+                    setAttempt((n) => n + 1);
+                  }}
+                >
                   {text.retry}
                 </button>
               </span>
@@ -682,6 +691,9 @@ export function AttachmentPreview({
                 language={language}
                 workspace={workspace}
                 authorized={!cachedImage}
+                onRetry={() =>
+                  closeButton.current?.focus({ preventScroll: true })
+                }
               />
             )}
           </ImageStage>

@@ -23,6 +23,10 @@ import { groupConversationNavigation } from "../channels/group-conversation-navi
 import { inspectConversationTarget } from "../channels/inspect-conversation-target.ts";
 import { namedChannelNavigation } from "../channels/named-channel-navigation.ts";
 import {
+  PrivateMessages,
+  privateMessages,
+} from "../channels/PrivateSystemMessages.tsx";
+import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
@@ -211,6 +215,7 @@ function AccountWindow({
   const [needsTeam, setNeedsTeam] = useState<SystemPostRequest | null>(null);
   const picker = systemPost !== undefined && needsTeam === systemPost;
   const connection = useRef<Connection | null>(null);
+  const responses = useRef<ReturnType<typeof privateMessages> | null>(null);
   const formatting = useRef<ReturnType<
     typeof observeComposerFormatting
   > | null>(null);
@@ -329,6 +334,7 @@ function AccountWindow({
       readScope.current?.close();
       readScope.current = null;
       connection.current = null;
+      responses.current = null;
       readVersion.current++;
       setChoosing(false);
       setFirstChoice(null);
@@ -370,6 +376,7 @@ function AccountWindow({
           return;
         }
         connection.current = acquired;
+        responses.current = privateMessages();
         const current = acquired;
         const active = () => connection.current === current && !exiting.current;
         const lifetime = AbortSignal.any([
@@ -515,6 +522,7 @@ function AccountWindow({
       readScope.current = null;
       readVersion.current++;
       connection.current = null;
+      responses.current = null;
       if (acquired) void acquired.close().catch(() => {});
     };
   }, [
@@ -921,38 +929,40 @@ function AccountWindow({
   ) {
     return (
       <ChannelEventTargetContext.Provider value={events}>
-        <ComposerFormattingPreferences value={formatting.current}>
-          {children({
-            serverUrl,
-            userId,
-            team: selected,
-            connection: connection.current,
-            commandCatalog:
-              catalog?.owner === connection.current &&
-              catalog.teamId === selected.id
-                ? catalog.rows
-                : null,
-            bookmarkWrites,
-            threadReads: readScope.current,
-            online,
-            policy,
-            sessionIssue,
-            exit: { cleanup, run: runExit },
-            directoryNotice: notice,
-            directoryCode,
-            checkPersonalRead: personalChecks.current,
-            teamChoice: {
-              teams: orderJoinedTeams(teams, language),
-              select: (team) =>
-                choose(team, {
-                  kind: "workspace",
-                  onAccepted: captureTeamChange(team.id),
-                }),
-            },
-            messages,
-            systemPost,
-          })}
-        </ComposerFormattingPreferences>
+        <PrivateMessages value={responses.current}>
+          <ComposerFormattingPreferences value={formatting.current}>
+            {children({
+              serverUrl,
+              userId,
+              team: selected,
+              connection: connection.current,
+              commandCatalog:
+                catalog?.owner === connection.current &&
+                catalog.teamId === selected.id
+                  ? catalog.rows
+                  : null,
+              bookmarkWrites,
+              threadReads: readScope.current,
+              online,
+              policy,
+              sessionIssue,
+              exit: { cleanup, run: runExit },
+              directoryNotice: notice,
+              directoryCode,
+              checkPersonalRead: personalChecks.current,
+              teamChoice: {
+                teams: orderJoinedTeams(teams, language),
+                select: (team) =>
+                  choose(team, {
+                    kind: "workspace",
+                    onAccepted: captureTeamChange(team.id),
+                  }),
+              },
+              messages,
+              systemPost,
+            })}
+          </ComposerFormattingPreferences>
+        </PrivateMessages>
         {messageDialog}
       </ChannelEventTargetContext.Provider>
     );
