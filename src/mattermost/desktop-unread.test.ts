@@ -1,5 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelsApi, Configuration } from "../../vendor/mattermost/index.js";
+import {
+  ChannelsApi,
+  Configuration,
+  ResponseError,
+} from "../../vendor/mattermost/index.js";
 import * as directory from "./navigation-data.ts";
 import * as profiles from "./visible-profiles.ts";
 import * as configuration from "./workspace-server.ts";
@@ -153,6 +157,17 @@ test("live delivery checks signed channel membership independently of the team u
     team: "winter",
     membership: { lastViewedAt: 125 },
   });
+  const released = [vi.fn(), vi.fn()];
+  const denied = released.map(
+    (cancel) =>
+      new ResponseError(
+        new Response(new ReadableStream({ cancel }), { status: 404 }),
+      ),
+  );
+  vi.mocked(ChannelsApi.prototype.getChannel).mockRejectedValueOnce(denied[0]);
+  membership.mockRejectedValueOnce(denied[1]);
+  await expect(signed.context(channelId, signal)).resolves.toBeNull();
+  for (const cancel of released) expect(cancel).toHaveBeenCalledOnce();
   membership.mockRejectedValueOnce(Error("Cannot verify current membership"));
   await expect(signed.context(channelId, signal)).rejects.toThrow(
     "Cannot verify current membership",

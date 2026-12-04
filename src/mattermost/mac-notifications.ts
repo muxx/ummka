@@ -7,7 +7,11 @@ import type {
   ChannelEventNotice,
   ChannelPostChange,
 } from "./account-channel-events.ts";
-import { directoryProblem } from "./account-directory-error.ts";
+import {
+  directoryProblem,
+  releaseErrorBody,
+  rethrowWithoutBody,
+} from "./account-directory-error.ts";
 import type {
   AccountEventListener,
   AccountEventSource,
@@ -140,11 +144,12 @@ function observeAccount(
             let joined = accessible.get(address.channelId);
             if (joined === undefined) {
               const [identity, destination] = await Promise.all([
-                account.connection.readChannelIdentity(
-                  address.channelId,
-                  signal,
-                ),
-                account.connection.readPostDestination(address.postId, signal),
+                account.connection
+                  .readChannelIdentity(address.channelId, signal)
+                  .catch(rethrowWithoutBody),
+                account.connection
+                  .readPostDestination(address.postId, signal)
+                  .catch(rethrowWithoutBody),
               ]);
               signal.throwIfAborted();
               if (destination.channel.id !== address.channelId) {
@@ -176,6 +181,7 @@ function observeAccount(
         signal.throwIfAborted();
         if (through > 0) dismiss({ ...scope, through });
       } catch (error) {
+        if (error instanceof ResponseError) void releaseErrorBody(error);
         signal.throwIfAborted();
         if (
           error instanceof ResponseError &&
@@ -258,7 +264,8 @@ function observeAccount(
         dismiss({ post: change.postId });
         return;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ResponseError) void releaseErrorBody(error);
       if (!signal.aborted)
         console.warn("Could not deliver a Mattermost post notification");
     } finally {
@@ -307,7 +314,8 @@ function observeAccount(
             }
           }
         } catch (error) {
-          if (!signal.aborted && typeof directoryProblem(error) === "string") {
+          const issue = directoryProblem(error);
+          if (!signal.aborted && typeof issue === "string") {
             publish({ mentions: 0, unread: false });
             dismiss({});
           } else retrySnapshot();

@@ -763,3 +763,79 @@ test("cold startup removes cards only for a confirmed missing or replaced recipi
   ).rejects.toThrow("credential storage unavailable");
   await vi.waitFor(() => expect(cleared).toEqual(owners.slice(0, 2)));
 });
+
+test("the sixth post in a burst skips individual notification even if the first five were ineligible", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      setBadgeLabel: vi.fn(),
+    } as unknown as ReturnType<typeof getCurrentWindow>);
+    vi.mocked(invoke).mockImplementation(
+      async (name) => (name === "delivered_mac_posts" ? [] : true) as never,
+    );
+    const connection = {
+      rid: 1,
+      lifetime: new AbortController().signal,
+      subscribeDesktopReads: () => () => {},
+      readDesktopUnread: async () => ({ mentions: 0, unread: false }),
+      prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) =>
+        postId.startsWith("mention")
+          ? {
+              postId,
+              channelId: "c",
+              title: "Mention",
+              createAt: 1,
+              thread: "",
+              force: false,
+            }
+          : undefined,
+      ),
+    };
+    const observer = macNotifications("en");
+    const account = {
+      serverUrl: "https://burst.test",
+      userId: "u",
+      connection,
+    } as unknown as AccountEventSource;
+    observer.listener.opened(account);
+    const send = (ids: string[]) =>
+      observer.listener.notice(
+        account,
+        {
+          kind: "posts",
+          changes: ids.map((postId) => ({
+            kind: "created",
+            channelId: "c",
+            rootId: null,
+            postId,
+            audience: {
+              mentioned: postId.startsWith("mention"),
+              following: false,
+            },
+            notification: {},
+          })),
+        },
+        connection.lifetime,
+      );
+    send(["one", "two", "three", "four", "five", "mention-in-burst"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.prepareDesktopPost).toHaveBeenCalledTimes(5);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "post_mac_notification"),
+    ).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(101);
+    send(["mention-after-pause"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(invoke).toHaveBeenCalledWith(
+      "post_mac_notification",
+      expect.objectContaining({
+        notice: expect.objectContaining({ postId: "mention-after-pause" }),
+      }),
+    );
+    observer.listener.closed(account.serverUrl, account.userId, false);
+  } finally {
+    vi.useRealTimers();
+  }
+});

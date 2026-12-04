@@ -7,6 +7,7 @@ import {
 import { desktopNotificationCopy } from "../channels/desktop-notification-copy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelPostChange } from "./account-channel-events.ts";
+import { rethrowWithoutBody } from "./account-directory-error.ts";
 import { profileNames } from "./channel-profiles.ts";
 import { desktopNotificationDecision } from "./desktop-notification-policy.ts";
 import { desktopNotificationSound } from "./desktop-notification-sound.ts";
@@ -62,12 +63,11 @@ export async function prepareDesktopPost(
   if (!force && !oldServer && props.silent_notification === true) return;
   const users = new UsersApi(config);
   const [self, status] = await Promise.all([
-    users.getUser({ userId: "me" }, { signal }),
+    users.getUser({ userId: "me" }, { signal }).catch(rethrowWithoutBody),
     context.statuses
-      ? new StatusApi(config).getUsersStatusesByIds(
-          { requestBody: [userId] },
-          { signal },
-        )
+      ? new StatusApi(config)
+          .getUsersStatusesByIds({ requestBody: [userId] }, { signal })
+          .catch(rethrowWithoutBody)
       : [],
   ]);
   if (self.id !== userId || !self.notifyProps || !membership.notifyProps)

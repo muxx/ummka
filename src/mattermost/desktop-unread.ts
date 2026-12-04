@@ -5,6 +5,7 @@ import {
   type Configuration,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { rethrowWithoutBody } from "./account-directory-error.ts";
 import type { accountFollowedThreads } from "./account-followed-threads.ts";
 import { directPartnerId } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
@@ -85,8 +86,8 @@ export function accountDesktopUnread(
   async function loadPolicy(signal: AbortSignal) {
     const [directory, { server, desktopPresentation: presentation }] =
       await Promise.all([
-        loadAccountDirectory(config, userId, signal),
-        loadWorkspaceConfiguration(config, signal),
+        loadAccountDirectory(config, userId, signal).catch(rethrowWithoutBody),
+        loadWorkspaceConfiguration(config, signal).catch(rethrowWithoutBody),
       ]);
     const { collapsedThreads: collapsed, nameFormat } =
       effectiveWorkspacePreferences(
@@ -126,7 +127,9 @@ export function accountDesktopUnread(
     if (collapsed) {
       const totals = await Promise.all(
         teams.map((id, i) =>
-          threads.readFollowedThreadTotals(id, signal, i > 0),
+          threads
+            .readFollowedThreadTotals(id, signal, i > 0)
+            .catch(rethrowWithoutBody),
         ),
       );
       for (const item of totals) {
@@ -155,8 +158,10 @@ export function accountDesktopUnread(
   ): Promise<Row | null> {
     try {
       const [channel, membership] = await Promise.all([
-        api.getChannel({ channelId }, { signal }),
-        api.getChannelMember({ channelId, userId: "me" }, { signal }),
+        api.getChannel({ channelId }, { signal }).catch(rethrowWithoutBody),
+        api
+          .getChannelMember({ channelId, userId: "me" }, { signal })
+          .catch(rethrowWithoutBody),
       ]);
       if (
         channel.id !== channelId ||
@@ -186,7 +191,11 @@ export function accountDesktopUnread(
       const { teams, collapsed } = await policy(signal);
       const [directories, thread] = await Promise.all([
         Promise.all(
-          teams.map((id) => loadTeamDirectory(config, userId, id, signal)),
+          teams.map((id) =>
+            loadTeamDirectory(config, userId, id, signal).catch(
+              rethrowWithoutBody,
+            ),
+          ),
         ),
         threadCounts(teams, collapsed, signal),
       ]);
