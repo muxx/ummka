@@ -8,6 +8,8 @@ import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { formatComposerSelection } from "./composer-format.ts";
 import { composerPasteText } from "./composer-text-paste.ts";
 
+import { publishedPostDocument } from "./published-post-document.ts";
+
 function clipboard(text: string, html = "", files = []) {
   return {
     files: files as unknown as FileList,
@@ -272,4 +274,58 @@ test("literal strike markers and backslash-pipes survive the published table gra
     cell.tokens.map((token) => ("text" in token ? token.text : "")).join("");
   expect(strike.map(visible)).toEqual(["~~draft~~", "ok"]);
   expect(code.map(visible)).toEqual([String.raw`a\|b`, "12"]);
+});
+
+test("a loose destination delimiter or an escaped label cannot take ownership of the selection", () => {
+  for (const draft of [
+    "Notes ](draft)",
+    String.raw`\[label](draft)`,
+    "`[label](draft)`",
+  ]) {
+    const start = draft.indexOf("draft");
+    expect(
+      composerPasteText(
+        clipboard("https://example.org"),
+        draft,
+        start,
+        start + 5,
+      ),
+    ).toBe("[draft](https://example.org)");
+  }
+});
+
+test("literal HTML entities in pasted URLs retain their exact published destinations", () => {
+  const url = "https://example.org/a&copy;b?x=a&y=b";
+  const link = { kind: "linkLabel", target: { kind: "web", href: url } };
+  for (const [draft, label] of [
+    ["Quarterly", "Quarterly"],
+    ['[Report](<old> "title")', "old"],
+  ]) {
+    const i = draft.indexOf(label);
+    const insert = composerPasteText(
+      clipboard(url),
+      draft,
+      i,
+      i + label.length,
+    );
+    if (!insert) throw Error("No replacement");
+    expect(
+      publishedPostDocument({
+        message: draft.slice(0, i) + insert + draft.slice(i + label.length),
+      }),
+    ).toMatchObject([{ kind: "paragraph", children: [link] }]);
+  }
+  const message = composerPasteText(
+    clipboard(
+      "",
+      '<table><tr><th>Report</th></tr><tr><td><a href="https://example.org/a&amp;copy;b?x=a&amp;y=b">Quarterly</a></td></tr></table>',
+    ),
+    "",
+    0,
+    0,
+  );
+  if (!message) throw Error("No table");
+  expect(publishedPostDocument({ message })).toMatchObject([
+    { kind: "table", rows: [[[link]]] },
+  ]);
 });

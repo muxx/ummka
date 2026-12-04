@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import TurndownService from "turndown";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 // Use the same inline Markdown converter as Mattermost Web inside the expanded table grid.
@@ -9,7 +10,8 @@ const cellFormat = new TurndownService({ emDelimiter: "*" }).addRule(
     filter: "a",
     replacement(content, element) {
       const href = element.getAttribute("href")?.trim();
-      if (!href || !publishedLinkTarget(href)) return content;
+      if (!href || !publishedLinkTarget(href.replaceAll("&", "&amp;")))
+        return content;
       const title = element.getAttribute("title");
       const suffix = title
         ? ' "' + title.replace(/([\\"])/gu, "\\$1") + '"'
@@ -55,15 +57,22 @@ export function composerPasteText(
   if (
     start !== end &&
     /^https?:\/\/[^\s]+$/iu.test(url) &&
-    publishedLinkTarget(url)?.kind === "web"
+    publishedLinkTarget(url.replaceAll("&", "&amp;"))?.kind === "web"
   ) {
     const destination = markdownDestination(url);
-    const opener = /\]\(\s*(<?)$/u.exec(message.slice(0, start));
-    if (opener) {
-      // Let the Markdown lexer recognize angle delimiters, escapes and optional titles.
-      const probe = "[link](" + opener[1] + "destination" + message.slice(end);
-      const first = marked.Lexer.lexInline(probe)[0];
-      if (first?.type === "link" && first.href === "destination")
+    if (/\]\(\s*<?$/u.test(message.slice(0, start))) {
+      // Only a real Markdown link or image in this draft can own the selected URL slot.
+      const marker = crypto.randomUUID();
+      const probe = message.slice(0, start) + marker + message.slice(end);
+      let destinationSlot = false;
+      marked.walkTokens(lexPostMarkdown(probe), (token) => {
+        if (
+          (token.type === "link" || token.type === "image") &&
+          token.href === marker
+        )
+          destinationSlot = true;
+      });
+      if (destinationSlot)
         return destination === plain ? undefined : destination;
     }
     return `[${markdownLabel(message.slice(start, end))}](${destination})`;
@@ -149,5 +158,8 @@ function markdownLabel(label: string) {
 
 function markdownDestination(url: string) {
   // Backslashes quote Markdown delimiters without changing the address a server receives.
-  return url.replace(/[()\\<>]/gu, "\\$&").replace(/\s/gu, encodeURIComponent);
+  return url
+    .replaceAll("&", "&amp;")
+    .replace(/[()\\<>]/gu, "\\$&")
+    .replace(/\s/gu, encodeURIComponent);
 }
