@@ -343,7 +343,6 @@ export function webviewServers(
     "collection-back-bookmark-confirm",
     "collection-back-bookmark-restored-menu",
     "collection-back-bookmarks",
-    "collection-back-file-details",
     "collection-back-file-message",
     "collection-back-files",
     "collection-back-info-row",
