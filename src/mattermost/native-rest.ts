@@ -1882,6 +1882,11 @@ export async function openAccountRestConnection(
         readListeners.delete(listener);
       };
     },
+    readDesktopThreadMode(signal: AbortSignal) {
+      return withAbortSignals([signal, accountLifetime.signal], (active) =>
+        desktopUnread.threadMode(active),
+      );
+    },
     readDesktopUnread(
       changes: Parameters<typeof desktopUnread.read>[0],
       signal: AbortSignal,

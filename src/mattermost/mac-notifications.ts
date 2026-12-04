@@ -230,6 +230,12 @@ function observeAccount(
       let checked = 0;
       let delivered: boolean | "verify-read";
       do {
+        if (needsReadMode(content)) {
+          const revision = policyRevision;
+          const mode = await account.connection.readDesktopThreadMode(signal);
+          signal.throwIfAborted();
+          if (revision === policyRevision) confirmMode(mode);
+        }
         if (checked !== post.bulkReads) {
           const previous = checked;
           checked = post.bulkReads;
@@ -239,6 +245,7 @@ function observeAccount(
         delivered = await updateCenter(async () => {
           if (signal.aborted || cleared(content, post.cleared)) return false;
           // Release the native write queue before consulting the server.
+          if (needsReadMode(content)) return "verify-read" as const;
           if (
             collapsed &&
             content.rootId &&
@@ -307,13 +314,7 @@ function observeAccount(
           );
           signal.throwIfAborted();
           if (revision !== policyRevision) continue;
-          collapsed = value.collapsed;
-          if (unconfirmedViews?.size)
-            dismiss({
-              views: Object.fromEntries(unconfirmedViews),
-              ...channelReadScope(),
-            });
-          unconfirmedViews = undefined;
+          confirmMode(value.collapsed);
           publish(value);
           if (value.views)
             dismiss({ views: value.views, ...channelReadScope() });
@@ -348,6 +349,24 @@ function observeAccount(
   }
   function schedule() {
     if (!active) void flush();
+  }
+  function confirmMode(mode: boolean) {
+    collapsed = mode;
+    if (unconfirmedViews?.size)
+      dismiss({
+        views: Object.fromEntries(unconfirmedViews),
+        ...channelReadScope(),
+      });
+    unconfirmedViews = undefined;
+  }
+  function needsReadMode(card: Card) {
+    const cutoff = unconfirmedViews?.get(card.channelId);
+    return (
+      cutoff !== undefined &&
+      card.rootId &&
+      !card.force &&
+      card.createAt <= cutoff
+    );
   }
   function channelReadScope(): ClearFilter {
     return collapsed ? { thread: "" } : {};

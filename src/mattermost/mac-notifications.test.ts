@@ -880,17 +880,38 @@ test("flat history clears previously threaded replies through the channel read t
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let prepared!: () => void;
+  const preparing = new Promise<void>((resolve) => {
+    prepared = resolve;
+  });
+  const posted: string[] = [];
   const clears = vi.fn();
   const thread = { postId: "old", teamId: "t", channelId: "c", rootId: "r" };
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "delivered_mac_posts") return [thread] as never;
     if (name === "clear_mac_notifications") clears(args);
+    if (name === "post_mac_notification")
+      posted.push((args as { notice: { postId: string } }).notice.postId);
     return true as never;
   });
   const connection = {
     rid: 1,
     lifetime: new AbortController().signal,
     subscribeDesktopReads: () => () => {},
+    readDesktopThreadMode: vi.fn(async () => collapsed),
+    prepareDesktopPost: vi.fn(
+      async ({ postId, channelId }: { postId: string; channelId: string }) => {
+        await preparing;
+        return {
+          postId,
+          channelId,
+          rootId: "r",
+          createAt: postId === "newer" ? 210 : 190,
+          force: postId === "forced",
+          title: postId,
+        };
+      },
+    ),
     readDesktopUnread: async (change: unknown) => {
       if (!change && !collapsed) await held;
       return {
@@ -927,12 +948,35 @@ test("flat history clears previously threaded replies through the channel read t
   listener.notice(
     login,
     {
+      kind: "posts",
+      changes: ["read", "newer", "forced", "unrelated"].map((postId) => ({
+        kind: "created",
+        channelId: postId === "unrelated" ? "other" : "c",
+        postId,
+        rootId: "r",
+        audience: { mentioned: true, following: false },
+        notification: {},
+      })),
+    },
+    connection.lifetime,
+  );
+  await vi.waitFor(() =>
+    expect(connection.prepareDesktopPost).toHaveBeenCalledTimes(4),
+  );
+  listener.notice(
+    login,
+    {
       kind: "ownReadChange",
       scope: "channelViews",
       channelTimes: { c: cutoff },
     },
     connection.lifetime,
   );
+  prepared();
+  await vi.waitFor(() =>
+    expect([...posted].sort()).toEqual(["forced", "newer", "unrelated"]),
+  );
+  expect(connection.readDesktopThreadMode).toHaveBeenCalledOnce();
   release();
   await vi.waitFor(() =>
     expect(clears).toHaveBeenCalledWith({

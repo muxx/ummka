@@ -271,6 +271,9 @@ export function accountDesktopUnread(
   };
   return {
     read,
+    async threadMode(signal: AbortSignal) {
+      return (await policy(signal)).collapsed;
+    },
     invalidatePolicy() {
       currentPolicy = undefined;
     },

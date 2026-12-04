@@ -1514,6 +1514,7 @@ test("opens a native account by installation and user ID", async () => {
     "readCustomEmoji",
     "readCustomEmojiImage",
     "readCustomEmojiPage",
+    "readDesktopThreadMode",
     "readDesktopUnread",
     "readDraft",
     "readDraftCollection",
