@@ -6015,7 +6015,7 @@ export function ChannelsWorkspace({
                   compact && !inbox.selectedId ? undefined : offset,
                 )
               }
-              place={readingInbox?.list}
+              place={inbox.returnPlace}
               capture={(place) => {
                 inboxList.current = place;
               }}

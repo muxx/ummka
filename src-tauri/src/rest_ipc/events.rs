@@ -527,7 +527,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                 .filter(|_| allowed && listener.available)
                 .map(str::to_owned);
             let active = listener.connection_id.is_some();
-            if was_active == active {
+            // The route or availability switch can clear the lookup ID before
+            // this reader drops. Its consumer still owns a published lifetime.
+            if id.is_some() && was_active == active {
                 return;
             }
             EventPacket::Reader {

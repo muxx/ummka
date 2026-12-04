@@ -67,7 +67,11 @@ export function useWorkspaceThreadInbox(
   } | null>(null);
   const [visible, setVisible] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [restoring, setRestoring] = useState<ThreadInboxPlace>();
+  const [listReturn, setListReturn] = useState<{
+    place: ThreadInboxPlace;
+    seeking: boolean;
+  }>();
+  const restoring = listReturn?.seeking ? listReturn.place : undefined;
   const [selection, setSelection] = useState<Selection | null>(null);
   const reopeningRow = useRef<ThreadInboxRow>(null);
   const [slowRoot, setSlowRoot] = useState<string>();
@@ -90,7 +94,7 @@ export function useWorkspaceThreadInbox(
   useLayoutEffect(() => {
     setVisible(false);
     setPaused(false);
-    setRestoring(undefined);
+    setListReturn(undefined);
     setSelection(null);
     reopeningRow.current = null;
     visited.current = false;
@@ -222,7 +226,7 @@ export function useWorkspaceThreadInbox(
     discardSelection();
     inbox?.select(null);
     setSelection(null);
-    setRestoring(undefined);
+    setListReturn(undefined);
   }, [accessDenied, discardSelection, inbox]);
   useEffect(() => {
     if (online && inbox) void inbox.refreshReadState();
@@ -243,6 +247,7 @@ export function useWorkspaceThreadInbox(
     setSelection(null);
   }, []);
   const closeThread = useCallback(() => {
+    setListReturn(undefined);
     reopeningRow.current = null;
     leaveThread();
     inbox?.select(null);
@@ -254,12 +259,13 @@ export function useWorkspaceThreadInbox(
         row && !accessDenied && !inbox.isRootUnavailable(row.id) ? row : null;
     }
     leaveThread();
-    setRestoring(undefined);
+    setListReturn(undefined);
     inbox?.hide(reopeningRow.current?.id);
     setVisible(false);
     setPaused(false);
   }
   function pause() {
+    setListReturn(undefined);
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
@@ -274,8 +280,8 @@ export function useWorkspaceThreadInbox(
       opening.current?.controller.abort();
       opening.current = null;
     }
+    setListReturn({ place, seeking: true });
     if (!visible || selection?.id !== post.id) {
-      setRestoring(place);
       inbox.select(post.id);
       setVisible(true);
       visited.current = true;
@@ -315,13 +321,20 @@ export function useWorkspaceThreadInbox(
         return;
       }
     }
-    setRestoring(undefined);
+    if (tab !== restoring.tab || page.status !== "ready") {
+      setListReturn(undefined);
+      return;
+    }
+    setListReturn((current) =>
+      current?.place === restoring
+        ? { place: restoring, seeking: false }
+        : current,
+    );
   }, [inbox, restoring, state]);
   function show() {
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
-      setRestoring(undefined);
       inbox.hide();
       setPaused(false);
     }
@@ -406,7 +419,7 @@ export function useWorkspaceThreadInbox(
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     opening.current?.controller.abort();
-    setRestoring(undefined);
+    setListReturn(undefined);
     const { id, post } = row;
     const selectionOffset = selection?.id !== id ? offset : undefined;
     const request = {
@@ -529,6 +542,7 @@ export function useWorkspaceThreadInbox(
     visible: Boolean(inbox && visible && !paused),
     paused: Boolean(inbox && visible && paused),
     selectedId: inbox && !accessDenied && !denied ? selectedRowId : undefined,
+    returnPlace: listReturn?.place,
     restoring: Boolean(restoring),
     selection:
       active && denied

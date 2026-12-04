@@ -1,9 +1,17 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
+import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   type ThreadInboxRow,
@@ -333,3 +341,105 @@ test.each(["same cursor", "moved cursor", "visible opener"])(
     ]);
   },
 );
+
+const ignoreSessionIssue = () => {};
+function ReturnScreen({ account }: { account: WorkspaceConnection }) {
+  const place = {
+    tab: "followed" as const,
+    id: root.id,
+    index: 1,
+    restoreRowLimit: 3,
+    position: { id: root.id, top: 90, offset: 10 },
+  };
+
+  const inbox = useWorkspaceThreadInbox(
+    account,
+    team,
+    true,
+    true,
+    ignoreSessionIssue,
+  );
+  if (!inbox.model || !inbox.state) return null;
+  return (
+    <>
+      <button type="button" onClick={() => inbox.resume(root, place)}>
+        Back
+      </button>
+      <ThreadInboxPane
+        model={inbox.model}
+        state={inbox.state}
+        selected={inbox.selectedId}
+        threadOpen={Boolean(inbox.selection)}
+        place={inbox.returnPlace}
+        restoring={inbox.restoring}
+        choose={inbox.choose}
+        locale="en"
+        author={() => ({ name: "River" })}
+        channel={() => "# Engineering"}
+      />
+    </>
+  );
+}
+
+test("choosing a visible row cancels the saved scroll while the return page is pending", async () => {
+  const otherPost = {
+    ...root,
+    id: "a".repeat(26),
+    message: "Another discussion",
+  };
+  const other = { ...row, id: otherPost.id, post: otherPost };
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .fn<WorkspaceConnection["readFollowedThreads"]>()
+    .mockResolvedValueOnce({ items: [other], nextBefore: other.id })
+    .mockImplementationOnce(async () => {
+      await held;
+      return { items: [row], nextBefore: null };
+    });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: async () => ({
+      total: 2,
+      totalUnreadThreads: 2,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    }),
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  vi.mocked(inspectPostTarget).mockResolvedValueOnce({
+    kind: "ready",
+    teamId: team,
+    channelId: otherPost.channelId,
+    postId: other.id,
+    rootId: null,
+    post: otherPost,
+  });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const view = render(<ReturnScreen account={account} />);
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const list = screen.getByRole("tabpanel");
+    list.scrollTop = 12;
+    fireEvent.click(screen.getByRole("button", { name: /Another discussion/ }));
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(list.scrollTop).toBe(12);
+  } finally {
+    release();
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});

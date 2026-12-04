@@ -470,3 +470,25 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
     }
     assert_eq!(packets.lock().unwrap().len(), 5);
 }
+
+#[tokio::test]
+async fn disabling_a_replay_before_pong_retires_the_published_reader() {
+    let (sink, _, packets) = fixture().await;
+    sink.socket(None);
+    packets.lock().unwrap().clear();
+    sink.connection_id(Some("resumed-queue"));
+    {
+        let mut state = sink.owner.events.lock().unwrap();
+        assert!(state.confirm_policy(0, &EventRoute::Unsupported));
+        assert!(state.listener.as_ref().unwrap().connection_id.is_none());
+    }
+    // Dropping ActiveConsumer retires the reader; replay had no typing slot.
+    sink.connection_id(None);
+    let status: Vec<_> = packets
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p["active"].as_bool())
+        .collect();
+    assert_eq!(status, vec![Some(true), Some(false)]);
+}
