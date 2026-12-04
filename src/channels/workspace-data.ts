@@ -385,10 +385,22 @@ export async function readTimelineEdge(
     const index = anchorIndex(page);
     if (!page || index < 0) return false;
     if (known) {
+      // Only connected rows prove progress. A retained lower block can already
+      // be visible below a marked gap, and tied posts can move above our anchor.
+      const gaps = new Set(page.gapsBefore);
+      let start = index,
+        end = index;
+      while (start > 0 && !gaps.has(page.posts[start - 1].id)) start--;
+      while (end + 1 < page.posts.length && !gaps.has(page.posts[end].id))
+        end++;
       const lower = current.posts[gapIndex + 1]?.id;
       return page.posts
-        .slice(index + 1)
-        .some((post) => post.id === lower || !known.has(post.id));
+        .slice(start, end + 1)
+        .some(
+          (post) =>
+            post.id === lower ||
+            (!known.has(post.id) && post.createAt <= boundary.createAt),
+        );
     }
     return (
       page[direction].kind === "end" ||
@@ -416,18 +428,27 @@ export async function readTimelineEdge(
   }
   if (!online) return { status: "offline" };
   // The missing row can share the boundary timestamp even if the visible row below does not.
-  const before = gap
-    ? current.posts
-        .slice(0, gapIndex)
-        .reverse()
-        .find((row) => row.createAt > boundary.createAt)?.id
-    : undefined;
+  const upperTies: string[] = [];
+  let before: string | undefined;
+  if (gap) {
+    const gaps = new Set(current.gapsBefore);
+    for (let i = gapIndex; i >= 0; i--) {
+      const row = current.posts[i];
+      if (row.createAt > boundary.createAt) {
+        before = row.id;
+        break;
+      }
+      if (i !== gapIndex && gaps.has(row.id)) break;
+      upperTies.push(row.id);
+    }
+  }
   const request = gap
     ? {
         ...scope,
         kind: "gap" as const,
         postId: boundary.id,
         createAt: boundary.createAt,
+        upperTies,
         before,
       }
     : {
@@ -455,16 +476,16 @@ export async function readTimelineEdge(
   const published = await connection.readChannelWindow(query);
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };
-  return published && advanced(published)
-    ? {
-        status: "ready",
-        page: await readVisitedSpan(
-          connection,
-          scope,
-          published,
-          current,
-          signal,
-        ),
-      }
+  if (!published || (!gap && !advanced(published)))
+    return { status: "unavailable" };
+  const page = await readVisitedSpan(
+    connection,
+    scope,
+    published,
+    current,
+    signal,
+  );
+  return !gap || advanced(page)
+    ? { status: "ready", page }
     : { status: "unavailable" };
 }

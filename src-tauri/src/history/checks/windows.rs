@@ -664,6 +664,25 @@ fn signed_page_containing_the_gap_anchor_joins_a_same_time_post_without_losing_o
 }
 
 #[test]
+fn gap_response_that_extends_the_lower_block_keeps_the_next_older_cursor()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;
+    let owner = account(URL, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &owner)?;
+    apply(&mut view, &page(WindowSource::Latest, &[(A, 100)]))?;
+    apply(&mut view, &page(focus(B), &[(B, 90)]))?;
+    let mut bridge = page(focus(A), &[(A, 100), (B, 90), (C, 80)]);
+    bridge.next_post_id = None;
+    bridge.prev_post_id = Some(D.into());
+    apply(&mut view, &bridge)?;
+    let joined = view.read_latest_window(CHANNEL, false, 60)?.unwrap();
+    assert_eq!(ids(&joined), [A, B, C]);
+    assert!(joined.gaps_before.is_empty());
+    assert_eq!(joined.older, WindowEdge::More(D.into()));
+    Ok(())
+}
+
+#[test]
 fn visited_projection_preserves_the_outer_cursor_after_a_separate_block_arrives()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().map_err(|_| HistoryError::Storage)?;

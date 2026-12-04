@@ -92,27 +92,27 @@ test.each([1, 200, 201])(
       ...request,
       kind: "gap",
       postId: upper,
+      upperTies: known,
       createAt: 100,
       before: above,
     });
     expect(calls).toEqual(
       cached === 1
         ? [[0, 200]]
-        : cached === 200
-          ? [
-              [0, 200],
-              [1, 199],
-            ]
-          : [
-              [0, 200],
-              [1, 200],
-            ],
+        : [
+            [0, 200],
+            [1, 199],
+          ],
     );
+    const accepted = cached === 1 ? known : known.slice(199);
     expect(writer.store).toHaveBeenCalledExactlyOnceWith(
       17,
       expect.objectContaining({
-        order: [upper, missing, lower],
-        source: expect.objectContaining({ kind: "focused", postId: upper }),
+        order: [...accepted, missing, lower],
+        source: expect.objectContaining({
+          kind: "focused",
+          postId: accepted[0],
+        }),
         nextPostId: undefined,
         prevPostId: undefined,
       }),
@@ -140,11 +140,67 @@ test("the signed gap page preserves a tied post ordered before the mounted bound
     ...request,
     kind: "gap",
     postId: upper,
+    upperTies: [upper],
     createAt: 100,
   });
   expect(writer.store).toHaveBeenCalledWith(
     17,
     expect.objectContaining({ order }),
+  );
+});
+
+test("a gap search advances through a reordered cached-only page and keeps the exterior server cursor", async () => {
+  const ties = Array.from({ length: 200 }, (_, i) =>
+    (i + 1).toString(36).padStart(26, "0"),
+  );
+  const [upper] = ties;
+  const missing = "m".repeat(26),
+    lower = "l".repeat(26),
+    extra = "e".repeat(26),
+    older = "z".repeat(26);
+  const middle = Array.from({ length: 195 }, (_, i) =>
+    (210 + i).toString(36).padStart(26, "0"),
+  );
+  const rows = [...ties, missing, ...middle, lower, extra, older];
+  const stamp = (id: string) =>
+    id === lower ? 90 : id === extra ? 80 : id === older ? 70 : 100;
+  const calls: number[][] = [];
+  const { api, writer } = setup(async (input) => {
+    const url = new URL(String(input));
+    const page = Number(url.searchParams.get("page")),
+      size = Number(url.searchParams.get("per_page"));
+    calls.push([page, size]);
+    const batch = rows.slice(page * size, (page + 1) * size);
+    return Response.json({
+      order: batch,
+      posts: Object.fromEntries(
+        batch.map((id) => [
+          id,
+          { ...wire(id), create_at: stamp(id), update_at: stamp(id) },
+        ]),
+      ),
+      prev_post_id:
+        rows.find((id) => stamp(id) < stamp(batch[batch.length - 1])) ?? "",
+    });
+  });
+  await refreshChannelHistory(api, writer, {
+    ...request,
+    kind: "gap",
+    postId: upper,
+    createAt: 100,
+    upperTies: ties,
+  });
+  expect(calls).toEqual([
+    [0, 200],
+    [1, 199],
+  ]);
+  expect(writer.store).toHaveBeenCalledExactlyOnceWith(
+    17,
+    expect.objectContaining({
+      order: [ties[199], missing, ...middle, lower, extra],
+      prevPostId: older,
+      source: expect.objectContaining({ postId: ties[199] }),
+    }),
   );
 });
 
@@ -163,6 +219,7 @@ test("inconsistent signed offsets cannot join a gap using an unseen boundary", a
       ...request,
       kind: "gap",
       postId: id,
+      upperTies: [id],
       createAt: 10,
     }),
   ).rejects.toThrow("did not confirm");

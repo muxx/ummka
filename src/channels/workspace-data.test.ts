@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import type { ChannelRefreshRequest } from "../mattermost/channel-history-refresh.ts";
 import type {
   ChannelWindowQuery,
   LocalChannelWindow,
@@ -665,6 +666,65 @@ test("fills a split timestamp from a strictly newer cursor, and does not recheck
   });
   expect(refresh).not.toHaveBeenCalled();
   expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+
+test("gap progress uses the connected SQLite block after the former anchor moves 199 positions", async () => {
+  const ties = Array.from({ length: 200 }, (_, i) => i + 1);
+  const former = ties[199],
+    lower = 220,
+    missing = 219,
+    extra = 221,
+    cursor = 222;
+  const previous = {
+    ...page([...ties, lower], cursor),
+    gapsBefore: [id(former)],
+  };
+  let stored = false;
+  const refreshed = [former, ...ties.slice(0, -1), missing, lower, extra];
+  const native = {
+    subscribeToChannelHistory: vi.fn(() => () => {}),
+    readPostAnchor: vi.fn(),
+    readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
+      const rows = stored ? refreshed : ties;
+      if (q.kind === "aroundFirst") return candidateExtent(rows, q);
+      if (q.kind !== "around") throw Error("Unexpected query");
+      const at = rows.indexOf(Number(q.postId));
+      if (at < 0) return null;
+      const start = Math.max(0, at - q.newer),
+        end = at + q.older + 1;
+      const slice = page(
+        rows.slice(start, end),
+        rows[end] ?? (stored ? cursor : null),
+      );
+      if (start) slice.newer = { kind: "more", postId: id(rows[start - 1]) };
+      return slice;
+    }),
+    refreshChannelHistory: vi.fn(async (q: ChannelRefreshRequest) => {
+      expect(q).toMatchObject({
+        kind: "gap",
+        postId: id(former),
+        upperTies: [...ties].reverse().map(id),
+      });
+      stored = true;
+      return { kind: "applied" as const };
+    }),
+  };
+  const result = await readTimelineEdge(
+    native,
+    id(20),
+    true,
+    previous,
+    "older",
+    id(former),
+    true,
+    new AbortController().signal,
+  );
+  if (result.status !== "ready")
+    throw Error("The confirmed gap is unavailable");
+  expect(result.page.posts.map((p) => Number(p.id))).toEqual(
+    refreshed.slice(0, -1),
+  );
+  expect(result.page.older).toEqual({ kind: "more", postId: id(extra) });
 });
 
 test("rereads a network edge from the known post and respects retention, interruption and lack of progress", async () => {

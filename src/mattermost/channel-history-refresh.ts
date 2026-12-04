@@ -27,7 +27,13 @@ export type ChannelRefreshRequest = {
   | { kind: "unread"; newer: number; older: number }
   | { kind: "focused"; postId: string; parentId?: string; perPage?: number }
   | { kind: "before" | "after"; postId: string; perPage?: number }
-  | { kind: "gap"; postId: string; createAt: number; before?: string }
+  | {
+      kind: "gap";
+      postId: string;
+      createAt: number;
+      before?: string;
+      upperTies: readonly string[];
+    }
   | { kind: "since"; since: number }
 );
 
@@ -79,6 +85,8 @@ function checkRequest(request: ChannelRefreshRequest) {
     if (
       !isMattermostId(request.postId) ||
       !isMattermostTime(request.createAt, 0) ||
+      !request.upperTies.includes(request.postId) ||
+      !request.upperTies.every(isMattermostId) ||
       (request.before !== undefined && !isMattermostId(request.before))
     )
       throw new TypeError("Invalid visible channel gap.");
@@ -99,19 +107,20 @@ function checkRequest(request: ChannelRefreshRequest) {
     throw new RangeError("Expected a channel page size between 1 and 200.");
 }
 
-// Offset pages are search results until one response contains the mounted boundary
-// and its neighbor. Never concatenate pages with different orders for timestamp ties.
+// Offset pages are search results until one response overlaps the mounted block
+// and adds a neighbor. Never concatenate pages with different orders for timestamp ties.
 async function readGapPage(
   api: PostsApi,
   query: GetPostsForChannelRequest,
-  boundary: { postId: string; createAt: number },
+  boundary: Extract<ChannelRefreshRequest, { kind: "gap" }>,
   signal: AbortSignal,
-): Promise<PostList> {
+): Promise<{ source: PostList; anchor: string }> {
   const size = localHistoryWindowLimit;
   let page = 0;
   let perPage = size;
   let cutoff = 0;
   const seen = new Set<string>();
+  const upper = new Set(boundary.upperTies);
   for (;;) {
     signal.throwIfAborted();
     const response = await api.getPostsForChannel(
@@ -127,14 +136,24 @@ async function readGapPage(
     )
       throw new TypeError("Invalid channel gap page.");
     cutoff = Math.max(cutoff, response.firstInaccessiblePostTime ?? 0);
-    const index = order.indexOf(boundary.postId);
-    if (index >= 0 && index < order.length - 1)
+    const anchor = order.find((id) => upper.has(id));
+    // The server can reorder ties. Any member of the mounted upper block
+    // can prove overlap, but a page containing only that block cannot advance it.
+    if (
+      anchor &&
+      order.some(
+        (id) =>
+          !upper.has(id) &&
+          (posts[id].createAt ?? Infinity) <= boundary.createAt,
+      )
+    )
       return {
-        ...response,
-        order,
-        nextPostId: undefined,
-        prevPostId: undefined,
-        firstInaccessiblePostTime: cutoff,
+        anchor,
+        source: {
+          ...response,
+          nextPostId: undefined,
+          firstInaccessiblePostTime: cutoff,
+        },
       };
     const last = order.at(-1);
     if (
@@ -145,15 +164,18 @@ async function readGapPage(
       cutoff >= boundary.createAt
     ) {
       if (cutoff)
-        return { order: [], posts: {}, firstInaccessiblePostTime: cutoff };
+        return {
+          anchor: boundary.postId,
+          source: { order: [], posts: {}, firstInaccessiblePostTime: cutoff },
+        };
       throw new Error("The channel page did not confirm the visible gap.");
     }
     for (const id of order) seen.add(id);
     const end = page * perPage + order.length;
     perPage = size;
     page = Math.floor(end / perPage);
-    if (index >= 0) {
-      // The boundary was the last row. Include its offset again with room below it.
+    if (upper.has(last)) {
+      // Overlap the last mounted row with the next part of the server order.
       while (end % perPage === 0) perPage--;
       page = Math.floor((end - 1) / perPage);
     }
@@ -178,14 +200,14 @@ async function fetchPage(
   } = request;
   const mode = { collapsedThreads, collapsedThreadsExtended, skipFetchThreads };
   if (request.kind === "gap") {
-    const source = await readGapPage(
+    const { source, anchor } = await readGapPage(
       api,
       { channelId, ...mode, before: request.before },
       request,
       signal,
     );
     const page = channelHistoryPage(
-      { channelId, ...mode, focusedPostId: request.postId },
+      { channelId, ...mode, focusedPostId: anchor },
       source,
     );
     return { page, source: [source] };
