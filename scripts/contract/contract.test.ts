@@ -4233,7 +4233,7 @@ test("pins both upstream spellings before correcting the scoped user autocomplet
     ]),
     [
       ["in_team", true],
-      ["in_channel", true],
+      ["in_channel", false],
       ["name", true],
       ["limit", true],
     ],
@@ -4248,4 +4248,36 @@ test("pins both upstream spellings before correcting the scoped user autocomplet
     () => correctUserAutocomplete(original, changed),
     /pinned Mattermost handlers/u,
   );
+});
+
+test("both pinned channel search autocomplete routes return channels for a team and name", () => {
+  const path = "/api/v4/teams/{team_id}/channels/search_autocomplete";
+  for (const file of ["channels.yaml", "channels-12.1.0.yaml"]) {
+    const operation = object(at(read(file), [path, "get"]), path);
+    assert.equal(operation.operationId, "AutocompleteChannelsForTeamForSearch");
+    assert.ok(Array.isArray(operation.parameters));
+    assert.deepEqual(
+      operation.parameters.map((item) => {
+        const field = object(item, path);
+        return [field.name, field.in, field.required, field.schema];
+      }),
+      [
+        ["team_id", "path", true, { type: "string" }],
+        ["name", "query", true, { type: "string" }],
+      ],
+    );
+    assert.deepEqual(
+      at(operation, [
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema",
+      ]),
+      {
+        type: "array",
+        items: { $ref: "#/components/schemas/Channel" },
+      },
+    );
+  }
 });

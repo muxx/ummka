@@ -57,6 +57,9 @@ export function TeamSwitchDialog({
   const back = () => {
     if (!saving.current) (onBack ?? onClose)();
   };
+  const close = () => {
+    if (!saving.current) onClose();
+  };
 
   return (
     <WindowDialog
@@ -64,6 +67,7 @@ export function TeamSwitchDialog({
       ref={dialog}
       className="team-switch-dialog modal-layout"
       aria-labelledby={title}
+      onBackdropDismiss={close}
       onCancel={(event) => {
         event.preventDefault();
         back();
@@ -89,9 +93,7 @@ export function TeamSwitchDialog({
           type="button"
           aria-label={text.close}
           disabled={pending}
-          onClick={() => {
-            if (!saving.current) onClose();
-          }}
+          onClick={close}
         >
           <svg
             width="18"

@@ -449,7 +449,10 @@ test("a permitted file rename stays available when the file itself is restricted
   const reopened = screen.getByRole("dialog", { name: "Edit bookmark" });
   fireEvent.click(reopened, { clientX: 0, clientY: 0 });
   expect(reopened.hasAttribute("open")).toBe(true);
-  fireEvent.click(reopened, { clientX: 900, clientY: 900 });
+  const backdrop = { clientX: 900, clientY: 900, isPrimary: true, detail: 1 };
+  fireEvent.pointerDown(reopened, backdrop);
+  fireEvent.pointerUp(reopened, backdrop);
+  fireEvent.click(reopened, backdrop);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(row);
   expect(ctx.account.updateChannelBookmark).not.toHaveBeenCalled();

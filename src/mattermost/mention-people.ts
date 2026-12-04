@@ -24,7 +24,7 @@ function mentionPerson(user: User): MentionPerson {
 export async function readMentionPeople(
   api: UsersApi,
   teamId: string,
-  channelId: string,
+  channelId: string | undefined,
   prefix: string,
   signal: AbortSignal,
 ) {
@@ -33,7 +33,12 @@ export async function readMentionPeople(
   let body: unknown;
   try {
     const response = await api.autocompleteUsersRaw(
-      { inTeam: teamId, inChannel: channelId, name: prefix, limit },
+      {
+        inTeam: teamId,
+        ...(channelId && { inChannel: channelId }),
+        name: prefix,
+        limit,
+      },
       { signal },
     );
     if (response.raw.status !== 200) {

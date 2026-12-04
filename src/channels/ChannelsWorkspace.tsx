@@ -203,7 +203,6 @@ import {
   confirmHistoryBodies,
   firstChannelUnread,
   type RetainedChannelWindow,
-  restrictedPage,
   type TimelineRequest,
 } from "./timeline-reader.ts";
 import {
@@ -211,6 +210,7 @@ import {
   setTimelineScrollTop,
   type TimelinePlace,
 } from "./timeline-viewport.ts";
+import { restrictedPage } from "./timeline-window-span.ts";
 import {
   ChannelEventTargetContext,
   type OpenEventTarget,
@@ -3326,6 +3326,50 @@ export function ChannelsWorkspace({
         inbox.hideRoot(access.postId, "forbidden");
     },
   );
+  const showDeletedRoot = useEffectEvent(
+    (eventChannel: string, rootId: string) => {
+      const focus = timeline.focus;
+      if (selection && panePost?.id === rootId)
+        inbox.removeOpenedRoot({
+          id: rootId,
+          channelId: eventChannel,
+          createAt: panePost.createAt,
+          rootId: null,
+          deleted: true,
+        });
+      if (
+        !selection &&
+        focus?.focusedReply &&
+        focus.focusedReply === panePost &&
+        focus.requestId === position?.request.requestId
+      )
+        setDeletedAddress({
+          requestId: focus.requestId,
+          post: panePost,
+        });
+      if (eventChannel === chosen)
+        timeline.restrictHistory({
+          kind: "unavailable",
+          postId: rootId,
+        });
+    },
+  );
+  const receiveSourceDeletion = useEffectEvent(
+    (channelId: string, postId: string) => {
+      const reader = eventThread.current;
+      if (
+        connection.lifetime.aborted ||
+        channelId !== eventChannel ||
+        reader?.rootId !== eventRoot ||
+        !reader
+      )
+        return;
+      if (
+        reader.deleteRoot({ kind: "deleted", channelId, postId, rootId: null })
+      )
+        showDeletedRoot(channelId, postId);
+    },
+  );
   const watchedHistoryChannels = JSON.stringify([
     ...new Set([
       ...retainedChannels.keys(),
@@ -3368,6 +3412,11 @@ export function ChannelsWorkspace({
             !connection.lifetime.aborted
           )
             reserveSignedChannelPage(rows, order);
+        },
+        undefined,
+        (change) => {
+          if (change.kind === "deleted" && change.rootId === null)
+            receiveSourceDeletion(channelId, change.postId);
         },
       ),
     );
@@ -3504,32 +3553,7 @@ export function ChannelsWorkspace({
                 extendsKnownTail,
               );
             },
-            onThreadDeleted(rootId) {
-              const focus = timeline.focus;
-              if (selection && panePost?.id === rootId)
-                inbox.removeOpenedRoot({
-                  id: rootId,
-                  channelId: eventChannel,
-                  createAt: panePost.createAt,
-                  rootId: null,
-                  deleted: true,
-                });
-              if (
-                !selection &&
-                focus?.focusedReply &&
-                focus.focusedReply === panePost &&
-                focus.requestId === position?.request.requestId
-              )
-                setDeletedAddress({
-                  requestId: focus.requestId,
-                  post: panePost,
-                });
-              if (eventChannel === chosen)
-                timeline.restrictHistory({
-                  kind: "unavailable",
-                  postId: rootId,
-                });
-            },
+            onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
             onHistoryAccess(access) {
               signal.throwIfAborted();
               inbox.windows?.restrictWindows(eventChannel, access);

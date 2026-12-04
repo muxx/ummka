@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isDialogBackdrop, prefersActionSheet } from "./WindowDialog.tsx";
+import { prefersActionSheet, WindowDialog } from "./WindowDialog.tsx";
 import "./window-select.css";
 
 type Option<Value extends string> = {
@@ -81,7 +81,6 @@ export function WindowSelect<Value extends string>({
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const outside = useRef(false);
   const drag = useRef<{ id: number; y: number } | null>(null);
   const typed = useRef({ text: "", time: 0 });
   const [showing, setShowing] = useState(false);
@@ -116,7 +115,6 @@ export function WindowSelect<Value extends string>({
     if (!open || !modal || !control || !results) return;
     const viewport = window.visualViewport;
     const place = () => placePanel(modal, control, results);
-    outside.current = false;
     drag.current = null;
     results.setAttribute("autofocus", "");
     control.focus({ preventScroll: true });
@@ -244,7 +242,8 @@ export function WindowSelect<Value extends string>({
         </p>
       )}
       {createPortal(
-        <dialog
+        <WindowDialog
+          presentation="popover"
           className="window-select__panel modal-layout"
           aria-label={label}
           ref={panel}
@@ -263,17 +262,6 @@ export function WindowSelect<Value extends string>({
             event.preventDefault();
             event.stopPropagation();
             close();
-          }}
-          onPointerDown={(event) => {
-            outside.current = isDialogBackdrop(event);
-          }}
-          onPointerCancel={() => {
-            outside.current = false;
-          }}
-          onClick={(event) => {
-            const dismiss = outside.current && isDialogBackdrop(event);
-            outside.current = false;
-            if (dismiss) close();
           }}
         >
           <h3
@@ -344,7 +332,7 @@ export function WindowSelect<Value extends string>({
               );
             })}
           </div>
-        </dialog>,
+        </WindowDialog>,
         document.body,
       )}
     </div>

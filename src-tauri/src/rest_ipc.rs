@@ -355,6 +355,11 @@ pub(crate) fn seed_check_sessions(
                 "fixture-system-post",
             ),
             secondary_session,
+            (
+                &format!("{secondary}/unread"),
+                "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "fixture-second-session",
+            ),
             #[cfg(target_os = "macos")]
             (
                 &format!("{prefixed}/background"),

@@ -14,6 +14,20 @@ import { listen } from "./test-server.ts";
 
 const botDescription = "First **literal** line.\nВторая строка.";
 
+test("author autocomplete requires a team before dispatch, including without a channel", async (t) => {
+  const send = t.mock.fn(async () => Response.json({ users: [] }));
+  const api = new UsersApi(new Configuration({ fetchApi: send }));
+  for (const inChannel of [undefined, "c".repeat(26)]) {
+    await assert.rejects(
+      api.autocompleteUsers({ inTeam: "", inChannel, name: "", limit: 25 }),
+      { name: "RequiredError", field: "inTeam" },
+    );
+  }
+  assert.equal(send.mock.callCount(), 0);
+  await api.autocompleteUsers({ inTeam: "t".repeat(26), name: "", limit: 25 });
+  assert.equal(send.mock.callCount(), 1);
+});
+
 test("the generated profile codecs preserve optional identity fields", () => {
   for (const wire of [
     { username: "ordinary", position: "", remote_id: "" },

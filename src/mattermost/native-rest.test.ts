@@ -1557,6 +1557,8 @@ test("opens a native account by installation and user ID", async () => {
     "readSavedTeamRoles",
     "readScheduleAttempt",
     "readScheduledPosts",
+    "readSearchAuthors",
+    "readSearchChannels",
     "readSearchTimezone",
     "readStoredCommandCatalog",
     "readStoredScheduledPosts",
@@ -5532,7 +5534,11 @@ test("the signed account observer publishes closed-channel revocations and confi
       },
       account.lifetime,
     );
-    expect(sourceChanged).toHaveBeenCalledWith({ kind: "deleted", postId });
+    expect(sourceChanged).toHaveBeenCalledWith({
+      kind: "deleted",
+      postId,
+      rootId: null,
+    });
     await listener(
       { kind: "ownChannelMembership", change: "left", channelId: source },
       account.lifetime,

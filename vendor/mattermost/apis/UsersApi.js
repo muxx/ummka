@@ -8,14 +8,14 @@ export class UsersApi extends runtime.BaseAPI {
         if (requestParameters['inTeam'] == null) {
             throw new runtime.RequiredError('inTeam', 'Required parameter "inTeam" was null or undefined when calling autocompleteUsers().');
         }
-        if (requestParameters['inChannel'] == null) {
-            throw new runtime.RequiredError('inChannel', 'Required parameter "inChannel" was null or undefined when calling autocompleteUsers().');
-        }
         if (requestParameters['name'] == null) {
             throw new runtime.RequiredError('name', 'Required parameter "name" was null or undefined when calling autocompleteUsers().');
         }
         if (requestParameters['limit'] == null) {
             throw new runtime.RequiredError('limit', 'Required parameter "limit" was null or undefined when calling autocompleteUsers().');
+        }
+        if (Array.from(requestParameters['inTeam']).length < 1) {
+            throw new runtime.RequiredError('inTeam', 'Parameter "inTeam" requires at least 1 character(s).');
         }
         const queryParameters = {};
         if (requestParameters['inTeam'] != null) {

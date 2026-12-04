@@ -652,7 +652,9 @@ test("keeps the saved row before a visit gap and moves the unread divider when t
     />
   );
   const { container, rerender } = render(view(oldPage, first.id));
-  const gap = screen.getByText(
+  const gap = container.querySelector<HTMLElement>(".timeline-gap");
+  if (!gap) throw Error("Missing offline gap");
+  expect(within(gap).getByRole("status").textContent).toBe(
     "Лента между этими сообщениями ещё не загружена.",
   );
   expect(gap.tabIndex).toBe(-1);
@@ -1687,6 +1689,165 @@ test.each([
   },
 );
 
+test("scrolling across a visible interior gap pages online and keeps offline history readable", () => {
+  const history = {
+    ...page(post("upper", 20), post("lower", 10)),
+    gapsBefore: ["upper"],
+  };
+  const load = vi.fn();
+  const view = (offline: boolean, status?: "loading" | "error") => (
+    <ChannelTimeline
+      {...base}
+      offline={offline}
+      page={history}
+      onReadEdge={load}
+      edgeReads={
+        status ? { upper: { postId: "upper", status, reason: "server" } } : {}
+      }
+    />
+  );
+  const { rerender } = render(view(true));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  const gap = pane.querySelector<HTMLElement>(".timeline-gap");
+  if (!gap) throw Error("Missing gap");
+  const caption = within(gap).getByRole("status");
+  expect(caption.textContent).toBe(
+    "History between these messages hasn’t loaded yet.",
+  );
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1000 },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 500, 200),
+  );
+  vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 80, 500, 25),
+  );
+  setTimelineScrollTop(pane, 450);
+  fireEvent.scroll(pane);
+  pane.scrollTop = 420;
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  rerender(view(false));
+  setTimelineScrollTop(pane, 410);
+  fireEvent.scroll(pane);
+  expect(load).not.toHaveBeenCalled();
+  pane.focus();
+  pane.scrollTop = 390;
+  fireEvent.scroll(pane);
+  expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+  rerender(view(false, "loading"));
+  expect(within(gap).getByRole("status")).toBe(caption);
+  rerender(view(false, "error"));
+  expect(within(gap).getByRole("status")).toBe(caption);
+  expect(caption.textContent).toContain("the server didn’t return the page");
+  expect(
+    within(gap).getByRole("button", {
+      name: caption.textContent + " Try again",
+    }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(pane);
+});
+test.each([false, true])(
+  "keyboard retry keeps the failed gap reachable and respects a focus change (%s)",
+  (moveFocus) => {
+    const history = {
+      ...page(post("upper", 30), post("lower", 10)),
+      gapsBefore: ["upper"],
+    };
+    const load = vi.fn();
+    const timeline = (loading: boolean) => (
+      <>
+        <input aria-label="Draft" />
+        <ChannelTimeline
+          {...base}
+          page={history}
+          onReadEdge={load}
+          edgeReads={{
+            upper: loading
+              ? { postId: "upper", status: "loading" }
+              : { postId: "upper", status: "error", reason: "server" },
+          }}
+        />
+      </>
+    );
+    const { rerender } = render(timeline(false));
+    const pane = screen.getByRole("region");
+    Object.defineProperty(pane, "clientHeight", { value: 200 });
+    const retry = screen.getByRole("button", { name: /Try again$/ });
+    retry.focus();
+    fireEvent.click(retry, { detail: 0 });
+    expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+    rerender(timeline(true));
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    if (moveFocus) draft.focus();
+    rerender(timeline(false));
+    const returned = screen.getByRole("button", { name: /Try again$/ });
+    expect(document.activeElement).toBe(moveFocus ? draft : returned);
+    if (!moveFocus) {
+      fireEvent.click(returned, { detail: 0 });
+      expect(load).toHaveBeenCalledTimes(2);
+    }
+  },
+);
+
+test.each(["middle", "older", "newer"] as const)(
+  "the %s Retry keeps focus while a different gap loads",
+  (failed) => {
+    const history = {
+      ...page(post("upper", 30), post("middle", 20), post("bottom", 10)),
+      gapsBefore: failed === "middle" ? ["middle", "upper"] : ["upper"],
+      ...(failed !== "middle" && {
+        [failed]: { kind: "more" as const, postId: failed },
+      }),
+    };
+    const load = vi.fn();
+    const timeline = (busy: boolean) => (
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={load}
+        edgeReads={{
+          [failed]: { postId: failed, status: "error", reason: "server" },
+          ...(busy && {
+            upper: { postId: "upper", status: "loading" as const },
+          }),
+        }}
+      />
+    );
+    const { container, rerender } = render(timeline(false));
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 1000 },
+    });
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 200),
+    );
+    for (const gap of container.querySelectorAll("[data-history-gap]"))
+      vi.spyOn(gap, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 80, 500, 25),
+      );
+    const retry = screen.getByRole("button", { name: /Try again$/ });
+    retry.focus();
+    fireEvent.keyDown(retry, { key: "PageDown" });
+    pane.scrollTop = 150;
+    fireEvent.scroll(pane);
+    expect(load).toHaveBeenCalledExactlyOnceWith("older", "upper");
+    rerender(timeline(true));
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(load).toHaveBeenCalledTimes(1);
+    rerender(timeline(false));
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    expect(load).toHaveBeenLastCalledWith(
+      failed === "newer" ? "newer" : "older",
+      failed,
+    );
+  },
+);
 test("user scrolling requests the approaching edge and leaves a failed edge for manual retry", () => {
   const history = page(post("first", 10), post("last", 20));
   history.older = { kind: "more", postId: "before" };
@@ -2020,9 +2181,10 @@ test("paging from the opposite edge keeps a channel keyboard target while loadin
   fireEvent.keyDown(earlier, { key: "End" });
   expect(load.mock.calls).toEqual([["newer", "after"]]);
   rerender(view(true));
-  expect(document.activeElement).toBe(pane);
+  expect(document.activeElement).toBe(earlier);
+  expect(earlier.getAttribute("aria-disabled")).toBe("true");
   rerender(view(false));
-  fireEvent.keyDown(pane, { key: "Home" });
+  fireEvent.keyDown(earlier, { key: "Home" });
   expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
 });
 

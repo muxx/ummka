@@ -7,10 +7,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  isDialogBackdrop,
-  prefersActionSheet,
-} from "../controls/WindowDialog.tsx";
+import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import "./composer-emoji-picker.css";
 
 export const ComposerEmojiModal = createContext<
@@ -82,7 +79,6 @@ export function EmojiPaletteDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const beganOutside = useRef(false);
   const register = useContext(ComposerEmojiModal);
 
   useLayoutEffect(() => {
@@ -115,7 +111,8 @@ export function EmojiPaletteDialog({
   }, [anchor, keyboard, register, search]);
 
   return createPortal(
-    <dialog
+    <WindowDialog
+      presentation="popover"
       ref={dialog}
       className="composer-emoji-picker"
       aria-label={title}
@@ -135,17 +132,7 @@ export function EmojiPaletteDialog({
           cancel();
         }
       }}
-      onPointerDown={(event) => {
-        beganOutside.current = isDialogBackdrop(event);
-      }}
-      onPointerCancel={() => {
-        beganOutside.current = false;
-      }}
-      onClick={(event) => {
-        const dismiss = beganOutside.current && isDialogBackdrop(event);
-        beganOutside.current = false;
-        if (dismiss) close();
-      }}
+      onBackdropDismiss={close}
     >
       <div className="composer-emoji-picker__body" ref={body} tabIndex={-1}>
         <div className="composer-emoji-picker__header">
@@ -156,7 +143,7 @@ export function EmojiPaletteDialog({
         </div>
         {children}
       </div>
-    </dialog>,
+    </WindowDialog>,
     document.body,
   );
 }

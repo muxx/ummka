@@ -79,6 +79,7 @@ import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
+import * as scrollRange from "./timeline-scroll-range.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
@@ -380,6 +381,7 @@ function mount(
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
   const connection = {
+    openCardImageView: vi.fn<Connection["openCardImageView"]>(),
     observeChannelEvents: vi
       .fn<Connection["observeChannelEvents"]>()
       .mockResolvedValue(undefined),
@@ -398,6 +400,7 @@ function mount(
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
     notifyChannelHistoryChanged: changes.notify,
+    notifySourceChanged: changes.sourceChanged,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,
@@ -1164,6 +1167,78 @@ test("search results keep the underlying thread selected until the user returns 
   expect(await within(restored).findByText(reply.message)).toBeTruthy();
 });
 
+test.each(["/search", "/search fixture"])(
+  "%s keeps its originating reply field and query through delayed draft preparation",
+  async (command) => {
+    const account = mount(true, true, { fileActions: {} });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const reply = await pane.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    const write = deferred<void>();
+    const zone = deferred<string>();
+    const save = account.saveDraft.getMockImplementation();
+    expect.assert(save !== undefined);
+    account.saveDraft.mockImplementationOnce(async (request) => {
+      await write.promise;
+      return save(request);
+    });
+    account.readSearchTimezone.mockReturnValueOnce(zone.promise);
+    reply.focus();
+    fireEvent.change(reply, { target: { value: command } });
+    fireEvent.click(pane.getByRole("button", { name: "Run command" }));
+    await waitFor(() =>
+      expect(account.saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({ message: command, rootId: root.id }),
+      ),
+    );
+    const header = screen.getByRole("button", { name: "Search" });
+    header.focus();
+    if (command === "/search") {
+      await act(async () => write.resolve());
+      const editor = within(await screen.findByRole("dialog"));
+      fireEvent.keyDown(editor.getByRole("searchbox"), { key: "Escape" });
+      expect(document.activeElement).toBe(reply);
+      return;
+    }
+    fireEvent.click(header);
+    const previous = within(await screen.findByRole("dialog"));
+    fireEvent.click(previous.getByRole("button", { name: "Files" }));
+    fireEvent.change(previous.getByRole("searchbox"), {
+      target: { value: "separate header draft" },
+    });
+    await act(async () => write.resolve());
+    await waitFor(() =>
+      expect(account.readSearchTimezone).toHaveBeenCalledOnce(),
+    );
+    const pending = within(screen.getByRole("dialog"));
+    expect(pending.getByRole<HTMLInputElement>("searchbox").value).toBe(
+      "fixture",
+    );
+    expect(
+      pending.getByRole<HTMLButtonElement>("button", {
+        name: "Messages",
+        pressed: true,
+      }).disabled,
+    ).toBe(true);
+    await act(async () => zone.resolve("UTC"));
+    await screen.findByText("Found in search");
+    fireEvent.click(header);
+    const restored = within(await screen.findByRole("dialog"));
+    expect(restored.getByRole<HTMLInputElement>("searchbox").value).toBe(
+      "separate header draft",
+    );
+    expect(
+      restored.getByRole("button", { name: "Files", pressed: true }),
+    ).toBeTruthy();
+  },
+);
+
 test("a search accepted from a reply clears only that draft when the results replace its editor", async () => {
   // Let React commit the results before the caller awaiting the search resumes.
   let finishSearch!: () => void;
@@ -1229,6 +1304,57 @@ test("a search accepted from a reply clears only that draft when the results rep
     finishSearch();
     search.mockRestore();
   }
+});
+
+test("paging the last replies keeps the reading line at the bottom of a partial thread", async () => {
+  const account = mount(false);
+  const held = deferred<typeof page>();
+  const extra = {
+    ...reply,
+    id: "k".repeat(26),
+    createAt: reply.createAt + 1,
+    message: "Newer page reply",
+  };
+  account.readThreadPage.mockImplementation(async ({ direction }) =>
+    direction === "down" ? held.promise : { ...page, replies: [] },
+  );
+  const source = (await screen.findByText(reply.message)).closest("article");
+  if (!source) throw Error("Missing flat channel reply");
+  fireEvent.click(within(source).getByRole("button", { name: "Open thread" }));
+  const panel = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const row = (await panel.findByText(reply.message)).closest("article");
+  const feed = row?.closest<HTMLElement>(".thread-feed");
+  if (!row || !feed) throw Error("Missing partial reply feed");
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  let top = 0;
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => (panel.queryByText(extra.message) ? 950 : 700) },
+    scrollTop: {
+      get: () => top,
+      set: (n: number) => {
+        top = Math.min(n, feed.scrollHeight - feed.clientHeight);
+      },
+    },
+  });
+  vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, 300),
+  );
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 420 - top, 390, 40),
+  );
+  fireEvent.wheel(feed, { deltaY: 400 });
+  feed.scrollTop = 400;
+  fireEvent.scroll(feed);
+  expect(feed.hasAttribute("data-reading-end")).toBe(false);
+  await act(async () => held.resolve({ ...page, replies: [extra] }));
+  await panel.findByText(extra.message);
+  expect(feed.hasAttribute("data-reading-end")).toBe(true);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(top).toBe(400);
+  expect(row.getBoundingClientRect().top).toBe(20);
 });
 
 test("opens a flat reply around its timestamp and ID, then discards both responses when the channel changes", async () => {
@@ -1663,7 +1789,39 @@ test.each([true, false])(
       updateAt: 300,
       message: "New reply during revisit",
     };
-    await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+    const feed = reopened
+      .getByText(reply.message)
+      .closest<HTMLElement>(".thread-feed");
+    if (!feed) throw Error("Missing reopened thread feed");
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => 300 },
+      scrollHeight: {
+        get: () => (reopened.queryByText(incoming.message) ? 1175 : 900),
+      },
+    });
+    feed.scrollTop = 600;
+    fireEvent.scroll(feed);
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      await act(async () => refresh.resolve({ ...page, replies: [incoming] }));
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      const divider = reopened.getByRole("separator", {
+        name: "Unread replies",
+      });
+      expect(
+        divider
+          .closest(".thread-reply")
+          ?.querySelector("[data-post-id]")
+          ?.getAttribute("data-post-id"),
+      ).toBe(incoming.id);
+      expect(feed.scrollTop).toBe(600);
+    } finally {
+      visibility.mockRestore();
+    }
     expect(await reopened.findByText(incoming.message)).toBeTruthy();
     expect(reopened.getByText(reply.message)).toBeTruthy();
 
@@ -1854,7 +2012,9 @@ test.each([
 ])(
   "retains the reader’s position $reading when the thread shrinks and a reply arrives",
   async ({ before, resized, delivered }) => {
-    type Fit = (entries: Pick<ResizeObserverEntry, "contentRect">[]) => void;
+    type Fit = (
+      entries: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+    ) => void;
     const fits = new Map<Element, Fit>();
     vi.stubGlobal(
       "ResizeObserver",
@@ -1895,15 +2055,30 @@ test.each([
     const fit = pane.parentElement && fits.get(pane.parentElement);
     if (!fit) throw Error("The thread viewport should observe its frame");
     let top = before;
+    let quoteHeight = 0;
+    let replyOffset = 220;
     const scrollHeight = () =>
-      700 + (thread.queryByText(pending.message) ? 40 : 0);
+      700 + quoteHeight + (thread.queryByText(pending.message) ? 40 : 0);
+    // jsdom has no layout engine. The fixture controls the native scroll limit.
+    let edgeRounding = 0;
+    let integerOffsets = false;
+    vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+      (element, requested) =>
+        Math.min(
+          requested,
+          scrollHeight() - element.clientHeight - edgeRounding,
+        ),
+    );
     Object.defineProperties(pane, {
       clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
-      scrollHeight: { get: scrollHeight },
+      scrollHeight: { get: () => Math.round(scrollHeight()) },
       scrollTop: {
         get: () => top,
         set: (value: number) => {
-          top = Math.min(value, scrollHeight() - pane.clientHeight);
+          top = Math.min(
+            integerOffsets ? Math.round(value) : value,
+            scrollHeight() - pane.clientHeight,
+          );
         },
       },
     });
@@ -1912,18 +2087,499 @@ test.each([
       () => new DOMRect(0, 0, 390, pane.clientHeight),
     );
     vi.spyOn(row, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, 220 - pane.scrollTop, 390, 40),
+      () => new DOMRect(0, replyOffset - pane.scrollTop, 390, 40),
     );
 
-    act(() => fit([{ contentRect: new DOMRect(0, 0, 390, 180) }]));
+    const frame = pane.parentElement;
+    if (!frame) throw Error("Missing frame");
+    act(() =>
+      fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 180) }]),
+    );
     expect(pane.scrollTop).toBe(resized);
 
+    // The card reflows before React commits the pending reply and before ResizeObserver runs.
+    quoteHeight = 137;
     connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
       rootId === root.id ? [pending] : [],
     );
     fireEvent.focus(window);
     await thread.findByText(pending.message);
-    expect(pane.scrollTop).toBe(delivered);
+    expect(pane.scrollTop).toBe(
+      before === 400 ? delivered + quoteHeight : delivered,
+    );
+    const group = row.closest(".timeline-day-group");
+    const resizeGroup = group && fits.get(group);
+    if (!group || !resizeGroup) throw Error("Missing reply size observer");
+    fireEvent.scroll(pane);
+    quoteHeight += 37;
+    act(() =>
+      resizeGroup([
+        { target: group, contentRect: new DOMRect(0, 0, 390, 337) },
+      ]),
+    );
+    expect(pane.scrollTop).toBe(
+      before === 400 ? delivered + quoteHeight : delivered,
+    );
+    if (before === 160) {
+      // The visible reply moves while two cards in one day exchange height.
+      const nested = row.closest(".thread-reply");
+      const resizeRow = nested && fits.get(nested);
+      if (!nested || !resizeRow)
+        throw Error("Missing nested reply size observer");
+      replyOffset += 30;
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 70) },
+        ]),
+      );
+      expect(row.getBoundingClientRect().top).toBe(60);
+
+      integerOffsets = true;
+      quoteHeight = 137;
+      replyOffset = 180;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      replyOffset += 0.375;
+      for (let resize = 0; resize < 4; resize++) {
+        quoteHeight += 1;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
+      }
+      integerOffsets = false;
+
+      // A card below the reading line can temporarily make that line unreachable.
+      for (const [shrunkenEnd, move, restoredTop] of [
+        [120, 0, 160],
+        [120, 30, 90],
+        [120, 1, 697],
+        [120, 0.5, 697],
+        [159, 0, 160],
+        [165, 0, 160],
+      ] as const) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = shrunkenEnd - 560;
+        pane.scrollTop = Math.min(pane.scrollTop, shrunkenEnd);
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(Math.min(160, shrunkenEnd));
+        if (move) {
+          fireEvent.wheel(pane, { deltaY: -move });
+          pane.scrollTop = shrunkenEnd - move;
+          fireEvent.scroll(pane);
+        }
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(restoredTop);
+      }
+
+      // A smaller range can still contain the old offset. The wheel movement
+      // before ResizeObserver belongs to the reader.
+      quoteHeight = 137;
+      replyOffset = 180;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      quoteHeight = 160 - 560;
+      fireEvent.wheel(pane, { deltaY: -1 });
+      pane.scrollTop = 159;
+      fireEvent.scroll(pane);
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+        ]),
+      );
+      quoteHeight = 137;
+      act(() =>
+        resizeRow([
+          { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+        ]),
+      );
+      expect(pane.scrollTop).toBe(697);
+
+      // A clamp scroll and a one-pixel user scroll can both arrive before resize.
+      for (const rootOnly of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = rootOnly ? 1200 : 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = 120 - 560;
+        pane.scrollTop = 120;
+        fireEvent.scroll(pane);
+        if (!rootOnly) {
+          fireEvent.wheel(pane, { deltaY: -1 });
+          pane.scrollTop = 119;
+          fireEvent.scroll(pane);
+        }
+        const notifyResize = () =>
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+        notifyResize();
+        quoteHeight = 137;
+        notifyResize();
+        expect(pane.scrollTop, rootOnly ? "long root" : "second scroll").toBe(
+          rootOnly ? 160 : 697,
+        );
+      }
+
+      // When the root shrinks and the first reply reaches the reading line,
+      // later root changes keep that reply at the same offset.
+      quoteHeight = 137;
+      replyOffset = 1200;
+      pane.scrollTop = 140;
+      fireEvent.scroll(pane);
+      pane.scrollTop = 160;
+      fireEvent.scroll(pane);
+      const resizeRoot = () =>
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+      replyOffset = 180;
+      resizeRoot();
+      expect(row.getBoundingClientRect().top).toBe(20);
+      replyOffset += 137;
+      quoteHeight += 137;
+      resizeRoot();
+      expect(row.getBoundingClientRect().top).toBe(20);
+      const startMarker = pane.firstElementChild,
+        endMarker = pane.lastElementChild;
+      if (!startMarker || !endMarker) throw Error("Missing range markers");
+      vi.spyOn(startMarker, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, -pane.scrollTop, 0, 0),
+      );
+      vi.spyOn(endMarker, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, scrollHeight() - pane.scrollTop, 0, 0),
+      );
+      for (const scrollFirst of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        for (const end of [120, 119.75]) {
+          quoteHeight = end - 560;
+          pane.scrollTop = end;
+          expect(pane.scrollHeight - pane.clientHeight).toBe(120);
+          if (scrollFirst) fireEvent.scroll(pane);
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+          if (!scrollFirst) fireEvent.scroll(pane);
+        }
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
+      }
+
+      // Chromium at device scale 1.1 reports a rounded range of 132 px.
+      edgeRounding = 132 - 130.909;
+      for (const scrollFirst of [true, false]) {
+        quoteHeight = 137;
+        replyOffset = 180;
+        pane.scrollTop = 140;
+        fireEvent.scroll(pane);
+        pane.scrollTop = 160;
+        fireEvent.scroll(pane);
+        quoteHeight = 132 - 560;
+        pane.scrollTop = 130.909;
+        if (scrollFirst) fireEvent.scroll(pane);
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: nested.getBoundingClientRect() },
+          ]),
+        );
+        if (!scrollFirst) fireEvent.scroll(pane);
+        quoteHeight = 137;
+        act(() =>
+          resizeRow([
+            { target: nested, contentRect: nested.getBoundingClientRect() },
+          ]),
+        );
+        expect(pane.scrollTop).toBe(160);
+      }
+
+      // scrollHeight is rounded even when scrollTop clamps between CSS pixels.
+      edgeRounding = 0.5;
+      for (const scrollFirst of [true, false]) {
+        for (const nearEdge of [false, true]) {
+          quoteHeight = 137;
+          pane.scrollTop = nearEdge
+            ? 559.75
+            : pane.scrollHeight - pane.clientHeight - 20;
+          replyOffset = pane.scrollTop + 20;
+          fireEvent.scroll(pane);
+          quoteHeight -= 137;
+          replyOffset -= nearEdge ? 20 : 137.5;
+          pane.scrollTop = pane.scrollHeight - pane.clientHeight - 0.5;
+          if (scrollFirst) fireEvent.scroll(pane);
+          act(() =>
+            resizeRow([
+              { target: nested, contentRect: new DOMRect(0, 0, 390, 40) },
+            ]),
+          );
+          if (!scrollFirst) fireEvent.scroll(pane);
+          expect(row.getBoundingClientRect().top).toBe(20);
+        }
+      }
+    }
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      if (before === 400) {
+        quoteHeight -= 100;
+        pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+        fireEvent.scroll(pane);
+        act(() =>
+          fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 180) }]),
+        );
+      }
+      quoteHeight += 277;
+      act(() =>
+        fit([{ target: frame, contentRect: new DOMRect(0, 0, 390, 230) }]),
+      );
+      expect(pane.style.height).toBe("230px");
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      expect(pane.style.height).toBe("230px");
+      if (before === 400)
+        expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+    } finally {
+      visibility.mockRestore();
+    }
+  },
+);
+
+test.each([
+  "live end",
+  "root",
+  "reply",
+  "root during count update",
+  "root with visible reply",
+  "root before card with visible reply",
+] as const)(
+  "removing a published image above the reading line preserves the %s",
+  async (reading) => {
+    const fits = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(node: Element) {
+          fits.set(node, this.callback);
+        }
+        unobserve(node: Element) {
+          fits.delete(node);
+        }
+        disconnect() {}
+      },
+    );
+    const { account, deliver } = liveWorkspace();
+    const inRoot = reading.startsWith("root");
+    const bytes = deferred<null>();
+    const show = new Set<() => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          show.add(() =>
+            this.callback(
+              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const readImage = vi.fn(() => bytes.promise);
+    account.openCardImageView.mockResolvedValue({
+      readImage,
+      readFrame: vi.fn(),
+      close: vi.fn(),
+    });
+    const card = {
+      cardRevision: { updateAt: reply.updateAt, dispatch: 1 },
+      cards: [
+        {
+          title: "Image under review",
+          footer: "Image footer",
+          image: { url: "https://example.invalid/thread.png" },
+          fields: [],
+        },
+      ],
+    };
+    account.readThreadPage.mockResolvedValue({
+      ...page,
+      root: inRoot
+        ? { ...root, ...card, replyCount: 1, lastReplyAt: 200 }
+        : root,
+      replies: [inRoot ? reply : { ...reply, ...card }],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByText("Image footer");
+    const pane = thread.getByRole("region", { name: "Replies" });
+    const picture = pane.querySelector<HTMLElement>(".published-card-image");
+    if (!picture) throw Error("Missing image placeholder");
+    vi.spyOn(picture, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, -340, 640, 320),
+    );
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 680, 400),
+    );
+    let top = reading === "live end" ? 1100 : 600;
+    const height = () => (picture.isConnected ? 1500 : 1172);
+    Object.defineProperties(pane, {
+      clientHeight: { value: 400 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => (top = Math.min(top, height() - 400)),
+        set: (n: number) => {
+          top = Math.max(0, Math.min(n, height() - 400));
+        },
+      },
+    });
+    const cardElement = picture.closest<HTMLElement>("[data-published-card]");
+    const visibleReply = reading.endsWith("with visible reply");
+    const caption = pane.querySelector<HTMLElement>(
+      visibleReply
+        ? '[data-published-card-part="title"]'
+        : '[data-published-card-part="footer"]',
+    );
+    const replyRow = pane.querySelector<HTMLElement>(
+      ".thread-reply [data-post-id]",
+    );
+    if (!cardElement || !caption || !replyRow)
+      throw Error("Missing mounted card or reply");
+    const captionTop = () =>
+      (picture.isConnected || visibleReply ? 620 : 300) - pane.scrollTop;
+    if (visibleReply) {
+      vi.mocked(picture.getBoundingClientRect).mockImplementation(
+        () => new DOMRect(0, 670 - pane.scrollTop, 400, 130),
+      );
+    }
+    vi.spyOn(caption, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, captionTop(), 400, 30),
+    );
+    const cardHeight = () => {
+      if (visibleReply) return picture.isConnected ? 810 : 680;
+      return captionTop() + pane.scrollTop + 40;
+    };
+    const rootRow = pane.querySelector<HTMLElement>(
+      ".thread-root [data-post-id]",
+    );
+    if (inRoot && rootRow) {
+      vi.spyOn(rootRow, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(0, -pane.scrollTop, 400, cardHeight() + 10),
+      );
+    }
+    const cardStart =
+      reading === "root before card with visible reply" ? 615 : 0;
+    vi.spyOn(cardElement, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          cardStart - pane.scrollTop,
+          400,
+          cardHeight() - cardStart,
+        ),
+    );
+    const replyTop = () => {
+      if (visibleReply)
+        return (picture.isConnected ? 900 : 770) - pane.scrollTop;
+      if (!inRoot) return -pane.scrollTop;
+      if (reading === "root during count update" && !picture.isConnected)
+        return 800 - pane.scrollTop;
+      return 900;
+    };
+    vi.spyOn(replyRow, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, replyTop(), 400, 1300),
+    );
+    fireEvent.scroll(pane);
+    act(() => {
+      for (const observer of show) observer();
+    });
+    await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
+    await act(async () => bytes.resolve(null));
+    expect(picture.isConnected).toBe(false);
+    if (reading === "root during count update") {
+      expect(captionTop()).toBe(-300);
+      const next = {
+        ...reply,
+        id: liveReply.postId,
+        createAt: 300,
+        updateAt: 300,
+        userId: foreign,
+        message: "Reply during card resize",
+      };
+      account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+      account.readThreadPage.mockResolvedValue({
+        ...page,
+        root: { ...root, ...card, replyCount: 2, lastReplyAt: 300 },
+        replies: [reply, next],
+      });
+      await deliver(liveReply);
+      await thread.findByText(next.message);
+      expect(pane.querySelector(".thread-count")?.textContent).toBe(
+        "2 replies",
+      );
+    }
+    const resized = fits.get(cardElement);
+    if (!resized) throw Error("Card should be observed");
+    act(() =>
+      resized(
+        [
+          {
+            target: cardElement,
+            contentRect: cardElement.getBoundingClientRect(),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          },
+        ],
+        {} as ResizeObserver,
+      ),
+    );
+    if (reading === "live end") expect(pane.scrollTop).toBe(772);
+    else expect(captionTop()).toBe(20);
   },
 );
 
@@ -2136,62 +2792,88 @@ test.each([0, 86400000])(
   },
 );
 
-test("retrying an earlier page keeps focus at the earlier edge while the other page arrives", async () => {
-  const connection = mount(false);
-  let finishEarlier!: (result: typeof page) => void;
-  let finishLater!: (result: typeof page) => void;
-  let attempts = 0;
-  connection.readThreadPage.mockImplementation(async ({ direction }) => {
-    if (direction === "down")
+test.each(["edge", "composer"] as const)(
+  "retrying an earlier page respects the current %s focus after the other page arrives",
+  async (target) => {
+    const connection = mount(false);
+    let finishEarlier!: (result: typeof page) => void;
+    let finishLater!: (result: typeof page) => void;
+    let attempts = 0;
+    connection.readThreadPage.mockImplementation(async ({ direction }) => {
+      if (direction === "down")
+        return new Promise((resolve) => {
+          finishLater = resolve;
+        });
+      if (!attempts++) throw Error("offline");
       return new Promise((resolve) => {
-        finishLater = resolve;
+        finishEarlier = resolve;
       });
-    if (!attempts++) throw Error("offline");
-    return new Promise((resolve) => {
-      finishEarlier = resolve;
     });
-  });
-  const channelRow = (await screen.findByText(reply.message)).closest(
-    "article",
-  );
-  if (!channelRow) throw Error("Missing flat reply");
-  fireEvent.click(
-    within(channelRow).getByRole("button", { name: "Open thread" }),
-  );
-  const pane = await screen.findByRole("complementary", { name: "Thread" });
-  const retry = await within(pane).findByRole("button", {
-    name: /earlier replies.*Try again/,
-  });
-  expect(document.activeElement).toBe(
-    within(pane).getByText(reply.message).closest("article"),
-  );
-  retry.focus();
-  fireEvent.click(retry, { detail: 0 });
-  await waitFor(() => expect(finishEarlier).toBeTypeOf("function"));
-  const newer = {
-    ...reply,
-    id: "n".repeat(26),
-    createAt: 300,
-    message: "Later reply",
-  };
-  await act(async () => finishLater({ ...page, replies: [newer] }));
-  expect(document.activeElement?.getAttribute("data-thread-edge")).toBe("up");
-  const older = {
-    ...reply,
-    id: "o".repeat(26),
-    createAt: 150,
-    message: "Earlier reply",
-  };
-  await act(async () => finishEarlier({ ...page, replies: [older] }));
-  expect(document.activeElement).toBe(
-    within(pane).getByText(older.message).closest("article"),
-  );
-  expect(
-    within(pane)
-      .getAllByRole("article")
-      .map((row) => row.getAttribute("data-post-id")),
-  ).toEqual([root.id, older.id, reply.id, newer.id]);
-});
+    const channelRow = (await screen.findByText(reply.message)).closest(
+      "article",
+    );
+    if (!channelRow) throw Error("Missing flat reply");
+    fireEvent.click(
+      within(channelRow).getByRole("button", { name: "Open thread" }),
+    );
+    const pane = await screen.findByRole("complementary", { name: "Thread" });
+    const retry = await within(pane).findByRole("button", {
+      name: /earlier replies.*Try again/,
+    });
+    expect(document.activeElement).toBe(
+      within(pane).getByText(reply.message).closest("article"),
+    );
+    const feed = within(pane).getByRole("region", { name: "Replies" });
+    const visibleReply = within(pane)
+      .getByText(reply.message)
+      .closest("article");
+    if (!visibleReply) throw Error("Missing mounted reply");
+    Object.defineProperties(feed, {
+      clientHeight: { get: () => 200 },
+      scrollHeight: { get: () => 800 },
+    });
+    vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 390, 200),
+    );
+    vi.spyOn(visibleReply, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 20, 390, 40),
+    );
+    feed.scrollTop = 40;
+    fireEvent.scroll(feed);
+    retry.focus();
+    fireEvent.click(retry, { detail: 0 });
+    await waitFor(() => expect(finishEarlier).toBeTypeOf("function"));
+    const newer = {
+      ...reply,
+      id: "n".repeat(26),
+      createAt: 300,
+      message: "Later reply",
+    };
+    await act(async () => finishLater({ ...page, replies: [newer] }));
+    expect(document.activeElement?.getAttribute("data-thread-edge")).toBe("up");
+    const composer = within(pane).getByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    if (target === "composer") composer.focus();
+    const older = {
+      ...reply,
+      id: "o".repeat(26),
+      createAt: 150,
+      message: "Earlier reply",
+    };
+    await act(async () => finishEarlier({ ...page, replies: [older] }));
+    expect(document.activeElement).toBe(
+      target === "composer"
+        ? composer
+        : within(pane).getByText(older.message).closest("article"),
+    );
+    expect(
+      within(pane)
+        .getAllByRole("article")
+        .map((row) => row.getAttribute("data-post-id")),
+    ).toEqual([root.id, older.id, reply.id, newer.id]);
+  },
+);
 
 test("archiving one root leaves its readable replies in the flat channel", async () => {
   const account = mount(false);
@@ -2447,7 +3129,10 @@ test("one return at a time preserves search, thread and channel, including each 
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(panel.isConnected).toBe(true);
   const step = () => (activeBack ? act(() => activeBack()) : handleEscape());
-  fireEvent.click(within(panel).getByRole("button", { name: /Edit.*winter/i }));
+  const editQuery = within(panel).getByRole("button", {
+    name: /Edit.*winter/i,
+  });
+  fireEvent.click(editQuery);
   const form = within(await screen.findByRole("dialog"));
   fireEvent.change(form.getByRole("searchbox"), {
     target: { value: "unsubmitted" },
@@ -2459,7 +3144,7 @@ test("one return at a time preserves search, thread and channel, including each 
     panel,
   );
   expect(readSearchTimezone).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(editQuery);
   step();
   const restored = await screen.findByRole("complementary", { name: "Thread" });
   expect(
@@ -4471,12 +5156,18 @@ test.each([false, true])(
     const dialog = screen.getByRole("dialog", { name: "Message actions" });
     expect(opener.getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector("[data-post-tools-open]")).toBe(opener);
-    fireEvent.pointerDown(dialog, {
+    const backdrop = {
       button: 0,
       pointerType: "mouse",
+      isPrimary: true,
       clientX: 12,
       clientY: 34,
-    });
+      detail: 1,
+    };
+    fireEvent.pointerDown(dialog, backdrop);
+    expect(dialog.isConnected).toBe(true);
+    fireEvent.pointerUp(dialog, backdrop);
+    fireEvent.click(dialog, backdrop);
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(dialog.isConnected).toBe(false);
     expect(opener.getAttribute("aria-expanded")).toBe("false");
@@ -4495,7 +5186,7 @@ test("a removed published row closes its open action", async () => {
   Object.defineProperty(pane, "clientHeight", { value: 100 });
   fireEvent.click(origin);
   expect(screen.getByRole("dialog", { name: "Message actions" })).toBeTruthy();
-  account.readChannelWindow.mockResolvedValueOnce({
+  account.readChannelWindow.mockResolvedValue({
     posts: [],
     older: { kind: "end" },
     newer: { kind: "end" },
@@ -6853,7 +7544,21 @@ async function unreadWorkspace({
   let latest = page;
   let earlier = false;
   account.readChannelWindow.mockImplementation(async (query) => {
-    if (query.kind === "around" && query.newer === 20) earlier = true;
+    if (query.kind === "around" && query.older === 60) {
+      earlier = true;
+      if (query.newer > 20) {
+        const at = latest.posts.findIndex((post) => post.id === query.postId);
+        if (at >= 0)
+          return {
+            ...olderPage,
+            posts: [
+              ...latest.posts.slice(Math.max(0, at - query.newer), at + 1),
+              past,
+            ],
+            newer: latest.newer,
+          };
+      }
+    }
     return query.kind === "around" && earlier ? olderPage : latest;
   });
   account.refreshChannelHistory.mockImplementation(
@@ -6914,13 +7619,12 @@ async function unreadWorkspace({
     await screen.findByText(past.message);
     pane.scrollTop = 42;
     fireEvent.scroll(pane);
-    expect(screen.queryByText(peer.message)).toBeNull();
     expect(account.readChannelWindow).toHaveBeenCalledWith({
       kind: "around",
       channelId: general,
       collapsedThreads: true,
       postId: root.id,
-      newer: 20,
+      newer: expect.any(Number),
       older: 60,
     });
   };
@@ -7193,6 +7897,22 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
     updateAt: start.updateAt + 3,
     message: "Reply after the reader follows the end",
   };
+  const pending: PendingPost = {
+    pendingId: "later-local-reply",
+    channelId: design,
+    rootId: first.id,
+    sequence: 1,
+    createdAt: following.createAt + 100,
+    previousLogin: false,
+    attempt: 1,
+    refusal: null,
+    confirmedPostId: null,
+    files: [],
+    message: "Later local reply still pending",
+  };
+  account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+    rootId === first.id ? [pending] : [],
+  );
   let received = [start];
   account.readThreadPage.mockImplementation(async (query) => ({
     kind: "page",
@@ -7266,6 +7986,12 @@ test("a reopened inbox thread follows only its mounted end after resuming", asyn
       postId: hidden.id,
     });
     await reopened.findByText(hidden.message);
+    expect(
+      feed
+        .querySelectorAll(".thread-reply [data-post-id]")
+        .item(feed.querySelectorAll(".thread-reply [data-post-id]").length - 1)
+        ?.getAttribute("data-post-id"),
+    ).toBe(pending.pendingId);
     expect(feed.scrollTop).toBe(600);
     visibility.mockReturnValue("visible");
     fireEvent(document, new Event("visibilitychange"));
@@ -7790,6 +8516,7 @@ test("a reconciled post read at the end stays read after paging far enough backw
   await screen.findByText(peer.message);
   expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
   await finishAndPageBack();
+  expect(screen.getByText(peer.message)).toBeTruthy();
 
   await deliver({ ...liveRoot, postId: peer.id });
   expect(account.refreshChannelHistory.mock.calls.map(([q]) => q.kind)).toEqual(
@@ -10278,6 +11005,56 @@ const removedOpenRoot = {
   postId: root.id,
   rootId: null,
 };
+
+test("a signed deletion locks the open draft while history reconciliation is still blocked", async () => {
+  const { account, openThread, target } = liveWorkspace();
+  const pane = within(await openThread());
+  const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+  });
+  const text = "Keep the last line to copy";
+  fireEvent.change(field, { target: { value: text } });
+  const entered = deferred<void>(),
+    release = deferred<void>();
+  account.refreshChannelHistory.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    throw Error("offline");
+  });
+  const mounted = target();
+  const snapshot = mounted
+    .apply({ kind: "reconcile" }, mounted.signal)
+    .catch(() => {});
+  try {
+    await entered.promise;
+    act(() =>
+      account.notifySourceChanged(general, {
+        kind: "deleted",
+        postId: root.id,
+        rootId: null,
+      }),
+    );
+    const locked = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+      description: "Message deleted",
+    });
+    expect(locked).toBe(field);
+    expect(locked.readOnly).toBe(true);
+    locked.select();
+    expect(locked.value.slice(locked.selectionStart, locked.selectionEnd)).toBe(
+      text,
+    );
+    expect(
+      pane.getByRole<HTMLButtonElement>("button", { name: "Send message" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.keyDown(locked, { key: "Enter" });
+    expect(account.submitDraft).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await act(async () => snapshot);
+  }
+});
 
 test("the current unsaved reply stays selectable after the signed root deletion", async () => {
   const { account, openThread, deliver } = liveWorkspace();

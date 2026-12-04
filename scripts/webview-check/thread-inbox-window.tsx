@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isAndroid } from "../../src/build-platform.ts";
+import { clampedTimelineOffset } from "../../src/channels/timeline-scroll-range.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -26,6 +27,44 @@ import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { waitForNativeMinimize } from "./visible-window.ts";
+
+// DOM emulators do not implement scroll clamping. Compare against the
+// native viewport at the subpixel sizes used by channels and threads.
+function checkTimelineScrollRange() {
+  const pane = document.createElement("section");
+  pane.className = "timeline-scroll";
+  pane.style.cssText =
+    "position:fixed;top:15.5px;left:-200px;visibility:hidden;width:120px;height:80.5px;";
+  const content = document.createElement("div");
+  pane.append(
+    document.createElement("span"),
+    content,
+    document.createElement("span"),
+  );
+  document.body.append(pane);
+  try {
+    for (const zoom of ["1", "1.25", "4"]) {
+      pane.style.zoom = zoom;
+      for (const height of ["210.5px", "210.75px"]) {
+        content.style.height = height;
+        pane.scrollTop = pane.scrollHeight;
+        const end = pane.scrollTop;
+        if (!end) throw Error("Expected an overflowing test timeline");
+        for (const target of [end - 1, end + 2]) {
+          pane.scrollTop = target;
+          const expected = pane.scrollTop;
+          const measured = clampedTimelineOffset(pane, target);
+          if (measured !== expected || pane.scrollTop !== expected)
+            throw Error(
+              `Scroll range at zoom ${zoom} and height ${height}: expected ${expected}, measured ${measured}`,
+            );
+        }
+      }
+    }
+  } finally {
+    pane.remove();
+  }
+}
 
 async function controlStep(
   url: string,
@@ -127,6 +166,7 @@ export async function checkThreadInboxWindow(url: string) {
   const click = (el: HTMLElement) => flushSync(() => fireEvent.click(el));
 
   async function checkInbox() {
+    checkTimelineScrollRange();
     await connectInstallation(url);
     flushSync(() => root.render(<App language="en" />));
     await ui.findByText("Town fixture message", {}, { timeout: 15000 });

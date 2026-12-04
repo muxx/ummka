@@ -1,3 +1,4 @@
+import { withAbortSignals } from "../device/abort-signal.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import {
   getCurrentAccountId,
@@ -38,11 +39,16 @@ function channelViewDelivery(
   const backlog: Notice[] = [];
   type Post = Extract<Notice, { kind: "posts" }>["changes"][number];
   const posted = new Map<string, Extract<Post, { kind: "created" }>>();
+  const removed = new Map<string, Post>();
   function preservePosts(notice: Notice | undefined) {
     if (notice?.kind !== "posts") return;
     for (const change of notice.changes) {
-      if (change.kind === "created") posted.set(change.postId, change);
-      else if (change.kind === "deleted") posted.delete(change.postId);
+      if (change.kind === "created" && !removed.has(change.postId))
+        posted.set(change.postId, change);
+      else if (change.kind === "deleted") {
+        posted.delete(change.postId);
+        removed.set(change.postId, change);
+      }
     }
   }
   function compact(inFlight?: Notice) {
@@ -61,6 +67,7 @@ function channelViewDelivery(
       clearTimeout(timer);
       backlog.length = 0;
       posted.clear();
+      removed.clear();
     },
     { once: true },
   );
@@ -71,15 +78,21 @@ function channelViewDelivery(
     let notice: Notice | undefined;
     try {
       while (!stop.aborted) {
-        if (snapshot) notice = { kind: "reconcile" };
-        else if (posted.size) {
+        if (removed.size) {
+          notice = { kind: "posts", changes: [...removed.values()] };
+          removed.clear();
+        } else if (snapshot) {
+          notice = { kind: "reconcile" };
+          snapshot = false;
+        } else if (posted.size) {
           notice = { kind: "posts", changes: [...posted.values()] };
           posted.clear();
         } else notice = backlog.shift();
-        if (!notice) return;
-        snapshot = false;
+        if (!notice) {
+          delay = 1000;
+          return;
+        }
         await apply(notice, stop);
-        delay = 1000;
       }
     } catch (error) {
       if (stop.aborted) return;
@@ -370,14 +383,12 @@ export function accountEventConnections(listener: AccountEventListener) {
               if (userId) {
                 const entry = ensure(server, userId);
                 const connection = await entry.ready;
-                const current = AbortSignal.any([
-                  signal,
-                  entry.owner.signal,
-                  connection.lifetime,
-                ]);
-                current.throwIfAborted();
                 // Channels confirms its selected route. This discovery owns the other servers.
-                if (!(await connection.refreshWorkspaceServerPolicy(current)))
+                const confirmed = await withAbortSignals(
+                  [signal, entry.owner.signal, connection.lifetime],
+                  (current) => connection.refreshWorkspaceServerPolicy(current),
+                );
+                if (!confirmed)
                   throw Error("Workspace event policy superseded");
               } else if (previous) remove(server, previous);
               delay = 1000;

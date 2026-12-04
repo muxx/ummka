@@ -1,4 +1,4 @@
-import type { ChannelsApi } from "../../vendor/mattermost/index.js";
+import type { Channel, ChannelsApi } from "../../vendor/mattermost/index.js";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export async function readChannelIdentity(
@@ -16,8 +16,20 @@ export async function readChannelIdentity(
   }
   const channel = await reply.value();
   signal?.throwIfAborted();
+  if (channel?.id !== channelId)
+    throw new TypeError("Invalid Mattermost channel identity.");
+  const identity = channelIdentity(channel);
   if (
-    channel?.id !== channelId ||
+    (identity.kind === "O" || identity.kind === "P") &&
+    !identity.displayName.trim()
+  )
+    throw new TypeError("Invalid Mattermost channel identity.");
+  return identity;
+}
+
+export function channelIdentity(channel: Channel) {
+  if (
+    !isMattermostId(channel?.id) ||
     typeof channel.name !== "string" ||
     !channel.name.trim() ||
     typeof channel.displayName !== "string" ||
@@ -27,10 +39,7 @@ export async function readChannelIdentity(
   const { type: kind, teamId, name, displayName, deleteAt } = channel;
   const teamChannel = kind === "O" || kind === "P";
   const direct = kind === "D" || kind === "G";
-  if (
-    !(teamChannel && isMattermostId(teamId) && displayName.trim()) &&
-    !(direct && teamId === "")
-  )
+  if (!(teamChannel && isMattermostId(teamId)) && !(direct && teamId === ""))
     throw new TypeError("Invalid Mattermost conversation kind or team.");
-  return { id: channelId, kind, teamId, name, displayName, deleteAt } as const;
+  return { id: channel.id, kind, teamId, name, displayName, deleteAt } as const;
 }

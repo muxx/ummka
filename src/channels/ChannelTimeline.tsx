@@ -14,7 +14,11 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
-import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
+import {
+  HistoryPageAction,
+  HistoryPageEdge,
+  historyPageError,
+} from "./HistoryPageEdge.tsx";
 import {
   focusLiveUnread,
   LiveUnreadDivider,
@@ -36,6 +40,11 @@ import {
   TimelinePost,
   useTimelinePostFormat,
 } from "./TimelinePost.tsx";
+import {
+  captureCardFragment,
+  type ReadingFragment,
+  visibleCardPart,
+} from "./timeline-card-fragment.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
@@ -43,15 +52,20 @@ import type {
 } from "./timeline-reader.ts";
 import {
   isReadingVisible,
+  isTimelineRangeClamp,
+  isTimelineScrollPosition,
   measureTimeline,
+  observeTimelineContent,
   observeTimelineOffset,
   restoreTimelineAnchor,
   setTimelineScrollTop,
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
+  timelineScrollSample,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { workspaceCopy } from "./workspace-copy.ts";
 import "./timeline.css";
 
 const copy = {
@@ -99,7 +113,7 @@ const copy = {
 } as const;
 const noEdgeReads: TimelineEdgeReads = {};
 const edgeLoading = (edges: TimelineEdgeReads) =>
-  edges.older?.status === "loading" || edges.newer?.status === "loading";
+  Object.values(edges).some((edge) => edge?.status === "loading");
 export type TimelineProps = {
   initialUnreadId?: string | null;
   manualUnreadId?: string | null;
@@ -143,10 +157,6 @@ type ScrollProps = {
   unread?: LiveUnread;
   jump?: ReactNode;
 };
-type ReadingFragment = {
-  row: HTMLElement;
-  parts: { node: HTMLElement; offset: number }[];
-};
 type ReadingSnapshot = {
   place: TimelinePlace | null;
   fragment?: ReadingFragment;
@@ -154,7 +164,7 @@ type ReadingSnapshot = {
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
   eventFocus?: ReturnType<typeof captureSystemEventFocus>;
-  edge?: TimelineDirection;
+  edge?: { direction: TimelineDirection; gapId?: string };
 };
 
 // A stationary channel edge receives no native scroll event. Honor scroll
@@ -216,27 +226,57 @@ class TimelineScroller extends Component<ScrollProps> {
       direction === "older"
         ? pane.scrollTop
         : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
-    const edge = this.props.page?.[direction];
-    if (distance > threshold || edge?.kind !== "more") {
-      if (!inputTarget) this.lastScrollEdge = undefined;
-      return;
-    }
     if (
-      this.props.edgeReads[direction] ||
       edgeLoading(this.props.edgeReads) ||
-      (inputTarget
-        ? !chainsToChannel(pane, inputTarget, direction)
-        : this.lastScrollEdge?.direction === direction &&
-          this.lastScrollEdge.postId === edge.postId)
+      (inputTarget && !chainsToChannel(pane, inputTarget, direction))
     )
       return;
-    this.lastScrollEdge = { direction, postId: edge.postId };
+    const duplicate = (side: TimelineDirection, id: string) =>
+      !inputTarget &&
+      this.lastScrollEdge?.direction === side &&
+      this.lastScrollEdge.postId === id;
+    const edge = this.props.page?.[direction];
+    let postId: string | undefined;
+    if (
+      distance <= threshold &&
+      edge?.kind === "more" &&
+      !this.props.edgeReads[direction] &&
+      !duplicate(direction, edge.postId)
+    )
+      postId = edge.postId;
+    if (!postId && this.props.page?.gapsBefore?.length) {
+      const frame = pane.getBoundingClientRect();
+      for (const marker of pane.querySelectorAll<HTMLElement>(
+        "[data-history-gap]",
+      )) {
+        const id = marker.dataset.historyGap;
+        if (!id || this.props.edgeReads[id] || duplicate("older", id)) continue;
+        const rect = marker.getBoundingClientRect();
+        if (rect.height && rect.bottom > frame.top && rect.top < frame.bottom) {
+          direction = "older";
+          postId = id;
+          break;
+        }
+      }
+    }
+    if (!postId) {
+      if (
+        !inputTarget &&
+        distance > threshold &&
+        !this.props.page?.gapsBefore?.length
+      )
+        this.lastScrollEdge = undefined;
+      return;
+    }
+    this.lastScrollEdge = { direction, postId };
     const focusedEdge = document.activeElement?.closest<HTMLElement>(
-      `[data-channel-edge="${direction}"]`,
+      this.props.page?.gapsBefore?.includes(postId)
+        ? `[data-history-gap="${CSS.escape(postId)}"]`
+        : `[data-channel-edge="${direction}"]`,
     );
     if (focusedEdge && pane.contains(focusedEdge))
       focusedEdge.focus({ preventScroll: true });
-    this.props.onAutoPage?.(direction, edge.postId);
+    this.props.onAutoPage?.(direction, postId);
   }
   private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();
@@ -302,7 +342,8 @@ class TimelineScroller extends Component<ScrollProps> {
   private lastCorrection?: TimelineScrollCorrection;
   private followedEndAt?: number;
   private fittedViewport?: { width: number; height: number };
-  private readingPlace?: ReadingSnapshot & { top: number };
+  private readingPlace?: ReadingSnapshot &
+    ReturnType<typeof timelineScrollSample>;
 
   componentDidMount() {
     const pane = this.pane.current;
@@ -338,17 +379,12 @@ class TimelineScroller extends Component<ScrollProps> {
     const resize = this.resize;
     if (!resize) return;
     // Two cards can change height while the entire row retains its size.
-    const content = new Set<Element>([
-      ...pane.children,
-      ...pane.querySelectorAll(
-        ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
-      ),
-    ]);
-    for (const old of this.observedContent)
-      if (!content.has(old)) resize.unobserve(old);
-    for (const item of content)
-      if (!this.observedContent.has(item)) resize.observe(item);
-    this.observedContent = content;
+    this.observedContent = observeTimelineContent(
+      resize,
+      this.observedContent,
+      pane,
+      ":scope > .timeline-day-group > article, :scope > .timeline-day-group > article [data-published-card]",
+    );
   }
 
   private viewportChanged() {
@@ -364,7 +400,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (
       !reading ||
       !pane.clientHeight ||
-      pane.scrollTop !== Math.min(reading.top, end)
+      !isTimelineScrollPosition(pane, reading)
     )
       return;
     // Measure after restoring the last rendered position. A card or message
@@ -399,63 +435,7 @@ class TimelineScroller extends Component<ScrollProps> {
       `[data-post-id="${CSS.escape(first.id)}"]`,
     );
     if (!row) return;
-    const cards = row.querySelector(
-      ":scope > .timeline-post-body > .published-post-cards",
-    );
-    const firstCard = cards?.querySelector("[data-published-card]");
-    const { top, bottom } = pane.getBoundingClientRect();
-    // Before the first card, keep the post's own reading position.
-    if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
-      return;
-    const parts: ReadingFragment["parts"] = [];
-    const includeVisible = (node: Element) => {
-      if (!(node instanceof HTMLElement)) return;
-      const bounds = node.getBoundingClientRect();
-      if (
-        bounds.height &&
-        bounds.bottom > top &&
-        bounds.top < bottom &&
-        getComputedStyle(node).visibility === "visible"
-      )
-        parts.push({ node, offset: bounds.top - top });
-    };
-    for (const child of cards.querySelectorAll(
-      ":scope > [data-published-card-origin] > *",
-    )) {
-      if (child.hasAttribute("data-published-card")) {
-        const bounds = child.getBoundingClientRect();
-        if (bounds.bottom <= top || bounds.top >= bottom) continue;
-        const start = parts.length;
-        for (const part of child.querySelectorAll(
-          "[data-published-card-part], [data-published-disclosure-action]",
-        ))
-          includeVisible(part);
-        // A floating thumbnail spans several lines. At the reading line,
-        // restore the adjacent text before falling back to the image.
-        const thumbnail = parts.findIndex(
-          ({ node, offset }, i) =>
-            i >= start &&
-            node.dataset.publishedCardPart === "thumbnail" &&
-            offset <= 0,
-        );
-        if (thumbnail >= 0) {
-          const adjacent = parts.findIndex(
-            ({ offset }, i) => i > thumbnail && offset <= 0,
-          );
-          if (adjacent > thumbnail)
-            parts.splice(adjacent, 0, ...parts.splice(thumbnail, 1));
-        }
-      } else includeVisible(child);
-    }
-    // Attachments, reactions and any other sections following the cards
-    // participate in the same row's reading position.
-    for (
-      let next = cards.nextElementSibling;
-      next;
-      next = next.nextElementSibling
-    )
-      includeVisible(next);
-    if (parts.length) return { row, parts };
+    return captureCardFragment(pane, row);
   }
 
   private measureReading(
@@ -464,7 +444,7 @@ class TimelineScroller extends Component<ScrollProps> {
   ) {
     const place = this.place(pane, historical);
     return {
-      top: pane.scrollTop,
+      ...timelineScrollSample(pane),
       place,
       fragment: this.readingFragment(pane, place),
     };
@@ -477,7 +457,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.lastCorrection.top === pane.scrollTop &&
       this.readingPlace?.place
     ) {
-      this.readingPlace.top = pane.scrollTop;
+      Object.assign(this.readingPlace, timelineScrollSample(pane));
       return;
     }
     this.readingPlace = this.measureReading(pane);
@@ -539,7 +519,8 @@ class TimelineScroller extends Component<ScrollProps> {
       active instanceof HTMLElement && pane.contains(active)
         ? active
         : undefined;
-    const direction = focused?.dataset.channelEdge;
+    const gapId = focused?.dataset.historyGap;
+    const direction = gapId ? "older" : focused?.dataset.channelEdge;
     return {
       ...this.beforeLayout(
         pane,
@@ -555,7 +536,9 @@ class TimelineScroller extends Component<ScrollProps> {
           : undefined,
       eventFocus: captureSystemEventFocus(focused),
       edge:
-        direction === "older" || direction === "newer" ? direction : undefined,
+        direction === "older" || direction === "newer"
+          ? { direction, gapId }
+          : undefined,
     };
   }
 
@@ -600,7 +583,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (reading) {
       this.restore(pane, reading.place, reading.fragment);
       if (this.viewportChanged())
-        this.readingPlace = { ...reading, top: pane.scrollTop };
+        this.readingPlace = { ...reading, ...timelineScrollSample(pane) };
     }
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
@@ -636,31 +619,33 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private restoreEdgeFocus(
     pane: HTMLElement,
-    direction: TimelineDirection,
+    { direction, gapId }: NonNullable<ScrollSnapshot["edge"]>,
     previous: ScrollProps,
     place: TimelinePlace | null,
   ) {
     const { page, edgeReads } = this.props;
-    const read = edgeReads[direction];
+    const key = gapId ?? direction;
+    const read = edgeReads[key];
     if (read?.status === "loading") return;
     if (read?.status === "error") {
       pane
         .querySelector<HTMLButtonElement>(
-          `[data-channel-edge="${direction}"] button`,
+          gapId
+            ? `[data-history-gap="${CSS.escape(gapId)}"] button`
+            : `[data-channel-edge="${direction}"] button`,
         )
         ?.focus({ preventScroll: true });
       return;
     }
-    if (!page || (page === previous.page && !previous.edgeReads[direction]))
-      return;
+    if (!page || (page === previous.page && !previous.edgeReads[key])) return;
     const older = direction === "older";
-    const boundary = older
-      ? previous.page?.posts.at(-1)
-      : previous.page?.posts[0];
-    const index = page.posts.findIndex((post) => post.id === boundary?.id);
+    const boundaryId =
+      gapId ??
+      (older ? previous.page?.posts.at(-1) : previous.page?.posts[0])?.id;
+    const index = page.posts.findIndex((post) => post.id === boundaryId);
     const atEdge =
       !place?.anchors.length ||
-      place.anchors.some((row) => row.id === boundary?.id);
+      place.anchors.some((row) => row.id === boundaryId);
     const nearest =
       index >= 0 && atEdge ? page.posts[index + (older ? 1 : -1)] : undefined;
     // A cached reprojection can finish a read without advancing its edge.
@@ -670,7 +655,7 @@ class TimelineScroller extends Component<ScrollProps> {
       const { anchors } = measureTimeline(pane);
       target =
         (anchors.find((row) => row.offset >= 0) ?? anchors[0])?.id ??
-        boundary?.id;
+        boundaryId;
     }
     const row = target
       ? pane.querySelector<HTMLElement>(
@@ -714,12 +699,7 @@ class TimelineScroller extends Component<ScrollProps> {
         reading = { node: row, offset: anchor.offset };
         break;
       }
-      reading = fragment.parts.find(
-        ({ node, offset }) =>
-          row.contains(node) &&
-          node.getBoundingClientRect().height > Math.max(0, -offset) &&
-          getComputedStyle(node).visibility === "visible",
-      );
+      reading = visibleCardPart(pane, fragment);
       if (reading) break;
       // When the visible fragment is gone, preserve the next visible post.
       originalRow = { node: row, offset: anchor.offset };
@@ -843,13 +823,13 @@ class TimelineScroller extends Component<ScrollProps> {
             const top = pane.scrollTop;
             const movement = observeTimelineOffset(pane);
             const previous = this.readingPlace?.top;
-            // WebKit can deliver the scroll from a shrinking range before its resize notification.
             if (
-              previous !== undefined &&
-              top < previous &&
-              top === Math.max(0, pane.scrollHeight - pane.clientHeight)
-            )
+              this.readingPlace &&
+              isTimelineRangeClamp(pane, this.readingPlace)
+            ) {
+              Object.assign(this.readingPlace, timelineScrollSample(pane));
               return;
+            }
             if (movement && this.focusFrame === undefined)
               this.requestNearEdge(
                 pane,
@@ -862,7 +842,9 @@ class TimelineScroller extends Component<ScrollProps> {
           aria-label={this.props.label}
         >
           <TimelineLayoutScrollOwner value={this.layoutScroll}>
+            <span aria-hidden="true" className="timeline-range-marker" />
             {this.props.children}
+            <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
         {this.props.jump}
@@ -922,15 +904,46 @@ export function ChannelTimeline({
   const limited = Boolean(
     inaccessibleBefore || page?.firstInaccessiblePostTime,
   );
+  function gapMarker(postId: string) {
+    const read = edgeReads[postId];
+    const busy = edgeLoading(edgeReads);
+    const description =
+      read?.status === "error"
+        ? historyPageError(locale, text.failed.older, read.reason)
+        : read?.status === "loading"
+          ? text.loading
+          : text.gap;
+    return (
+      <div
+        className="timeline-gap"
+        tabIndex={-1}
+        data-history-gap={offline ? undefined : postId}
+      >
+        <span role="status">{description}</span>{" "}
+        {read?.status === "error" && (
+          <HistoryPageAction
+            label={workspaceCopy[locale].retry}
+            description={description}
+            disabled={offline}
+            busy={busy}
+            run={() => onReadEdge?.("older", postId)}
+          />
+        )}
+      </div>
+    );
+  }
   function boundary(direction: TimelineDirection) {
     const edge = page?.[direction];
     if (!edge || edge.kind === "end") return null;
-    const read = edgeReads[direction];
+    const read =
+      edge.kind === "more" && edgeReads[direction]?.postId === edge.postId
+        ? edgeReads[direction]
+        : undefined;
     const action =
       edge.kind === "more" && onReadEdge
         ? {
             label: direction === "older" ? text.readOlder : text.readNewer,
-            disabled: edgeLoading(edgeReads),
+            busy: edgeLoading(edgeReads),
             run: () => onReadEdge(direction, edge.postId),
           }
         : undefined;
@@ -1080,9 +1093,7 @@ export function ChannelTimeline({
         >
           {(post, continuation, hasContinuation, group) => (
             <Fragment key={post.localId ?? post.id}>
-              {page?.gapsBefore?.includes(post.id) && (
-                <div className="timeline-gap">{text.gap}</div>
-              )}
+              {page?.gapsBefore?.includes(post.id) && gapMarker(post.id)}
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
                 post={post}

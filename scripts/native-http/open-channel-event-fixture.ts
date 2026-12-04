@@ -165,7 +165,13 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
   let pendingRootDeletion = false;
   let holdUnreadOwn = false;
   let releaseUnreadOwn: (() => void) | undefined;
-  const activeBase = () => (scenario === "background" ? backgroundBase : base);
+  let isolatedUnread = false;
+  const activeBase = () =>
+    isolatedUnread
+      ? "/team/chat/secondary/unread/api/v4/"
+      : scenario === "background"
+        ? backgroundBase
+        : base;
   function assertReplacementRefresh() {
     const reads = typingConfigReads - configReadsBeforeChange;
     assert.equal(
@@ -391,6 +397,7 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
         active = true;
         collapsed = op !== "flat" && op !== "unread";
         scenario = op === "begin" ? "crt" : op;
+        isolatedUnread = op === "unread" && detail === "isolated-unread";
         channel = op === "typing" ? typingChannel : liveChannel;
         rows.clear();
         removedAt.clear();
@@ -1248,9 +1255,34 @@ export function openChannelEventFixture(foregroundAndroid?: AndroidForeground) {
       ]);
     },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      const base = activeBase();
-      if (!active || !url.pathname.startsWith(base)) return false;
-      const path = url.pathname.slice(base.length);
+      const installation = [base, backgroundBase].find((prefix) =>
+        url.pathname.startsWith(prefix),
+      );
+      if (!installation) return false;
+      const path = url.pathname.slice(installation.length);
+      if (!active || installation !== activeBase()) {
+        // A saved account can still be queried between window scenarios.
+        if (
+          ![
+            "config/client",
+            "license/client",
+            "users/me/teams",
+            "users/me/teams/members",
+            "users/me/preferences",
+          ].includes(path)
+        )
+          return false;
+        assert.equal(req.method, "GET");
+        assert.equal(
+          req.headers.authorization,
+          "Bearer fixture-second-session",
+        );
+        assert.equal(req.headers.cookie, undefined);
+        res
+          .writeHead(503, { "content-type": "application/json" })
+          .end(JSON.stringify({ status_code: 503 }));
+        return true;
+      }
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
       assert.equal(req.headers.cookie, undefined);
       if (path === "posts" && req.method === "POST") submitAttempts++;
