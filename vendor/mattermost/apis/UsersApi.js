@@ -14,6 +14,9 @@ export class UsersApi extends runtime.BaseAPI {
         if (requestParameters['limit'] == null) {
             throw new runtime.RequiredError('limit', 'Required parameter "limit" was null or undefined when calling autocompleteUsers().');
         }
+        if (Array.from(requestParameters['inTeam']).length < 1) {
+            throw new runtime.RequiredError('inTeam', 'Parameter "inTeam" requires at least 1 character(s).');
+        }
         const queryParameters = {};
         if (requestParameters['inTeam'] != null) {
             queryParameters['in_team'] = requestParameters['inTeam'];

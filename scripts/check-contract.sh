@@ -85,6 +85,8 @@ done
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nullable-response.patch
 # Convert the models inside array-valued response dictionaries in both directions.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/model-array-map.patch
+# Enforce the schema's minimum length before sending a required string query.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {

@@ -42,7 +42,7 @@ export function correctUserAutocomplete(source: Fields, newer: Fields) {
         name: "in_team",
         in: "query",
         required: true,
-        schema: { type: "string" },
+        schema: { type: "string", minLength: 1 },
       },
       {
         name: "in_channel",

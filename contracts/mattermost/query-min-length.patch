@@ -1,0 +1,19 @@
+--- a/apis.mustache
++++ b/apis.mustache
+@@ -192,2 +192,16 @@
+         {{/hasContentTypeRequestVariants}}
++        {{#queryParams}}
++        {{#required}}
++        {{#isString}}
++        {{#minLength}}
++        if (Array.from(requestParameters['{{paramName}}']).length < {{minLength}}) {
++            throw new runtime.RequiredError(
++                '{{paramName}}', 'Parameter "{{paramName}}" requires at least {{minLength}} character(s).'
++            );
++        }
++
++        {{/minLength}}
++        {{/isString}}
++        {{/required}}
++        {{/queryParams}}
+         const queryParameters: any = {};
