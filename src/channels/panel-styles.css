@@ -62,7 +62,7 @@
 .panel-state__title {
   font-weight: var(--panel-emphasis);
 }
-.channels-frame[data-android]
+:is(.channels-frame, .sidebar-drag-ghost)[data-android]
   :is(.sidebar-conversation-row__label, .panel-navigation__label) {
   font-size: 0.9375rem;
   line-height: 1.375rem;

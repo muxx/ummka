@@ -25,8 +25,13 @@ async function dragSidebarRow(
   flushSync(() => source.dispatchEvent(event(source, 0.5, "pointerdown")));
   if (compact)
     await waitFor(() => {
-      if (!document.querySelector(".sidebar-drag-ghost"))
-        throw Error("Holding the channel did not lift it");
+      const label = document.querySelector(
+        ".sidebar-drag-ghost .sidebar-conversation-row__label",
+      );
+      if (!label) throw Error("Holding the channel did not lift it");
+      const style = getComputedStyle(label);
+      if (style.fontSize !== "15px" || style.lineHeight !== "22px")
+        throw Error("The lifted Android label must use 15/22 type");
     });
   const y = compact ? 0.5 : 0.8;
   flushSync(() => target.dispatchEvent(event(target, y, "pointermove")));
