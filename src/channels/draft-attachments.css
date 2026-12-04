@@ -241,6 +241,10 @@ button.draft-attachment__name:hover span,
   }
 }
 @media (max-width: 740px), (pointer: coarse) {
+  .draft-attachment[data-retained-file] {
+    flex-basis: 100%;
+    max-width: none;
+  }
   .draft-attachment[data-draft-file] {
     grid-template-columns: minmax(0, 1fr) 44px;
   }
@@ -290,6 +294,7 @@ button.draft-attachment__name:hover span,
   }
   .draft-attachment[data-draft-file] .draft-attachment__remove {
     position: absolute;
+    z-index: 1;
     top: 2px;
     right: 2px;
     padding: 0 0 16px 16px;
