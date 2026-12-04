@@ -33,6 +33,12 @@ type Member = Extract<
 
 export type GroupedMember = Member & { postId: string };
 
+export type MemberEventGroup = {
+  members: readonly GroupedMember[];
+  expanded: boolean;
+  reveal: () => void;
+};
+
 export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
 export const EventProfileFocus = createContext<Dispatch<
   SetStateAction<EventProfileGroup | null>
@@ -248,14 +254,15 @@ export function SystemEventText({
   post,
   author,
   locale,
-  members,
+  eventGroup,
 }: {
   post: LocalPost;
   author: TimelineAuthor;
   locale: EntryLanguage;
-  members?: readonly GroupedMember[];
+  eventGroup?: MemberEventGroup;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const members = eventGroup?.members;
+  const expanded = eventGroup?.expanded;
   const revealed = useRef<HTMLSpanElement>(null);
   const keyboardOpening = useRef(false);
   useLayoutEffect(() => {
@@ -335,6 +342,7 @@ export function SystemEventText({
           ))}
         </span>
       ) : (
+        eventGroup &&
         others.length > 0 && (
           <>
             {" "}
@@ -344,7 +352,7 @@ export function SystemEventText({
               aria-expanded={false}
               onClick={(event) => {
                 keyboardOpening.current = event.detail === 0;
-                setExpanded(true);
+                eventGroup.reveal();
               }}
             >
               {ru ? `и ещё ${others.length}` : `and ${others.length} others`}

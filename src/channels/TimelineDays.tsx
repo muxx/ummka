@@ -7,6 +7,7 @@ import {
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
+  type MemberEventGroup,
   PresentEventProfile,
   useEventProfileDialog,
 } from "./SystemEvent.tsx";
@@ -53,7 +54,7 @@ type Props = {
     post: TimelineMessage,
     continuation: boolean,
     hasContinuation: boolean,
-    members?: readonly GroupedMember[],
+    group?: MemberEventGroup,
   ) => ReactNode;
 };
 
@@ -136,6 +137,8 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
+  // The row key can change when an older page extends an already revealed group.
+  const [revealedRoots, setRevealedRoots] = useState(() => new Set<string>());
   const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
     null,
   );
@@ -288,7 +291,16 @@ export function TimelineDays({
                 row.post,
                 row.continuation,
                 !!next && "continuation" in next && next.continuation,
-                row.members,
+                row.members && {
+                  members: row.members,
+                  expanded: row.members.some((member) =>
+                    revealedRoots.has(member.postId),
+                  ),
+                  reveal: () =>
+                    setRevealedRoots((roots) =>
+                      new Set(roots).add(row.post.id),
+                    ),
+                },
               );
             })}
           </div>

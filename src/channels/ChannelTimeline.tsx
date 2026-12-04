@@ -1098,7 +1098,7 @@ export function ChannelTimeline({
           gapsBefore={page?.gapsBefore}
           unknownDate={text.unknownDate}
         >
-          {(post, continuation, hasContinuation, members) => (
+          {(post, continuation, hasContinuation, group) => (
             <Fragment key={post.localId ?? post.id}>
               {page?.gapsBefore?.includes(post.id) && (
                 <div className="timeline-gap">{text.gap}</div>
@@ -1106,7 +1106,7 @@ export function ChannelTimeline({
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost
                 post={post}
-                eventMembers={members}
+                eventGroup={group}
                 continuation={continuation}
                 hasContinuation={hasContinuation}
                 addressed={address?.anchorId === post.id}

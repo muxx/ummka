@@ -179,13 +179,14 @@ test("older pages join consecutive members across hours and keep the first times
   expect(summary.querySelector("time")?.dateTime).toBe(
     new Date(joins[0].createAt).toISOString(),
   );
-  fireEvent.click(
-    within(summary).getByRole("button", { name: "and 6 others" }),
-  );
-  expect(summary.textContent).toContain(
+  view.rerender(timeline([...joins.slice(3), next]));
+  fireEvent.click(screen.getByRole("button", { name: "and 3 others" }));
+  view.rerender(timeline([previous, ...joins, next]));
+  const extended = screen.getByText("@member0").closest("article");
+  expect(extended?.textContent).toContain(
     "@member0, @member1, @member2, @member3, @member4, @member5, and @member6 joined the channel.",
   );
-  expect(within(summary).queryByRole("button", { name: /others/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
 });
 
 test("joins preserve both names in a pair and separate conversations and discussed events", () => {
