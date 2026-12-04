@@ -15573,6 +15573,77 @@ test("checking a lost reply mark reads membership without another thread or chan
   expect(account.recordChannelUnread).not.toHaveBeenCalled();
 });
 
+test("a successful discussion mark preserves the visible error for another row", async () => {
+  const account = mount(true, true);
+  const a = inboxRow(account);
+  const b = { ...a, id: "y".repeat(26), message: "Other discussion" };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [a, b].map((post) => ({ ...inboxItem(post), unreadReplies: 0 })),
+    nextBefore: null,
+  });
+  account.readThreadPage.mockImplementation(async ({ rootId }) => ({
+    ...page,
+    root: {
+      ...(rootId === a.id ? a : b),
+      rootId: "",
+      messageSource: undefined,
+    },
+    replies: [
+      {
+        ...reply,
+        id: rootId === a.id ? reply.id : "q".repeat(26),
+        rootId,
+        channelId: a.channelId,
+      },
+    ],
+  }));
+  const failed = deferred<void>(),
+    succeeded = deferred<void>();
+  account.markThreadUnreadFromPost.mockImplementation(
+    async (_team, post, _signal, send) => {
+      send?.();
+      if (post.rootId === a.id) {
+        await failed.promise;
+        throw Error("Lost receipt");
+      }
+      await succeeded.promise;
+      return {
+        id: b.id,
+        lastViewedAt: 199,
+        unreadReplies: 1,
+        unreadMentions: 0,
+      };
+    },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  for (const name of [/Review this build/, /Other discussion/]) {
+    const entry = await screen.findByRole("button", { name });
+    const row = entry.closest("li");
+    if (!row) throw Error("Missing discussion");
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Discussion actions" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mark as unread" }),
+    );
+  }
+  await waitFor(() =>
+    expect(account.markThreadUnreadFromPost).toHaveBeenCalledTimes(2),
+  );
+  await act(async () => failed.resolve());
+  const error = await screen.findByText("The server did not confirm the mark.");
+  const notice = error.closest(".workspace-feedback");
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+  await act(async () => succeeded.resolve());
+  expect(
+    (await screen.findByText("Marked as unread.")).closest(
+      ".post-action-announcement",
+    ),
+  ).toBeTruthy();
+  expect(error.isConnected).toBe(true);
+  expect(notice?.getAttribute("data-shown")).toBe("true");
+});
+
 test.each(["empty", "lost", "lost after leaving Threads"])(
   "a %s last-reply result restores the confirmed list marker without replacing the preview",
   async (outcome) => {

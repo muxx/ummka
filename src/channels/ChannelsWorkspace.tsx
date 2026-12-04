@@ -549,6 +549,7 @@ export function ChannelsWorkspace({
   const appearanceLabel = language === "ru" ? "Оформление" : "Appearance";
   const {
     notice: feedback,
+    announcement: feedbackAnnouncement,
     report: reportFeedback,
     setActiveRoutes,
   } = useWorkspaceFeedback(connection, team.id);
@@ -6574,7 +6575,9 @@ export function ChannelsWorkspace({
           : undefined}
       </span>
       <WorkspaceFeedback
-        notice={revocationActive || resultRevocation ? null : feedback}
+        hidden={Boolean(revocationActive || resultRevocation)}
+        notice={feedback}
+        announcement={feedbackAnnouncement}
       />
       {resultRevocation && (
         <FeedbackNotice role="status">
