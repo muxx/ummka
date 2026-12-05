@@ -547,29 +547,40 @@ export async function verifyWorkspaceBack(
         throw Error(
           "The anchored results need the open thread, editor and toolbar",
         );
-      await waitFor(() => {
-        const rem = Number.parseFloat(
-          getComputedStyle(document.documentElement).fontSize,
-        );
-        const editorGap =
-          editor.getBoundingClientRect().top -
-          layer.getBoundingClientRect().bottom;
-        const buttonGap =
-          back.getBoundingClientRect().left -
-          field.getBoundingClientRect().right;
-        if (
-          reply.closest("[inert]") ||
-          Math.abs(editorGap - (5 + 1.25 * rem)) > 1 ||
-          Math.abs(
-            head.getBoundingClientRect().bottom -
-              channelHead.getBoundingClientRect().bottom,
-          ) > 1 ||
-          Math.abs(buttonGap - 20) > 1
-        )
-          throw Error(
-            `Search misaligned over the thread: editor gap ${editorGap}, toolbar gap ${buttonGap}`,
+      const checkSeam = () =>
+        waitFor(() => {
+          const rem = Number.parseFloat(
+            getComputedStyle(document.documentElement).fontSize,
           );
-      });
+          const editorGap =
+            editor.getBoundingClientRect().top -
+            layer.getBoundingClientRect().bottom;
+          const buttonGap =
+            back.getBoundingClientRect().left -
+            field.getBoundingClientRect().right;
+          if (
+            reply.closest("[inert]") ||
+            Math.abs(editorGap - (5 + 1.25 * rem)) > 1 ||
+            Math.abs(
+              head.getBoundingClientRect().bottom -
+                channelHead.getBoundingClientRect().bottom,
+            ) > 1 ||
+            Math.abs(buttonGap - 20) > 1
+          )
+            throw Error(
+              `Search misaligned over the thread: editor gap ${editorGap}, toolbar gap ${buttonGap}`,
+            );
+        });
+      await checkSeam();
+      const html = document.documentElement;
+      const fontSize = html.style.fontSize;
+      try {
+        html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
+        await checkSeam();
+      } finally {
+        html.style.fontSize = fontSize;
+      }
+      await checkSeam();
     }
     const editQuery = results.getByRole("button", {
       name: /Edit.*window fixture/i,

@@ -331,41 +331,46 @@ export function SearchResultsPanel({
         className="channels-pane-head"
         data-tauri-drag-region={dragRegion}
       >
-        {screen && foldButton}
         <div
-          className="search-drawer-heading"
+          className="search-drawer-heading-row"
           data-tauri-drag-region={dragRegion}
         >
-          <h2
-            id={id}
-            ref={heading}
-            tabIndex={-1}
+          {screen && foldButton}
+          <div
+            className="search-drawer-heading"
             data-tauri-drag-region={dragRegion}
           >
-            {text.results}
-          </h2>
-          <p data-tauri-drag-region={dragRegion}>{terms}</p>
+            <h2
+              id={id}
+              ref={heading}
+              tabIndex={-1}
+              data-tauri-drag-region={dragRegion}
+            >
+              {text.results}
+            </h2>
+            <p data-tauri-drag-region={dragRegion}>{terms}</p>
+          </div>
+          <button
+            ref={editButton}
+            className="channels-icon-action pane-header-action"
+            type="button"
+            aria-label={terms ? text.edit + ", " + terms : text.edit}
+            data-tooltip={text.edit}
+            onClick={edit}
+          >
+            <PaneActionIcon name="edit" />
+          </button>
+          {!screen && foldButton}
+          <button
+            className="channels-icon-action pane-header-action"
+            type="button"
+            onClick={dismiss}
+            aria-label={text.close}
+            data-tooltip={text.close}
+          >
+            <PaneActionIcon name="close" />
+          </button>
         </div>
-        <button
-          ref={editButton}
-          className="channels-icon-action pane-header-action"
-          type="button"
-          aria-label={terms ? text.edit + ", " + terms : text.edit}
-          data-tooltip={text.edit}
-          onClick={edit}
-        >
-          <PaneActionIcon name="edit" />
-        </button>
-        {!screen && foldButton}
-        <button
-          className="channels-icon-action pane-header-action"
-          type="button"
-          onClick={dismiss}
-          aria-label={text.close}
-          data-tooltip={text.close}
-        >
-          <PaneActionIcon name="close" />
-        </button>
       </header>
       <div
         ref={list}

@@ -866,7 +866,15 @@ dialog.search-query-editor[data-layout="screen"] {
 .search-results-pane .channels-pane-head {
   gap: var(--pane-action-gap);
   min-height: var(--search-heading-height, var(--reading-heading-height));
-  padding: 10px 16px;
+  padding: 0 16px;
+}
+.search-drawer-heading-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: inherit;
+  padding-block: var(--search-heading-padding, 10px);
 }
 .search-drawer-layer[data-layout="screen"] .channels-pane-head {
   gap: 2px;
@@ -875,7 +883,7 @@ dialog.search-query-editor[data-layout="screen"] {
 @container (width <= 740px) {
   .search-drawer-layer[data-layout="screen"] .channels-pane-head {
     min-height: 52px;
-    padding-block: 4px;
+    --search-heading-padding: 4px;
     gap: 0;
   }
   .search-drawer-layer[data-layout="screen"] .search-drawer-heading {
@@ -975,7 +983,7 @@ dialog.search-query-editor[data-layout="screen"] {
 .channels-frame[data-android] .search-drawer-layer[data-layout="screen"] {
   animation: none;
 }
-.search-drawer-layer[data-layout="screen"] .channels-pane-head > button {
+.search-drawer-layer[data-layout="screen"] .search-drawer-heading-row > button {
   min-width: 44px;
   min-height: 44px;
 }

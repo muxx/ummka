@@ -27,7 +27,7 @@ export function SearchDrawerLayer({
     const frame = cover?.closest(".channels-frame");
     const panes = frame?.querySelector<HTMLElement>(".channels-panes");
     const top = frame?.querySelector<HTMLElement>(".channels-bar");
-    if (!cover || !panes || !top || screen) return;
+    if (!cover || !panes || !top || screen || interactionLock.inert) return;
     const selector = {
       conversation: ".channels-conversation-body",
       thread: ".channels-thread",
@@ -35,9 +35,14 @@ export function SearchDrawerLayer({
     }[surface];
     let base: HTMLElement | null = null;
     let composer: HTMLElement | null = null;
-    const channelHead = frame?.querySelector<HTMLElement>(
-      ".channels-conversation > .channels-pane-head",
-    );
+    let headingRow: HTMLElement | null = null;
+    const channelHead =
+      surface === "thread"
+        ? frame?.querySelector<HTMLElement>(
+            ".channels-conversation > .channels-pane-head",
+          )
+        : null;
+    const initialMinHeight = channelHead?.style.minBlockSize ?? "";
     const covered = new Map<HTMLElement, string | null>();
     function updateCovered(nodes: Set<HTMLElement>) {
       for (const [node, aria] of covered) {
@@ -63,6 +68,12 @@ export function SearchDrawerLayer({
       cover.style.width = width + "px";
       cover.style.height =
         Math.max(0, Math.min(rect.bottom, bottom) - rect.top) + "px";
+      const header = headingRow?.parentElement;
+      if (headingRow && header && channelHead) {
+        const border = header.offsetHeight - header.clientHeight;
+        const intrinsic = headingRow.getBoundingClientRect().height + border;
+        channelHead.style.minBlockSize = `max(var(--reading-heading-height), ${intrinsic}px)`;
+      }
       const headHeight =
         surface === "thread" && channelHead?.getBoundingClientRect().height;
       if (headHeight)
@@ -103,7 +114,16 @@ export function SearchDrawerLayer({
       )
         leave();
     }
-    const observer = new ResizeObserver(place);
+    // Matching the headings can resize another observed box. Apply both
+    // measurements together after the current resize notification finishes.
+    let pendingFrame: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (pendingFrame === null)
+        pendingFrame = requestAnimationFrame(() => {
+          pendingFrame = null;
+          place();
+        });
+    });
     const mounting = new MutationObserver(bind);
     function bind() {
       const current = panes?.querySelector<HTMLElement>(selector) ?? null;
@@ -113,7 +133,12 @@ export function SearchDrawerLayer({
               ".thread-composer-frame, .thread-window > .draft-wrap",
             ) ?? null)
           : null;
-      if (current === base && editor === composer) {
+      const row =
+        surface === "thread"
+          ? (cover?.querySelector<HTMLElement>(".search-drawer-heading-row") ??
+            null)
+          : null;
+      if (current === base && editor === composer && row === headingRow) {
         if (composer) place();
         return;
       }
@@ -124,7 +149,12 @@ export function SearchDrawerLayer({
         observer.observe(panes);
         mounting.observe(panes, { childList: true });
       }
+      if (cover && surface === "thread")
+        mounting.observe(cover, { childList: true });
       if (top) observer.observe(top);
+      headingRow = row;
+      if (headingRow) observer.observe(headingRow);
+      else if (channelHead) channelHead.style.minBlockSize = initialMinHeight;
       composer = editor;
       if (composer) observer.observe(composer);
       if (channelHead) observer.observe(channelHead);
@@ -144,6 +174,8 @@ export function SearchDrawerLayer({
     return () => {
       mounting.disconnect();
       observer.disconnect();
+      if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
+      if (channelHead) channelHead.style.minBlockSize = initialMinHeight;
       cover.style.removeProperty("inset");
       cover.style.removeProperty("width");
       cover.style.removeProperty("height");
@@ -153,7 +185,7 @@ export function SearchDrawerLayer({
       updateCovered(new Set());
       cover.style.removeProperty("--search-heading-height");
     };
-  }, [surface, screen]);
+  }, [surface, screen, interactionLock.inert]);
   useLayoutEffect(() => {
     if (!isAndroid || !screen || interactionLock.inert) return;
     queueMicrotask(syncAndroidSystemBars);
