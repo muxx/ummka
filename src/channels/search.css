@@ -106,6 +106,7 @@
     min-height: 32px;
   }
   .channels-bar .search-drawer-return {
+    min-block-size: 44px;
     margin-inline: 0 7px;
   }
   .channels-bar .channels-search-trigger {

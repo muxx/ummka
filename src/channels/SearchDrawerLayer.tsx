@@ -67,17 +67,15 @@ export function SearchDrawerLayer({
       const rect = base.getBoundingClientRect();
       const width = surface === "thread" || rect.width < 900 ? rect.width : 420;
       const bottom = composer?.getBoundingClientRect().top ?? rect.bottom;
+      // Always decide from the uncapped header at the normal drawer width.
+      // Measuring the already-short layout can flip the decision on resize.
+      cover.removeAttribute("data-short");
+      cover.style.removeProperty("--search-heading-height");
       cover.style.width = width + "px";
       const header = headingRow?.parentElement;
       if (channelHead) channelHead.style.minBlockSize = initialMinHeight;
       const naturalChannelHeight =
         channelHead?.getBoundingClientRect().height ?? 0;
-      const intrinsic =
-        headingRow && header
-          ? headingRow.getBoundingClientRect().height +
-            header.offsetHeight -
-            header.clientHeight
-          : 0;
       // When the draft leaves less than a touch target below the heading,
       // use the reading pane's full height until the editor fits again.
       const readingPane =
@@ -85,8 +83,7 @@ export function SearchDrawerLayer({
       const available = Math.min(rect.bottom, bottom) - rect.top;
       const heading = Math.max(
         naturalChannelHeight,
-        intrinsic,
-        channelHead ? 0 : (header?.offsetHeight ?? 0),
+        header?.getBoundingClientRect().height ?? 0,
       );
       const short = readingPane.clientHeight > 0 && available < heading + 44;
       if (
@@ -103,7 +100,6 @@ export function SearchDrawerLayer({
       }
       if (!short && naturalChannelHeight)
         cover.style.setProperty("--search-heading-height", heading + "px");
-      else cover.style.removeProperty("--search-heading-height");
       const area = short ? readingPane.getBoundingClientRect() : rect;
       // Preserve the channel header if there is room below it for a header
       // action and a result. Cover the whole editor when it must be covered.

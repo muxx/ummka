@@ -610,6 +610,26 @@ export async function verifyWorkspaceBack(
             }
           });
         }
+        html.style.fontSize = fontSize;
+        frame.style.width = "500px";
+        const glyph = back.querySelector("svg");
+        const bounds = back.getBoundingClientRect();
+        if (
+          !glyph ||
+          getComputedStyle(glyph).display === "none" ||
+          bounds.height < 44 ||
+          ![-21, 21].every((dy) =>
+            back.contains(
+              document.elementFromPoint(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2 + dy,
+              ),
+            ),
+          )
+        )
+          throw Error(
+            "The compact Mac search return needs a 44px pointer target",
+          );
         frame.style.width = originalWidth;
         frame.style.height = originalHeight;
         await checkSeam();
@@ -1069,6 +1089,44 @@ export async function checkDesktopBack(port: string, server: string) {
     )
       throw Error("Restoring the window did not uncover the channel editor");
   });
+  const composer = channel.closest<HTMLElement>(".channel-composer");
+  const list = layer.querySelector(".search-result-list");
+  const body = frame.querySelector(".channels-conversation-body");
+  const head = layer.querySelector("header");
+  if (!composer || !list || !body || !head)
+    throw Error("Missing channel search layout");
+  const normalHeading = head.getBoundingClientRect().height;
+  const display = composer.style.display;
+  try {
+    composer.style.display = "none";
+    const threshold = Math.ceil(
+      body.getBoundingClientRect().top -
+        frame.getBoundingClientRect().top +
+        normalHeading +
+        44,
+    );
+    for (const delta of [4, 0, -2, -4, -8, -4, -2, 0, 4]) {
+      frame.style.height = threshold + delta + "px";
+      for (let pass = 0; pass < 2; pass++) {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+        const area = layer.getBoundingClientRect(),
+          rows = list.getBoundingClientRect();
+        const visible =
+          Math.min(area.bottom, rows.bottom) - Math.max(area.top, rows.top);
+        const short = body.getBoundingClientRect().height < normalHeading + 44;
+        if (visible < 44 || layer.hasAttribute("data-short") !== short)
+          throw Error(
+            `Search changed presentation or clipped the list at delta ${delta}, pass ${pass}`,
+          );
+      }
+    }
+  } finally {
+    composer.style.display = display;
+    frame.style.height = originalHeight;
+  }
   const results = await verifySearchAttachment(host, port, channel);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),
