@@ -131,7 +131,7 @@ export function useWorkspaceSearch(
     ) => void;
     release: (session: SearchSession) => void;
     cancelOpening: () => void;
-    stop: () => void;
+    stop: (session: SearchSession) => void;
     clear: () => void;
     beforeSearch?: () => void;
     showResults?: () => void;
@@ -312,7 +312,7 @@ export function useWorkspaceSearch(
     previousPolicy.current = policyKey;
     setCollapsed(false);
     setRestore(null);
-    if (result.current) stop();
+    if (result.current) stop(result.current);
     request.current?.token.abort();
     request.current = null;
     setPending(null);
@@ -351,8 +351,8 @@ export function useWorkspaceSearch(
     clearPosition();
   }
   function leaveResults() {
+    if (result.current) stop(result.current);
     setCollapsed(false);
-    navigation.cancelOpening();
     setRestore(null);
     request.current?.token.abort();
     request.current = null;
@@ -370,7 +370,7 @@ export function useWorkspaceSearch(
   }
   function clearSearch() {
     retainedDraft.current = null;
-    dismiss();
+    leaveResults();
     restoreTrigger.current = { layer: "results", opener: trigger.current };
   }
   function currentQuery(): SearchInput {

@@ -817,6 +817,7 @@ function mount(
   return {
     ...connection,
     accountConnection: workspace.connection,
+    messageNavigation: workspace.messages,
     visits: channelVisitsFor(workspace.connection),
     reconcileMountedCatalog,
     deliverAccountNotice(
@@ -17530,6 +17531,47 @@ test.each([
     expect(account.readPostSearchPage).not.toHaveBeenCalled();
   },
 );
+
+test("clearing a folded query preserves an independent addressed message and its saved return", async () => {
+  const account = mount(true);
+  await screen.findByText(root.message);
+  const { panel } = await enterSearch();
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Collapse results" }),
+  );
+  account.setPosition({
+    request: {
+      kind: "focus",
+      requestId: 1,
+      rid: account.rid,
+      teamId: team.id,
+      post: { ...reply, messageSource: null },
+    },
+    membership: "",
+    saved: {
+      teamId: "z".repeat(26),
+      teamName: "Summer",
+      channelId: null,
+      index: 0,
+      scroll: 0,
+      reading: null,
+    },
+  });
+  await screen.findByRole("button", {
+    name: "Back to saved messages in team “Summer”",
+  });
+  const previousClears = vi.mocked(account.messageNavigation.clear).mock.calls
+    .length;
+  fireEvent.click(screen.getByRole("button", { name: "Clear query" }));
+  expect(account.messageNavigation.clear).toHaveBeenCalledTimes(previousClears);
+  expect(account.messageNavigation.browser.stop).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Clear query" })).toBeNull();
+  expect(
+    await screen.findByRole("button", {
+      name: "Back to saved messages in team “Summer”",
+    }),
+  ).toBeTruthy();
+});
 
 test("the results drawer retains the same thread editor and restores its own row without searching again", async () => {
   const account = mount(true);

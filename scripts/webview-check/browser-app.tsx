@@ -561,6 +561,24 @@ async function checkBrowserSearchAndChannels(
     { timeout: 10_000 },
   );
   const traversal = await ui.findByRole("group", { name: "«window fixture»" });
+  if (isAndroid) {
+    const clear = ui.getByRole("button", { name: "Clear query" });
+    const opener = ui.getByRole("button", { name: "Search" });
+    const rect = clear.getBoundingClientRect();
+    const middle = (rect.top + rect.bottom) / 2;
+    const edge = rect.right - 1;
+    if (
+      rect.width < 44 ||
+      rect.left < opener.getBoundingClientRect().right ||
+      ![middle - 21, middle + 21].every((y) =>
+        clear.contains(document.elementFromPoint(edge, y)),
+      )
+    ) {
+      throw Error(
+        "The toolbar cannot clear this result with a full phone touch target",
+      );
+    }
+  }
   const controls = within(traversal);
   const compact =
     (host.querySelector(".channels-frame")?.clientWidth ?? 0) <= 740;
