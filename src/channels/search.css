@@ -868,6 +868,15 @@ dialog.search-query-editor[data-layout="screen"] {
   min-height: var(--search-heading-height, var(--reading-heading-height));
   padding: 0 16px;
 }
+.search-drawer-layer[data-short] .channels-pane-head {
+  min-height: min(
+    var(--search-heading-height, var(--reading-heading-height)),
+    max(0px, 100% - 44px)
+  );
+  max-height: max(0px, 100% - 44px);
+  align-items: safe center;
+  overflow-y: auto;
+}
 .search-drawer-heading-row {
   display: flex;
   align-items: center;

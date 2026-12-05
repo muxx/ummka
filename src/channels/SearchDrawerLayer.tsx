@@ -64,10 +64,7 @@ export function SearchDrawerLayer({
       const rect = base.getBoundingClientRect();
       const width = surface === "thread" || rect.width < 900 ? rect.width : 420;
       const bottom = composer?.getBoundingClientRect().top ?? rect.bottom;
-      cover.style.inset = `${rect.top}px auto auto ${rect.right - width}px`;
       cover.style.width = width + "px";
-      cover.style.height =
-        Math.max(0, Math.min(rect.bottom, bottom) - rect.top) + "px";
       const header = headingRow?.parentElement;
       if (headingRow && header && channelHead) {
         const border = header.offsetHeight - header.clientHeight;
@@ -79,9 +76,26 @@ export function SearchDrawerLayer({
       if (headHeight)
         cover.style.setProperty("--search-heading-height", headHeight + "px");
       else cover.style.removeProperty("--search-heading-height");
+      // When the draft leaves less than a touch target below the heading,
+      // use the reading pane's full height until the editor fits again.
+      const readingPane =
+        base.closest<HTMLElement>(".channels-conversation") ?? base;
+      const available = Math.min(rect.bottom, bottom) - rect.top;
+      const heading = Math.max(
+        headHeight || 0,
+        headingRow?.offsetHeight ?? 0,
+        header?.offsetHeight ?? 0,
+      );
+      const short = available < heading + 44;
+      const area = short ? readingPane.getBoundingClientRect() : rect;
+      const height = Math.max(0, short ? area.height : available);
+      cover.style.inset = `${area.top}px auto auto ${rect.right - width}px`;
+      cover.style.height = height + "px";
+      cover.toggleAttribute("data-short", short);
       const nodes = new Set<HTMLElement>();
       if (width === rect.width) {
-        if (!composer) nodes.add(base);
+        if (short) nodes.add(readingPane);
+        else if (!composer) nodes.add(base);
         else {
           // Keep the reply editor and its ancestors interactive.
           let branch: HTMLElement = composer;
@@ -134,10 +148,7 @@ export function SearchDrawerLayer({
             ) ?? null)
           : null;
       const row =
-        surface === "thread"
-          ? (cover?.querySelector<HTMLElement>(".search-drawer-heading-row") ??
-            null)
-          : null;
+        cover?.querySelector<HTMLElement>(".search-drawer-heading-row") ?? null;
       if (current === base && editor === composer && row === headingRow) {
         if (composer) place();
         return;
@@ -149,8 +160,7 @@ export function SearchDrawerLayer({
         observer.observe(panes);
         mounting.observe(panes, { childList: true });
       }
-      if (cover && surface === "thread")
-        mounting.observe(cover, { childList: true });
+      if (cover) mounting.observe(cover, { childList: true });
       if (top) observer.observe(top);
       headingRow = row;
       if (headingRow) observer.observe(headingRow);
@@ -176,6 +186,7 @@ export function SearchDrawerLayer({
       observer.disconnect();
       if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
       if (channelHead) channelHead.style.minBlockSize = initialMinHeight;
+      cover.removeAttribute("data-short");
       cover.style.removeProperty("inset");
       cover.style.removeProperty("width");
       cover.style.removeProperty("height");

@@ -574,10 +574,24 @@ export async function verifyWorkspaceBack(
       await checkSeam();
       const html = document.documentElement;
       const fontSize = html.style.fontSize;
+      const frame = layer.closest<HTMLElement>(".channels-frame");
+      if (!frame) throw Error("Missing Channels frame around results");
+      const originalHeight = frame.style.height;
       try {
         html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
         await checkSeam();
+        frame.style.height = "215px";
+        await waitFor(() => {
+          const list = resultsNode.querySelector(".search-result-list");
+          if (!reply.closest("[inert]") || !list || list.clientHeight < 44)
+            throw Error(
+              "Short thread search needs a scrollable results list above the draft",
+            );
+        });
+        frame.style.height = originalHeight;
+        await checkSeam();
       } finally {
+        frame.style.height = originalHeight;
         html.style.fontSize = fontSize;
       }
       await checkSeam();
