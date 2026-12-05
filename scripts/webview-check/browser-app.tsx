@@ -564,32 +564,60 @@ async function checkBrowserSearchAndChannels(
   if (isAndroid) {
     const clear = ui.getByRole("button", { name: "Clear query" });
     const opener = ui.getByRole("button", { name: "Search" });
-    await waitFor(() => {
-      const rect = clear.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-      const hitHeight = Number.parseFloat(
-        getComputedStyle(clear, "::before").height,
-      );
-      if (Math.round(rect.width) < 44 || hitHeight < 44)
-        throw Error("Clear query needs a 44 × 44 touch target");
-      for (const dx of [-21, 21]) {
-        for (const dy of [-21, 21]) {
-          if (
-            !clear.contains(
-              document.elementFromPoint(centerX + dx, centerY + dy),
-            )
-          )
-            throw Error(
-              `The Clear query touch target misses offset ${dx}, ${dy}`,
+    const frame = clear.closest<HTMLElement>(".channels-frame");
+    const toolbar = clear.closest<HTMLElement>(".channels-bar");
+    if (!frame || !toolbar)
+      throw Error("Missing toolbar around the search targets");
+    const html = document.documentElement;
+    const font = html.style.fontSize,
+      width = frame.style.width,
+      padding = toolbar.style.paddingInline;
+    const baseFont = Number.parseFloat(getComputedStyle(html).fontSize);
+    const checkTargets = () => {
+      for (const button of [opener, clear]) {
+        const rect = button.getBoundingClientRect();
+        const hitHeight = Number.parseFloat(
+          getComputedStyle(button, "::before").height,
+        );
+        if (Math.round(rect.width) < 44 || hitHeight < 44)
+          throw Error(
+            "Search and Clear query need separate 44 × 44 touch targets",
+          );
+        for (const dx of [-21, 21])
+          for (const dy of [-21, 21]) {
+            const hit = document.elementFromPoint(
+              rect.left + rect.width / 2 + dx,
+              rect.top + rect.height / 2 + dy,
             );
-        }
+            if (!button.contains(hit))
+              throw Error(
+                `The ${button.ariaLabel} touch target misses offset ${dx}, ${dy}`,
+              );
+          }
       }
-      // Fractional device scaling gives adjacent DOMRects slightly different
-      // coordinates for their shared edge. Check which button owns the tap.
-      if (!opener.contains(document.elementFromPoint(rect.left - 1, centerY)))
+      const rect = clear.getBoundingClientRect();
+      if (
+        !opener.contains(
+          document.elementFromPoint(rect.left - 1, rect.top + rect.height / 2),
+        )
+      )
         throw Error("The query opener lost its edge beside Clear query");
-    });
+      if (!opener.querySelector("span")?.clientWidth)
+        throw Error("The active query is no longer visible in the toolbar");
+    };
+    try {
+      await waitFor(checkTargets);
+      frame.style.width = "320px";
+      toolbar.style.paddingInline = "24px";
+      for (const scale of [1, 2]) {
+        html.style.fontSize = baseFont * scale + "px";
+        await waitFor(checkTargets);
+      }
+    } finally {
+      html.style.fontSize = font;
+      frame.style.width = width;
+      toolbar.style.paddingInline = padding;
+    }
   }
   const controls = within(traversal);
   const compact =

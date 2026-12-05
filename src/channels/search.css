@@ -67,11 +67,14 @@
   width: 28px;
   flex: none;
 }
-.channels-frame[data-mobile] .channels-search-clear {
+.channels-frame[data-mobile] .channels-search-field > button {
   position: relative;
+  min-inline-size: 44px;
+}
+.channels-frame[data-mobile] .channels-search-clear {
   width: 44px;
 }
-.channels-frame[data-mobile] .channels-search-clear::before {
+.channels-frame[data-mobile] .channels-search-field > button::before {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -98,6 +101,26 @@
 @container (width <= 740px) {
   .channels-bar:has(.channels-search-trigger) .channels-bar-brand {
     flex: none;
+  }
+  /* Wrap the toolbar actions when the safe area cannot fit all touch targets. */
+  .channels-frame[data-mobile] .channels-bar:has(.channels-search-clear) {
+    flex-basis: auto;
+    flex-wrap: wrap;
+    column-gap: 7px;
+  }
+  .channels-frame[data-mobile]
+    .channels-bar:has(.channels-search-clear)
+    :is(.channels-bar-brand, .channels-search-field, .search-drawer-return) {
+    margin-inline: 0;
+  }
+  .channels-frame[data-mobile]
+    .channels-bar:has(.channels-search-clear)
+    :is(.channels-bar-brand, .channels-bar-tools) {
+    min-block-size: 44px;
+  }
+  .channels-frame[data-mobile]
+    .channels-search-field:has(.channels-search-clear) {
+    min-inline-size: var(--search-min-field, 90px);
   }
   .channels-bar .channels-search-field {
     flex: 1;
@@ -933,6 +956,9 @@ dialog.search-query-editor[data-layout="screen"] {
   .channels-search-field:has(+ .search-drawer-return:not([hidden]))
     .channels-search-clear {
     display: none;
+  }
+  .channels-search-field:has(+ .search-drawer-return:not([hidden])) {
+    --search-min-field: 46px;
   }
   .channels-bar {
     --search-return-glyph: block;
