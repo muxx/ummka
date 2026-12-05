@@ -208,10 +208,13 @@ async function acceptAndroidMedia(
     ui.getByRole<HTMLButtonElement>("button", {
       name: media === "gallery" ? "Open gallery" : "Take a photo",
     }).focus();
-    const response = await androidMediaPickerStep(media, () =>
-      control.fetchApi(
-        `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}`,
-      ),
+    const response = await androidMediaPickerStep(
+      media,
+      "selection",
+      (expiresAt) =>
+        control.fetchApi(
+          `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}&expiresAt=${expiresAt}`,
+        ),
     );
     check(response.status === 204, "System media selection failed");
     const rows = await waitFor(
@@ -317,13 +320,18 @@ export async function checkChannelFilePicker(
       for (const [label, media] of [
         ["Open gallery", "gallery"],
         ["Take a photo", "camera"],
-      ]) {
+      ] as const) {
         const button = ui.getByRole<HTMLButtonElement>("button", {
           name: label,
         });
         button.focus();
-        const response = await control.fetchApi(
-          `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}`,
+        const response = await androidMediaPickerStep(
+          media,
+          "back",
+          (expiresAt) =>
+            control.fetchApi(
+              `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}&expiresAt=${expiresAt}`,
+            ),
         );
         check(response.status === 204, "Android media Back failed");
         await waitFor(

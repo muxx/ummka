@@ -11,7 +11,10 @@ import {
   checkDocumentPicker,
   driveAndroidMedia,
 } from "./android-document-picker.ts";
-import { mediaSelectionTimeout } from "./android-media-timing.ts";
+import {
+  mediaBackTimeout,
+  mediaSelectionTimeout,
+} from "./android-media-timing.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -60,6 +63,7 @@ export type AndroidForeground = (visible: boolean) => Promise<void>;
 export type DriveAndroidMedia = (
   media: "gallery" | "camera",
   accept: boolean,
+  expiresAt: number,
 ) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
@@ -412,7 +416,8 @@ export async function launchWebview(
     },
     waitForIme,
     foreground,
-    (media, accept) => driveAndroidMedia(adb, app, media, accept),
+    (media, accept, expiresAt) =>
+      driveAndroidMedia(adb, app, media, accept, expiresAt),
   );
   if (runningPid === undefined) {
     assert.match(
@@ -517,16 +522,16 @@ export async function launchWebview(
       }
       if (viewerRun && latest === "completed seed-offline-registry")
         browserFinished = browserStarted;
-      const openingMedia =
+      const picker =
         state === "started" &&
-        (name === "android-gallery-selection" ||
-          name === "android-camera-selection");
-      // The WebView is in the background while the system picker handles input.
-      // Credit each distinct picker once and allow the WebView to report its own timeout.
-      if (openingMedia) phaseDeadline += mediaSelectionTimeout;
-      const stageBudget = openingMedia
-        ? mediaSelectionTimeout + 5_000
-        : idleBudget;
+        /^android-(?:gallery|camera)-(back|selection)$/u.exec(name);
+      // The WebView is in the background while Android handles the picker.
+      // Credit each distinct operation once and allow it to report its timeout.
+      const pickerBudget =
+        picker &&
+        (picker[1] === "back" ? mediaBackTimeout : mediaSelectionTimeout);
+      if (pickerBudget) phaseDeadline += pickerBudget;
+      const stageBudget = pickerBudget ? pickerBudget + 5_000 : idleBudget;
       deadline = Math.min(phaseDeadline, now + stageBudget);
     }
     if (latest !== browserStage) {

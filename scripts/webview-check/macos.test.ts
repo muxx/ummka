@@ -191,6 +191,7 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
   });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
   let elapsed = 0;
+  t.mock.method(Date, "now", () => elapsed);
   t.mock.method(performance, "now", () => elapsed);
   function advance(ms: number) {
     elapsed += ms;
@@ -245,11 +246,12 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
       return "";
     },
   };
-  await androidMediaPickerStep("gallery", () =>
-    driveAndroidMedia(adb, "fixture", "gallery", true),
-  );
+  await androidMediaPickerStep("gallery", "selection", (expiresAt) => {
+    advance(10_000);
+    return driveAndroidMedia(adb, "fixture", "gallery", true, expiresAt);
+  });
   assert.equal(taps, 4);
-  assert.equal(elapsed, 107_000);
+  assert.equal(elapsed, 117_000);
 
   let commands = 0;
   await assert.rejects(
@@ -264,6 +266,7 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
       "fixture",
       "gallery",
       true,
+      Date.now() + mediaSelectionTimeout,
     ),
     /Android gallery picker deadline expired/u,
   );
@@ -272,11 +275,15 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
     const result = new Promise<string>((resolve) =>
       setTimeout(() => resolve(media), 35_000),
     );
-    const selected = androidMediaPickerStep(media, () => result);
+    const selected = androidMediaPickerStep(media, "selection", () => result);
     t.mock.timers.tick(35_000);
     assert.equal(await selected, media);
     const failed = assert.rejects(
-      androidMediaPickerStep(media, () => new Promise<never>(() => {})),
+      androidMediaPickerStep(
+        media,
+        "selection",
+        () => new Promise<never>(() => {}),
+      ),
       {
         message: `android-${media}-selection: Fixture timed out waiting for android-${media}-selection`,
       },

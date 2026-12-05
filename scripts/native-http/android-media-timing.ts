@@ -4,7 +4,11 @@ export const mediaControlTimeout = 16_000;
 // This absolute deadline includes setup, UI dumps and input commands.
 export const mediaDriverTimeout =
   2 * mediaFocusTimeout + 4 * mediaControlTimeout + 30_000;
-export const mediaSelectionTimeout = mediaDriverTimeout + 5_000;
+export const mediaResponseMargin = 5_000;
+export const mediaSelectionTimeout = mediaDriverTimeout + mediaResponseMargin;
+export const mediaBackTimeout =
+  2 * mediaFocusTimeout + 30_000 + mediaResponseMargin;
 // The channel also dismisses both activities, uploads files and checks their removal.
-export const mediaFilesTimeout = mediaSelectionTimeout + 60_000;
+export const mediaFilesTimeout =
+  2 * mediaBackTimeout + mediaSelectionTimeout + 60_000;
 export const mediaWorkspaceTimeout = mediaFilesTimeout + 30_000;

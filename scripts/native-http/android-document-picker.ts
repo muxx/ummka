@@ -5,6 +5,7 @@ import {
   mediaControlTimeout,
   mediaDriverTimeout,
   mediaFocusTimeout,
+  mediaResponseMargin,
 } from "./android-media-timing.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -126,8 +127,11 @@ export async function driveAndroidMedia(
   app: string,
   media: "gallery" | "camera",
   accept: boolean,
+  expiresAt: number,
 ) {
-  const deadline = performance.now() + mediaDriverTimeout;
+  const remainingAtDispatch = expiresAt - Date.now() - mediaResponseMargin;
+  const deadline =
+    performance.now() + Math.min(mediaDriverTimeout, remainingAtDispatch);
   const input = async (...args: string[]) => {
     const remaining = Math.floor(deadline - performance.now());
     assert(remaining > 0, `Android ${media} picker deadline expired`);

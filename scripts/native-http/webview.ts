@@ -3942,7 +3942,13 @@ export function webviewServers(
     ) {
       const drive = driveAndroidMedia;
       assert(drive && (name === "gallery" || name === "camera"));
-      if (!(await press(() => drive(name, step === "composer-media-select"))))
+      const expiresAt = Number(url.searchParams.get("expiresAt"));
+      assert(Number.isSafeInteger(expiresAt) && expiresAt > 0);
+      if (
+        !(await press(() =>
+          drive(name, step === "composer-media-select", expiresAt),
+        ))
+      )
         return;
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();

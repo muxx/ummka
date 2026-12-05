@@ -227,10 +227,14 @@ test("the launcher permits a slow system gallery then resumes the ordinary idle 
     await runBrowserTimeline(t, [
       [50_000, trace("started channel-mention-picker")],
       [105_000, trace("started channel-file-picker")],
-      [162_000, trace("started android-gallery-selection")],
-      [238_000, trace("completed android-gallery-selection")],
-      [281_000, trace("completed channel-file-picker")],
-      [292_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
+      [115_000, trace("started android-gallery-back")],
+      [147_000, trace("completed android-gallery-back")],
+      [150_000, trace("started android-camera-back")],
+      [188_000, trace("completed android-camera-back")],
+      [192_000, trace("started android-gallery-selection")],
+      [299_000, trace("completed android-gallery-selection")],
+      [342_000, trace("completed channel-file-picker")],
+      [350_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
     ]),
     "125",
   );
