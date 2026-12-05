@@ -4,5 +4,5 @@
   "local": true,
   "webviews": ["main"],
   "platforms": ["macOS"],
-  "permissions": ["allow-mac-badges-enabled", "allow-authorize-mac-notifications", "allow-post-mac-notification", "allow-report-post-notification", "allow-clear-mac-notifications", "allow-delivered-mac-posts", "allow-delivered-mac-recipients", "core:window:allow-set-badge-label"]
+  "permissions": ["allow-mac-badges-enabled", "allow-mac-has-other-login", "allow-authorize-mac-notifications", "allow-post-mac-notification", "allow-report-post-notification", "allow-clear-mac-notifications", "allow-delivered-mac-posts", "allow-delivered-mac-recipients", "core:window:allow-set-badge-label"]
 }

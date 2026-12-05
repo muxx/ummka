@@ -84,6 +84,7 @@ fn main() {
         "save_attachment",
         "cancel_file_export",
         "mac_badges_enabled",
+        "mac_has_other_login",
         "authorize_mac_notifications",
         "post_mac_notification",
         "clear_mac_notifications",

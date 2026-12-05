@@ -66,7 +66,10 @@ async function macBannerTitle(
 ) {
   const multiple = await invoke<boolean>("mac_has_other_login", {
     rid: account.connection.rid,
-  }).catch(() => true);
+  }).catch((error: unknown) => {
+    if (error === "credential_storage_unavailable") return true;
+    throw error;
+  });
   if (!multiple) return title;
   const name = siteName?.trim();
   const server = new URL(account.serverUrl);
