@@ -3788,7 +3788,9 @@ export function webviewServers(
         return true;
       } catch (error) {
         console.error(`Native input failed at ${marker}:`, error);
-        res.writeHead(500).end();
+        res
+          .writeHead(500)
+          .end(error instanceof Error ? error.message : String(error));
         return false;
       }
     }

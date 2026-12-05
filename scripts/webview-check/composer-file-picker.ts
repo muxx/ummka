@@ -216,7 +216,8 @@ async function acceptAndroidMedia(
           `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}&expiresAt=${expiresAt}`,
         ),
     );
-    check(response.status === 204, "System media selection failed");
+    if (response.status !== 204)
+      throw Error(`System media selection failed: ${await response.text()}`);
     const rows = await waitFor(
       () => {
         const uploaded = ui
@@ -333,7 +334,8 @@ export async function checkChannelFilePicker(
               `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}&expiresAt=${expiresAt}`,
             ),
         );
-        check(response.status === 204, "Android media Back failed");
+        if (response.status !== 204)
+          throw Error(`Android media Back failed: ${await response.text()}`);
         await waitFor(
           () =>
             check(

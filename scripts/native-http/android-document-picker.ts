@@ -8,7 +8,8 @@ import {
   mediaResponseMargin,
 } from "./android-media-timing.ts";
 
-type Adb = (...args: string[]) => Promise<string>;
+import type { TimedAdb } from "./android-webview.ts";
+
 const documents = /package="[^"]*\.documentsui"/iu;
 
 function nodeCenter(xml: string, matches: (node: string) => boolean) {
@@ -34,26 +35,40 @@ function nodeCenter(xml: string, matches: (node: string) => boolean) {
 const camera = /package="com.android.camera2"/u;
 const gallery = /package="[^"]*providers\.media[^"]*"/u;
 
-function mediaControls(adb: Adb) {
-  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
-  async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = performance.now() + mediaControlTimeout;
-    let last = "";
-    while (performance.now() < deadline) {
-      last = await ui();
-      if (performance.now() >= deadline) break;
-      if (match(last)) return last;
-      await delay(100);
+async function waitForPickerState(
+  label: string,
+  timeout: number,
+  read: (remaining: number) => Promise<string>,
+  match: (value: string) => boolean,
+) {
+  const end = performance.now() + timeout;
+  for (;;) {
+    const remaining = Math.floor(end - performance.now());
+    if (remaining <= 0) break;
+    let value: string;
+    try {
+      value = await read(remaining);
+    } catch (error) {
+      throw Error(`Android picker waiting for ${label}: ${error}`, {
+        cause: error,
+      });
     }
-    const controls = [
-      ...new Set(
-        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
-      ),
-    ];
-    throw Error(
-      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
-    );
+    if (performance.now() >= end) break;
+    if (match(value)) return value;
+    await delay(100);
   }
+  throw Error(`Android picker timed out waiting for ${label}`);
+}
+
+function mediaControls(adb: TimedAdb) {
+  const waitUi = (match: (xml: string) => boolean, label: string) =>
+    waitForPickerState(
+      label,
+      mediaControlTimeout,
+      (remaining) =>
+        adb.within(remaining, "exec-out", "uiautomator", "dump", "/dev/tty"),
+      match,
+    );
   async function tapSystem(owner: RegExp, target: RegExp, label: string) {
     const matches = (node: string) => owner.test(node) && target.test(node);
     const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
@@ -90,6 +105,17 @@ function mediaControls(adb: Adb) {
         const third = nodeCenter(xml, thirdPhoto);
         assert(third);
         await adb("shell", "input", "tap", ...third);
+        await waitUi(
+          (value) =>
+            !!nodeCenter(
+              value,
+              (node) =>
+                gallery.test(node) &&
+                node.includes(':id/snackbar_text"') &&
+                node.includes('text="Select up to 2 items"'),
+            ),
+          "capacity notice after the third gallery tap",
+        );
         const addTwo = (node: string) =>
           gallery.test(node) &&
           node.includes(':id/button_add"') &&
@@ -123,7 +149,7 @@ function mediaControls(adb: Adb) {
 }
 
 export async function driveAndroidMedia(
-  adb: { within(timeout: number, ...args: string[]): Promise<string> },
+  adb: Pick<TimedAdb, "within">,
   app: string,
   media: "gallery" | "camera",
   accept: boolean,
@@ -132,8 +158,8 @@ export async function driveAndroidMedia(
   const remainingAtDispatch = expiresAt - Date.now() - mediaResponseMargin;
   const deadline =
     performance.now() + Math.min(mediaDriverTimeout, remainingAtDispatch);
-  const input = async (...args: string[]) => {
-    const remaining = Math.floor(deadline - performance.now());
+  const within = async (limit: number, ...args: string[]) => {
+    const remaining = Math.min(limit, Math.floor(deadline - performance.now()));
     assert(remaining > 0, `Android ${media} picker deadline expired`);
     const value = await adb.within(remaining, ...args);
     assert(
@@ -142,6 +168,10 @@ export async function driveAndroidMedia(
     );
     return value;
   };
+  const input = Object.assign(
+    (...args: string[]) => within(mediaDriverTimeout, ...args),
+    { within },
+  );
   if (accept && media === "gallery")
     await input(
       "shell",
@@ -161,18 +191,17 @@ export async function driveAndroidMedia(
       "android.permission.CAMERA",
     );
   async function waitForFocus(owner: string) {
-    const until = performance.now() + mediaFocusTimeout;
-    let focused: string | undefined;
-    while (performance.now() < until) {
-      const window = await input("shell", "dumpsys", "window");
-      focused = window
-        .split("\n")
-        .find((line) => line.includes("mCurrentFocus="));
-      if (performance.now() >= until) break;
-      if (focused?.includes(owner)) return;
-      await delay(100);
-    }
-    throw Error(`Android ${media} expected focus on ${owner}: ${focused}`);
+    await waitForPickerState(
+      `${media} focus on ${owner}`,
+      mediaFocusTimeout,
+      (remaining) => input.within(remaining, "shell", "dumpsys", "window"),
+      (window) =>
+        window
+          .split("\n")
+          .some(
+            (line) => line.includes("mCurrentFocus=") && line.includes(owner),
+          ),
+    );
   }
   await input("shell", "input", "keyevent", "KEYCODE_ENTER");
   await waitForFocus(
@@ -184,7 +213,7 @@ export async function driveAndroidMedia(
 }
 
 export async function checkDocumentPicker(
-  adb: Adb,
+  adb: TimedAdb,
   component: string,
   pid: string,
 ) {
