@@ -1,0 +1,27 @@
+.anchored-menu__heading > .anchored-menu__title {
+  flex: 1;
+  min-inline-size: 0;
+}
+.anchored-menu__heading > button {
+  flex: none;
+}
+.anchored-menu > .anchored-menu__heading :is(h2, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anchored-menu[data-anchored-menu-compact] > .anchored-menu__heading {
+  gap: 4px;
+  padding: 0 6px;
+}
+.anchored-menu[data-anchored-menu-compact]
+  :is(.anchored-menu__mark, .anchored-menu__preview) {
+  display: none;
+}
+.anchored-menu[data-anchored-menu-compact] .anchored-menu__actions button {
+  gap: 4px;
+  padding-inline: 5px;
+  overflow-wrap: anywhere;
+}

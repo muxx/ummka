@@ -166,6 +166,7 @@ import {
   PublishedReadingReturn,
   PublishedReadingStatus,
 } from "./PublishedReadingReturn.tsx";
+import { workspaceWidthClass } from "./pane-widths.ts";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
@@ -692,9 +693,8 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     host.current?.querySelector<HTMLButtonElement>(".channels-team")?.focus();
   }, []);
-  const [widthClass, setWidthClass] = useState<"compact" | "medium" | "wide">(
-    "compact",
-  );
+  const [widthClass, setWidthClass] =
+    useState<ReturnType<typeof workspaceWidthClass>>("compact");
   const compact = widthClass === "compact";
   const hasQuickActions = compact || isMobile;
   const quickMenuReturn = hasQuickActions
@@ -819,12 +819,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
-    const size = () => {
-      const width = node.clientWidth;
-      setWidthClass(
-        width <= 740 ? "compact" : width <= 900 ? "medium" : "wide",
-      );
-    };
+    const size = () => setWidthClass(workspaceWidthClass(node.clientWidth));
     size();
     const observer = new ResizeObserver(size);
     observer.observe(node);

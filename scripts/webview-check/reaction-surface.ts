@@ -519,9 +519,13 @@ try {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
-  const load = (theme: string, appPort = address.port) =>
+  const load = (
+    theme: string,
+    appPort = address.port,
+    params: Record<string, string> = {},
+  ) =>
     cdp("Page.navigate", {
-      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?${new URLSearchParams({ theme, ...params })}`,
     });
   const checkWideMore = async (input: "pen" | "touch", theme: string) => {
     await viewport(900);
@@ -601,6 +605,95 @@ try {
     console.log(
       `${theme} ${input} at 900px: quick reactions in More and expanded opener fill ${opened.hit[4]}`,
     );
+  };
+  const moreDialog = ".post-actions-dialog[open]";
+  const checkZoomedMenu = async (
+    selector: string,
+    label: string,
+    checkFocus = false,
+  ) => {
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const viewport = window.visualViewport;
+          const node = document.querySelector(selector);
+          const menu = node?.getBoundingClientRect();
+          if (viewport?.scale !== 4 || !menu) return false;
+          const right = viewport.offsetLeft + viewport.width;
+          const bottom = viewport.offsetTop + viewport.height;
+          return (
+            menu.left >= viewport.offsetLeft + 7 &&
+            menu.top >= viewport.offsetTop + 7 &&
+            menu.right <= right - 7 &&
+            menu.bottom <= bottom - 7
+          );
+        }, selector),
+      `${label} fits the visual viewport at 4×`,
+    );
+    const scrolled = await evaluate(
+      ({ selector, checkFocus }) => {
+        const menu = document.querySelector(selector);
+        const close = menu?.querySelector(
+          ".anchored-menu__heading > button:last-of-type",
+        );
+        const scrollArea = menu?.querySelector(".anchored-menu__actions");
+        const lastAction =
+          scrollArea && [...scrollArea.querySelectorAll("button")].at(-1);
+        if (!menu || !close || !lastAction || !scrollArea) return null;
+        const receivesInput = (element: Element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(x + width / 2, y + height / 2),
+          );
+        };
+        const active = document.activeElement;
+        const focusVisible =
+          !checkFocus ||
+          Boolean(
+            active && scrollArea.contains(active) && receivesInput(active),
+          );
+        lastAction.scrollIntoView({ block: "end" });
+        const bounds = menu.getBoundingClientRect();
+        const title = menu.querySelector(".anchored-menu__title");
+        const titleRight = title?.getBoundingClientRect().right ?? 0;
+        const button = close.getBoundingClientRect();
+        return {
+          focusVisible,
+          labelsStayInsideHeader:
+            Boolean(title) &&
+            [
+              ...menu.querySelectorAll(
+                ".anchored-menu__heading :is(h2, small)",
+              ),
+            ].every(
+              (label) => label.getBoundingClientRect().right <= titleRight + 1,
+            ),
+          fitsWidth: scrollArea.scrollWidth <= scrollArea.clientWidth + 1,
+          lastActionReachable:
+            scrollArea.scrollTop > 0 && receivesInput(lastAction),
+          closeReachable:
+            button.top >= bounds.top &&
+            button.left >= bounds.left &&
+            button.right <= bounds.right &&
+            button.bottom <= bounds.bottom &&
+            receivesInput(close),
+        };
+      },
+      { selector, checkFocus },
+    );
+    assert.deepEqual(
+      scrolled,
+      {
+        fitsWidth: true,
+        focusVisible: true,
+        labelsStayInsideHeader: true,
+        lastActionReachable: true,
+        closeReachable: true,
+      },
+      `${label} scrolls to the last action with Close reachable at 4×`,
+    );
+    console.log(`${label}: actions scroll and Close stays visible at 4×`);
   };
   const away = { x: 1170, y: 1 };
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
@@ -789,17 +882,395 @@ try {
     await checkWideMore("touch", theme);
   }
   if (androidVite) {
+    for (const [input, width, height] of [
+      ["mouse", 650, 750],
+      ["mouse", 400, 450],
+      ["touch", 650, 750],
+      ["touch", 400, 450],
+      ["touch", 900, 450],
+    ] as const) {
+      await viewport(900, 1000, true);
+      await cdp("Emulation.setTouchEmulationEnabled", {
+        enabled: input === "touch",
+        maxTouchPoints: 1,
+      });
+      await load("light", address.port, { longAuthor: "1" });
+      const source = tool(channel, ".timeline-post-actions");
+      if (input === "mouse") {
+        const message = await waitFor(() => point(`${channel} p`), "message");
+        await move(message);
+      }
+      const opener = await waitFor(() => point(source), `${input} More opener`);
+      if (input === "mouse") {
+        await button(opener, "mousePressed");
+        await button(opener, "mouseReleased");
+      } else {
+        await touch("touchStart", [opener]);
+        await touch("touchEnd", []);
+      }
+      await waitFor(() => point(moreDialog), "desktop More");
+      await key("Tab");
+      await key("Tab", true);
+      await viewport(width, height, true);
+      await checkZoomedMenu(
+        moreDialog,
+        `Desktop More with ${input} at ${width} × ${height}`,
+        true,
+      );
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    for (const [menu, openerSelector, menuSelector] of [
+      [
+        "category",
+        "#category-menu-trigger",
+        "dialog.sidebar-action-menu[open]",
+      ],
+      [
+        "channel",
+        ".collection-channel-trigger",
+        "div.collection-channel-popover",
+      ],
+      ["bookmark", ".channel-bookmark-row", "dialog.bookmark-actions[open]"],
+    ] as const) {
+      await viewport(900, 1000, true);
+      await load("light", address.port, { menu });
+      const opener = await waitFor(
+        () => point(openerSelector),
+        `${menu} menu opener`,
+      );
+      await button(opener, "mousePressed");
+      await button(opener, "mouseReleased");
+      await waitFor(() => point(menuSelector), `${menu} menu`);
+      const heading = `${menuSelector} h2`;
+      const at = await waitFor(() => point(heading), `${menu} menu heading`);
+      await move(at);
+      await waitFor(
+        () =>
+          evaluate((selector) => {
+            const heading = document.querySelector(selector);
+            const tooltip = document.querySelector(
+              ".text-tooltip:not([hidden])",
+            );
+            return Boolean(
+              heading && tooltip?.textContent === heading.textContent,
+            );
+          }, heading),
+        `the full ${menu} heading in the shared tooltip`,
+      );
+      if (menu === "channel") {
+        const focusBeforePress = await evaluate(
+          () => document.activeElement?.textContent,
+          null,
+        );
+        const tip = ".text-tooltip:not([hidden]) > .text-tooltip__content";
+        const at = await waitFor(
+          () => point(tip),
+          "the channel heading tooltip",
+        );
+        await move(at);
+        assert.ok(
+          await evaluate(
+            ({ selector, x, y }) =>
+              document
+                .querySelector(selector)
+                ?.contains(document.elementFromPoint(x, y)),
+            { selector: tip, ...at },
+          ),
+          "the heading tooltip receives the pointer press",
+        );
+        await button(at, "mousePressed");
+        await button(at, "mouseReleased");
+        assert.ok(
+          await point(menuSelector),
+          "pressing the tooltip keeps the channel menu open",
+        );
+        assert.ok(
+          await point(tip),
+          "the tooltip stays visible after the press",
+        );
+        assert.equal(
+          await evaluate(() => document.activeElement?.textContent, null),
+          focusBeforePress,
+          "pressing the tooltip preserves the focused menu item",
+        );
+      }
+      await move({ x: 880, y: 980 });
+      await waitFor(
+        () =>
+          evaluate(
+            () => !document.querySelector(".text-tooltip:not([hidden])"),
+            null,
+          ),
+        "pointer tooltip dismissal",
+      );
+      for (let step = 0; step < 16; step++) {
+        const focusedHeading = await evaluate(
+          (selector) =>
+            document.activeElement === document.querySelector(selector),
+          heading,
+        );
+        if (focusedHeading) break;
+        await key("Tab", true);
+      }
+      await waitFor(
+        () =>
+          evaluate((selector) => {
+            const label = document.querySelector(selector);
+            const tooltip = document.querySelector(
+              '.text-tooltip[data-tooltip-trigger="keyboard"]:not([hidden])',
+            );
+            return Boolean(
+              label &&
+                document.activeElement === label &&
+                tooltip?.textContent === label.textContent,
+            );
+          }, heading),
+        `the full ${menu} heading in a focused tooltip`,
+      );
+      if (menu === "channel") {
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const menu = document.querySelector(selector);
+              const label = menu?.querySelector("h2");
+              const close = menu?.querySelector(
+                ".anchored-menu__heading > button",
+              );
+              const tooltip = document.querySelector(
+                ".text-tooltip:not([hidden])",
+              );
+              const viewport = window.visualViewport;
+              if (!label || !close || !tooltip || viewport?.scale !== 4)
+                return false;
+              const tip = tooltip.getBoundingClientRect();
+              const button = close.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                button.x + button.width / 2,
+                button.y + button.height / 2,
+              );
+              return (
+                document.activeElement === label &&
+                tip.left >= viewport.offsetLeft &&
+                tip.right <= viewport.offsetLeft + viewport.width &&
+                tip.top >= viewport.offsetTop &&
+                tip.bottom <= viewport.offsetTop + viewport.height &&
+                close.contains(hit)
+              );
+            }, menuSelector),
+          "the open heading tooltip fits after visual zoom while Close remains reachable",
+        );
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+      }
+      await key("Escape");
+      await waitFor(
+        () =>
+          evaluate(
+            (selector) =>
+              document.activeElement === document.querySelector(selector) &&
+              !document.querySelector(".text-tooltip:not([hidden])"),
+            heading,
+          ),
+        "Escape hides the tooltip and retains menu focus",
+      );
+      await viewport(400, 450, true);
+      if (menu === "channel") {
+        await waitFor(
+          () => point(".collection-channel-menu [data-compact-heading]"),
+          "the channel heading crosses the workspace compact breakpoint",
+        );
+        assert.ok(
+          await point(menuSelector),
+          "the open desktop channel menu remains anchored",
+        );
+        assert.ok(
+          await evaluate((selector) => {
+            const row = document.querySelector(
+              `${selector} .collection-channel-action`,
+            );
+            return (row?.getBoundingClientRect().height ?? 0) >= 44;
+          }, menuSelector),
+          "the compact desktop channel menu keeps 44px action targets",
+        );
+      }
+      await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);
+      if (menu === "category") {
+        const openRename = () =>
+          evaluate((selector) => {
+            document
+              .querySelector<HTMLButtonElement>(
+                `${selector} [data-sidebar-menu-option="rename"]`,
+              )
+              ?.click();
+          }, menuSelector);
+        const visibleAtZoom = (scenario: string, minTitleWidth = 30) =>
+          waitFor(
+            () =>
+              evaluate(
+                ({ selector, minTitleWidth }) => {
+                  const menu = document.querySelector(selector);
+                  const field = menu?.querySelector(".sidebar-rename input");
+                  const heading = menu?.querySelector(".anchored-menu__title");
+                  const controls = menu?.querySelectorAll(
+                    ".anchored-menu__heading > button",
+                  );
+                  const body = menu?.querySelector(".anchored-menu__actions");
+                  if (!field || !heading || controls?.length !== 2 || !body)
+                    return false;
+                  const receivesInput = (element: Element) => {
+                    const { x, y, width, height } =
+                      element.getBoundingClientRect();
+                    return element.contains(
+                      document.elementFromPoint(x + width / 2, y + height / 2),
+                    );
+                  };
+                  return (
+                    window.visualViewport?.scale === 4 &&
+                    document.activeElement === field &&
+                    body.scrollTop > 0 &&
+                    body.scrollWidth <= body.clientWidth + 1 &&
+                    heading.getBoundingClientRect().width > minTitleWidth &&
+                    [field, ...controls].every(receivesInput)
+                  );
+                },
+                { selector: menuSelector, minTitleWidth },
+              ),
+            `visible rename field, Back and Close at 4× ${scenario}`,
+          );
+        await openRename();
+        await visibleAtZoom("when opening Rename");
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await viewport(900, 1000, true);
+        await evaluate((selector) => {
+          document
+            .querySelector<HTMLButtonElement>(
+              `${selector} .anchored-menu__heading > button:first-of-type`,
+            )
+            ?.click();
+        }, menuSelector);
+        await waitFor(
+          () => point(`${menuSelector} [data-sidebar-menu-option="rename"]`),
+          "return to category actions",
+        );
+        await openRename();
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const field = document.querySelector(
+                `${selector} .sidebar-rename input`,
+              );
+              return Boolean(field && document.activeElement === field);
+            }, menuSelector),
+          "focused rename field before resizing",
+        );
+        await viewport(400, 450, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("when resizing an open Rename form");
+        await viewport(400, 320, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("when reducing the height to 320px", 8);
+        await viewport(400, 250, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("when reducing the height to 250px", 8);
+        await viewport(400, 450, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("before focusing the subtitle");
+        const subtitle = `${menuSelector} .anchored-menu__heading small`;
+        for (let step = 0; step < 8; step++) {
+          if (
+            await evaluate(
+              (selector) =>
+                document.activeElement === document.querySelector(selector),
+              subtitle,
+            )
+          )
+            break;
+          await key("Tab", true);
+        }
+        assert.ok(
+          await evaluate(
+            (selector) =>
+              document.activeElement === document.querySelector(selector),
+            subtitle,
+          ),
+          "the clipped Rename subtitle can receive keyboard focus",
+        );
+        await viewport(400, 250, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const menu = document.querySelector(selector);
+              const back = menu?.querySelector(
+                ".anchored-menu__heading > button:first-of-type",
+              );
+              if (!back || document.activeElement !== back) return false;
+              const { x, y, width, height } = back.getBoundingClientRect();
+              return back.contains(
+                document.elementFromPoint(x + width / 2, y + height / 2),
+              );
+            }, menuSelector),
+          "visible Back focus after the short Rename layout hides its subtitle",
+        );
+      }
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+      if (menu === "channel") {
+        const outside = { x: 395, y: 440 };
+        await move(outside);
+        await button(outside, "mousePressed");
+        await button(outside, "mouseReleased");
+        await waitFor(
+          () =>
+            evaluate(
+              (selector) => !document.querySelector(selector),
+              menuSelector,
+            ),
+          "pressing outside still closes the channel menu",
+        );
+      }
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 1,
+    });
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
     await viewport(390, 800, true);
+    await load("light", androidAddress.port, { menu: "channel" });
+    const channelMenuOpener = await waitFor(
+      () => point(".collection-channel-trigger"),
+      "Android channel menu opener",
+    );
+    await touch("touchStart", [channelMenuOpener]);
+    await touch("touchEnd", []);
+    await waitFor(
+      () => point("dialog.collection-channel-sheet[open]"),
+      "the compact Android channel title opens its modal sheet",
+    );
+    await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");
     const opener = await waitFor(() => point(source), "Android More opener");
     await touch("touchStart", [opener]);
     await touch("touchEnd", []);
-    await waitFor(() => point(".post-actions-dialog[open]"), "Android More");
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
+    await waitFor(() => point(dialog), "Android More");
+    await viewport(900, 750, true);
+    await checkZoomedMenu(dialog, "Android More");
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    await viewport(390, 800, true);
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const sheet = document
+            .querySelector(selector)
+            ?.getBoundingClientRect();
+          return sheet && sheet.width >= 389 && sheet.bottom >= 799;
+        }, dialog),
+      "the open menu switches to a full-width bottom sheet",
+    );
     const edge = await evaluate((selector) => {
       const node = document.querySelector<HTMLDialogElement>(selector);
       if (!node) throw Error("Missing message actions dialog");

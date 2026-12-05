@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { usesMacOSOverlay } from "../build-platform.ts";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   directPartnerId,
@@ -169,12 +169,7 @@ function QuickSwitchDialog({
     account: Source["connection"];
     profiles: SavedProfiles | null;
   } | null>(null);
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    field.current?.focus();
-    return () => node?.close();
-  }, [dialog]);
+  useModalDialog(dialog, field);
   const profileQuery = useMemo(() => {
     if (!channels) return null;
     const ids = new Set<string>();

@@ -215,6 +215,7 @@ button.post-reaction:focus-visible {
 }
 
 .post-actions-dialog .post-reaction-menu-tools {
+  flex-wrap: wrap;
   padding: 3px 10px;
   border-bottom: 1px solid var(--divider);
 }

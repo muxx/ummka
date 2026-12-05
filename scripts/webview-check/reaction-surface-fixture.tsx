@@ -1,23 +1,35 @@
-import { type ComponentProps, useRef, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
+import { ChannelBookmarksPanel } from "../../src/channels/ChannelBookmarksPanel.tsx";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
+import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
 import {
   PostActionScope,
   usePostActionScope,
 } from "../../src/channels/post-action-scope.ts";
+import {
+  type SidebarCommandContext,
+  SidebarCommands,
+} from "../../src/channels/SidebarCommands.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import {
   PublishedReactions,
   usePublishedReactions,
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
+import { observeTextTooltips } from "../../src/controls/text-tooltip.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
 import "../../src/appearance/base.css";
+import "../../src/channels/sidebar-custom-categories.css";
+import "../../src/controls/text-tooltip.css";
 
+const params = new URLSearchParams(location.search);
 const userId = "a".repeat(26);
 const authorId = "b".repeat(26);
 const channelId = "c".repeat(26);
@@ -85,6 +97,16 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   lifetime: new AbortController().signal,
   subscribeToChannelHistory: () => noChange,
   subscribeToPostActivity: () => noChange,
+  readChannelBookmarks: async () => ({
+    kind: "available",
+    bookmarks: [
+      {
+        id: "bookmark",
+        name: "Инструкция по выпуску и координации дежурства",
+        destination: { kind: "link", href: "https://example.test/guide" },
+      },
+    ],
+  }),
   readPendingPosts: async () => [],
   retireDeliveredPosts: async () => 0,
   readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
@@ -116,7 +138,11 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
 };
 const account = fixtureAccount as WorkspaceConnection;
 const display = sidebarPreferences(userId, []).display;
-const author = () => ({ name: "Fixture author" });
+const author = () => ({
+  name: params.has("longAuthor")
+    ? "Infrastructure Release Coordination and Incident Response"
+    : "Fixture author",
+});
 const end = { kind: "end" as const };
 const page = {
   posts: [continuation, post],
@@ -208,12 +234,141 @@ function Fixture() {
   );
 }
 
-const mode =
-  new URLSearchParams(location.search).get("theme") === "dark"
-    ? "dark"
-    : "light";
+const commandContext: SidebarCommandContext = {
+  connection: account,
+  team: {
+    id: "team",
+    name: "fixture",
+    displayName: "Север",
+    preferenceRank: null,
+  },
+  serverUrl: "https://example.test",
+  online: true,
+  catalogReady: true,
+  collapsedThreads: false,
+  separateUnreads: true,
+  actions: {
+    run: () => false,
+    blocked: () => undefined,
+    retry: noChange,
+    retryAll: noChange,
+    display: null,
+    available: (source) => source,
+    departed: new Set(),
+    needsCheck: false,
+    limit: undefined,
+  },
+  categoryNameTaken: () => false,
+  snapshot: null,
+  limit: 40,
+  report: noChange,
+  sessionIssue: noChange,
+};
+
+function Menus({ menu }: { menu: string }) {
+  const [sidebar, setSidebar] = useState(false);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const workspace = document.getElementById("root");
+    if (!workspace) return;
+    const size = () =>
+      setCompact(workspaceWidthClass(workspace.clientWidth) === "compact");
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, []);
+  const [channel, setChannel] =
+    useState<ComponentProps<typeof CollectionChannelMenu>["open"]>(null);
+  const categoryTrigger = useRef<HTMLButtonElement>(null);
+  const channelTitle = useRef<HTMLHeadingElement>(null);
+  const channelTrigger = useRef<HTMLButtonElement>(null);
+  const quickTrigger = useRef<HTMLButtonElement>(null);
+  const [writes] = useState(createChannelBookmarkWrites);
+
+  if (menu === "category")
+    return (
+      <>
+        <button
+          ref={categoryTrigger}
+          id="category-menu-trigger"
+          type="button"
+          onClick={() => setSidebar(true)}
+        >
+          Личные сообщения
+        </button>
+        {sidebar && (
+          <SidebarCommands
+            id="dm-menu"
+            title="Инструкция по выпуску и координации дежурства"
+            subtitle="Уведомления и сортировка по последней активности дежурной команды"
+            icon="folder"
+            language="ru"
+            compact={compact}
+            anchor={() => categoryTrigger.current}
+            dismiss={() => setSidebar(false)}
+            context={commandContext}
+            category={{
+              id: "studio",
+              kind: "custom",
+              displayName: "Студия",
+              sorting: "alpha",
+              collapsed: false,
+              muted: false,
+              channelIds: [],
+            }}
+            unread={false}
+          />
+        )}
+      </>
+    );
+  if (menu === "bookmark")
+    return (
+      <ChannelBookmarksPanel
+        account={account}
+        writes={writes}
+        can={() => true}
+        channelId={channelId}
+        name="релизы"
+        serverUrl="https://example.test"
+        online
+        language="ru"
+        back={noChange}
+        close={noChange}
+        sessionIssue={noChange}
+      />
+    );
+  return (
+    <CollectionChannelMenu
+      headingId="channel-name"
+      headingRef={channelTitle}
+      title="Инструкция по выпуску и координации дежурства"
+      description="Канал"
+      kind="O"
+      archived={false}
+      language="ru"
+      compact={compact}
+      trigger={channelTrigger}
+      quickTrigger={quickTrigger}
+      open={channel}
+      setOpen={setChannel}
+      onInfo={noChange}
+      onMembers={noChange}
+      onPins={noChange}
+      onFiles={noChange}
+      onBookmarks={noChange}
+      onEdit={noChange}
+      onNotifications={noChange}
+      onArchive={noChange}
+    />
+  );
+}
+
+const mode = params.get("theme") === "dark" ? "dark" : "light";
 applyPalette(document.documentElement, mode, resolvePalette(mode));
 observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
-createRoot(mount).render(<Fixture />);
+const menu = params.get("menu");
+if (menu) observeTextTooltips(window);
+createRoot(mount).render(menu ? <Menus menu={menu} /> : <Fixture />);

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
@@ -268,10 +268,9 @@ export function SearchDialog({
   }, [singleScope, chosenScope, team, terms, kind, changeDraft]);
   useLayoutEffect(() => {
     const modal = dialog.current;
-    modal?.showModal();
+    if (!modal) return;
     const trigger = anchor.current;
-    function place() {
-      if (!modal) return;
+    const place = () => {
       const screen = fullScreenSearch();
       modal.dataset.layout = screen ? "screen" : "anchored";
       if (screen || !trigger) {
@@ -289,18 +288,17 @@ export function SearchDialog({
       modal.style.setProperty("--search-editor-top", `${r.bottom + 6}px`);
       modal.style.inset = `var(--search-editor-top) auto auto ${left}px`;
       modal.style.width = width + "px";
-    }
+    };
     place();
-    input.current?.focus();
     window.addEventListener("resize", place);
     const observer = new ResizeObserver(place);
     if (trigger) observer.observe(trigger);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", place);
-      modal?.close();
     };
   }, [anchor]);
+  useModalDialog(dialog, input);
   useLayoutEffect(() => {
     const modal = dialog.current;
     const row = input.current?.closest<HTMLElement>(".search-input-row");

@@ -7,6 +7,19 @@ const closeDelay = 100;
 const warmDuration = 300;
 const edge = 8;
 const gap = 6;
+const tooltipSources = new WeakMap<Element, HTMLElement>();
+
+export function isTextTooltipWithin(
+  target: EventTarget | null,
+  ...boundaries: (HTMLElement | null)[]
+) {
+  const tooltip =
+    target instanceof Element ? target.closest(".text-tooltip") : null;
+  const source = tooltip && tooltipSources.get(tooltip);
+  return Boolean(
+    source && boundaries.some((boundary) => boundary?.contains(source)),
+  );
+}
 
 function anchor(node: EventTarget | null) {
   return node instanceof Element ? node.closest<HTMLElement>(selector) : null;
@@ -66,6 +79,7 @@ export function observeTextTooltips(target: Window) {
   let warmUntil = 0;
   let overTip = false;
   let coveredMousePress = false;
+  let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
   const observer = new MutationObserver(() => {
@@ -80,6 +94,11 @@ export function observeTextTooltips(target: Window) {
   function hide() {
     target.clearTimeout(pending);
     target.clearTimeout(leaving);
+    if (viewportFrame !== null) {
+      target.cancelAnimationFrame(viewportFrame);
+      viewportFrame = null;
+    }
+    tooltipSources.delete(tip);
     if (shown()) {
       tip.hidden = true;
       warmUntil = target.performance.now() + warmDuration;
@@ -103,6 +122,7 @@ export function observeTextTooltips(target: Window) {
     if (tip.parentElement !== host) host.append(tip);
     content.textContent = text;
     tip.hidden = false;
+    tooltipSources.set(tip, next);
     const viewport = target.visualViewport;
     const left = viewport?.offsetLeft ?? 0;
     const top = viewport?.offsetTop ?? 0;
@@ -352,6 +372,19 @@ export function observeTextTooltips(target: Window) {
   );
   target.addEventListener("resize", hide, { signal });
   target.addEventListener("blur", hide, { signal });
+  function repositionForViewport() {
+    if (!shown() || viewportFrame !== null) return;
+    viewportFrame = target.requestAnimationFrame(() => {
+      viewportFrame = null;
+      if (source && shown()) show(source);
+    });
+  }
+  target.visualViewport?.addEventListener("resize", repositionForViewport, {
+    signal,
+  });
+  target.visualViewport?.addEventListener("scroll", repositionForViewport, {
+    signal,
+  });
   return () => {
     lifetime.abort();
     hide();

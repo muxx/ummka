@@ -5,6 +5,10 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { isMobile } from "../build-platform.ts";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { isTextTooltipWithin } from "../controls/text-tooltip.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -242,7 +246,8 @@ export function CollectionChannelMenu({
   const titleLabel = useRef<HTMLElement>(null);
   const selected = useRef("info");
   const quick = open === "quick";
-  const showDialog = compact || quick;
+  const titleSheet = isMobile && compact;
+  const showDialog = titleSheet || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
   const actions = [
@@ -292,32 +297,17 @@ export function CollectionChannelMenu({
       run: onRestore,
     },
   ] as const;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The compact heading can move the anchor without resizing its label.
   useLayoutEffect(() => {
     if (showDialog || !open) return;
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
-    const position = () => {
-      const rect = anchor.getBoundingClientRect();
-      const { width, height } = menu.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
-      const top =
-        below >= height + 8 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - height - 4;
-      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-      menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(anchor);
-    observer.observe(menu);
-    window.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-    };
-  }, [showDialog, open]);
+    return observeAnchoredMenu(menu, () => ({
+      element: anchor,
+      align: "left",
+    }));
+  }, [showDialog, open, compact]);
   useLayoutEffect(() => {
     if (!open) return;
     const modal = showDialog ? sheet.current : null;
@@ -348,7 +338,8 @@ export function CollectionChannelMenu({
       if (
         event.target instanceof Node &&
         !opener.current?.contains(event.target) &&
-        !popover.current?.contains(event.target)
+        !popover.current?.contains(event.target) &&
+        !isTextTooltipWithin(event.target, opener.current, popover.current)
       )
         setOpen(null);
     }
@@ -374,7 +365,9 @@ export function CollectionChannelMenu({
       role="menu"
       aria-label={text.menu}
       className={
-        compact ? "collection-sheet-actions" : "collection-channel-actions"
+        compact && showDialog
+          ? "collection-sheet-actions"
+          : "collection-channel-actions anchored-menu__actions"
       }
       onKeyDown={(event) => {
         const key = event.key;
@@ -489,9 +482,22 @@ export function CollectionChannelMenu({
     </div>
   );
   const menuHeader = (
-    <header>
-      {!quick && <SheetIcon className="collection-sheet-mark" name={mark} />}
-      <h2 id={`${id}-heading`}>{title}</h2>
+    <header className={showDialog ? undefined : "anchored-menu__heading"}>
+      {!quick && (
+        <SheetIcon
+          className="collection-sheet-mark anchored-menu__mark"
+          name={mark}
+        />
+      )}
+      {showDialog ? (
+        <h2 id={`${id}-heading`}>{title}</h2>
+      ) : (
+        <AnchoredMenuLabel
+          className="anchored-menu__title"
+          id={`${id}-heading`}
+          text={title}
+        />
+      )}
       <button
         type="button"
         className="channels-icon-action"
@@ -555,13 +561,13 @@ export function CollectionChannelMenu({
           aria-label={`${text.menu}, ${title}`}
           aria-describedby={canOpenTopic ? undefined : descriptionId}
           aria-controls={
-            open === "title" ? (compact ? `${id}-sheet` : id) : undefined
+            open === "title" ? (titleSheet ? `${id}-sheet` : id) : undefined
           }
           aria-expanded={open === "title"}
-          aria-haspopup={compact ? "dialog" : "menu"}
+          aria-haspopup={titleSheet ? "dialog" : "menu"}
           onClick={(event) => {
             selected.current = "info";
-            if (compact || open === "title")
+            if (titleSheet || open === "title")
               event.currentTarget.focus({ preventScroll: true });
             setOpen(open === "title" ? null : "title");
           }}
@@ -605,7 +611,11 @@ export function CollectionChannelMenu({
           {quick ? quickActions() : menu}
         </WindowDialog>
       ) : open ? (
-        <div ref={popover} className="collection-channel-popover">
+        <div
+          ref={popover}
+          className="collection-channel-popover anchored-menu"
+          data-compact={compact || undefined}
+        >
           {menuHeader}
           {menu}
         </div>

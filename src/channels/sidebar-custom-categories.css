@@ -48,16 +48,15 @@
   box-shadow: inset 0 0 0 2px var(--on-selected);
 }
 
-.sidebar-action-menu > fieldset {
+.sidebar-action-menu fieldset {
   min-inline-size: 0;
   margin: 0;
   border: 0;
+  overflow: visible;
 }
-.sidebar-action-menu__heading {
-  min-width: 0;
-  flex: 1;
+.sidebar-action-menu__mark {
+  display: contents;
 }
-
 .sidebar-action-menu__heading small {
   color: var(--muted);
   font-size: 0.78rem;
@@ -209,10 +208,44 @@
   :is(input, button) {
   min-height: 44px;
 }
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 0;
+}
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child)
+  > .anchored-menu__title {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child)
+  > button:last-child {
+  grid-area: 1 / 2;
+  justify-self: end;
+}
+.sidebar-action-menu[data-anchored-menu-compact="short"]
+  > .anchored-menu__heading:has(> button:first-child) {
+  display: flex;
+  gap: 1px;
+  padding-inline: 2px;
+}
+.sidebar-action-menu[data-anchored-menu-compact="short"]
+  > .anchored-menu__heading:has(> button:first-child)
+  small {
+  display: none;
+}
 .sidebar-rename {
   display: grid;
   gap: 12px;
   padding: 12px;
+}
+.sidebar-action-menu[data-anchored-menu-compact] .sidebar-rename {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px;
+  overflow-wrap: anywhere;
 }
 .sidebar-rename label {
   display: grid;
@@ -225,6 +258,9 @@
   background: var(--canvas);
   border: 1px solid var(--divider);
   border-radius: 6px;
+}
+.sidebar-action-menu[data-anchored-menu-compact="short"] .sidebar-rename input {
+  padding-block: 5px;
 }
 .sidebar-rename button {
   padding: 8px;

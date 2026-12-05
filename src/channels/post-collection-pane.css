@@ -28,9 +28,9 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(284px, calc(100vw - 16px));
-  max-height: min(72dvh, 620px);
-  overflow: hidden;
+  width: min(284px, calc(100vw - 16px), var(--anchored-menu-max-width, 100vw));
+  max-height: min(72dvh, 620px, var(--anchored-menu-max-height, 100dvh));
+  overflow: clip;
   border: 1px solid
     color-mix(in srgb, var(--strong-divider) 60%, var(--divider));
   border-radius: 14px;
@@ -144,6 +144,9 @@
 }
 .collection-channel-actions .collection-channel-action {
   min-height: 35px;
+}
+.collection-channel-popover[data-compact] .collection-channel-action {
+  min-height: 44px;
 }
 .collection-channel-actions svg {
   width: 16px;

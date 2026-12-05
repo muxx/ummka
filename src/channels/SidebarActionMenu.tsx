@@ -1,4 +1,6 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
@@ -109,9 +111,7 @@ export function SidebarActionMenu({
     if (!box) return;
     box.showModal();
     const target = focus
-      ? box.querySelector<HTMLButtonElement>(
-          `[data-sidebar-menu-option="${focus}"]`,
-        )
+      ? box.querySelector<HTMLElement>(`[data-sidebar-menu-option="${focus}"]`)
       : null;
     (target ?? box.querySelector<HTMLButtonElement>(optionsSelector))?.focus({
       preventScroll: true,
@@ -121,40 +121,20 @@ export function SidebarActionMenu({
   useLayoutEffect(() => {
     const box = dialog.current;
     if (!box) return;
-    const position = () => {
-      if (prefersActionSheet(compact)) {
-        box.style.removeProperty("left");
-        box.style.removeProperty("top");
-        return;
-      }
-      const element = anchor();
-      const rect = element?.getBoundingClientRect();
-      if (!rect) return;
-      const { width, height } = box.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const availableWidth = viewport?.width ?? window.innerWidth;
-      const availableHeight = viewport?.height ?? window.innerHeight;
-      const below = availableHeight - rect.bottom;
-      const top =
-        below >= height + 8 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - height - 4;
-      const left = element?.classList.contains("workspace-category__menu")
-        ? rect.right - width
-        : rect.left;
-      box.style.left = `${Math.max(8, Math.min(left, availableWidth - width - 8))}px`;
-      box.style.top = `${Math.max(8, Math.min(top, availableHeight - height - 8))}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(box);
-    window.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("resize", position);
-    };
+    return observeAnchoredMenu(
+      box,
+      () => {
+        const element = anchor();
+        if (!element) return;
+        return {
+          element,
+          align: element.classList.contains("workspace-category__menu")
+            ? "right"
+            : "left",
+        };
+      },
+      { actionSheet: () => prefersActionSheet(compact) },
+    );
   }, [anchor, dialog, compact]);
   useLayoutEffect(() => {
     const box = dialog.current;
@@ -184,7 +164,7 @@ export function SidebarActionMenu({
         )
           lastFocused.current = event.target;
       }}
-      className="collection-channel-popover sidebar-favorite-menu sidebar-action-menu"
+      className="collection-channel-popover sidebar-favorite-menu sidebar-action-menu anchored-menu"
       onCancel={(event) => {
         event.preventDefault();
         cancel();
@@ -216,7 +196,7 @@ export function SidebarActionMenu({
       }}
       onBackdropDismiss={close}
     >
-      <header>
+      <header className="anchored-menu__heading">
         {back ? (
           <button
             type="button"
@@ -229,18 +209,20 @@ export function SidebarActionMenu({
             <SidebarActionIcon name="back" />
           </button>
         ) : (
-          (mark ?? (
-            <SidebarActionIcon
-              name={icon}
-              className={
-                icon === "folder" ? "collection-sheet-mark" : undefined
-              }
-            />
-          ))
+          <span className="sidebar-action-menu__mark anchored-menu__mark">
+            {mark ?? (
+              <SidebarActionIcon
+                name={icon}
+                className={
+                  icon === "folder" ? "collection-sheet-mark" : undefined
+                }
+              />
+            )}
+          </span>
         )}
-        <div className="sidebar-action-menu__heading">
-          <h2>{title}</h2>
-          {subtitle && <small>{subtitle}</small>}
+        <div className="sidebar-action-menu__heading anchored-menu__title">
+          <AnchoredMenuLabel text={title} />
+          {subtitle && <AnchoredMenuLabel as="small" text={subtitle} />}
         </div>
         <button
           type="button"
@@ -264,13 +246,15 @@ export function SidebarActionMenu({
           </svg>
         </button>
       </header>
-      <fieldset
-        className="collection-channel-actions"
-        disabled={busy}
-        inert={busy || undefined}
-      >
-        {children}
-      </fieldset>
+      <div className="modal-scroll anchored-menu__actions">
+        <fieldset
+          className="collection-channel-actions"
+          disabled={busy}
+          inert={busy || undefined}
+        >
+          {children}
+        </fieldset>
+      </div>
     </WindowDialog>
   );
 }
