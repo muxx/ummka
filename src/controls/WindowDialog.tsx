@@ -2,6 +2,7 @@ import {
   type ComponentProps,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -29,6 +30,51 @@ export function prefersActionSheet(compact = window.innerWidth <= 740) {
     isMobile &&
     (compact ||
       (window.innerWidth > window.innerHeight && window.innerHeight <= 740))
+  );
+}
+
+export function useModalDialog(
+  dialog: RefObject<HTMLDialogElement | null>,
+  initialFocus: RefObject<HTMLElement | null>,
+  { preventScroll = false }: { preventScroll?: boolean } = {},
+) {
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    node.showModal();
+    initialFocus.current?.focus({ preventScroll });
+    return () => node.close();
+  }, [dialog, initialFocus, preventScroll]);
+}
+
+export function DialogCloseButton({
+  className,
+  label,
+  onClick,
+}: {
+  className: string;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={className}
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        aria-hidden="true"
+      >
+        <path d="m3 3 10 10M13 3 3 13" />
+      </svg>
+    </button>
   );
 }
 

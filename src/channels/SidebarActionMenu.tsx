@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
@@ -121,40 +122,20 @@ export function SidebarActionMenu({
   useLayoutEffect(() => {
     const box = dialog.current;
     if (!box) return;
-    const position = () => {
-      if (prefersActionSheet(compact)) {
-        box.style.removeProperty("left");
-        box.style.removeProperty("top");
-        return;
-      }
-      const element = anchor();
-      const rect = element?.getBoundingClientRect();
-      if (!rect) return;
-      const { width, height } = box.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const availableWidth = viewport?.width ?? window.innerWidth;
-      const availableHeight = viewport?.height ?? window.innerHeight;
-      const below = availableHeight - rect.bottom;
-      const top =
-        below >= height + 8 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - height - 4;
-      const left = element?.classList.contains("workspace-category__menu")
-        ? rect.right - width
-        : rect.left;
-      box.style.left = `${Math.max(8, Math.min(left, availableWidth - width - 8))}px`;
-      box.style.top = `${Math.max(8, Math.min(top, availableHeight - height - 8))}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(box);
-    window.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-      window.visualViewport?.removeEventListener("resize", position);
-    };
+    return observeAnchoredMenu(
+      box,
+      () => {
+        const element = anchor();
+        if (!element) return;
+        return {
+          element,
+          align: element.classList.contains("workspace-category__menu")
+            ? "right"
+            : "left",
+        };
+      },
+      { actionSheet: () => prefersActionSheet(compact) },
+    );
   }, [anchor, dialog, compact]);
   useLayoutEffect(() => {
     const box = dialog.current;

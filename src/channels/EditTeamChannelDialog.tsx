@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { StableActionLabel } from "../controls/StableActionLabel.tsx";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { isChannelAddress } from "./channel-address.ts";
@@ -206,24 +206,11 @@ export function EditTeamChannelDialog({
     >
       <header>
         <h2 id={id}>{text.edit}</h2>
-        <button
+        <DialogCloseButton
           className="directory-join-close"
-          type="button"
-          aria-label={labels.close}
+          label={labels.close}
           onClick={close}
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            aria-hidden="true"
-          >
-            <path d="m3 3 10 10M13 3 3 13" />
-          </svg>
-        </button>
+        />
       </header>
       <form
         noValidate

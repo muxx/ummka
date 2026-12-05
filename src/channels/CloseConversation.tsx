@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef } from "react";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { useId, useRef } from "react";
+import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { closeConversationCopy } from "./close-conversation-copy.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
@@ -50,12 +50,7 @@ export function CloseConversationPrompt({
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const modal = dialog.current;
-    modal?.showModal();
-    cancelButton.current?.focus({ preventScroll: true });
-    return () => modal?.close();
-  }, []);
+  useModalDialog(dialog, cancelButton, { preventScroll: true });
   function finish(run: () => void) {
     dialog.current?.close();
     run();

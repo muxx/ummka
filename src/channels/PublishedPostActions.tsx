@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -315,33 +316,16 @@ function ActionDialog({
     const row = anchor.closest<HTMLElement>("article");
     dismissed.current = false;
     modal.showModal();
-    function position() {
-      if (!modal) return;
-      if (prefersActionSheet()) {
-        modal.style.removeProperty("left");
-        modal.style.removeProperty("top");
-        return;
-      }
-      const rect = anchor.getBoundingClientRect();
-      const size = modal.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
-      const top =
-        below >= size.height + 8 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - size.height - 4;
-      modal.style.left = `${Math.max(8, Math.min(rect.right - size.width, window.innerWidth - size.width - 8))}px`;
-      modal.style.top = `${Math.max(8, Math.min(top, window.innerHeight - size.height - 8))}px`;
-    }
-    position();
+    const stopPositioning = observeAnchoredMenu(
+      modal,
+      () => ({ element: anchor, align: "right" }),
+      { actionSheet: prefersActionSheet },
+    );
     (action.current ?? saveAction.current)?.focus({ preventScroll: true });
-    const sizeObserver = new ResizeObserver(position);
-    sizeObserver.observe(modal);
-    window.addEventListener("resize", position);
     return () => {
       const wasDismissed = dismissed.current;
       dismissed.current = true;
-      sizeObserver.disconnect();
-      window.removeEventListener("resize", position);
+      stopPositioning();
       const ownedFocus =
         modal.contains(document.activeElement) ||
         document.activeElement === document.body;

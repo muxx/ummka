@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -297,26 +298,10 @@ export function CollectionChannelMenu({
     const menu = popover.current;
     const anchor = titleLabel.current;
     if (!menu || !anchor) return;
-    const position = () => {
-      const rect = anchor.getBoundingClientRect();
-      const { width, height } = menu.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
-      const top =
-        below >= height + 8 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - height - 4;
-      menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-      menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
-    };
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(anchor);
-    observer.observe(menu);
-    window.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-    };
+    return observeAnchoredMenu(menu, () => ({
+      element: anchor,
+      align: "left",
+    }));
   }, [showDialog, open]);
   useLayoutEffect(() => {
     if (!open) return;

@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
@@ -138,32 +139,13 @@ function BookmarkActions({
     if (!node) return;
     node.showModal();
     primary.current?.focus({ preventScroll: true });
-    function position() {
-      if (!node) return;
-      if (prefersActionSheet()) {
-        node.style.removeProperty("left");
-        node.style.removeProperty("top");
-        return;
-      }
-      const rect = owner.getBoundingClientRect(),
-        { width, height } = node.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom;
-      const top =
-        below >= height + 4 || below >= rect.top
-          ? rect.bottom + 4
-          : rect.top - height - 4;
-      node.style.left =
-        Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + "px";
-      node.style.top =
-        Math.max(8, Math.min(top, window.innerHeight - height - 8)) + "px";
-    }
-    position();
-    const observer = new ResizeObserver(position);
-    observer.observe(node);
-    window.addEventListener("resize", position);
+    const stopPositioning = observeAnchoredMenu(
+      node,
+      () => ({ element: owner, align: "left" }),
+      { actionSheet: prefersActionSheet, belowClearance: 4 },
+    );
     return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
+      stopPositioning();
       node.close();
     };
   }, [owner]);
