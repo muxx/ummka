@@ -902,8 +902,9 @@ dialog.search-query-editor[data-layout="screen"] {
     max(0px, 100% - 44px)
   );
   max-height: max(0px, 100% - 44px);
-  align-items: safe center;
-  overflow-y: auto;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
 }
 .search-drawer-heading-row {
   display: flex;
@@ -947,6 +948,18 @@ dialog.search-query-editor[data-layout="screen"] {
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.5;
+}
+.search-drawer-layer[data-short] .search-drawer-heading-row {
+  min-block-size: 0;
+  align-items: stretch;
+  padding-block: 0;
+}
+.search-drawer-layer[data-short] .search-drawer-heading {
+  overflow-y: auto;
+  padding-block: var(--search-heading-padding, 10px);
+}
+.search-drawer-layer[data-short] .pane-header-action {
+  align-self: center;
 }
 .channels-frame[data-mobile] .search-drawer-return {
   min-block-size: 44px;

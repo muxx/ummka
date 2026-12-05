@@ -1058,7 +1058,15 @@ export async function checkDesktopBack(port: string, server: string) {
   const originalFont = html.style.fontSize;
   try {
     html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
-    for (const height of [260, 170, 260]) {
+    const channelHeader = info.closest("header");
+    if (!channelHeader)
+      throw Error("Missing channel header above wide results");
+    const tightHeight = Math.ceil(
+      channelHeader.getBoundingClientRect().bottom -
+        frame.getBoundingClientRect().top +
+        88,
+    );
+    for (const height of [260, tightHeight, 170, 260]) {
       frame.style.height = height + "px";
       await waitFor(() => {
         const box = info.getBoundingClientRect();
@@ -1066,7 +1074,7 @@ export async function checkDesktopBack(port: string, server: string) {
           box.left + box.width / 2,
           box.top + box.height / 2,
         );
-        const exposed = height === 260;
+        const exposed = height !== 170;
         if (
           layer.clientWidth < 900 ||
           !channel.closest("[inert]") ||
@@ -1076,6 +1084,21 @@ export async function checkDesktopBack(port: string, server: string) {
           throw Error(
             `The short wide drawer did not preserve the exposed channel controls at ${height}px`,
           );
+        for (const action of layer.querySelectorAll<HTMLButtonElement>(
+          ".search-drawer-heading-row > button",
+        )) {
+          const box = action.getBoundingClientRect();
+          for (const y of [box.top + 1, box.bottom - 1]) {
+            if (
+              !action.contains(
+                document.elementFromPoint(box.left + box.width / 2, y),
+              )
+            )
+              throw Error(
+                `The drawer clipped ${action.ariaLabel} at height ${height}px`,
+              );
+          }
+        }
       });
     }
   } finally {
