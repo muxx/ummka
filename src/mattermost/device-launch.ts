@@ -13,11 +13,12 @@ type DeviceLaunch =
 
 export async function getDeviceLaunchContext(
   onInstallation?: (serverUrl: string | null, installations: string[]) => void,
+  readLogin = getCurrentAccountId,
 ): Promise<DeviceLaunch> {
   const { installations, selected } = await readInstallationSelection();
   onInstallation?.(selected, installations);
   if (selected === null) return { status: "first_launch" };
-  const userId = await getCurrentAccountId(selected);
+  const userId = await readLogin(selected);
   return userId === null
     ? { status: "sign_in_required", serverUrl: selected, installations }
     : { status: "ready", serverUrl: selected, userId, installations };

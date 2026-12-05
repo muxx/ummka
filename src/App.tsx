@@ -139,11 +139,10 @@ function EntryRoute({
     let active = true;
     let preparation: ReturnType<typeof prepareAccountConnection> | undefined;
     getDeviceLaunchContext((serverUrl, installations) => {
-      if (active) {
-        accounts?.reconcile(installations, serverUrl);
-        setPreparingServer(serverUrl);
-      }
-    }).then(
+      if (!active) throw new DOMException("Launch superseded", "AbortError");
+      accounts?.reconcile(installations, serverUrl);
+      setPreparingServer(serverUrl);
+    }, accounts?.readLogin).then(
       (result) => {
         if (!active) return;
         if (result.status === "ready") {

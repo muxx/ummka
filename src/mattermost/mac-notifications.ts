@@ -62,7 +62,7 @@ function observeAccount(
   publish: (value: DesktopUnread) => void,
   reading: Reading,
   authorize: () => Promise<boolean>,
-  bannerTitle: (title: string, siteName: string) => string,
+  bannerTitle: (title: string, siteName: string) => string | Promise<void>,
   updateCenter: UpdateCenter,
 ) {
   const owner = new AbortController();
@@ -264,6 +264,7 @@ function observeAccount(
             return { status: "not_sent", reason: "already_read" };
         }
         signal.throwIfAborted();
+        let discovering: Promise<void> | undefined;
         delivered = await updateCenter<Receipt | "verify-read">(async () => {
           if (signal.aborted || cleared(content, post.cleared))
             return { status: "not_sent", reason: "withdrawn" };
@@ -284,11 +285,16 @@ function observeAccount(
                   ? "thread_is_open"
                   : "channel_is_open",
             };
+          const title = bannerTitle(content.title, content.siteName);
+          if (typeof title !== "string") {
+            discovering = title;
+            return "verify-read" as const;
+          }
           const accepted = await invoke<boolean>("post_mac_notification", {
             rid: account.connection.rid,
             notice: {
               ...content,
-              title: bannerTitle(content.title, content.siteName),
+              title,
             },
           });
           acceptedByCenter = accepted;
@@ -301,6 +307,7 @@ function observeAccount(
             ? { status: "success" }
             : { status: "error", reason: "notification_api" };
         });
+        if (discovering) await discovering;
       } while (delivered === "verify-read");
       if (
         delivered.status === "success" &&
@@ -595,7 +602,7 @@ export function macNotifications(locale: EntryLanguage) {
       });
   }
   const listener: AccountEventListener = {
-    opened(account, signedInServers) {
+    opened(account, loginCount) {
       void authorize();
       const session = observeAccount(
         account,
@@ -610,7 +617,9 @@ export function macNotifications(locale: EntryLanguage) {
           focused.reading(address),
         authorize,
         (title, siteName) => {
-          if (signedInServers.size <= 1) return title;
+          const count = loginCount();
+          if (typeof count !== "number") return count;
+          if (count <= 1) return title;
           const name = siteName?.trim();
           const server = new URL(account.serverUrl);
           const label =
