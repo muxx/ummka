@@ -164,9 +164,10 @@ export async function driveAndroidMedia(
   accept: boolean,
   expiresAt: number,
 ) {
-  const remainingAtDispatch = expiresAt - Date.now() - mediaResponseMargin;
-  const deadline =
-    performance.now() + Math.min(mediaDriverTimeout, remainingAtDispatch);
+  const deadline = Math.min(
+    performance.now() + mediaDriverTimeout,
+    expiresAt - mediaResponseMargin,
+  );
   const within = async (limit: number, ...args: string[]) => {
     const remaining = Math.min(limit, Math.floor(deadline - performance.now()));
     assert(remaining > 0, `Android ${media} picker deadline expired`);

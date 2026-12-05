@@ -17,7 +17,8 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
   });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
   let elapsed = 0;
-  t.mock.method(Date, "now", () => elapsed);
+  // The guest wall clock leads the host. Native deadlines use only the host monotonic sample.
+  t.mock.method(Date, "now", () => 1_800_000_000_000 + elapsed + 10_000);
   t.mock.method(performance, "now", () => elapsed);
   function advance(ms: number) {
     elapsed += ms;
@@ -79,10 +80,15 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
       return "";
     },
   };
-  await androidMediaPickerStep("gallery", "selection", (expiresAt) => {
-    advance(10_000);
-    return driveAndroidMedia(adb, "fixture", "gallery", true, expiresAt);
-  });
+  await androidMediaPickerStep(
+    "gallery",
+    "selection",
+    performance.now(),
+    (expiresAt) => {
+      advance(10_000);
+      return driveAndroidMedia(adb, "fixture", "gallery", true, expiresAt);
+    },
+  );
   assert.equal(taps, 4);
   assert.equal(elapsed, 117_000);
 
@@ -99,22 +105,50 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
       "fixture",
       "gallery",
       true,
-      Date.now() + mediaSelectionTimeout,
+      performance.now() + mediaSelectionTimeout,
     ),
     /Android gallery picker deadline expired/u,
   );
   assert.equal(commands, 1);
+  const hostSample = performance.now();
+  await assert.rejects(
+    androidMediaPickerStep(
+      "gallery",
+      "selection",
+      hostSample,
+      async (expiresAt) => {
+        // The guest is ahead and the host receives the delayed request after its input cutoff.
+        advance(mediaDriverTimeout + 1);
+        await driveAndroidMedia(
+          {
+            within: async () => assert.fail("Expired picker sent native input"),
+          },
+          "fixture",
+          "gallery",
+          true,
+          expiresAt,
+        );
+      },
+    ),
+    /Android gallery picker deadline expired/u,
+  );
   for (const media of ["gallery", "camera"] as const) {
     const result = new Promise<string>((resolve) =>
       setTimeout(() => resolve(media), 35_000),
     );
-    const selected = androidMediaPickerStep(media, "selection", () => result);
+    const selected = androidMediaPickerStep(
+      media,
+      "selection",
+      performance.now(),
+      () => result,
+    );
     t.mock.timers.tick(35_000);
     assert.equal(await selected, media);
     const failed = assert.rejects(
       androidMediaPickerStep(
         media,
         "selection",
+        performance.now(),
         () => new Promise<never>(() => {}),
       ),
       {
@@ -169,7 +203,7 @@ test("a stalled focus or UI read identifies the picker state and enforces its lo
       "fixture",
       "gallery",
       true,
-      Date.now() + mediaSelectionTimeout,
+      performance.now() + mediaSelectionTimeout,
     );
     const reason =
       stage === "focus"

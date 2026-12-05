@@ -3666,6 +3666,12 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
+    if (step === "composer-media-clock") {
+      res
+        .writeHead(200, { "Cache-Control": "no-store" })
+        .end(String(Math.floor(performance.now())));
+      return;
+    }
     const pointerStep = fullscreenPointerSteps.find((name) => name === step);
     if (pointerStep) {
       try {

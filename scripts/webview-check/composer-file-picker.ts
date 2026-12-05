@@ -10,7 +10,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
-import { androidMediaPickerStep } from "./fixture-step.ts";
+import { androidMediaPickerStep, fixtureDeadline } from "./fixture-step.ts";
 import { systemRoot } from "./link-examples.ts";
 
 const place = { channelId: "c".repeat(26) };
@@ -191,6 +191,40 @@ export async function checkSystemPaste(
   );
 }
 
+async function driveComposerMedia(
+  control: Awaited<ReturnType<typeof openNativeRestConnection>>,
+  media: "gallery" | "camera",
+  action: "selection" | "back",
+) {
+  const ping = control.basePath + "/api/v4/system/ping";
+  const hostStart = await fixtureDeadline(
+    "android-media-clock",
+    async () => {
+      const clock = await control.fetchApi(ping + "?step=composer-media-clock");
+      const value = Number(await clock.text());
+      check(
+        clock.status === 200 && Number.isSafeInteger(value) && value > 0,
+        "Invalid Android fixture clock",
+      );
+      return value;
+    },
+    5_000,
+  );
+  const step =
+    action === "selection" ? "composer-media-select" : "composer-media-back";
+  const result = await androidMediaPickerStep(
+    media,
+    action,
+    hostStart,
+    (expiresAt) =>
+      control.fetchApi(
+        `${ping}?step=${step}&case=${media}&expiresAt=${expiresAt}`,
+      ),
+  );
+  if (result.status !== 204)
+    throw Error(`Android ${media} ${action} failed: ${await result.text()}`);
+}
+
 async function acceptAndroidMedia(
   field: HTMLTextAreaElement,
   port: string,
@@ -208,16 +242,7 @@ async function acceptAndroidMedia(
     ui.getByRole<HTMLButtonElement>("button", {
       name: media === "gallery" ? "Open gallery" : "Take a photo",
     }).focus();
-    const response = await androidMediaPickerStep(
-      media,
-      "selection",
-      (expiresAt) =>
-        control.fetchApi(
-          `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}&expiresAt=${expiresAt}`,
-        ),
-    );
-    if (response.status !== 204)
-      throw Error(`System media selection failed: ${await response.text()}`);
+    await driveComposerMedia(control, media, "selection");
     const rows = await waitFor(
       () => {
         const uploaded = ui
@@ -326,16 +351,7 @@ export async function checkChannelFilePicker(
           name: label,
         });
         button.focus();
-        const response = await androidMediaPickerStep(
-          media,
-          "back",
-          (expiresAt) =>
-            control.fetchApi(
-              `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}&expiresAt=${expiresAt}`,
-            ),
-        );
-        if (response.status !== 204)
-          throw Error(`Android media Back failed: ${await response.text()}`);
+        await driveComposerMedia(control, media, "back");
         await waitFor(
           () =>
             check(

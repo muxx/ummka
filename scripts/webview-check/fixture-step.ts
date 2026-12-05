@@ -60,11 +60,12 @@ export function androidFixtureStep<T>(
 export function androidMediaPickerStep<T>(
   media: "gallery" | "camera",
   action: "back" | "selection",
+  hostStart: number,
   operation: (expiresAt: number) => Promise<T>,
 ) {
   const timeout = action === "back" ? mediaBackTimeout : mediaSelectionTimeout;
-  // The disposable emulator and its host use Unix time to carry the cutoff across HTTP.
-  const expiresAt = Date.now() + timeout;
+  // The host sampled its own monotonic clock before this WebView timer starts.
+  const expiresAt = hostStart + timeout;
   return fixtureStep(
     `android-${media}-${action}`,
     () => operation(expiresAt),
