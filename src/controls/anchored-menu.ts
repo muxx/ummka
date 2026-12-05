@@ -57,10 +57,15 @@ export function observeAnchoredMenu(
     );
     const maxWidth = Math.max(0, availableWidth - 2 * edge);
     const maxHeight = availableHeight - 2 * verticalEdge;
+    const short = maxHeight <= 80;
+    const focused =
+      short && menu.getAttribute(compactAttribute) !== "short"
+        ? document.activeElement
+        : null;
     menu.style.setProperty("--anchored-menu-max-width", `${maxWidth}px`);
     menu.style.setProperty("--anchored-menu-max-height", `${maxHeight}px`);
     if (maxWidth <= 200 || maxHeight <= 144)
-      menu.setAttribute(compactAttribute, maxHeight <= 80 ? "short" : "");
+      menu.setAttribute(compactAttribute, short ? "short" : "");
     else menu.removeAttribute(compactAttribute);
     const { width, height } = menu.getBoundingClientRect();
     const below = bottom - rect.bottom;
@@ -71,6 +76,12 @@ export function observeAnchoredMenu(
     const x = anchor.align === "right" ? rect.right - width : rect.left;
     menu.style.left = `${Math.max(left + edge, Math.min(x, right - width - edge))}px`;
     menu.style.top = `${Math.max(top + verticalEdge, Math.min(y, bottom - height - verticalEdge))}px`;
+    if (focused && menu.contains(focused) && !focused.getClientRects().length)
+      menu
+        .querySelector<HTMLButtonElement>(
+          ".anchored-menu__heading > button:enabled",
+        )
+        ?.focus({ preventScroll: true });
   }
   position();
   const observer = new ResizeObserver((entries) => {

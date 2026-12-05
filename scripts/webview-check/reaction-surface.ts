@@ -1129,6 +1129,46 @@ try {
         await viewport(400, 250, true);
         await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
         await visibleAtZoom("when reducing the height to 250px", 8);
+        await viewport(400, 450, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("before focusing the subtitle");
+        const subtitle = `${menuSelector} .anchored-menu__heading small`;
+        for (let step = 0; step < 8; step++) {
+          if (
+            await evaluate(
+              (selector) =>
+                document.activeElement === document.querySelector(selector),
+              subtitle,
+            )
+          )
+            break;
+          await key("Tab", true);
+        }
+        assert.ok(
+          await evaluate(
+            (selector) =>
+              document.activeElement === document.querySelector(selector),
+            subtitle,
+          ),
+          "the clipped Rename subtitle can receive keyboard focus",
+        );
+        await viewport(400, 250, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const menu = document.querySelector(selector);
+              const back = menu?.querySelector(
+                ".anchored-menu__heading > button:first-of-type",
+              );
+              if (!back || document.activeElement !== back) return false;
+              const { x, y, width, height } = back.getBoundingClientRect();
+              return back.contains(
+                document.elementFromPoint(x + width / 2, y + height / 2),
+              );
+            }, menuSelector),
+          "visible Back focus after the short Rename layout hides its subtitle",
+        );
       }
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
       if (menu === "channel") {
