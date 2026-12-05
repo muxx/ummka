@@ -602,6 +602,69 @@ try {
       `${theme} ${input} at 900px: quick reactions in More and expanded opener fill ${opened.hit[4]}`,
     );
   };
+  const moreDialog = ".post-actions-dialog[open]";
+  const checkZoomedMore = async (label: string) => {
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const viewport = window.visualViewport;
+          const node = document.querySelector(selector);
+          const menu = node?.getBoundingClientRect();
+          if (viewport?.scale !== 4 || !menu) return false;
+          const right = viewport.offsetLeft + viewport.width;
+          const bottom = viewport.offsetTop + viewport.height;
+          return (
+            menu.left >= viewport.offsetLeft + 7 &&
+            menu.top >= viewport.offsetTop + 7 &&
+            menu.right <= right - 7 &&
+            menu.bottom <= bottom - 7
+          );
+        }, moreDialog),
+      `${label} More fits the visual viewport at 4×`,
+    );
+    const scrolled = await evaluate((selector) => {
+      const menu = document.querySelector(selector);
+      const close = menu?.querySelector(
+        '.post-actions-heading button[aria-label="Close"]',
+      );
+      const lastAction = menu?.querySelector(
+        ".post-actions-options > button:last-of-type",
+      );
+      const scrollArea = menu?.querySelector(".modal-scroll");
+      if (!menu || !close || !lastAction || !scrollArea) return null;
+      const topBeforeScroll = lastAction.getBoundingClientRect().top;
+      lastAction.scrollIntoView({ block: "end" });
+      const bounds = menu.getBoundingClientRect();
+      const action = lastAction.getBoundingClientRect();
+      const scrollBounds = scrollArea.getBoundingClientRect();
+      const button = close.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        button.left + button.width / 2,
+        button.top + button.height / 2,
+      );
+      return {
+        fitsWidth: scrollArea.scrollWidth <= scrollArea.clientWidth + 1,
+        lastActionVisible:
+          scrollArea.scrollTop > 0 &&
+          action.top < topBeforeScroll &&
+          action.top >= scrollBounds.top &&
+          action.bottom <= scrollBounds.bottom + 1,
+        closeReachable:
+          button.top >= bounds.top &&
+          button.left >= bounds.left &&
+          button.right <= bounds.right &&
+          button.bottom <= bounds.bottom &&
+          close.contains(hit),
+      };
+    }, moreDialog);
+    assert.deepEqual(
+      scrolled,
+      { fitsWidth: true, lastActionVisible: true, closeReachable: true },
+      `${label} More scrolls to the last action with Close reachable at 4×`,
+    );
+    console.log(`${label} More: actions scroll and Close stays visible at 4×`);
+  };
   const away = { x: 1170, y: 1 };
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
     tones,
@@ -789,6 +852,40 @@ try {
     await checkWideMore("touch", theme);
   }
   if (androidVite) {
+    for (const [input, width, height] of [
+      ["mouse", 650, 750],
+      ["mouse", 400, 450],
+      ["touch", 650, 750],
+      ["touch", 400, 450],
+    ] as const) {
+      await viewport(900, 1000, true);
+      await cdp("Emulation.setTouchEmulationEnabled", {
+        enabled: input === "touch",
+        maxTouchPoints: 1,
+      });
+      await load("light");
+      const source = tool(channel, ".timeline-post-actions");
+      if (input === "mouse") {
+        const message = await waitFor(() => point(`${channel} p`), "message");
+        await move(message);
+      }
+      const opener = await waitFor(() => point(source), `${input} More opener`);
+      if (input === "mouse") {
+        await button(opener, "mousePressed");
+        await button(opener, "mouseReleased");
+      } else {
+        await touch("touchStart", [opener]);
+        await touch("touchEnd", []);
+      }
+      await waitFor(() => point(moreDialog), "desktop More");
+      await viewport(width, height, true);
+      await checkZoomedMore(`Desktop ${input} at ${width} × ${height}`);
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 1,
+    });
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
@@ -801,59 +898,7 @@ try {
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
     await waitFor(() => point(dialog), "Android More");
     await viewport(900, 750, true);
-    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
-    await waitFor(
-      () =>
-        evaluate((selector) => {
-          const viewport = window.visualViewport;
-          const node = document.querySelector(selector);
-          const menu = node?.getBoundingClientRect();
-          const close = node
-            ?.querySelector('.post-actions-heading button[aria-label="Close"]')
-            ?.getBoundingClientRect();
-          if (viewport?.scale !== 4 || !menu || !close) return false;
-          const right = viewport.offsetLeft + viewport.width;
-          const bottom = viewport.offsetTop + viewport.height;
-          return (
-            menu.left >= viewport.offsetLeft + 7 &&
-            menu.top >= viewport.offsetTop + 7 &&
-            menu.right <= right - 7 &&
-            menu.bottom <= bottom - 7 &&
-            close.right <= right - 7
-          );
-        }, dialog),
-      "More and its close button fit the visual viewport at 4×",
-    );
-    const scrolled = await evaluate((selector) => {
-      const menu = document.querySelector(selector);
-      const close = menu?.querySelector(
-        '.post-actions-heading button[aria-label="Close"]',
-      );
-      const lastAction = menu?.querySelector(
-        ".post-actions-options > button:last-of-type",
-      );
-      if (!menu || !close || !lastAction) return null;
-      const topBeforeScroll = lastAction.getBoundingClientRect().top;
-      lastAction.scrollIntoView({ block: "end" });
-      const bounds = menu.getBoundingClientRect();
-      const action = lastAction.getBoundingClientRect();
-      const button = close.getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        button.left + button.width / 2,
-        button.top + button.height / 2,
-      );
-      return {
-        lastActionVisible:
-          action.top < topBeforeScroll && action.bottom <= bounds.bottom,
-        closeReachable: button.top >= bounds.top && close.contains(hit),
-      };
-    }, dialog);
-    assert.deepEqual(
-      scrolled,
-      { lastActionVisible: true, closeReachable: true },
-      "The last action scrolls into view while Close remains reachable",
-    );
-    console.log("Android More: actions scroll and Close stays visible at 4×");
+    await checkZoomedMore("Android");
     await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     await viewport(390, 800, true);
     await waitFor(
