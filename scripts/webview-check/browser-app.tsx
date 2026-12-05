@@ -14,6 +14,10 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import {
+  mediaFilesTimeout,
+  mediaWorkspaceTimeout,
+} from "../native-http/android-media-timing.ts";
+import {
   checkFirstTeamChoice,
   openChannelNavigation,
 } from "./account-team-window.tsx";
@@ -226,8 +230,10 @@ async function checkThreadReply(
     { timeout: 10_000 },
   );
   if (isAndroid) await checkAndroidMentionSelection(field);
-  await fixtureStep("thread-file-picker", () =>
-    checkThreadFilePicker(field, server, controlPort),
+  await fixtureStep(
+    "thread-file-picker",
+    () => checkThreadFilePicker(field, server, controlPort),
+    isAndroid ? mediaFilesTimeout : undefined,
   );
   await fixtureStep("own-published-reply", () =>
     checkOwnPublishedReply(pane, field, server),
@@ -374,8 +380,10 @@ async function checkBrowserWorkspace(
   } finally {
     await delivery.close();
   }
-  await fixtureStep("channel-file-picker", () =>
-    checkChannelFilePicker(townDraft, server, controlPort),
+  await fixtureStep(
+    "channel-file-picker",
+    () => checkChannelFilePicker(townDraft, server, controlPort),
+    isAndroid ? mediaFilesTimeout : undefined,
   );
   flushSync(() =>
     fireEvent.input(townDraft, {
@@ -964,6 +972,8 @@ export async function checkBrowserApp(server: string, controlPort: string) {
     const { townActions, townDraft } = await fixtureStep(
       "browser-workspace",
       () => checkBrowserWorkspace(host, server, controlPort),
+      // Android opens system media activities before the remaining workspace checks.
+      isAndroid ? mediaWorkspaceTimeout : undefined,
     );
     // This journey drives the native Back button across a sequence of screens.
     await fixtureStep(
@@ -971,8 +981,10 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       () => verifyWorkspaceBack(host, controlPort, townActions, townDraft),
       90_000,
     );
-    await fixtureStep("browser-thread-reply", () =>
-      checkThreadReply(host, townActions, townDraft, server, controlPort),
+    await fixtureStep(
+      "browser-thread-reply",
+      () => checkThreadReply(host, townActions, townDraft, server, controlPort),
+      isAndroid ? mediaWorkspaceTimeout : undefined,
     );
     await fixtureStep("browser-search-and-channels", () =>
       checkBrowserSearchAndChannels(host, server, controlPort, townDraft),

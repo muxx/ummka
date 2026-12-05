@@ -1,7 +1,9 @@
-include ':app'
+def companionOnly = providers.gradleProperty('ummkaCompanionOnly').orNull == 'true'
+if (!companionOnly) {
+    include ':app'
+    apply from: 'tauri.settings.gradle'
+}
 
-apply from: 'tauri.settings.gradle'
-
-if (providers.gradleProperty('ummkaNativeHttpCheck').orNull == 'true') {
+if (companionOnly || providers.gradleProperty('ummkaNativeHttpCheck').orNull == 'true') {
     include ':viewer-check'
 }

@@ -3666,6 +3666,12 @@ export function webviewServers(
     const url = new URL(req.url ?? "/", "https://localhost");
     assert.equal(url.pathname, "/api/v4/system/ping");
     const step = url.searchParams.get("step");
+    if (step === "composer-media-clock") {
+      res
+        .writeHead(200, { "Cache-Control": "no-store" })
+        .end(String(Math.floor(performance.now())));
+      return;
+    }
     const pointerStep = fullscreenPointerSteps.find((name) => name === step);
     if (pointerStep) {
       try {
@@ -3788,7 +3794,9 @@ export function webviewServers(
         return true;
       } catch (error) {
         console.error(`Native input failed at ${marker}:`, error);
-        res.writeHead(500).end();
+        res
+          .writeHead(500)
+          .end(error instanceof Error ? error.message : String(error));
         return false;
       }
     }
@@ -3942,7 +3950,13 @@ export function webviewServers(
     ) {
       const drive = driveAndroidMedia;
       assert(drive && (name === "gallery" || name === "camera"));
-      if (!(await press(() => drive(name, step === "composer-media-select"))))
+      const expiresAt = Number(url.searchParams.get("expiresAt"));
+      assert(Number.isSafeInteger(expiresAt) && expiresAt > 0);
+      if (
+        !(await press(() =>
+          drive(name, step === "composer-media-select", expiresAt),
+        ))
+      )
         return;
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();

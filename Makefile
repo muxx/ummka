@@ -70,6 +70,7 @@ check-android-package:
 check-android-unit:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx
 	node --test scripts/native-http/*.test.ts
+	cd src-tauri/gen/android && ./gradlew -PummkaCompanionOnly=true :viewer-check:testDebugUnitTest --max-workers=2
 
 check-android-http: check-android-unit
 	npm run test:native-http -- android

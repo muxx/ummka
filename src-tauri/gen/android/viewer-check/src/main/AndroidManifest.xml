@@ -18,5 +18,6 @@
         </activity-alias>
         <receiver android:name=".GrantCheck" android:exported="true"/>
     </application>
+    <instrumentation android:name=".GalleryLimitCheck" android:targetPackage="io.github.muxx.ummka.viewercheck" />
     <instrumentation android:name=".ViewerAutomation" android:targetPackage="io.github.muxx.ummka.viewercheck" />
 </manifest>

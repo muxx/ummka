@@ -222,6 +222,24 @@ test("a progressing full Android run can finish past the old 180-second limit", 
   );
 });
 
+test("the launcher permits a slow system gallery then resumes the ordinary idle deadline", async (t) => {
+  assert.equal(
+    await runBrowserTimeline(t, [
+      [50_000, trace("started channel-mention-picker")],
+      [105_000, trace("started channel-file-picker")],
+      [115_000, trace("started android-gallery-back")],
+      [147_000, trace("completed android-gallery-back")],
+      [150_000, trace("started android-camera-back")],
+      [188_000, trace("completed android-camera-back")],
+      [192_000, trace("started android-gallery-selection")],
+      [299_000, trace("completed android-gallery-selection")],
+      [342_000, trace("completed channel-file-picker")],
+      [350_000, "UMMKA_WEBVIEW_CHECK browser-checked"],
+    ]),
+    "125",
+  );
+});
+
 test("replaying the same Android phases cannot renew the deadline", async (t) => {
   await assert.rejects(
     runBrowserTimeline(t, [

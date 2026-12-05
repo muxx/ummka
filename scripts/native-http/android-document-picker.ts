@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Adb = (...args: string[]) => Promise<string>;
+import {
+  mediaControlTimeout,
+  mediaDriverTimeout,
+  mediaFocusTimeout,
+  mediaResponseMargin,
+} from "./android-media-timing.ts";
+
+import type { TimedAdb } from "./android-webview.ts";
+
 const documents = /package="[^"]*\.documentsui"/iu;
 
-function nodeCenter(
-  xml: string,
-  matches: (node: string) => boolean,
-  index = 0,
-) {
+function nodeCenter(xml: string, matches: (node: string) => boolean) {
   for (const node of xml.match(/<node\b[^>]*>/gu) ?? []) {
-    if (!matches(node) || index-- > 0) continue;
+    if (!matches(node)) continue;
     const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(node);
     if (bounds) {
       const [left, top, right, bottom] = bounds.slice(1).map(Number) as [
@@ -31,25 +35,40 @@ function nodeCenter(
 const camera = /package="com.android.camera2"/u;
 const gallery = /package="[^"]*providers\.media[^"]*"/u;
 
-export function mediaControls(adb: Adb) {
-  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
-  async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = Date.now() + 16_000;
-    let last = "";
-    while (Date.now() < deadline) {
-      last = await ui();
-      if (match(last)) return last;
-      await delay(100);
+async function waitForPickerState(
+  label: string,
+  timeout: number,
+  read: (remaining: number) => Promise<string>,
+  match: (value: string) => boolean,
+) {
+  const end = performance.now() + timeout;
+  for (;;) {
+    const remaining = Math.floor(end - performance.now());
+    if (remaining <= 0) break;
+    let value: string;
+    try {
+      value = await read(remaining);
+    } catch (error) {
+      throw Error(`Android picker waiting for ${label}: ${error}`, {
+        cause: error,
+      });
     }
-    const controls = [
-      ...new Set(
-        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
-      ),
-    ];
-    throw Error(
-      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
-    );
+    if (performance.now() >= end) break;
+    if (match(value)) return value;
+    await delay(100);
   }
+  throw Error(`Android picker timed out waiting for ${label}`);
+}
+
+function mediaControls(adb: TimedAdb) {
+  const waitUi = (match: (xml: string) => boolean, label: string) =>
+    waitForPickerState(
+      label,
+      mediaControlTimeout,
+      (remaining) =>
+        adb.within(remaining, "exec-out", "uiautomator", "dump", "/dev/tty"),
+      match,
+    );
   async function tapSystem(owner: RegExp, target: RegExp, label: string) {
     const matches = (node: string) => owner.test(node) && target.test(node);
     const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
@@ -57,42 +76,94 @@ export function mediaControls(adb: Adb) {
     assert(at);
     await adb("shell", "input", "tap", ...at);
   }
-  async function chooseMedia(media: "gallery" | "camera", multiple: boolean) {
+  async function chooseMedia(
+    media: "gallery" | "camera",
+    multipleDeadline?: number,
+  ) {
     if (media === "gallery") {
       await tapSystem(
         gallery,
         /content-desc="Photo taken/iu,
         "seeded gallery photo",
       );
-      if (multiple) {
+      if (multipleDeadline !== undefined) {
         await tapSystem(
           gallery,
-          /content-desc="Video/iu,
+          /content-desc="Video taken/iu,
           "seeded gallery video",
         );
+        const selected = (node: string) => node.includes('selected="true"');
         const photo = (node: string) =>
           gallery.test(node) && /content-desc="Photo taken/iu.test(node);
+        const video = (node: string) =>
+          gallery.test(node) && /content-desc="Video taken/iu.test(node);
+        const thirdPhoto = (node: string) => photo(node) && !selected(node);
+        const selectedPair = (xml: string) =>
+          !!nodeCenter(xml, (node) => photo(node) && selected(node)) &&
+          !!nodeCenter(xml, (node) => video(node) && selected(node));
         const xml = await waitUi(
-          (value) => !!nodeCenter(value, photo, 1),
-          "third eligible item",
+          (value) => selectedPair(value) && !!nodeCenter(value, thirdPhoto),
+          "selected photo and video and one more eligible photo",
         );
-        const third = nodeCenter(xml, photo, 1);
+        const third = nodeCenter(xml, thirdPhoto);
         assert(third);
-        await adb("shell", "input", "tap", ...third);
-        const afterThird = await ui();
+        // /proc/uptime and Android elapsedRealtime both measure time since boot, including sleep.
+        // Subtract the completed clock round trip before handing the input cutoff to the device.
+        const end = Math.min(
+          multipleDeadline,
+          performance.now() + mediaControlTimeout,
+        );
+        const uptime = await adb.within(
+          mediaControlTimeout,
+          "shell",
+          "cat",
+          "/proc/uptime",
+        );
+        const bootMillis = Number(uptime.trim().split(/\s+/u)[0]) * 1000;
+        const remaining = Math.floor(end - performance.now());
+        assert(
+          Number.isFinite(bootMillis) && bootMillis > 0 && remaining > 0,
+          "Expired gallery instrumentation clock",
+        );
+        const acknowledgment = await adb.within(
+          remaining,
+          "shell",
+          "am",
+          "instrument",
+          "-w",
+          "-e",
+          "x",
+          third[0],
+          "-e",
+          "y",
+          third[1],
+          "-e",
+          "cutoff",
+          String(Math.floor(bootMillis) + remaining),
+          "io.github.muxx.ummka.viewercheck/.GalleryLimitCheck",
+        );
         assert.match(
-          afterThird,
-          /(?:text|content-desc)="[^"]*(?:Add|selected)[^"]*2[^"]*"/iu,
-          "Gallery must cap the system selection at the two remaining slots: " +
-            (afterThird.match(/(?:text|content-desc)="[^"]+"/gu) ?? []).join(
-              ", ",
-            ),
+          acknowledgment,
+          /^INSTRUMENTATION_RESULT: galleryLimit=observed\r?$/mu,
+          "Missing capacity notice after the third gallery tap: " +
+            acknowledgment,
         );
-        await tapSystem(
-          gallery,
-          /text="(?:add|select|done)(?:[^"]*)?"|:id\/(?:button_add|button_positive|action_add)"/iu,
-          "confirm gallery selection",
+        assert.match(acknowledgment, /^INSTRUMENTATION_CODE: -1\r?$/mu);
+        const addTwo = (node: string) =>
+          gallery.test(node) &&
+          node.includes(':id/button_add"') &&
+          node.includes('text="Add (2)"');
+        const final = await waitUi(
+          (value) =>
+            selectedPair(value) &&
+            !!nodeCenter(value, thirdPhoto) &&
+            !value.includes(':id/snackbar_text"') &&
+            !!nodeCenter(value, addTwo),
+          "two selected media and the Add (2) button after tapping a third item",
         );
+        const confirm = nodeCenter(final, addTwo);
+        assert(confirm);
+        await adb("shell", "input", "tap", ...confirm);
       }
       return;
     }
@@ -110,8 +181,73 @@ export function mediaControls(adb: Adb) {
   return { waitUi, chooseMedia };
 }
 
+export async function driveAndroidMedia(
+  adb: Pick<TimedAdb, "within">,
+  app: string,
+  media: "gallery" | "camera",
+  accept: boolean,
+  expiresAt: number,
+) {
+  const deadline = Math.min(
+    performance.now() + mediaDriverTimeout,
+    expiresAt - mediaResponseMargin,
+  );
+  const within = async (limit: number, ...args: string[]) => {
+    const remaining = Math.min(limit, Math.floor(deadline - performance.now()));
+    assert(remaining > 0, `Android ${media} picker deadline expired`);
+    const value = await adb.within(remaining, ...args);
+    assert(
+      performance.now() < deadline,
+      `Android ${media} picker deadline expired`,
+    );
+    return value;
+  };
+  const input = Object.assign(
+    (...args: string[]) => within(mediaDriverTimeout, ...args),
+    { within },
+  );
+  if (accept && media === "gallery")
+    await input(
+      "shell",
+      "am",
+      "broadcast",
+      "-n",
+      app + "/muxx.ummka.DocumentPickerSignal",
+      "-a",
+      "ummka.fixture.DOCUMENTS_SEED",
+    );
+  if (media === "camera")
+    await input(
+      "shell",
+      "pm",
+      "grant",
+      "com.android.camera2",
+      "android.permission.CAMERA",
+    );
+  async function waitForFocus(owner: string) {
+    await waitForPickerState(
+      `${media} focus on ${owner}`,
+      mediaFocusTimeout,
+      (remaining) => input.within(remaining, "shell", "dumpsys", "window"),
+      (window) =>
+        window
+          .split("\n")
+          .some(
+            (line) => line.includes("mCurrentFocus=") && line.includes(owner),
+          ),
+    );
+  }
+  await input("shell", "input", "keyevent", "KEYCODE_ENTER");
+  await waitForFocus(
+    media === "camera" ? "com.android.camera2" : "providers.media",
+  );
+  if (accept) await mediaControls(input).chooseMedia(media, deadline);
+  else await input("shell", "input", "keyevent", "KEYCODE_BACK");
+  await waitForFocus(app);
+}
+
 export async function checkDocumentPicker(
-  adb: Adb,
+  adb: TimedAdb,
   component: string,
   pid: string,
 ) {
@@ -231,9 +367,9 @@ export async function checkDocumentPicker(
       await adb("shell", "input", "keyevent", "KEYCODE_BACK");
     }
     await waitStage("select-photo");
-    await chooseMedia("gallery", false);
+    await chooseMedia("gallery");
     await waitStage("take-photo");
-    await chooseMedia("camera", false);
+    await chooseMedia("camera");
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(

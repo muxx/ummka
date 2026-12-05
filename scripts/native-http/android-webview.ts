@@ -9,8 +9,12 @@ import {
 import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
 import {
   checkDocumentPicker,
-  mediaControls,
+  driveAndroidMedia,
 } from "./android-document-picker.ts";
+import {
+  mediaBackTimeout,
+  mediaSelectionTimeout,
+} from "./android-media-timing.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -59,6 +63,7 @@ export type AndroidForeground = (visible: boolean) => Promise<void>;
 export type DriveAndroidMedia = (
   media: "gallery" | "camera",
   accept: boolean,
+  expiresAt: number,
 ) => Promise<void>;
 export type OnAndroidInputReady = (
   send: SendAndroidKey,
@@ -411,44 +416,8 @@ export async function launchWebview(
     },
     waitForIme,
     foreground,
-    async (media, accept) => {
-      if (accept && media === "gallery")
-        await adb(
-          "shell",
-          "am",
-          "broadcast",
-          "-n",
-          app + "/muxx.ummka.DocumentPickerSignal",
-          "-a",
-          "ummka.fixture.DOCUMENTS_SEED",
-        );
-      if (media === "camera")
-        await adb(
-          "shell",
-          "pm",
-          "grant",
-          "com.android.camera2",
-          "android.permission.CAMERA",
-        );
-      await keyevent("KEYCODE_ENTER");
-      const target =
-        media === "camera" ? "com.android.camera2" : "providers.media";
-      const deadline = Date.now() + 12000;
-      for (;;) {
-        const window = await adb("shell", "dumpsys", "window");
-        const focused = window
-          .split("\n")
-          .find((line) => line.includes("mCurrentFocus="));
-        if (focused?.includes(target)) break;
-        assert(
-          Date.now() < deadline,
-          "Keyboard did not open Android " + media + ": " + focused,
-        );
-        await delay(100);
-      }
-      if (accept) await mediaControls(adb).chooseMedia(media, true);
-      else await keyevent("KEYCODE_BACK");
-    },
+    (media, accept, expiresAt) =>
+      driveAndroidMedia(adb, app, media, accept, expiresAt),
   );
   if (runningPid === undefined) {
     assert.match(
@@ -553,7 +522,17 @@ export async function launchWebview(
       }
       if (viewerRun && latest === "completed seed-offline-registry")
         browserFinished = browserStarted;
-      deadline = Math.min(phaseDeadline, now + idleBudget);
+      const picker =
+        state === "started" &&
+        /^android-(?:gallery|camera)-(back|selection)$/u.exec(name);
+      // The WebView is in the background while Android handles the picker.
+      // Credit each distinct operation once and allow it to report its timeout.
+      const pickerBudget =
+        picker &&
+        (picker[1] === "back" ? mediaBackTimeout : mediaSelectionTimeout);
+      if (pickerBudget) phaseDeadline += pickerBudget;
+      const stageBudget = pickerBudget ? pickerBudget + 5_000 : idleBudget;
+      deadline = Math.min(phaseDeadline, now + stageBudget);
     }
     if (latest !== browserStage) {
       browserStage = latest;

@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import {
+  mediaBackTimeout,
+  mediaSelectionTimeout,
+} from "../native-http/android-media-timing.ts";
+
 export async function fixtureDeadline<T>(
   step: string,
   operation: () => Promise<T> | T,
@@ -48,4 +53,22 @@ export function androidFixtureStep<T>(
   return navigator.userAgent.includes("Android")
     ? fixtureStep(step, operation)
     : operation();
+}
+
+// The host waits for Android activity focus and then for successive picker controls.
+// Return the native result before timing the WebView's upload assertions.
+export function androidMediaPickerStep<T>(
+  media: "gallery" | "camera",
+  action: "back" | "selection",
+  hostStart: number,
+  operation: (expiresAt: number) => Promise<T>,
+) {
+  const timeout = action === "back" ? mediaBackTimeout : mediaSelectionTimeout;
+  // The host sampled its own monotonic clock before this WebView timer starts.
+  const expiresAt = hostStart + timeout;
+  return fixtureStep(
+    `android-${media}-${action}`,
+    () => operation(expiresAt),
+    timeout,
+  );
 }

@@ -206,13 +206,15 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'platform-tools'
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Install Android SDK for companion unit tests
+        if: github.event_name == 'pull_request' && matrix.task == 'check-android-http'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"'
       - name: Prepare the Android test emulator
         if: github.event_name != 'pull_request' && matrix.task == 'check-android-http'
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-36;default;x86_64'
       - name: Install Temurin 17.0.21.1+2
-        if: github.event_name != 'pull_request' || matrix.task == 'check-android-package'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o jdk.tar.gz 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz'
@@ -244,7 +246,7 @@ jobs:
             src-tauri/gen/android/app/proguard-tauri.pro
           key: android-tauri-inputs-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.android.conf.json', 'package-lock.json') }}
       - name: Cache Android Maven dependencies
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' || matrix.task == 'check-android-http'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
