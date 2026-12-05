@@ -8,7 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { startExternalLinkReceiver } from "../native-http/external-link.ts";
 import { startFixture } from "../native-http/fixture.ts";
-import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
+import {
+  androidMediaPickerStep,
+  fixtureDeadline,
+  fixtureStep,
+} from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
 import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
 
@@ -172,6 +176,31 @@ test("a completed browser operation clears its deadline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   assert.equal(await fixtureDeadline("wait-for-thread-draft", () => 4, 100), 4);
   t.mock.timers.tick(100);
+});
+
+test("Android media selection can exceed 30 seconds and a stalled picker reports its name", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { __TAURI_INTERNALS__: { invoke: async () => {} } },
+  });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  for (const media of ["gallery", "camera"] as const) {
+    const result = new Promise<string>((resolve) =>
+      setTimeout(() => resolve(media), 35_000),
+    );
+    const selected = androidMediaPickerStep(media, () => result);
+    t.mock.timers.tick(35_000);
+    assert.equal(await selected, media);
+    const failed = assert.rejects(
+      androidMediaPickerStep(media, () => new Promise<never>(() => {})),
+      {
+        message: `android-${media}-selection: Fixture timed out waiting for android-${media}-selection`,
+      },
+    );
+    t.mock.timers.tick(60_000);
+    await failed;
+  }
 });
 
 test("a multi-screen Back journey can outlast a single step and still has a deadline", async (t) => {

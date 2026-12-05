@@ -49,3 +49,12 @@ export function androidFixtureStep<T>(
     ? fixtureStep(step, operation)
     : operation();
 }
+
+// The host waits for Android activity focus and then for successive picker controls.
+// Return the native result before timing the WebView's upload assertions.
+export function androidMediaPickerStep<T>(
+  media: "gallery" | "camera",
+  operation: () => Promise<T>,
+) {
+  return fixtureStep(`android-${media}-selection`, operation, 60_000);
+}
