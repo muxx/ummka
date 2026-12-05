@@ -105,13 +105,28 @@ export function SearchDrawerLayer({
         cover.style.setProperty("--search-heading-height", heading + "px");
       else cover.style.removeProperty("--search-heading-height");
       const area = short ? readingPane.getBoundingClientRect() : rect;
-      const height = Math.max(0, short ? area.height : available);
-      cover.style.inset = `${area.top}px auto auto ${rect.right - width}px`;
+      // Preserve the channel header if there is room below it for a header
+      // action and a result. Cover the whole editor when it must be covered.
+      const keepChannelHeader =
+        short && readingPane !== base && area.bottom - rect.top >= 2 * 44;
+      const topEdge = keepChannelHeader ? rect.top : area.top;
+      const panelWidth = short ? rect.width : width;
+      const height = Math.max(0, short ? area.bottom - topEdge : available);
+      cover.style.inset = `${topEdge}px auto auto ${rect.right - panelWidth}px`;
+      cover.style.width = panelWidth + "px";
       cover.style.height = height + "px";
       cover.toggleAttribute("data-short", short);
       const nodes = new Set<HTMLElement>();
-      if (width === rect.width) {
-        if (short) nodes.add(readingPane);
+      if (panelWidth === rect.width) {
+        if (keepChannelHeader) {
+          for (
+            let node: Element | null = base;
+            node;
+            node = node.nextElementSibling
+          ) {
+            if (node instanceof HTMLElement) nodes.add(node);
+          }
+        } else if (short) nodes.add(readingPane);
         else if (!composer) nodes.add(base);
         else {
           // Keep the reply editor and its ancestors interactive.

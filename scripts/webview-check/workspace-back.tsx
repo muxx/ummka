@@ -1007,6 +1007,11 @@ export async function checkDesktopBack(port: string, server: string) {
     await checkDesktopEditPaste(pane);
   });
   await verifyWorkspaceBack(host, port, opener, channel);
+  flushSync(() =>
+    fireEvent.input(channel, {
+      target: { value: "A multiline draft\n".repeat(12) },
+    }),
+  );
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Search" })));
   const query = within(
     await ui.findByRole("dialog", { name: "What are you looking for?" }),
@@ -1021,6 +1026,49 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   if (document.visibilityState !== "visible")
     throw Error("The desktop file result needs a visible channel origin");
+  const layer = (
+    await ui.findByRole("complementary", { name: "Search results" })
+  ).closest<HTMLElement>(".search-drawer-layer");
+  const frame = layer?.closest<HTMLElement>(".channels-frame");
+  const info = ui.getByRole("button", { name: "Channel info", hidden: true });
+  if (!layer || !frame || layer.dataset.surface !== "conversation")
+    throw Error("The desktop file result needs an open channel drawer");
+  const originalHeight = frame.style.height;
+  const html = document.documentElement;
+  const originalFont = html.style.fontSize;
+  try {
+    html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
+    for (const height of [260, 170, 260]) {
+      frame.style.height = height + "px";
+      await waitFor(() => {
+        const box = info.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        const exposed = height === 260;
+        if (
+          layer.clientWidth < 900 ||
+          !channel.closest("[inert]") ||
+          info.contains(hit) !== exposed ||
+          Boolean(info.closest("[inert]")) === exposed
+        )
+          throw Error(
+            `The short wide drawer did not preserve the exposed channel controls at ${height}px`,
+          );
+      });
+    }
+  } finally {
+    frame.style.height = originalHeight;
+    html.style.fontSize = originalFont;
+  }
+  await waitFor(() => {
+    if (
+      channel.closest("[inert]") ||
+      Math.abs(layer.getBoundingClientRect().width - 420) > 1
+    )
+      throw Error("Restoring the window did not uncover the channel editor");
+  });
   const results = await verifySearchAttachment(host, port, channel);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),
