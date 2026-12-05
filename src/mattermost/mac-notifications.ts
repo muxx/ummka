@@ -55,7 +55,10 @@ function clear(server: string, user: string, filter: ClearFilter = {}) {
   });
 }
 
-type UpdateCenter = <T>(operation: () => Promise<T>) => Promise<T>;
+type UpdateCenter = <T>(
+  operation: () => Promise<T>,
+  prepare?: () => Promise<void>,
+) => Promise<T>;
 
 async function macBannerTitle(
   serverUrl: string,
@@ -288,49 +291,54 @@ function observeAccount(
             return { status: "not_sent", reason: "already_read" };
         }
         signal.throwIfAborted();
-        const title = await macBannerTitle(
-          account.serverUrl,
-          content.title,
-          content.siteName,
-        );
-        signal.throwIfAborted();
-        delivered = await updateCenter<Receipt | "verify-read">(async () => {
-          if (signal.aborted || cleared(content, post.cleared))
-            return { status: "not_sent", reason: "withdrawn" };
-          // Release the native write queue before consulting the server.
-          if (needsReadMode(content)) return "verify-read" as const;
-          if (
-            collapsed &&
-            content.rootId &&
-            !content.force &&
-            checked !== post.bulkReads
-          )
-            return "verify-read" as const;
-          if (reading(content))
-            return {
-              status: "not_sent",
-              reason:
-                collapsed && content.rootId
-                  ? "thread_is_open"
-                  : "channel_is_open",
-            };
-          const accepted = await invoke<boolean>("post_mac_notification", {
-            rid: account.connection.rid,
-            notice: {
-              ...content,
-              title,
-            },
-          });
-          acceptedByCenter = accepted;
-          if (accepted && signal.aborted) {
-            await clear(account.serverUrl, account.userId, {
-              post: change.postId,
+        let title: string;
+        delivered = await updateCenter<Receipt | "verify-read">(
+          async () => {
+            if (signal.aborted || cleared(content, post.cleared))
+              return { status: "not_sent", reason: "withdrawn" };
+            // Release the native write queue before consulting the server.
+            if (needsReadMode(content)) return "verify-read" as const;
+            if (
+              collapsed &&
+              content.rootId &&
+              !content.force &&
+              checked !== post.bulkReads
+            )
+              return "verify-read" as const;
+            if (reading(content))
+              return {
+                status: "not_sent",
+                reason:
+                  collapsed && content.rootId
+                    ? "thread_is_open"
+                    : "channel_is_open",
+              };
+            const accepted = await invoke<boolean>("post_mac_notification", {
+              rid: account.connection.rid,
+              notice: {
+                ...content,
+                title,
+              },
             });
-          }
-          return accepted
-            ? { status: "success" }
-            : { status: "error", reason: "notification_api" };
-        });
+            acceptedByCenter = accepted;
+            if (accepted && signal.aborted) {
+              await clear(account.serverUrl, account.userId, {
+                post: change.postId,
+              });
+            }
+            return accepted
+              ? { status: "success" }
+              : { status: "error", reason: "notification_api" };
+          },
+          async () => {
+            signal.throwIfAborted();
+            title = await macBannerTitle(
+              account.serverUrl,
+              content.title,
+              content.siteName,
+            );
+          },
+        );
       } while (delivered === "verify-read");
       if (
         delivered.status === "success" &&
@@ -581,12 +589,25 @@ export function macNotifications(locale: EntryLanguage) {
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   // Keep old-login removals ahead of subsequent additions for the same recipient.
   const centerWrites = new Map<string, Promise<void>>();
-  function writeCenter<T>(
+  async function writeCenter<T>(
     server: string,
     user: string,
     operation: () => Promise<T>,
+    prepare?: () => Promise<void>,
   ) {
     const key = JSON.stringify([server, user]);
+    // Prepare against current saved identities without reserving the queue.
+    // If a removal or another post takes the slot, prepare again after it finishes.
+    if (prepare) {
+      for (;;) {
+        const previous = centerWrites.get(key);
+        if (previous) await previous;
+        else {
+          await prepare();
+          if (!centerWrites.has(key)) break;
+        }
+      }
+    }
     const result = (centerWrites.get(key) ?? Promise.resolve()).then(operation);
     const settled = result.then(release, release);
     centerWrites.set(key, settled);
@@ -639,8 +660,8 @@ export function macNotifications(locale: EntryLanguage) {
           focused.user === account.userId &&
           focused.reading(address),
         authorize,
-        (operation) =>
-          writeCenter(account.serverUrl, account.userId, operation),
+        (operation, prepare) =>
+          writeCenter(account.serverUrl, account.userId, operation, prepare),
       );
       accounts.set(account.serverUrl, session);
       session.notice({ kind: "reconcile" });

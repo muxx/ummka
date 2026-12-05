@@ -24,7 +24,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     if (name === "get_current_account_id")
       return (await lookup((args as { serverUrl: string }).serverUrl)) as never;
     if (name === "delivered_mac_posts") return [] as never;
-    if (name === "post_mac_notification") show(args);
+    if (name === "post_mac_notification") await show(args);
     return true as never;
   });
   const a = macNotifications("ru");
@@ -143,6 +143,13 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce());
   expect(show).toHaveBeenCalledOnce();
   reading.mockReturnValue(false);
+  let finishWrite!: () => void;
+  show.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
   a.listener.notice(
     north.login,
     { kind: "posts", changes: [{ ...post, postId: "named" }] },
@@ -168,6 +175,15 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     { kind: "posts", changes: [{ ...post, postId: "next" }] },
     north.owner.signal,
   );
+  await vi.waitFor(() =>
+    expect(north.connection.prepareDesktopPost).toHaveBeenCalledWith(
+      expect.objectContaining({ postId: "next" }),
+      "ru",
+      expect.anything(),
+    ),
+  );
+  expect(confirmSignOut).toBeUndefined();
+  finishWrite();
   await vi.waitFor(() => expect(confirmSignOut).toBeTypeOf("function"));
   expect(show).toHaveBeenCalledTimes(2);
   confirmSignOut(null);
