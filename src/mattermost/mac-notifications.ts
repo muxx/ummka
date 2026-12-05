@@ -595,7 +595,7 @@ export function macNotifications(locale: EntryLanguage) {
       });
   }
   const listener: AccountEventListener = {
-    opened(account) {
+    opened(account, signedInServers) {
       void authorize();
       const session = observeAccount(
         account,
@@ -610,7 +610,7 @@ export function macNotifications(locale: EntryLanguage) {
           focused.reading(address),
         authorize,
         (title, siteName) => {
-          if (accounts.size <= 1) return title;
+          if (signedInServers.size <= 1) return title;
           const name = siteName?.trim();
           const server = new URL(account.serverUrl);
           const label =

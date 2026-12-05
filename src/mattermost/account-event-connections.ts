@@ -18,7 +18,10 @@ export type AccountEventSource = {
 };
 
 export type AccountEventListener = {
-  opened: (account: AccountEventSource) => void;
+  opened: (
+    account: AccountEventSource,
+    signedInServers: ReadonlySet<string>,
+  ) => void;
   audience?: (
     account: AccountEventSource,
     change: Parameters<NonNullable<Listener[3]>>[0],
@@ -226,6 +229,7 @@ function shareAccountEvents(
   lifetime: AbortSignal,
   retired: () => void,
   backgroundPolicyChanged: () => void,
+  signedInServers: ReadonlySet<string>,
 ) {
   const account = {
     ...identity,
@@ -353,7 +357,7 @@ function shareAccountEvents(
     () => window.removeEventListener("online", start),
     { once: true },
   );
-  listener.opened(account);
+  listener.opened(account, signedInServers);
   start();
   return account.connection;
 }
@@ -367,6 +371,8 @@ export function accountEventConnections(listener: AccountEventListener) {
     raw?: Connection;
   };
   const entries = new Map<string, Entry>();
+  // Saved logins outlive connection attempts and temporary transport failures.
+  const signedInServers = new Set<string>();
   let discovery = new AbortController();
   const background = new Map<
     string,
@@ -376,6 +382,7 @@ export function accountEventConnections(listener: AccountEventListener) {
   function remove(serverUrl: string, entry: Entry, removed = true) {
     if (entries.get(serverUrl) !== entry) return;
     entries.delete(serverUrl);
+    if (removed) signedInServers.delete(serverUrl);
     entry.owner.abort();
     listener.closed(serverUrl, entry.userId, removed);
     if (entry.leases === 0 && entry.raw)
@@ -389,6 +396,7 @@ export function accountEventConnections(listener: AccountEventListener) {
     const existing = entries.get(serverUrl);
     if (existing?.userId === userId) return existing;
     if (existing) remove(serverUrl, existing);
+    signedInServers.add(serverUrl);
     const owner = new AbortController();
     const ready = openAccountRestConnection(serverUrl, userId)
       .then(async (connection) => {
@@ -412,6 +420,7 @@ export function accountEventConnections(listener: AccountEventListener) {
             background.get(serverUrl)?.retry();
           },
           () => background.get(serverUrl)?.retry(),
+          signedInServers,
         );
       })
       .catch((error: unknown) => {
@@ -455,6 +464,9 @@ export function accountEventConnections(listener: AccountEventListener) {
       );
     },
     signedOut(serverUrl: string) {
+      background.get(serverUrl)?.lookup.abort();
+      background.delete(serverUrl);
+      signedInServers.delete(serverUrl);
       const entry = entries.get(serverUrl);
       if (entry) remove(serverUrl, entry);
     },
@@ -462,6 +474,8 @@ export function accountEventConnections(listener: AccountEventListener) {
       discovery.abort();
       discovery = new AbortController();
       background.clear();
+      for (const server of signedInServers)
+        if (!servers.includes(server)) signedInServers.delete(server);
       for (const [server, entry] of entries)
         if (!servers.includes(server)) remove(server, entry);
       for (const server of servers) {
@@ -494,7 +508,10 @@ export function accountEventConnections(listener: AccountEventListener) {
                 );
                 if (!confirmed)
                   throw Error("Workspace event policy superseded");
-              } else if (previous) remove(server, previous);
+              } else {
+                signedInServers.delete(server);
+                if (previous) remove(server, previous);
+              }
               delay = 1000;
             })
             .catch(() => {
@@ -526,6 +543,7 @@ export function accountEventConnections(listener: AccountEventListener) {
       }
     },
     close() {
+      signedInServers.clear();
       discovery.abort();
       background.clear();
       for (const [server, entry] of entries) remove(server, entry, false);
