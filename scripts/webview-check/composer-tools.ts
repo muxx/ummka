@@ -206,11 +206,11 @@ export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
     throw Error(
       "Replacing a mention selection changed neighboring text or caret",
     );
-  flushSync(() => fireEvent.keyDown(field, { key: "Escape" }));
+  // Moving focus out of the editor dismisses the picker even while the IME is active.
+  button.focus();
   await waitFor(() => {
     if (ui.queryByRole("listbox")) throw Error("Mention list did not dismiss");
   });
-  button.focus();
   button.click();
   await ui.findByRole("option", { name: /@fixture-author/ });
   if (!current())
