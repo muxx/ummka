@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
-import { isMobile, usesMacOSOverlay } from "../../src/build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesMacOSOverlay,
+} from "../../src/build-platform.ts";
 import {
   openAccountRestConnection,
   openNativeRestConnection,
@@ -34,7 +38,7 @@ function editor(field: HTMLTextAreaElement) {
 
 async function choose(
   ui: ReturnType<typeof within>,
-  choice: "composerPair" | "composerReply" | "cancel",
+  choice: "composerExisting" | "composerPair" | "composerReply" | "cancel",
 ) {
   const attach = await ui.findByRole("button", { name: "Attach a file" });
   await invoke("prepare_draft_picker_fixture", { choice });
@@ -186,6 +190,109 @@ export async function checkSystemPaste(
   );
 }
 
+async function acceptAndroidMedia(
+  field: HTMLTextAreaElement,
+  port: string,
+  media: "gallery" | "camera",
+) {
+  const ui = editor(field);
+  const scope = field.closest(".draft-wrap");
+  const others = [
+    ...document.querySelectorAll(".draft-attachment__remove"),
+  ].filter((button) => !scope?.contains(button));
+  const previous = new Set(scope?.querySelectorAll(".draft-attachments li"));
+  const before = field.value;
+  const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
+  try {
+    ui.getByRole<HTMLButtonElement>("button", {
+      name: media === "gallery" ? "Open gallery" : "Take a photo",
+    }).focus();
+    const response = await control.fetchApi(
+      `${control.basePath}/api/v4/system/ping?step=composer-media-select&case=${media}`,
+    );
+    check(response.status === 204, "System media selection failed");
+    const rows = await waitFor(
+      () => {
+        const uploaded = ui
+          .queryAllByText(/Uploaded/)
+          .map((status) => {
+            const row = status.closest("li");
+            check(row, "Missing uploaded media row");
+            return row;
+          })
+          .filter((row) => !previous.has(row));
+        check(
+          uploaded.length === (media === "gallery" ? 2 : 1),
+          "Selected media did not finish uploading in its original draft",
+        );
+        return uploaded;
+      },
+      { timeout: 10000 },
+    );
+    check(before === field.value, "Media selection changed draft text");
+    const after = [
+      ...document.querySelectorAll(".draft-attachment__remove"),
+    ].filter((button) => !scope?.contains(button));
+    check(
+      after.length === others.length &&
+        others.every((button) => after.includes(button)),
+      "Media changed the neighboring draft",
+    );
+    if (media === "gallery") {
+      const full = "This message already has 10 files.";
+      for (const action of ["Take a photo", "Open gallery"]) {
+        const button = ui.getByRole("button", { name: action });
+        await waitFor(() =>
+          check(
+            button.getAttribute("aria-disabled") !== "true",
+            "The full composer did not accept the media action",
+          ),
+        );
+        flushSync(() => button.click());
+        check(
+          !scope?.querySelector(".draft-attachment-note"),
+          "The previous capacity notice was not cleared",
+        );
+        await waitFor(() => {
+          check(
+            scope?.querySelector(".draft-attachment-note")?.textContent ===
+              full &&
+              ui
+                .queryAllByRole("status")
+                .some((node) => node.textContent === full),
+            "The media action did not explain the attachment limit",
+          );
+        });
+        check(
+          ui.queryAllByText(/Uploaded/).length === 10 && field.value === before,
+          "Capacity refusal changed the draft",
+        );
+      }
+      await waitFor(() =>
+        check(
+          ui
+            .getByRole("button", { name: "Open gallery" })
+            .getAttribute("aria-disabled") !== "true",
+          "Capacity refusal did not release its workspace",
+        ),
+      );
+    }
+    for (const row of rows) {
+      within(row)
+        .getByRole("button", { name: /^Remove / })
+        .click();
+      await waitFor(() =>
+        check(
+          !row.isConnected && field.value === before,
+          "Removing media changed the draft",
+        ),
+      );
+    }
+  } finally {
+    await control.close();
+  }
+}
+
 export async function checkChannelFilePicker(
   field: HTMLTextAreaElement,
   server: string,
@@ -203,6 +310,56 @@ export async function checkChannelFilePicker(
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);
   try {
     flushSync(() => fireEvent.input(field, { target: { value: sentText } }));
+    if (isAndroid) {
+      for (const [label, media] of [
+        ["Open gallery", "gallery"],
+        ["Take a photo", "camera"],
+      ]) {
+        const button = ui.getByRole<HTMLButtonElement>("button", {
+          name: label,
+        });
+        button.focus();
+        const response = await control.fetchApi(
+          `${control.basePath}/api/v4/system/ping?step=composer-media-back&case=${media}`,
+        );
+        check(response.status === 204, "Android media Back failed");
+        await waitFor(
+          () =>
+            check(
+              button.getAttribute("aria-disabled") !== "true" &&
+                document.activeElement === button &&
+                document.hasFocus(),
+              "Android media Back lost its opener",
+            ),
+          { timeout: 8000 },
+        );
+        check(
+          field.value === sentText && !ui.queryByRole("list"),
+          "Cancelled media selection changed the draft",
+        );
+      }
+    }
+    if (isAndroid) {
+      await choose(ui, "composerExisting");
+      await waitFor(
+        () =>
+          check(
+            ui.queryAllByText(/Uploaded/).length === 8,
+            "Missing eight prior attachments",
+          ),
+        { timeout: 10000 },
+      );
+      await acceptAndroidMedia(field, port, "gallery");
+      for (let slot = 1; slot <= 8; slot++) {
+        const remove = ui.getByRole("button", {
+          name: "Remove composer-slot" + slot + ".txt",
+        });
+        remove.click();
+        await waitFor(() =>
+          check(!remove.isConnected, "Existing attachment survived removal"),
+        );
+      }
+    }
     await checkSystemPaste(field, true);
 
     await choose(ui, "composerPair");
@@ -308,6 +465,7 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
+  if (isAndroid) await acceptAndroidMedia(field, port, "camera");
   await checkSystemPaste(field);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });

@@ -14,12 +14,77 @@ pub(super) async fn source(uri: Locator) -> Result<Arc<SelectedDocument>, Docume
 pub(super) fn returned_documents(uris: &str) -> Result<Vec<PickedDocument>, PresentationError> {
     let uris: Vec<String> =
         serde_json::from_str(uris).map_err(|_| PresentationError::Unavailable)?;
-    Ok(uris.into_iter().map(PickedDocument).collect())
+    Ok(uris.into_iter().map(PickedDocument::System).collect())
 }
 pub(super) fn show<R: Runtime>(
     window: &WebviewWindow<R>,
     id: Uuid,
     mode: SelectionMode,
+) -> Result<(), PresentationError> {
+    present(
+        window,
+        id,
+        if mode == SelectionMode::Multiple {
+            "documents"
+        } else {
+            "document"
+        },
+        String::new(),
+        0,
+    )
+}
+
+pub(super) async fn pick_media<R: Runtime>(
+    window: &WebviewWindow<R>,
+    owner: &CancellationToken,
+    media: Media,
+    slots: usize,
+) -> Result<Vec<PickedDocument>, PresentationError> {
+    match media {
+        Media::Gallery => {
+            let limit = u8::try_from(slots).map_err(|_| PresentationError::Unavailable)?;
+            let mode = if limit == 1 {
+                SelectionMode::One
+            } else {
+                SelectionMode::Multiple
+            };
+            pick_with(window, mode, owner, |win, id, _| {
+                present(win, id, "gallery", String::new(), limit)
+            })
+            .await
+        }
+        Media::Camera => {
+            let dir = window
+                .path()
+                .app_cache_dir()
+                .map_err(|_| PresentationError::Unavailable)?
+                .join("composer-camera");
+            std::fs::create_dir_all(&dir).map_err(|_| PresentationError::Unavailable)?;
+            let capture = tempfile::Builder::new()
+                .prefix("IMG_")
+                .suffix(".jpg")
+                .tempfile_in(dir)
+                .map_err(|_| PresentationError::Unavailable)?;
+            let path = capture
+                .path()
+                .to_str()
+                .ok_or(PresentationError::Unavailable)?
+                .to_owned();
+            pick_with(window, SelectionMode::One, owner, |win, id, _| {
+                present(win, id, "camera", path, 1)
+            })
+            .await?;
+            Ok(vec![PickedDocument::Camera(capture)])
+        }
+    }
+}
+
+fn present<R: Runtime>(
+    window: &WebviewWindow<R>,
+    id: Uuid,
+    kind: &'static str,
+    path: String,
+    limit: u8,
 ) -> Result<(), PresentationError> {
     window
         .with_webview(move |view| {
@@ -31,13 +96,20 @@ pub(super) fn show<R: Runtime>(
                     ACTIVE.deliver(id, Err(PresentationError::Cancelled));
                     return;
                 }
-                let mut start = || {
+                let start = || {
                     let request = env.new_string(id.to_string())?;
+                    let kind = env.new_string(kind)?;
+                    let path = env.new_string(path)?;
                     env.call_method(
                         activity,
                         "presentDocumentPicker",
-                        "(Ljava/lang/String;Z)V",
-                        &[(&request).into(), (mode == SelectionMode::Multiple).into()],
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V",
+                        &[
+                            (&request).into(),
+                            (&kind).into(),
+                            (&path).into(),
+                            i32::from(limit).into(),
+                        ],
                     )
                     .map(|_| ())
                 };

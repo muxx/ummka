@@ -48,7 +48,7 @@ pub(super) fn show<R: Runtime>(
                                 .URLs()
                                 .to_vec()
                                 .into_iter()
-                                .map(PickedDocument)
+                                .map(PickedDocument::System)
                                 .collect())
                         } else if response == NSModalResponseCancel {
                             Err(PresentationError::Cancelled)

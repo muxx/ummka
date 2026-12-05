@@ -21,7 +21,7 @@ type ReadFailure = "syncFailed" | "syncFirstFailed";
 export type DraftFileAnnouncement =
   | { kind: "failed" | "ready" | "removed" | "cancelled"; files: DraftFile[] }
   | { kind: "mixed"; ready: DraftFile[]; failed: DraftFile[] }
-  | { kind: "refused" | "unavailable" | ReadFailure };
+  | { kind: "refused" | "full" | "unavailable" | ReadFailure };
 type Observer = {
   visible: () => boolean;
   notify: (notice: DraftFileAnnouncement) => void;
@@ -320,7 +320,11 @@ export function createComposerFileWorkspace(
                 limit: policy.maxFileBytes,
               },
             });
-            announce({ kind: "refused" });
+            announce({
+              kind: refused.some((item) => item.kind === "full")
+                ? "full"
+                : "refused",
+            });
           }
         });
       },

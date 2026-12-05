@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { arrayBuffer } from "node:stream/consumers";
+import { imageSize } from "image-size";
 import { PNG } from "pngjs";
 
 export const composerFileIds = {
+  "composer-gallery": "uploadgallery".padEnd(26, "0"),
+  "composer-video": "uploadvideo".padEnd(26, "0"),
+  "composer-camera": "uploadcamera".padEnd(26, "0"),
   "composer-paste": "uploadclipboard".padEnd(26, "0"),
   "composer-slow": "uploadslow".padEnd(26, "0"),
   "composer-ready": "uploadready".padEnd(26, "0"),
@@ -15,7 +20,9 @@ const member = "f".repeat(26);
 
 export function composerFilePickerFixture(
   signal: (name: string, step: "received" | "closed") => void,
+  android: () => boolean,
 ) {
+  const mediaBytes = new Map<string, { bytes: Buffer; type: string }>();
   const attempts = new Map<string, number>();
   const requestIds = new Set<string>();
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -37,6 +44,19 @@ export function composerFilePickerFixture(
       res.once("close", () => signal("composer-held-thumbnail", "closed"));
       signal("composer-held-thumbnail", "received");
       return "composer-held-thumbnail";
+    }
+    for (const media of ["composer-gallery", "composer-camera"] as const) {
+      if (
+        url.pathname !==
+        `/browser-action-check/api/v4/files/${composerFileIds[media]}/thumbnail`
+      )
+        continue;
+      const image = mediaBytes.get(media);
+      assert(image);
+      assert.equal(req.method, "GET");
+      assert.equal(req.headers.authorization, "Bearer fixture-browser-action");
+      res.writeHead(200, { "Content-Type": image.type }).end(image.bytes);
+      return media + "-thumbnail";
     }
     const pasted = `/browser-action-check/api/v4/files/${composerFileIds["composer-paste"]}/thumbnail`;
     if (url.pathname === pasted) {
@@ -91,10 +111,50 @@ export function composerFilePickerFixture(
     assert(file instanceof File);
     const name = file.name.startsWith("composer-")
       ? file.name.slice(0, -4)
-      : "composer-paste";
-    assert(Object.hasOwn(composerFileIds, name));
-    const id = composerFileIds[name as keyof typeof composerFileIds];
-    if (name === "composer-paste") {
+      : !android()
+        ? "composer-paste"
+        : /\.jpe?g$/iu.test(file.name)
+          ? "composer-camera"
+          : /\.mp4$/iu.test(file.name)
+            ? "composer-video"
+            : "composer-gallery";
+    const slot = /^composer-slot([1-8])$/u.exec(name);
+    assert(slot || Object.hasOwn(composerFileIds, name));
+    const id = slot
+      ? ("uploadslot" + slot[1]).padEnd(26, "0")
+      : composerFileIds[name as keyof typeof composerFileIds];
+    if (name === "composer-gallery" || name === "composer-camera") {
+      const bytes = Buffer.from(await file.arrayBuffer());
+      if (name === "composer-gallery") {
+        const image = PNG.sync.read(bytes);
+        assert.equal(image.width, 32);
+        assert.equal(image.height, 32);
+        assert(image.data.every((byte) => byte === 0));
+      } else {
+        assert.match(file.name, /^IMG_.*\.jpg$/u);
+        const dimensions = imageSize(bytes);
+        assert.equal(dimensions.type, "jpg");
+        const sides = [dimensions.width, dimensions.height].sort(
+          (a, b) => a - b,
+        );
+        // AOSP Camera's full capture on the pinned emulator, in either orientation.
+        assert.deepEqual(sides, [1392, 1856]);
+        assert.deepEqual([...bytes.subarray(0, 3)], [255, 216, 255]);
+        assert.deepEqual([...bytes.subarray(-2)], [255, 217]);
+      }
+      mediaBytes.set(name, {
+        bytes,
+        type: name === "composer-gallery" ? "image/png" : "image/jpeg",
+      });
+    } else if (name === "composer-video") {
+      const expected = await readFile(
+        new URL(
+          "../../src-tauri/gen/android/app/src/httpCheck/res/raw/ummka_gallery.mp4",
+          import.meta.url,
+        ),
+      );
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), expected);
+    } else if (name === "composer-paste") {
       // WebKit can re-encode native PNG data and supplies the filename itself.
       assert.match(file.name, /\.png$/iu);
       const png = Buffer.from(await file.arrayBuffer());
@@ -105,7 +165,8 @@ export function composerFilePickerFixture(
         decoded.data,
         Buffer.from([255, 0, 0, 255, 0, 255, 0, 255]),
       );
-    } else if (name === "composer-reply") assert.equal(await file.text(), name);
+    } else if (slot || name === "composer-reply")
+      assert.equal(await file.text(), name);
     else if (name === "composer-slow") {
       assert.equal(file.name, "composer-slow.bmp");
       assert.deepEqual(

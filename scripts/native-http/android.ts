@@ -293,7 +293,7 @@ export async function checkAndroid(
       "-gpu",
       "swiftshader",
       "-camera-back",
-      "none",
+      "emulated",
       "-camera-front",
       "none",
       "-show-kernel",

@@ -208,6 +208,7 @@ export async function respondToWorkspace(
     joinedPublicRoom = false,
     exerciseQuickSwitch = false,
     systemLinks = false,
+    maxFileSize = "104857600",
     acceptedThreadReply = false,
     ordinaryReadingThread = false,
     allowReactions = false,
@@ -222,6 +223,7 @@ export async function respondToWorkspace(
     joinedPublicRoom?: boolean;
     exerciseQuickSwitch?: boolean;
     systemLinks?: boolean;
+    maxFileSize?: string;
     acceptedThreadReply?: boolean;
     ordinaryReadingThread?: boolean;
     allowReactions?: boolean;
@@ -272,10 +274,12 @@ export async function respondToWorkspace(
     assert.equal(req.method, "GET");
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
     assert.equal(req.headers.cookie, undefined);
+    const name = url.searchParams.get("name");
+    assert(name === "fixture" || name === "");
     assert.deepEqual(Object.fromEntries(url.searchParams), {
       in_team: team,
       in_channel: town,
-      name: "fixture",
+      name,
       limit: "25",
     });
     return json(
@@ -283,7 +287,7 @@ export async function respondToWorkspace(
         users: [{ id: member, username: "fixture-author" }],
         out_of_channel: [{ id: self, username: "fixture-peer" }],
       },
-      "live-composer-mention-people",
+      name ? "live-composer-mention-people" : "live-composer-mention-empty",
     );
   }
   if (
@@ -1256,8 +1260,7 @@ export async function respondToWorkspace(
             EnableFileAttachments: "true",
             EnableMobileFileUpload: "true",
             EnableMobileFileDownload: "true",
-            MaxFileSize:
-              browserToken === "fixture-browser-action" ? "8192" : "104857600",
+            MaxFileSize: maxFileSize,
             EnableFileSearch: "true",
             ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
           }

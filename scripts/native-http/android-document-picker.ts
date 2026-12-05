@@ -4,9 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 type Adb = (...args: string[]) => Promise<string>;
 const documents = /package="[^"]*\.documentsui"/iu;
 
-function nodeCenter(xml: string, matches: (node: string) => boolean) {
+function nodeCenter(
+  xml: string,
+  matches: (node: string) => boolean,
+  index = 0,
+) {
   for (const node of xml.match(/<node\b[^>]*>/gu) ?? []) {
-    if (!matches(node)) continue;
+    if (!matches(node) || index-- > 0) continue;
     const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(node);
     if (bounds) {
       const [left, top, right, bottom] = bounds.slice(1).map(Number) as [
@@ -24,6 +28,88 @@ function nodeCenter(xml: string, matches: (node: string) => boolean) {
   return null;
 }
 
+const camera = /package="com.android.camera2"/u;
+const gallery = /package="[^"]*providers\.media[^"]*"/u;
+
+export function mediaControls(adb: Adb) {
+  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
+  async function waitUi(match: (xml: string) => boolean, label: string) {
+    const deadline = Date.now() + 16_000;
+    let last = "";
+    while (Date.now() < deadline) {
+      last = await ui();
+      if (match(last)) return last;
+      await delay(100);
+    }
+    const controls = [
+      ...new Set(
+        last.match(/(?:resource-id|content-desc|text)="[^"]+"/gu) ?? [],
+      ),
+    ];
+    throw Error(
+      `Android document chooser did not show ${label}: ${controls.join(", ")}`,
+    );
+  }
+  async function tapSystem(owner: RegExp, target: RegExp, label: string) {
+    const matches = (node: string) => owner.test(node) && target.test(node);
+    const xml = await waitUi((value) => !!nodeCenter(value, matches), label);
+    const at = nodeCenter(xml, matches);
+    assert(at);
+    await adb("shell", "input", "tap", ...at);
+  }
+  async function chooseMedia(media: "gallery" | "camera", multiple: boolean) {
+    if (media === "gallery") {
+      await tapSystem(
+        gallery,
+        /content-desc="Photo taken/iu,
+        "seeded gallery photo",
+      );
+      if (multiple) {
+        await tapSystem(
+          gallery,
+          /content-desc="Video/iu,
+          "seeded gallery video",
+        );
+        const photo = (node: string) =>
+          gallery.test(node) && /content-desc="Photo taken/iu.test(node);
+        const xml = await waitUi(
+          (value) => !!nodeCenter(value, photo, 1),
+          "third eligible item",
+        );
+        const third = nodeCenter(xml, photo, 1);
+        assert(third);
+        await adb("shell", "input", "tap", ...third);
+        const afterThird = await ui();
+        assert.match(
+          afterThird,
+          /(?:text|content-desc)="[^"]*(?:Add|selected)[^"]*2[^"]*"/iu,
+          "Gallery must cap the system selection at the two remaining slots: " +
+            (afterThird.match(/(?:text|content-desc)="[^"]+"/gu) ?? []).join(
+              ", ",
+            ),
+        );
+        await tapSystem(
+          gallery,
+          /text="(?:add|select|done)(?:[^"]*)?"|:id\/(?:button_add|button_positive|action_add)"/iu,
+          "confirm gallery selection",
+        );
+      }
+      return;
+    }
+    await tapSystem(
+      camera,
+      /:id\/shutter_button"|content-desc="(?:shutter|take photo|capture)"/iu,
+      "camera shutter",
+    );
+    await tapSystem(
+      camera,
+      /:id\/(review_done|done_button|btn_done)"|content-desc="(?:done|confirm|accept)"/iu,
+      "accept full-size photo",
+    );
+  }
+  return { waitUi, chooseMedia };
+}
+
 export async function checkDocumentPicker(
   adb: Adb,
   component: string,
@@ -39,7 +125,7 @@ export async function checkDocumentPicker(
       "-a",
       `ummka.fixture.DOCUMENTS_${action}`,
     );
-  const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
+  const { waitUi, chooseMedia } = mediaControls(adb);
   async function waitStage(stage: string) {
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
@@ -61,15 +147,6 @@ export async function checkDocumentPicker(
       await delay(100);
     }
     throw Error(`Missing document chooser stage ${stage}`);
-  }
-  async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = Date.now() + 16_000;
-    while (Date.now() < deadline) {
-      const xml = await ui();
-      if (match(xml)) return xml;
-      await delay(100);
-    }
-    throw Error(`Android document chooser did not show ${label}`);
   }
   async function tapNode(
     match: (node: string) => boolean,
@@ -98,6 +175,7 @@ export async function checkDocumentPicker(
     );
     await tapNode(title("Downloads"), "Downloads");
   }
+  await signal("SEED");
   await signal("START");
   try {
     await waitStage("one");
@@ -135,10 +213,31 @@ export async function checkDocumentPicker(
     await waitStage("reopened");
     await waitUi((x) => documents.test(x), "the reopened chooser");
     await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    // The pinned AOSP camera asks for its own permissions at first launch.
+    await adb(
+      "shell",
+      "pm",
+      "grant",
+      "com.android.camera2",
+      "android.permission.CAMERA",
+    );
+    await adb("shell", "wm", "user-rotation", "lock", "0");
+    for (const [stage, owner] of [
+      ["gallery", gallery],
+      ["camera", camera],
+    ] as const) {
+      await waitStage(stage);
+      await waitUi((xml) => owner.test(xml), "system " + stage);
+      await adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    }
+    await waitStage("select-photo");
+    await chooseMedia("gallery", false);
+    await waitStage("take-photo");
+    await chooseMedia("camera", false);
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(
-      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation.",
+      "Android DocumentsUI returned one and multiple readable documents, survived rotation and closed on Back and owner cancellation. Gallery and camera returned readable image bytes.",
     );
   } finally {
     await adb("shell", "wm", "user-rotation", "lock", "0");

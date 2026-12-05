@@ -12,7 +12,7 @@ mod bridge;
 #[cfg(feature = "native-http-check")]
 pub(super) mod checks;
 
-pub(super) struct Location(String);
+pub(super) struct SystemLocation(String);
 
 impl SelectedDocument {
     /// Receives a temporary document URI directly from the platform picker.
@@ -23,12 +23,16 @@ impl SelectedDocument {
         }
         Ok(Arc::new(Self {
             info,
-            location: Location(uri),
+            location: Location::System(SystemLocation(uri)),
         }))
     }
-    pub async fn open(self: &Arc<Self>) -> Result<OpenedDocument, DocumentUnavailable> {
-        let (file, offset, declared, asset) = bridge::open(&self.location.0).await?;
-        let source = self.clone();
+}
+impl SystemLocation {
+    pub(super) async fn open(
+        &self,
+        source: Arc<SelectedDocument>,
+    ) -> Result<OpenedDocument, DocumentUnavailable> {
+        let (file, offset, declared, asset) = bridge::open(&self.0).await?;
         tokio::task::spawn_blocking(move || {
             let (reader, length) = open_region(file, offset, declared, source.info.size)
                 .map_err(|_| DocumentUnavailable)?;

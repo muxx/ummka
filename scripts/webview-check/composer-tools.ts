@@ -1,5 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
+import { isAndroid } from "../../src/build-platform.ts";
 
 export async function checkComposerTools({
   reply,
@@ -182,10 +183,89 @@ export async function checkComposerTools({
   flushSync(() => fireEvent.input(reply, { target: { value: start } }));
 }
 
+export async function checkAndroidMentionSelection(field: HTMLTextAreaElement) {
+  const box = field.closest<HTMLElement>(".draft-box");
+  if (!box) throw Error("Missing Android quick actions");
+  const ui = within(box);
+  const old = field.value;
+  flushSync(() =>
+    fireEvent.input(field, { target: { value: "pre old tail" } }),
+  );
+  field.setSelectionRange(4, 7);
+  const button = ui.getByRole("button", { name: "Mention someone" });
+  // Move focus as a toolbar activation does so the prior soft-keyboard composition ends.
+  button.focus();
+  button.click();
+  await ui.findByRole("option", { name: /@fixture-author/ });
+  const current = () =>
+    field.value === "pre @ tail" &&
+    field.selectionStart === 5 &&
+    field.selectionEnd === 5 &&
+    document.activeElement === field;
+  if (!current())
+    throw Error(
+      "Replacing a mention selection changed neighboring text or caret",
+    );
+  flushSync(() => fireEvent.keyDown(field, { key: "Escape" }));
+  await waitFor(() => {
+    if (ui.queryByRole("listbox")) throw Error("Mention list did not dismiss");
+  });
+  button.focus();
+  button.click();
+  await ui.findByRole("option", { name: /@fixture-author/ });
+  if (!current())
+    throw Error(
+      "Repeating a mention action did not restore the list at the same caret",
+    );
+  flushSync(() => fireEvent.input(field, { target: { value: old } }));
+}
+
 export async function checkComposerMentionPicker(
   host: HTMLElement,
   field: HTMLTextAreaElement,
 ) {
+  if (isAndroid) {
+    await checkAndroidMentionSelection(field);
+    const box = field.closest<HTMLElement>(".draft-box");
+    if (!box) throw Error("Missing Android quick actions");
+    const toolbar = within(box);
+    flushSync(() => fireEvent.input(field, { target: { value: "" } }));
+    toolbar.getByRole("button", { name: "Start a command" }).click();
+    await waitFor(() => {
+      if (field.value !== "/" || document.activeElement !== field)
+        throw Error("Command action lost the editor");
+    });
+    flushSync(() => fireEvent.input(field, { target: { value: "Hello" } }));
+    field.setSelectionRange(5, 5);
+    toolbar.getByRole("button", { name: "Mention someone" }).click();
+    await waitFor(() => {
+      if (field.value !== "Hello @" || document.activeElement !== field)
+        throw Error("Mention action lost the caret");
+    });
+    const repeated = toolbar.getByRole("button", { name: "Mention someone" });
+    repeated.click();
+    if (
+      field.value !== "Hello @" ||
+      !(
+        toolbar.getByRole("button", {
+          name: "Start a command",
+        }) as HTMLButtonElement
+      ).disabled
+    )
+      throw Error("Quick actions changed existing input");
+    flushSync(() => fireEvent.input(field, { target: { value: "Hello ＠" } }));
+    field.setSelectionRange(7, 7);
+    repeated.click();
+    if (String(field.value) !== "Hello ＠")
+      throw Error("Duplicated full-width mention trigger");
+    flushSync(() => fireEvent.input(field, { target: { value: "alice@" } }));
+    field.setSelectionRange(6, 6);
+    repeated.click();
+    await waitFor(() => {
+      if (field.value !== "alice@ @" || document.activeElement !== field)
+        throw Error("Mention action reused an email boundary");
+    });
+  }
   field.focus();
   flushSync(() =>
     fireEvent.input(field, { target: { value: "See ~fixture-room" } }),

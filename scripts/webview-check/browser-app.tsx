@@ -23,7 +23,10 @@ import {
   checkChannelFilePicker,
   checkThreadFilePicker,
 } from "./composer-file-picker.ts";
-import { checkComposerMentionPicker } from "./composer-tools.ts";
+import {
+  checkAndroidMentionSelection,
+  checkComposerMentionPicker,
+} from "./composer-tools.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { systemReply, systemRoot } from "./link-examples.ts";
 import { checkModalScroll } from "./modal-scroll.ts";
@@ -222,6 +225,7 @@ async function checkThreadReply(
     { name: "Follow thread", pressed: true },
     { timeout: 10_000 },
   );
+  if (isAndroid) await checkAndroidMentionSelection(field);
   await fixtureStep("thread-file-picker", () =>
     checkThreadFilePicker(field, server, controlPort),
   );

@@ -85,7 +85,7 @@ class MainActivity : TauriActivity() {
   }
 
   @Keep
-  fun presentDocumentPicker(id: String, multiple: Boolean) = runOnUiThread { documents.show(id, multiple) }
+  fun presentDocumentPicker(id: String, kind: String, path: String, limit: Int) = runOnUiThread { documents.show(id, kind, path, limit) }
 
   @Keep
   fun dismissDocumentPicker(id: String) = runOnUiThread { documents.dismiss(id) }
@@ -116,6 +116,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    DocumentPicker.startSession(cacheDir)
     val browserLink = browserOnlyLink(intent)
     if (browserLink != null) setIntent(Intent(Intent.ACTION_MAIN))
     enableEdgeToEdge()

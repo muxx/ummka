@@ -92,6 +92,11 @@ export function composerLinkLabel(language: EntryLanguage) {
 }
 
 const icons = {
+  mention:
+    "M16 8v6c0 3 6 3 6-3a10 10 0 1 0-5 9M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+  slash: "M16 3 8 21",
+  camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+  gallery: "M3 4h18v16H3zM3 17l5-5 4 3 4-6 5 7M8 8h.01",
   format:
     "M4 20l3 0M14 20l7 0M6.9 15l6.9 0M10.2 6.3l5.8 13.7M5 20l6 -16l2 0l7 16",
   emoji:
@@ -231,17 +236,68 @@ export function ComposerFormattingStatus({ language, tools, disabled }: Props) {
   );
 }
 
+const quickLabels = {
+  ru: {
+    mention: "Упомянуть участника",
+    slash: "Ввести команду",
+    camera: "Снять фото",
+    gallery: "Открыть галерею",
+  },
+  en: {
+    mention: "Mention someone",
+    slash: "Start a command",
+    camera: "Take a photo",
+    gallery: "Open gallery",
+  },
+};
+
+type QuickActions = {
+  start: (token: "@" | "/") => void;
+  hasText: boolean;
+  pick?: (media: "gallery" | "camera") => void;
+  mediaEnabled: boolean;
+};
+
 export function ComposerToolButtons({
   language,
   tools,
   disabled,
   attachment,
-}: Props & { attachment?: ReactNode }) {
+  quick,
+}: Props & { attachment?: ReactNode; quick?: QuickActions }) {
   const text = copy[language];
   return (
-    <div className="composer-tool-buttons">
+    <div
+      className="composer-tool-buttons"
+      data-mobile-actions={quick ? true : undefined}
+    >
       {!tools.preview && (
         <>
+          {quick &&
+            (["mention", "slash", "camera", "gallery"] as const).map(
+              (action) => {
+                const media = action === "gallery" || action === "camera";
+                if (media && !quick.pick) return null;
+                return (
+                  <button
+                    key={action}
+                    type="button"
+                    aria-label={quickLabels[language][action]}
+                    data-tooltip={quickLabels[language][action]}
+                    disabled={disabled || (action === "slash" && quick.hasText)}
+                    aria-disabled={(media && !quick.mediaEnabled) || undefined}
+                    onClick={() => {
+                      if (media) {
+                        if (quick.mediaEnabled) quick.pick?.(action);
+                      } else quick.start(action === "mention" ? "@" : "/");
+                    }}
+                  >
+                    <Icon name={action} />
+                  </button>
+                );
+              },
+            )}
+          {quick && attachment}
           <button
             type="button"
             aria-label={text.format}
@@ -261,7 +317,7 @@ export function ComposerToolButtons({
           >
             <Icon name="format" />
           </button>
-          {attachment}
+          {!quick && attachment}
           <button
             type="button"
             aria-label={text.emoji}

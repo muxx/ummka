@@ -26,6 +26,7 @@ import {
   type AssertAndroidIme,
   type ClipboardPolicyStep,
   clipboardPolicySteps,
+  type DriveAndroidMedia,
   type PreviewSwipeAndroid,
   type RotateAndroid,
   type SendAndroidKey,
@@ -407,6 +408,7 @@ export function webviewServers(
     close: ReturnType<typeof fixtureReceipt>;
   } | null = null;
   let androidIme: AndroidIme | undefined;
+  let driveAndroidMedia: DriveAndroidMedia | undefined;
   const directoryImeSteps = [
     "directory-ime-back",
     "directory-tap-result",
@@ -529,8 +531,9 @@ export function webviewServers(
   const draftWorkspace = draftWorkspaceFixture(userId, (name, step) =>
     events.emit(`${name}-${step}`),
   );
-  const composerUploads = composerFilePickerFixture((name, step) =>
-    events.emit(`${name}-${step}`),
+  const composerUploads = composerFilePickerFixture(
+    (name, step) => events.emit(`${name}-${step}`),
+    () => !!androidIme,
   );
   const refresh = historyRefreshFixture(userId, () =>
     events.emit("refresh-late-received"),
@@ -2879,6 +2882,7 @@ export function webviewServers(
       {
         joinedPublicRoom: visits.includes("directory-join"),
         exerciseQuickSwitch: !!androidIme,
+        maxFileSize: androidIme ? undefined : "8192",
         directoryQueryPurpose: visits.includes("directory-query")
           ? "Updated release announcements"
           : undefined,
@@ -3744,6 +3748,8 @@ export function webviewServers(
           "external-handoff",
           "search-ime-back",
           "composer-ime-back",
+          "composer-media-back",
+          "composer-media-select",
           "emoji-ime-back",
           "attachment-search-input",
           "attachment-search-submit",
@@ -3930,6 +3936,14 @@ export function webviewServers(
       tableBack = true;
     } else if (step === "recipient-picker-confirm") {
       await recipientWindow.confirmRemote();
+    } else if (
+      step === "composer-media-back" ||
+      step === "composer-media-select"
+    ) {
+      const drive = driveAndroidMedia;
+      assert(drive && (name === "gallery" || name === "camera"));
+      if (!(await press(() => drive(name, step === "composer-media-select"))))
+        return;
     } else if (step === "recipient-picker-complete") {
       recipientWindow.verify();
       console.log(
@@ -4341,6 +4355,7 @@ export function webviewServers(
       ime: AndroidIme,
       assertIme?: AssertAndroidIme,
       foreground?: AndroidForeground,
+      driveMedia?: DriveAndroidMedia,
     ) {
       clipboard = runClipboardStep;
       swipeAndroid = swipe;
@@ -4350,6 +4365,7 @@ export function webviewServers(
       androidIme = ime;
       assertAndroidIme = assertIme;
       foregroundAndroid = foreground;
+      driveAndroidMedia = driveMedia;
       prepareKeyboard = () => send("KEYCODE_TAB");
       pressWorkspaceBack = (owner) => send("KEYCODE_BACK", owner);
       sendRight = () => send("KEYCODE_DPAD_RIGHT");
@@ -5215,6 +5231,26 @@ export function webviewServers(
         ...Array<string>(exits).fill("channel-visit-clear"),
         ...Array<string>(memberReads).fill("channel-visit-member"),
       );
+      if (platform === "android") {
+        const bareMentions = count(visits, "live-composer-mention-empty");
+        assert(bareMentions >= 1 && bareMentions <= 4);
+        expected.push(
+          ...Array<string>(bareMentions).fill("live-composer-mention-empty"),
+        );
+        // Each external media activity resumes the app and refreshes the signed sidebar.
+        for (let i = 0; i < 4; i++)
+          expected.push("live-categories", "live-channels", "live-members");
+        for (let slot = 1; slot <= 8; slot++)
+          expected.push("composer-slot" + slot + "-1");
+        expected.push("composer-video-1");
+        for (const media of ["gallery", "camera"]) {
+          expected.push(`composer-${media}-1`);
+          const thumb = `composer-${media}-thumbnail`;
+          const reads = count(visits, thumb);
+          assert(reads <= 1);
+          if (reads) expected.push(thumb);
+        }
+      }
       if (
         platform === "macos" &&
         isGitHubHostedMac(process.platform, process.env)

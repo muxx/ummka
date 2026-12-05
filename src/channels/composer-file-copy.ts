@@ -43,6 +43,7 @@ export const composerFileCopy = {
     empty: (name: string) => `Файл «${name}» пуст. Он не прикреплён.`,
     tooLarge: (name: string, limit: string) =>
       `Файл «${name}» больше ${limit}: столько принимает сервер. Он не прикреплён.`,
+    full: "В сообщении уже 10 файлов.",
     tooMany: (name: string) =>
       `Файл «${name}» не прикреплён. В сообщение помещается 10 файлов.`,
     unavailable: "Не удалось открыть вложения.",
@@ -94,6 +95,7 @@ export const composerFileCopy = {
     empty: (name: string) => `“${name}” is empty. It wasn’t attached.`,
     tooLarge: (name: string, limit: string) =>
       `“${name}” exceeds the server’s ${limit} limit. It wasn’t attached.`,
+    full: "This message already has 10 files.",
     tooMany: (name: string) =>
       `“${name}” wasn’t attached. Each message can have up to 10 files.`,
     unavailable: "Couldn’t open the attachments.",
@@ -154,6 +156,8 @@ export function draftFileNotice(notice: DraftNotice, language: EntryLanguage) {
             file.document.name,
             draftFileSize(notice.limit, language),
           );
+        case "full":
+          return copy.full;
         case "limitReached":
           return copy.tooMany(file.document.name);
         default:

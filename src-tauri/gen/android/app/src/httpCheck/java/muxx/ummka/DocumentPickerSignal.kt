@@ -13,8 +13,37 @@ class DocumentPickerSignal : BroadcastReceiver() {
     private external fun signal(command: Int)
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
+            "ummka.fixture.DOCUMENTS_SEED" -> {
+                check(android.os.Build.VERSION.SDK_INT >= 29)
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val bitmap = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+                for (name in listOf("ummka-gallery.png", "ummka-another.png")) {
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                    values.put(MediaStore.Images.Media.IS_PENDING, 1)
+                    val image = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+                    checkNotNull(resolver.openOutputStream(image)).use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+                    val published = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                    check(resolver.update(image, published, null, null) == 1)
+                }
+                values.clear()
+                values.put(MediaStore.Video.Media.DISPLAY_NAME, "ummka-gallery.mp4")
+                values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                values.put(MediaStore.Video.Media.IS_PENDING, 1)
+                val video = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
+                context.resources.openRawResource(R.raw.ummka_gallery).use { input ->
+                    checkNotNull(resolver.openOutputStream(video)).use { output -> input.copyTo(output) }
+                }
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                check(resolver.update(video, values, null, null) == 1)
+            }
             START -> {
                 if (android.os.Build.VERSION.SDK_INT < 29) error("This fixture requires MediaStore Downloads")
+                check(!File(context.cacheDir, "composer-camera/IMG_orphan.jpg").exists())
                 val canary = File(context.cacheDir, "picker-private-canary.txt")
                 canary.writeText("fixture")
                 val ownUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", canary)

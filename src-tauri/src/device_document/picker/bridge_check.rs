@@ -17,6 +17,7 @@ pub(crate) enum Choice {
     CompleteLatePicker,
     DraftPhoto,
     ComposerPair,
+    ComposerExisting,
     ComposerReply,
     #[cfg(target_os = "macos")]
     ComposerPaste {
@@ -76,7 +77,7 @@ pub(crate) fn prepare_draft_picker_fixture<R: Runtime>(
                     y: f64,
                 );
             }
-            let url = document("composer-reply")?.0;
+            let PickedDocument::System(url) = document("composer-reply")?;
             window
                 .with_webview(move |webview| {
                     // with_webview supplies the live WKWebView on the main thread.
@@ -145,6 +146,16 @@ pub(super) fn show<R: Runtime>(
         Choice::Denied => &["bridge-denied"],
         Choice::HeldUpload => &["bridge-hold"],
         Choice::DraftPhoto => &["draft-photo"],
+        Choice::ComposerExisting => &[
+            "composer-slot1",
+            "composer-slot2",
+            "composer-slot3",
+            "composer-slot4",
+            "composer-slot5",
+            "composer-slot6",
+            "composer-slot7",
+            "composer-slot8",
+        ],
         Choice::ComposerPair => &["composer-slow", "composer-ready", "composer-held"],
         Choice::ComposerReply => &["composer-reply"],
         Choice::Cancel => {
@@ -205,12 +216,12 @@ fn document(name: &str) -> Result<PickedDocument, PresentationError> {
     };
     std::fs::write(&path, content).map_err(|_| PresentationError::Unavailable)?;
     let url = NSURL::from_file_path(&path).ok_or(PresentationError::Unavailable)?;
-    Ok(PickedDocument(url))
+    Ok(PickedDocument::System(url))
 }
 
 #[cfg(target_os = "android")]
 fn document(name: &str) -> Result<PickedDocument, PresentationError> {
-    Ok(PickedDocument(format!(
+    Ok(PickedDocument::System(format!(
         "content://muxx.ummka.httpcheck.sourcecheck/draft-{name}"
     )))
 }

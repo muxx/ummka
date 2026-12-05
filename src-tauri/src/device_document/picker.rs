@@ -28,10 +28,24 @@ pub(crate) mod bridge_check;
 #[cfg(feature = "webview-check")]
 mod selection_check;
 
-pub struct PickedDocument(platform::Locator);
+pub enum PickedDocument {
+    System(platform::Locator),
+    #[cfg(target_os = "android")]
+    Camera(tempfile::NamedTempFile),
+}
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Media {
+    Camera,
+    Gallery,
+}
 impl PickedDocument {
     pub async fn into_source(self) -> Result<Arc<SelectedDocument>, DocumentUnavailable> {
-        platform::source(self.0).await
+        match self {
+            Self::System(locator) => platform::source(locator).await,
+            #[cfg(target_os = "android")]
+            Self::Camera(file) => SelectedDocument::from_capture(file),
+        }
     }
 }
 
@@ -82,7 +96,18 @@ pub async fn pick<R: Runtime>(
 pub(crate) async fn pick_for_draft_files<R: Runtime>(
     window: &WebviewWindow<R>,
     owner: &CancellationToken,
+    media: Option<Media>,
+    slots: usize,
 ) -> Result<Vec<PickedDocument>, PresentationError> {
+    if let Some(media) = media {
+        #[cfg(target_os = "android")]
+        return platform::pick_media(window, owner, media, slots).await;
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (media, slots);
+            return Err(PresentationError::Unsupported);
+        }
+    }
     #[cfg(feature = "webview-check")]
     let show = bridge_check::show;
     #[cfg(not(feature = "webview-check"))]

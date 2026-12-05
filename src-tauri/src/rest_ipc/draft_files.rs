@@ -94,6 +94,7 @@ pub struct SelectedFileSummary {
 #[derive(Debug, Eq, PartialEq)]
 pub enum AddResult {
     Added(DraftFile),
+    Full,
     Unavailable,
     Empty(DocumentInfo),
     TooLarge(DocumentInfo),

@@ -203,6 +203,7 @@ impl From<DraftFile> for FileSnapshot {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Selection {
     Added { file: FileSnapshot },
+    Full,
     Unavailable,
     Empty { document: Document },
     TooLarge { document: Document },
@@ -213,6 +214,7 @@ impl From<AddResult> for Selection {
     fn from(result: AddResult) -> Self {
         match result {
             AddResult::Added(file) => Self::Added { file: file.into() },
+            AddResult::Full => Self::Full,
             AddResult::Unavailable => Self::Unavailable,
             AddResult::Empty(info) => Self::Empty {
                 document: info.into(),
@@ -304,7 +306,13 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
     draft: Draft,
     policy: Policy,
     drop_token: Option<Uuid>,
+    media: Option<picker::Media>,
 ) -> Result<Vec<Selection>, SelectionError> {
+    if media.is_some() && drop_token.is_some() {
+        return Err(SelectionError::Picker(
+            picker::PresentationError::Unavailable,
+        ));
+    }
     let dropped = match drop_token {
         None => None,
         #[cfg(target_os = "macos")]
@@ -326,10 +334,13 @@ pub(crate) async fn choose_draft_files<R: Runtime>(
         workspace,
         draft,
         policy,
-        async |lifetime, max_size, _| {
+        async |lifetime, max_size, slots| {
+            if media.is_some() && slots == 0 {
+                return Ok(vec![Err(AddResult::Full)]);
+            }
             let documents = match dropped {
                 Some(documents) => documents,
-                None => picker::pick_for_draft_files(&window, lifetime)
+                None => picker::pick_for_draft_files(&window, lifetime, media, slots)
                     .await
                     .map_err(SelectionError::Picker)?,
             };

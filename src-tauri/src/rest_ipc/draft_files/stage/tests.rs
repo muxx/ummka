@@ -846,6 +846,24 @@ async fn adopted_server_files_and_editor_uploads_share_one_ordered_limit_and_ret
             .unwrap()
     };
     assert_eq!(available_slots().await, 0);
+    for kind in ["gallery", "camera"] {
+        let selection = crate::rest_ipc::draft_files::bridge::choose_draft_files(
+            fixture.window.clone(),
+            fixture.rid,
+            fixture.workspace,
+            serde_json::from_value(serde_json::json!({"channelId": CHANNEL})).unwrap(),
+            serde_json::from_value(serde_json::json!({"kind": "allowed", "maxFileBytes": "1000"}))
+                .unwrap(),
+            None,
+            Some(serde_json::from_value(serde_json::json!({"kind":kind})).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(selection).unwrap(),
+            serde_json::json!([{"kind":"full"}])
+        );
+    }
     let first = read(None).await;
     assert_eq!(first["drafts"][0]["fileCount"], 10);
     assert_eq!(fixture.file_ids(), [shared, distinct, awaiting]);
