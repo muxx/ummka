@@ -602,16 +602,31 @@ async function checkBrowserSearchAndChannels(
         )
       )
         throw Error("The query opener lost its edge beside Clear query");
-      if (!opener.querySelector("span")?.clientWidth)
-        throw Error("The active query is no longer visible in the toolbar");
+      const label = opener.querySelector("span");
+      if (
+        !label ||
+        label.clientWidth + 1 <
+          Math.min(
+            label.scrollWidth,
+            4 * Number.parseFloat(getComputedStyle(label).fontSize),
+          )
+      )
+        throw Error("The toolbar cannot display the active query");
     };
     try {
       await waitFor(checkTargets);
-      frame.style.width = "320px";
-      toolbar.style.paddingInline = "24px";
-      for (const scale of [1, 2]) {
-        html.style.fontSize = baseFont * scale + "px";
-        await waitFor(checkTargets);
+      for (const [width, inset] of [
+        [320, 0],
+        [320, 24],
+        [355, 24],
+        [390, 0],
+      ]) {
+        frame.style.width = width + "px";
+        toolbar.style.paddingInline = inset ? inset + "px" : padding;
+        for (const scale of [1, 2]) {
+          html.style.fontSize = baseFont * scale + "px";
+          await waitFor(checkTargets);
+        }
       }
     } finally {
       html.style.fontSize = font;

@@ -67,14 +67,16 @@
   width: 28px;
   flex: none;
 }
-.channels-frame[data-mobile] .channels-search-field > button {
+.channels-frame[data-mobile]
+  :is(.channels-search-trigger, .channels-search-clear) {
   position: relative;
   min-inline-size: 44px;
 }
 .channels-frame[data-mobile] .channels-search-clear {
   width: 44px;
 }
-.channels-frame[data-mobile] .channels-search-field > button::before {
+.channels-frame[data-mobile]
+  :is(.channels-search-trigger, .channels-search-clear)::before {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -120,7 +122,9 @@
   }
   .channels-frame[data-mobile]
     .channels-search-field:has(.channels-search-clear) {
-    min-inline-size: var(--search-min-field, 90px);
+    /* Icon, gap, padding and borders take 42px. Keep room for the query text. */
+    font-size: 0.78rem;
+    min-inline-size: calc(42px + 4em + var(--search-clear-space, 44px));
   }
   .channels-bar .channels-search-field {
     flex: 1;
@@ -952,13 +956,13 @@ dialog.search-query-editor[data-layout="screen"] {
   .channels-search-trigger {
   min-inline-size: 44px;
 }
-@container (width < calc(332px + 7rem)) {
+@container (width < calc(332px + 10rem)) {
   .channels-search-field:has(+ .search-drawer-return:not([hidden]))
     .channels-search-clear {
     display: none;
   }
   .channels-search-field:has(+ .search-drawer-return:not([hidden])) {
-    --search-min-field: 46px;
+    --search-clear-space: 0px;
   }
   .channels-bar {
     --search-return-glyph: block;

@@ -82,7 +82,7 @@ export async function verifySearchAttachment(
     const previousWidth = frame.style.width;
     try {
       const opener = ui.getByRole("button", { name: "Search" });
-      for (const width of [399, 400, 414, 443, 444, 445]) {
+      for (const width of [399, 400, 414, 443, 444, 445, 491, 492, 493]) {
         frame.style.width = `${width}px`;
         const field = opener.getBoundingClientRect();
         const label = opener.querySelector("span")?.getBoundingClientRect();
