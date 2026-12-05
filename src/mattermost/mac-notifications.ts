@@ -288,13 +288,13 @@ function observeAccount(
             return { status: "not_sent", reason: "already_read" };
         }
         signal.throwIfAborted();
+        const title = await macBannerTitle(
+          account.serverUrl,
+          content.title,
+          content.siteName,
+        );
+        signal.throwIfAborted();
         delivered = await updateCenter<Receipt | "verify-read">(async () => {
-          signal.throwIfAborted();
-          const title = await macBannerTitle(
-            account.serverUrl,
-            content.title,
-            content.siteName,
-          );
           if (signal.aborted || cleared(content, post.cleared))
             return { status: "not_sent", reason: "withdrawn" };
           // Release the native write queue before consulting the server.

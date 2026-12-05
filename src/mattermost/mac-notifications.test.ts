@@ -192,7 +192,45 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   north.state.mentions = 0;
   a.windowFocused();
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
-  a.listener.closed(north.login.serverUrl, "u", false);
+  // A slow identity read for the next banner must leave existing North cards removable.
+  let finishLookup!: (id: null) => void;
+  lookup.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishLookup = resolve;
+      }),
+  );
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "pending" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() => expect(finishLookup).toBeTypeOf("function"));
+  a.listener.notice(
+    north.login,
+    { kind: "ownReadChange", scope: "channelViews", channelTimes: { c: 200 } },
+    north.owner.signal,
+  );
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+      filter: {
+        server: north.login.serverUrl,
+        user: "u",
+        channel: "c",
+        through: 200,
+        thread: "",
+      },
+    }),
+  );
+  a.listener.closed(north.login.serverUrl, "u", true);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+      filter: { server: north.login.serverUrl, user: "u" },
+    }),
+  );
+  finishLookup(null);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(show).toHaveBeenCalledTimes(3);
 });
 
 test.each(["thread", "team", "root deletion", "archive"] as const)(
