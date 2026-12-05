@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.TimeoutException
 
 /** Observe the system picker's transient rejection at the instant we tap the third tile. */
@@ -54,13 +55,17 @@ class GalleryLimitCheck : Instrumentation() {
                     }
                 }
             }, { event ->
-                event.packageName?.toString() == picker && (
-                    event.text.any { it.toString() == notice } ||
-                    automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(notice)?.any {
-                        it.packageName?.toString() == picker && it.text?.toString() == notice
-                    } == true
-                )
+                isPickerAlert(picker, event.packageName, event.eventType, event.contentChangeTypes, event.text)
             }, 10_000)
+            // Android 16 emits the pane title "Alert". The notice text is on its node.
+            // Read the tree only after the pane event has been dequeued.
+            val showsLimit = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(notice)?.any {
+                it.packageName?.toString() == picker && it.text?.toString() == notice
+            } == true
+            if (!showsLimit) {
+                finish(Activity.RESULT_CANCELED, Bundle().apply { putString("galleryLimit", "missing limit text") })
+                return
+            }
             result.putString("galleryLimit", "observed")
             Activity.RESULT_OK
         } catch (_: TimeoutException) {
@@ -70,3 +75,10 @@ class GalleryLimitCheck : Instrumentation() {
         finish(code, result)
     }
 }
+
+
+internal fun isPickerAlert(
+    picker: String, owner: CharSequence?, type: Int, changes: Int, text: List<CharSequence>
+): Boolean =
+    owner?.toString() == picker && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+        changes and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED != 0 && text.any { it.toString() == "Alert" }

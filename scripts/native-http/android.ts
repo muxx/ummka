@@ -212,6 +212,7 @@ export async function checkAndroid(
   execFileSync(
     join(process.cwd(), gradle, "gradlew"),
     [
+      ":viewer-check:testDebugUnitTest",
       ":viewer-check:lintDebug",
       ":viewer-check:assembleDebug",
       "-PummkaNativeHttpCheck=true",
