@@ -48,6 +48,12 @@ test("keeps a menu aligned and within the visual viewport as its anchor or size 
   const stop = observeAnchoredMenu(menu, () => ({ element, align }));
   expect(placement()).toEqual(["110px", "164px"]);
   expect(observe.mock.calls).toEqual([[menu], [element]]);
+  expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe(
+    "304px",
+  );
+  expect(menu.style.getPropertyValue("--anchored-menu-max-height")).toBe(
+    "284px",
+  );
 
   align = "right";
   box = new DOMRect(350, 370, 30, 20);
@@ -56,6 +62,9 @@ test("keeps a menu aligned and within the visual viewport as its anchor or size 
 
   viewport.width = 200;
   viewport.dispatchEvent(new Event("resize"));
+  expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe(
+    "184px",
+  );
   expect(placement()).toEqual(["92px", "266px"]);
   viewport.offsetLeft = 170;
   viewport.dispatchEvent(new Event("scroll"));
@@ -80,8 +89,13 @@ test("lets the mobile sheet styles take over when a viewport resize changes pres
   sheet = true;
   window.dispatchEvent(new Event("resize"));
   expect(placement()).toEqual(["", ""]);
+  expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe("");
+  expect(menu.style.getPropertyValue("--anchored-menu-max-height")).toBe("");
   sheet = false;
   window.dispatchEvent(new Event("resize"));
   expect(placement()).toEqual(["110px", "164px"]);
+  expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe(
+    "304px",
+  );
   stop();
 });

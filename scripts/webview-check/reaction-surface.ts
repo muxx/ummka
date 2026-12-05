@@ -792,14 +792,62 @@ try {
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
-    await viewport(390, 800, true);
+    await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");
     const opener = await waitFor(() => point(source), "Android More opener");
     await touch("touchStart", [opener]);
     await touch("touchEnd", []);
-    await waitFor(() => point(".post-actions-dialog[open]"), "Android More");
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
+    await waitFor(() => point(dialog), "Android More");
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const viewport = window.visualViewport;
+          const node = document.querySelector(selector);
+          const menu = node?.getBoundingClientRect();
+          const close = node
+            ?.querySelector('.post-actions-heading button[aria-label="Close"]')
+            ?.getBoundingClientRect();
+          if (viewport?.scale !== 4 || !menu || !close) return false;
+          const right = viewport.offsetLeft + viewport.width;
+          const bottom = viewport.offsetTop + viewport.height;
+          return (
+            menu.left >= viewport.offsetLeft + 7 &&
+            menu.top >= viewport.offsetTop + 7 &&
+            menu.right <= right - 7 &&
+            menu.bottom <= bottom - 7 &&
+            close.right <= right - 7
+          );
+        }, dialog),
+      "More and its close button fit the visual viewport at 4×",
+    );
+    const scrollable = await evaluate((selector) => {
+      const menu = document.querySelector<HTMLElement>(selector);
+      if (!menu) return false;
+      menu.scrollTop = menu.scrollHeight;
+      const reachedEnd = menu.scrollTop > 0;
+      menu.scrollTop = 0;
+      return reachedEnd;
+    }, dialog);
+    assert.ok(
+      scrollable,
+      "The capped menu can scroll to its remaining actions",
+    );
+    console.log("Android More: the menu fits and scrolls at 4× page scale");
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    await viewport(390, 800, true);
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const sheet = document
+            .querySelector(selector)
+            ?.getBoundingClientRect();
+          return sheet && sheet.width >= 389 && sheet.bottom >= 799;
+        }, dialog),
+      "the open menu switches to a full-width bottom sheet",
+    );
     const edge = await evaluate((selector) => {
       const node = document.querySelector<HTMLDialogElement>(selector);
       if (!node) throw Error("Missing message actions dialog");
