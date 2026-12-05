@@ -958,6 +958,43 @@ try {
           }, heading),
         `the full ${menu} heading in the shared tooltip`,
       );
+      if (menu === "channel") {
+        const focusBeforePress = await evaluate(
+          () => document.activeElement?.textContent,
+          null,
+        );
+        const tip = ".text-tooltip:not([hidden]) > .text-tooltip__content";
+        const at = await waitFor(
+          () => point(tip),
+          "the channel heading tooltip",
+        );
+        await move(at);
+        assert.ok(
+          await evaluate(
+            ({ selector, x, y }) =>
+              document
+                .querySelector(selector)
+                ?.contains(document.elementFromPoint(x, y)),
+            { selector: tip, ...at },
+          ),
+          "the heading tooltip receives the pointer press",
+        );
+        await button(at, "mousePressed");
+        await button(at, "mouseReleased");
+        assert.ok(
+          await point(menuSelector),
+          "pressing the tooltip keeps the channel menu open",
+        );
+        assert.ok(
+          await point(tip),
+          "the tooltip stays visible after the press",
+        );
+        assert.equal(
+          await evaluate(() => document.activeElement?.textContent, null),
+          focusBeforePress,
+          "pressing the tooltip preserves the focused menu item",
+        );
+      }
       await move({ x: 880, y: 980 });
       await waitFor(
         () =>
@@ -1094,6 +1131,20 @@ try {
         await visibleAtZoom("when reducing the height to 250px", 8);
       }
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+      if (menu === "channel") {
+        const outside = { x: 395, y: 440 };
+        await move(outside);
+        await button(outside, "mousePressed");
+        await button(outside, "mouseReleased");
+        await waitFor(
+          () =>
+            evaluate(
+              (selector) => !document.querySelector(selector),
+              menuSelector,
+            ),
+          "pressing outside still closes the channel menu",
+        );
+      }
     }
     await cdp("Emulation.setTouchEmulationEnabled", {
       enabled: true,

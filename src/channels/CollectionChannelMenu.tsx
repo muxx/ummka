@@ -8,6 +8,7 @@ import {
 import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
+import { isTextTooltipWithin } from "../controls/text-tooltip.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
@@ -337,7 +338,8 @@ export function CollectionChannelMenu({
       if (
         event.target instanceof Node &&
         !opener.current?.contains(event.target) &&
-        !popover.current?.contains(event.target)
+        !popover.current?.contains(event.target) &&
+        !isTextTooltipWithin(event.target, opener.current, popover.current)
       )
         setOpen(null);
     }
