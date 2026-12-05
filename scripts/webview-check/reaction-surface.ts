@@ -800,6 +800,7 @@ try {
     await touch("touchEnd", []);
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
     await waitFor(() => point(dialog), "Android More");
+    await viewport(900, 750, true);
     await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
     await waitFor(
       () =>
@@ -823,19 +824,36 @@ try {
         }, dialog),
       "More and its close button fit the visual viewport at 4×",
     );
-    const scrollable = await evaluate((selector) => {
-      const menu = document.querySelector<HTMLElement>(selector);
-      if (!menu) return false;
-      menu.scrollTop = menu.scrollHeight;
-      const reachedEnd = menu.scrollTop > 0;
-      menu.scrollTop = 0;
-      return reachedEnd;
+    const scrolled = await evaluate((selector) => {
+      const menu = document.querySelector(selector);
+      const close = menu?.querySelector(
+        '.post-actions-heading button[aria-label="Close"]',
+      );
+      const lastAction = menu?.querySelector(
+        ".post-actions-options > button:last-of-type",
+      );
+      if (!menu || !close || !lastAction) return null;
+      const topBeforeScroll = lastAction.getBoundingClientRect().top;
+      lastAction.scrollIntoView({ block: "end" });
+      const bounds = menu.getBoundingClientRect();
+      const action = lastAction.getBoundingClientRect();
+      const button = close.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        button.left + button.width / 2,
+        button.top + button.height / 2,
+      );
+      return {
+        lastActionVisible:
+          action.top < topBeforeScroll && action.bottom <= bounds.bottom,
+        closeReachable: button.top >= bounds.top && close.contains(hit),
+      };
     }, dialog);
-    assert.ok(
-      scrollable,
-      "The capped menu can scroll to its remaining actions",
+    assert.deepEqual(
+      scrolled,
+      { lastActionVisible: true, closeReachable: true },
+      "The last action scrolls into view while Close remains reachable",
     );
-    console.log("Android More: the menu fits and scrolls at 4× page scale");
+    console.log("Android More: actions scroll and Close stays visible at 4×");
     await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     await viewport(390, 800, true);
     await waitFor(

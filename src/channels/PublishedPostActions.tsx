@@ -421,7 +421,7 @@ function ActionDialog({
       presentation="actions"
       ref={dialog}
       id={`${anchor.id}-menu`}
-      className="post-actions-dialog"
+      className="post-actions-dialog modal-layout"
       aria-labelledby={title}
       onKeyDown={guardButtonActivation}
       onCancel={(event) => {
@@ -431,7 +431,7 @@ function ActionDialog({
       onPointerMove={rememberPointer}
       onPointerDown={rememberPointer}
     >
-      <div className="post-actions-heading">
+      <header className="post-actions-heading">
         <span
           aria-hidden="true"
           className="timeline-avatar post-actions-avatar"
@@ -472,89 +472,29 @@ function ActionDialog({
             <path d="m4 4 8 8 M12 4l-8 8" />
           </svg>
         </button>
-      </div>
-      <PostReactionToolbar
-        post={reactionPost}
-        surface={surface}
-        menuAnchor={anchor}
-        dismiss={dismiss}
-      />
-      <div className="post-actions-options">
-        <PostReactionPeopleAction
+      </header>
+      <div className="modal-scroll">
+        <PostReactionToolbar
           post={reactionPost}
           surface={surface}
-          anchor={anchor}
+          menuAnchor={anchor}
           dismiss={dismiss}
         />
-        {openThread && (
-          <button
-            type="button"
-            ref={action}
-            onClick={() => {
-              if (dismissed.current || !scope.isCurrent(anchor)) return;
-              dismiss();
-              openThread();
-            }}
-          >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 14l-3-3h-7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v10M14 15v2a1 1 0 0 1-1 1H6l-3 3V11a1 1 0 0 1 1-1h2" />
-            </svg>
-            {scope.canReply ? text.reply : text.openThread}
-          </button>
-        )}
-        <SaveButton
-          bookmark={bookmark}
-          control={saveAction}
-          menu
-          onChange={() => {
-            if (!dismissed.current)
-              scope.save(post.id, !bookmark.filled, anchor, dismiss);
-          }}
-        />
-        {scope.allowed && (
-          <button type="button" onClick={() => void copy()}>
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m9 15 6-6 M8 10l-2 2a4.25 4.25 0 0 0 6 6l2-2 M10 8l2-2a4.25 4.25 0 0 1 6 6l-2 2" />
-            </svg>
-            {text.copy}
-          </button>
-        )}
-        {scope.personalUnread?.surface === surface &&
-          scope.personalUnread.channelId === post.channelId && (
+        <div className="post-actions-options">
+          <PostReactionPeopleAction
+            post={reactionPost}
+            surface={surface}
+            anchor={anchor}
+            dismiss={dismiss}
+          />
+          {openThread && (
             <button
               type="button"
-              aria-disabled={scope.personalUnread.busy || undefined}
-              aria-busy={scope.personalUnread.busy || undefined}
+              ref={action}
               onClick={() => {
-                if (
-                  dismissed.current ||
-                  !scope.isCurrent(anchor) ||
-                  !scope.personalUnread ||
-                  scope.personalUnread.busy
-                )
-                  return;
+                if (dismissed.current || !scope.isCurrent(anchor)) return;
                 dismiss();
-                scope.personalUnread.mark(post);
+                openThread();
               }}
             >
               <svg
@@ -568,40 +508,102 @@ function ActionDialog({
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
-                <path d="M10.585 10.587a2 2 0 0 0 2.829 2.828M16.681 16.673A8.717 8.717 0 0 1 12 18c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674m2.86-1.146A9.055 9.055 0 0 1 12 6c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87M3 3l18 18" />
+                <path d="M21 14l-3-3h-7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v10M14 15v2a1 1 0 0 1-1 1H6l-3 3V11a1 1 0 0 1 1-1h2" />
               </svg>
-              {text.markUnread}
+              {scope.canReply ? text.reply : text.openThread}
             </button>
           )}
-        {rights && rights.edit !== "unknown" && (
-          <OwnMenuAction
-            kind="edit"
-            label={ownText.edit}
-            detail={
-              held
-                ? ownText.incomplete
-                : rights.edit === "expired" && own?.seconds
-                  ? postEditLimitLabel(language, own.seconds)
-                  : undefined
-            }
-            activate={() => ownAction("edit")}
+          <SaveButton
+            bookmark={bookmark}
+            control={saveAction}
+            menu
+            onChange={() => {
+              if (!dismissed.current)
+                scope.save(post.id, !bookmark.filled, anchor, dismiss);
+            }}
           />
-        )}
-        {rights?.remove && (
-          <OwnMenuAction
-            kind="delete"
-            label={ownText.remove}
-            detail={held ? ownText.incomplete : undefined}
-            activate={() => ownAction("delete")}
-          />
-        )}
-        {rights?.history && !held && (
-          <OwnMenuAction
-            kind="history"
-            label={ownText.history}
-            activate={() => ownAction("history")}
-          />
-        )}
+          {scope.allowed && (
+            <button type="button" onClick={() => void copy()}>
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m9 15 6-6 M8 10l-2 2a4.25 4.25 0 0 0 6 6l2-2 M10 8l2-2a4.25 4.25 0 0 1 6 6l-2 2" />
+              </svg>
+              {text.copy}
+            </button>
+          )}
+          {scope.personalUnread?.surface === surface &&
+            scope.personalUnread.channelId === post.channelId && (
+              <button
+                type="button"
+                aria-disabled={scope.personalUnread.busy || undefined}
+                aria-busy={scope.personalUnread.busy || undefined}
+                onClick={() => {
+                  if (
+                    dismissed.current ||
+                    !scope.isCurrent(anchor) ||
+                    !scope.personalUnread ||
+                    scope.personalUnread.busy
+                  )
+                    return;
+                  dismiss();
+                  scope.personalUnread.mark(post);
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M10.585 10.587a2 2 0 0 0 2.829 2.828M16.681 16.673A8.717 8.717 0 0 1 12 18c-3.6 0-6.6-2-9-6 1.272-2.12 2.712-3.678 4.32-4.674m2.86-1.146A9.055 9.055 0 0 1 12 6c3.6 0 6.6 2 9 6-.666 1.11-1.379 2.067-2.138 2.87M3 3l18 18" />
+                </svg>
+                {text.markUnread}
+              </button>
+            )}
+          {rights && rights.edit !== "unknown" && (
+            <OwnMenuAction
+              kind="edit"
+              label={ownText.edit}
+              detail={
+                held
+                  ? ownText.incomplete
+                  : rights.edit === "expired" && own?.seconds
+                    ? postEditLimitLabel(language, own.seconds)
+                    : undefined
+              }
+              activate={() => ownAction("edit")}
+            />
+          )}
+          {rights?.remove && (
+            <OwnMenuAction
+              kind="delete"
+              label={ownText.remove}
+              detail={held ? ownText.incomplete : undefined}
+              activate={() => ownAction("delete")}
+            />
+          )}
+          {rights?.history && !held && (
+            <OwnMenuAction
+              kind="history"
+              label={ownText.history}
+              activate={() => ownAction("history")}
+            />
+          )}
+        </div>
       </div>
       <span className="post-action-announcement" role="status">
         {bookmarkAnnouncement}
