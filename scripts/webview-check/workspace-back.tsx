@@ -29,6 +29,7 @@ import {
   openThreadFromMessageMenu,
 } from "./published-post-actions.ts";
 import { tapQuickSwitchField } from "./quick-switch-touch.ts";
+import { checkShortChannelSearch } from "./search-drawer-layout.ts";
 import { checkSidebarCategory } from "./sidebar-category.ts";
 
 async function checkSearchKeyboardResize(
@@ -1046,110 +1047,7 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   if (document.visibilityState !== "visible")
     throw Error("The desktop file result needs a visible channel origin");
-  const layer = (
-    await ui.findByRole("complementary", { name: "Search results" })
-  ).closest<HTMLElement>(".search-drawer-layer");
-  const frame = layer?.closest<HTMLElement>(".channels-frame");
-  const info = ui.getByRole("button", { name: "Channel info", hidden: true });
-  if (!layer || !frame || layer.dataset.surface !== "conversation")
-    throw Error("The desktop file result needs an open channel drawer");
-  const originalHeight = frame.style.height;
-  const html = document.documentElement;
-  const originalFont = html.style.fontSize;
-  try {
-    html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
-    const channelHeader = info.closest("header");
-    if (!channelHeader)
-      throw Error("Missing channel header above wide results");
-    const tightHeight = Math.ceil(
-      channelHeader.getBoundingClientRect().bottom -
-        frame.getBoundingClientRect().top +
-        88,
-    );
-    for (const height of [260, tightHeight, 170, 260]) {
-      frame.style.height = height + "px";
-      await waitFor(() => {
-        const box = info.getBoundingClientRect();
-        const hit = document.elementFromPoint(
-          box.left + box.width / 2,
-          box.top + box.height / 2,
-        );
-        const exposed = height !== 170;
-        if (
-          layer.clientWidth < 900 ||
-          !channel.closest("[inert]") ||
-          info.contains(hit) !== exposed ||
-          Boolean(info.closest("[inert]")) === exposed
-        )
-          throw Error(
-            `The short wide drawer did not preserve the exposed channel controls at ${height}px`,
-          );
-        for (const action of layer.querySelectorAll<HTMLButtonElement>(
-          ".search-drawer-heading-row > button",
-        )) {
-          const box = action.getBoundingClientRect();
-          for (const y of [box.top + 1, box.bottom - 1]) {
-            if (
-              !action.contains(
-                document.elementFromPoint(box.left + box.width / 2, y),
-              )
-            )
-              throw Error(
-                `The drawer clipped ${action.ariaLabel} at height ${height}px`,
-              );
-          }
-        }
-      });
-    }
-  } finally {
-    frame.style.height = originalHeight;
-    html.style.fontSize = originalFont;
-  }
-  await waitFor(() => {
-    if (
-      channel.closest("[inert]") ||
-      Math.abs(layer.getBoundingClientRect().width - 420) > 1
-    )
-      throw Error("Restoring the window did not uncover the channel editor");
-  });
-  const composer = channel.closest<HTMLElement>(".channel-composer");
-  const list = layer.querySelector(".search-result-list");
-  const body = frame.querySelector(".channels-conversation-body");
-  const head = layer.querySelector("header");
-  if (!composer || !list || !body || !head)
-    throw Error("Missing channel search layout");
-  const normalHeading = head.getBoundingClientRect().height;
-  const display = composer.style.display;
-  try {
-    composer.style.display = "none";
-    const threshold = Math.ceil(
-      body.getBoundingClientRect().top -
-        frame.getBoundingClientRect().top +
-        normalHeading +
-        44,
-    );
-    for (const delta of [4, 0, -2, -4, -8, -4, -2, 0, 4]) {
-      frame.style.height = threshold + delta + "px";
-      for (let pass = 0; pass < 2; pass++) {
-        window.dispatchEvent(new Event("resize"));
-        await new Promise<void>((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        );
-        const area = layer.getBoundingClientRect(),
-          rows = list.getBoundingClientRect();
-        const visible =
-          Math.min(area.bottom, rows.bottom) - Math.max(area.top, rows.top);
-        const short = body.getBoundingClientRect().height < normalHeading + 44;
-        if (visible < 44 || layer.hasAttribute("data-short") !== short)
-          throw Error(
-            `Search changed presentation or clipped the list at delta ${delta}, pass ${pass}`,
-          );
-      }
-    }
-  } finally {
-    composer.style.display = display;
-    frame.style.height = originalHeight;
-  }
+  await checkShortChannelSearch(host, channel);
   const results = await verifySearchAttachment(host, port, channel);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),
