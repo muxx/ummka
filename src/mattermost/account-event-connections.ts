@@ -17,10 +17,8 @@ export type AccountEventSource = {
   connection: Connection;
 };
 
-type LoginCount = () => number | Promise<void>;
-
 export type AccountEventListener = {
-  opened: (account: AccountEventSource, loginCount: LoginCount) => void;
+  opened: (account: AccountEventSource) => void;
   audience?: (
     account: AccountEventSource,
     change: Parameters<NonNullable<Listener[3]>>[0],
@@ -228,7 +226,6 @@ function shareAccountEvents(
   lifetime: AbortSignal,
   retired: () => void,
   backgroundPolicyChanged: () => void,
-  loginCount: LoginCount,
 ) {
   const account = {
     ...identity,
@@ -356,7 +353,7 @@ function shareAccountEvents(
     () => window.removeEventListener("online", start),
     { once: true },
   );
-  listener.opened(account, loginCount);
+  listener.opened(account);
   start();
   return account.connection;
 }
@@ -370,41 +367,6 @@ export function accountEventConnections(listener: AccountEventListener) {
     raw?: Connection;
   };
   const entries = new Map<string, Entry>();
-  // Omit the server label only when the other installations are confirmed signed out.
-  const possibleLogins = new Set<string>();
-  const credentialReads = new Map<string, Promise<string | null>>();
-  let membershipUpdate: Promise<void> | undefined;
-  let wake: (() => void) | undefined;
-  function changed() {
-    wake?.();
-    wake = undefined;
-    membershipUpdate = undefined;
-  }
-  // A banner needs at most two possible sources. REST connections can open independently.
-  function loginCount() {
-    if (possibleLogins.size > 1 || !credentialReads.size)
-      return possibleLogins.size;
-    membershipUpdate ??= new Promise<void>((resolve) => {
-      wake = resolve;
-    });
-    return membershipUpdate;
-  }
-  async function readLogin(server: string) {
-    const read = getCurrentAccountId(server);
-    credentialReads.set(server, read);
-    let user: string | null | undefined;
-    try {
-      user = await read;
-      return user;
-    } finally {
-      if (credentialReads.get(server) === read) {
-        if (user === null) possibleLogins.delete(server);
-        else possibleLogins.add(server);
-        credentialReads.delete(server);
-        changed();
-      }
-    }
-  }
   let discovery = new AbortController();
   const background = new Map<
     string,
@@ -427,8 +389,6 @@ export function accountEventConnections(listener: AccountEventListener) {
     const existing = entries.get(serverUrl);
     if (existing?.userId === userId) return existing;
     if (existing) remove(serverUrl, existing);
-    possibleLogins.add(serverUrl);
-    changed();
     const owner = new AbortController();
     const ready = openAccountRestConnection(serverUrl, userId)
       .then(async (connection) => {
@@ -452,7 +412,6 @@ export function accountEventConnections(listener: AccountEventListener) {
             background.get(serverUrl)?.retry();
           },
           () => background.get(serverUrl)?.retry(),
-          loginCount,
         );
       })
       .catch((error: unknown) => {
@@ -465,7 +424,6 @@ export function accountEventConnections(listener: AccountEventListener) {
   }
 
   return {
-    readLogin,
     retire(serverUrl: string, rid: number) {
       const current = entries.get(serverUrl);
       if (current?.raw?.rid === rid) remove(serverUrl, current);
@@ -474,8 +432,6 @@ export function accountEventConnections(listener: AccountEventListener) {
       // A foreground login supersedes an earlier background credential read.
       background.get(serverUrl)?.lookup.abort();
       background.delete(serverUrl);
-      credentialReads.delete(serverUrl);
-      changed();
       const entry = ensure(serverUrl, userId);
       const { ready } = entry;
       entry.leases++;
@@ -499,22 +455,13 @@ export function accountEventConnections(listener: AccountEventListener) {
       );
     },
     signedOut(serverUrl: string) {
-      background.get(serverUrl)?.lookup.abort();
-      background.delete(serverUrl);
-      possibleLogins.delete(serverUrl);
-      credentialReads.delete(serverUrl);
-      changed();
       const entry = entries.get(serverUrl);
       if (entry) remove(serverUrl, entry);
     },
     reconcile(servers: readonly string[], selected: string | null) {
-      credentialReads.clear();
-      changed();
       discovery.abort();
       discovery = new AbortController();
       background.clear();
-      for (const server of possibleLogins)
-        if (!servers.includes(server)) possibleLogins.delete(server);
       for (const [server, entry] of entries)
         if (!servers.includes(server)) remove(server, entry);
       for (const server of servers) {
@@ -533,7 +480,7 @@ export function accountEventConnections(listener: AccountEventListener) {
           }
           clearTimeout(timer);
           pending = true;
-          void readLogin(server)
+          void getCurrentAccountId(server)
             .then(async (userId) => {
               if (signal.aborted) return;
               const previous = entries.get(server);
@@ -579,9 +526,6 @@ export function accountEventConnections(listener: AccountEventListener) {
       }
     },
     close() {
-      possibleLogins.clear();
-      credentialReads.clear();
-      changed();
       discovery.abort();
       background.clear();
       for (const [server, entry] of entries) remove(server, entry, false);

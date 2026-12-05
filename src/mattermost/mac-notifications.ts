@@ -18,6 +18,7 @@ import type {
 } from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
+import { listInstallations } from "./installation-registry.ts";
 import { getCurrentAccountId } from "./native-rest.ts";
 import { missingThreadMembership } from "./thread-read-coordination.ts";
 
@@ -56,13 +57,36 @@ function clear(server: string, user: string, filter: ClearFilter = {}) {
 
 type UpdateCenter = <T>(operation: () => Promise<T>) => Promise<T>;
 
+async function macBannerTitle(
+  serverUrl: string,
+  title: string,
+  siteName: string,
+) {
+  // A socket may still be opening, or still be visible after sign-out.
+  // Read only the saved identity of other registered installations, never their tokens.
+  async function singleLogin() {
+    for (const other of await listInstallations()) {
+      if (other !== serverUrl && (await getCurrentAccountId(other)))
+        return false;
+    }
+    return true;
+  }
+  if (await singleLogin().catch(() => false)) return title;
+  const name = siteName?.trim();
+  const server = new URL(serverUrl);
+  const label =
+    name && name.toLowerCase() !== "mattermost"
+      ? name
+      : server.host + server.pathname.replace(/\/$/u, "");
+  return `${label} · ${title}`;
+}
+
 function observeAccount(
   account: AccountEventSource,
   locale: EntryLanguage,
   publish: (value: DesktopUnread) => void,
   reading: Reading,
   authorize: () => Promise<boolean>,
-  bannerTitle: (title: string, siteName: string) => string | Promise<void>,
   updateCenter: UpdateCenter,
 ) {
   const owner = new AbortController();
@@ -264,8 +288,13 @@ function observeAccount(
             return { status: "not_sent", reason: "already_read" };
         }
         signal.throwIfAborted();
-        let discovering: Promise<void> | undefined;
         delivered = await updateCenter<Receipt | "verify-read">(async () => {
+          signal.throwIfAborted();
+          const title = await macBannerTitle(
+            account.serverUrl,
+            content.title,
+            content.siteName,
+          );
           if (signal.aborted || cleared(content, post.cleared))
             return { status: "not_sent", reason: "withdrawn" };
           // Release the native write queue before consulting the server.
@@ -285,11 +314,6 @@ function observeAccount(
                   ? "thread_is_open"
                   : "channel_is_open",
             };
-          const title = bannerTitle(content.title, content.siteName);
-          if (typeof title !== "string") {
-            discovering = title;
-            return "verify-read" as const;
-          }
           const accepted = await invoke<boolean>("post_mac_notification", {
             rid: account.connection.rid,
             notice: {
@@ -307,7 +331,6 @@ function observeAccount(
             ? { status: "success" }
             : { status: "error", reason: "notification_api" };
         });
-        if (discovering) await discovering;
       } while (delivered === "verify-read");
       if (
         delivered.status === "success" &&
@@ -602,7 +625,7 @@ export function macNotifications(locale: EntryLanguage) {
       });
   }
   const listener: AccountEventListener = {
-    opened(account, loginCount) {
+    opened(account) {
       void authorize();
       const session = observeAccount(
         account,
@@ -616,18 +639,6 @@ export function macNotifications(locale: EntryLanguage) {
           focused.user === account.userId &&
           focused.reading(address),
         authorize,
-        (title, siteName) => {
-          const count = loginCount();
-          if (typeof count !== "number") return count;
-          if (count <= 1) return title;
-          const name = siteName?.trim();
-          const server = new URL(account.serverUrl);
-          const label =
-            name && name.toLowerCase() !== "mattermost"
-              ? name
-              : server.host + server.pathname.replace(/\/$/u, "");
-          return `${label} · ${title}`;
-        },
         (operation) =>
           writeCenter(account.serverUrl, account.userId, operation),
       );

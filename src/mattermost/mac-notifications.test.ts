@@ -1,21 +1,17 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import {
-  type AccountEventSource,
-  accountEventConnections,
-} from "./account-event-connections.ts";
+import type { AccountEventSource } from "./account-event-connections.ts";
+import { listInstallations } from "./installation-registry.ts";
 import { macNotifications } from "./mac-notifications.ts";
-import * as nativeRest from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.resetAllMocks();
-});
+vi.mock("./installation-registry.ts", () => ({ listInstallations: vi.fn() }));
+beforeEach(() => vi.mocked(listInstallations).mockResolvedValue([]));
+afterEach(() => vi.resetAllMocks());
 
 test("a background server updates the Dock, clicks carry its account, and a retired login contributes nothing", async () => {
   const badge = vi.fn().mockResolvedValue(undefined);
@@ -23,21 +19,20 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     setBadgeLabel: badge,
   } as unknown as ReturnType<typeof getCurrentWindow>);
   const show = vi.fn();
+  const lookup = vi.fn<(server: string) => Promise<string | null>>();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "get_current_account_id")
+      return (await lookup((args as { serverUrl: string }).serverUrl)) as never;
     if (name === "delivered_mac_posts") return [] as never;
     if (name === "post_mac_notification") show(args);
     return true as never;
   });
   const a = macNotifications("ru");
-  const pool = accountEventConnections(a.listener);
   function account(server: string, rid: number, siteName: string) {
     const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
     const connection = {
       rid,
-      close: async () => owner.abort(),
-      refreshWorkspaceServerPolicy: async () => true,
-      observeChannelEvents: () => new Promise<void>(() => {}),
       subscribeDesktopReads: () => () => {},
       lifetime: owner.signal,
       readDesktopUnread: vi.fn(async () => ({ ...state })),
@@ -63,36 +58,11 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const north = account("https://north.test", 1, "Север"),
     south = account("https://south.test/chat", 2, "Mattermost");
-  let ready!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    ready = resolve;
-  });
-  let failLookup!: (error: string) => void;
-  let found!: (id: string) => void;
-  const firstLookup = new Promise<string>((_, reject) => {
-    failLookup = reject;
-  });
-  const retryLookup = new Promise<string>((resolve) => {
-    found = resolve;
-  });
-  vi.spyOn(nativeRest, "getCurrentAccountId")
-    .mockReturnValueOnce(firstLookup)
-    .mockReturnValue(retryLookup);
-  const open = vi
-    .spyOn(nativeRest, "openAccountRestConnection")
-    .mockImplementation(async (server) => {
-      if (server === north.login.serverUrl) return north.login.connection;
-      await pending;
-      return south.login.connection;
-    });
-  const lease = await pool.acquire(north.login.serverUrl, "u");
-  pool.reconcile(
-    [north.login.serverUrl, south.login.serverUrl],
+  vi.mocked(listInstallations).mockResolvedValue([
     north.login.serverUrl,
-  );
-  expect(nativeRest.getCurrentAccountId).toHaveBeenCalledWith(
     south.login.serverUrl,
-  );
+  ]);
+  a.listener.opened(north.login);
   expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
   network.mockRestore();
@@ -105,14 +75,23 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     audience: { mentioned: true, following: false },
     notification: {},
   } as const;
-  // The post arrives before South’s saved-login read completes. Its REST connection can take longer.
+  // South’s saved identity matters before its observer opens.
+  let failLookup!: (error: string) => void;
+  lookup
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          failLookup = reject;
+        }),
+    )
+    .mockResolvedValue("u");
   a.listener.notice(
     north.login,
     { kind: "posts", changes: [{ ...post, postId: "startup" }] },
     north.owner.signal,
   );
   await vi.waitFor(() =>
-    expect(north.connection.prepareDesktopPost).toHaveBeenCalledOnce(),
+    expect(lookup).toHaveBeenCalledWith(south.login.serverUrl),
   );
   expect(show).not.toHaveBeenCalled();
   failLookup("credential_storage_unavailable");
@@ -123,18 +102,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       }),
     ),
   );
-  expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
-  expect(open).not.toHaveBeenCalledWith(south.login.serverUrl, "u");
-  window.dispatchEvent(new Event("online"));
-  await vi.waitFor(() =>
-    expect(nativeRest.getCurrentAccountId).toHaveBeenCalledTimes(2),
-  );
-  found("u");
-  await vi.waitFor(() =>
-    expect(open).toHaveBeenCalledWith(south.login.serverUrl, "u"),
-  );
   show.mockClear();
-  ready();
+  a.listener.opened(south.login);
   const reading = vi.fn(() => true);
   a.registerReading(north.login.serverUrl, "u", reading);
   await vi.waitFor(() =>
@@ -186,16 +155,22 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       notice: expect.objectContaining({ title: "Север · дежурство" }),
     }),
   );
-  pool.signedOut(south.login.serverUrl);
-  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
-  expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
-    filter: { server: south.login.serverUrl, user: "u" },
-  });
+  // Logout has removed the saved identity while the second observer still exists.
+  let confirmSignOut!: (id: null) => void;
+  lookup.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        confirmSignOut = resolve;
+      }),
+  );
   a.listener.notice(
     north.login,
     { kind: "posts", changes: [{ ...post, postId: "next" }] },
     north.owner.signal,
   );
+  await vi.waitFor(() => expect(confirmSignOut).toBeTypeOf("function"));
+  expect(show).toHaveBeenCalledTimes(2);
+  confirmSignOut(null);
   await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
   expect(show).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -203,6 +178,11 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       notice: expect.objectContaining({ title: "дежурство" }),
     }),
   );
+  a.listener.closed(south.login.serverUrl, "u", true);
+  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
+  expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+    filter: { server: south.login.serverUrl, user: "u" },
+  });
   // A silent server-side view becomes visible at the next window activation.
   north.state.unread = true;
   north.state.mentions = 1;
@@ -212,8 +192,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   north.state.mentions = 0;
   a.windowFocused();
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
-  pool.close();
-  await lease.close();
+  a.listener.closed(north.login.serverUrl, "u", false);
 });
 
 test.each(["thread", "team", "root deletion", "archive"] as const)(
@@ -274,7 +253,7 @@ test.each(["thread", "team", "root deletion", "archive"] as const)(
       connection,
     } as unknown as AccountEventSource;
     const notifications = macNotifications("en");
-    notifications.listener.opened(login, () => 1);
+    notifications.listener.opened(login);
     await vi.waitFor(() =>
       expect(clear).toHaveBeenCalledWith({
         filter: {
@@ -404,7 +383,7 @@ test("a failed startup snapshot retries without another post and remote bulk rea
       connection,
     } as unknown as AccountEventSource;
     const a = macNotifications("en");
-    a.listener.opened(login, () => 1);
+    a.listener.opened(login);
     await vi.advanceTimersByTimeAsync(1000);
     expect(badge).toHaveBeenLastCalledWith("1");
     clear.mockClear();
@@ -543,7 +522,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
     connection,
   } as unknown as AccountEventSource;
   const a = macNotifications("en");
-  a.listener.opened(login, () => 1);
+  a.listener.opened(login);
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
   serverCollapsed = false;
   a.listener.audience?.(login, { kind: "policyChanged", policyGeneration: 2 });
@@ -631,7 +610,7 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
         },
         connection.lifetime,
       );
-    app.listener.opened(login, () => 1);
+    app.listener.opened(login);
     receive("fresh");
     receive("missing");
     await vi.advanceTimersByTimeAsync(0);
@@ -718,7 +697,7 @@ test("reopening removes deleted cards and preserves unread replies without a thr
     userId: "u",
     connection,
   } as unknown as AccountEventSource;
-  app.listener.opened(login, () => 1);
+  app.listener.opened(login);
   await vi.waitFor(() =>
     expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
   );
@@ -799,7 +778,7 @@ test.each([false, true])(
         userId: "u",
         connection,
       } as unknown as AccountEventSource;
-      a.listener.opened(login, () => 1);
+      a.listener.opened(login);
       return {
         login,
         connection,
@@ -944,7 +923,7 @@ test("the sixth post in a burst skips individual notification even if the first 
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    observer.listener.opened(account, () => 1);
+    observer.listener.opened(account);
     const send = (ids: string[]) =>
       observer.listener.notice(
         account,
@@ -1059,7 +1038,7 @@ test("flat history clears previously threaded replies through the channel read t
     connection,
   } as unknown as AccountEventSource;
   const { listener } = macNotifications("en");
-  listener.opened(login, () => 1);
+  listener.opened(login);
   await vi.waitFor(() =>
     expect(connection.readFollowedThreadState).toHaveBeenCalledOnce(),
   );

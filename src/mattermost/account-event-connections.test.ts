@@ -71,36 +71,6 @@ test("the active view and background server each have one reader until sign-out 
   expect(stops.get("south")).toHaveBeenCalledOnce();
 });
 
-test.each([
-  ["u", 2],
-  [null, 1],
-] as const)(
-  "a background notification sees the selected login after its local lookup returns %s",
-  async (id, count) => {
-    const selected = deferred<string | null>();
-    vi.mocked(getCurrentAccountId).mockReturnValue(selected.promise);
-    vi.mocked(openAccountRestConnection).mockResolvedValue({
-      lifetime: new AbortController().signal,
-      close: async () => {},
-      observeChannelEvents: () => new Promise<void>(() => {}),
-    } as unknown as Account);
-    const listener = { opened: vi.fn(), notice: vi.fn(), closed: vi.fn() };
-    const pool = accountEventConnections(listener);
-    const lookup = pool.readLogin("north");
-    const lease = await pool.acquire("south", "u");
-    const loginCount = listener.opened.mock.calls[0][1] as () =>
-      | number
-      | Promise<void>;
-    const pending = loginCount();
-    expect(pending).toBeInstanceOf(Promise);
-    selected.resolve(id);
-    await Promise.all([pending, lookup]);
-    expect(loginCount()).toBe(count);
-    pool.close();
-    await lease.close();
-  },
-);
-
 test("replacing a saved login while it opens discards the old reader", async () => {
   const opening = deferred<Account>();
   const retired = new AbortController();
