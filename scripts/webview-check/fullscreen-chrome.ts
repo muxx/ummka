@@ -55,10 +55,7 @@ export async function checkFullscreenChrome(
           throw Error(
             `The desktop channel row changed height at ${innerWidth}px`,
           );
-        if (
-          width === compactWidth &&
-          field.getBoundingClientRect().left !== 88
-        )
+        if (width === compactWidth && field.getBoundingClientRect().left !== 88)
           throw Error(
             `Compact Search starts at ${field.getBoundingClientRect().left}px; expected 88px for macOS controls`,
           );
