@@ -914,12 +914,12 @@ dialog.search-query-editor[data-layout="screen"] {
 .channels-frame[data-mobile] .search-drawer-return {
   min-block-size: 44px;
 }
-/* Fixed toolbar controls, a 44px search opener, and the localized return label. */
-@container (width < calc(288px + 7rem)) {
-  .channels-search-field:has(+ .search-drawer-return:not([hidden]))
-    .channels-search-trigger {
-    min-inline-size: 44px;
-  }
+/* Allow room for the fixed toolbar, both search targets and the return label. */
+.channels-search-field:has(+ .search-drawer-return:not([hidden]))
+  .channels-search-trigger {
+  min-inline-size: 44px;
+}
+@container (width < calc(332px + 7rem)) {
   .channels-search-field:has(+ .search-drawer-return:not([hidden]))
     .channels-search-clear {
     display: none;
@@ -929,7 +929,7 @@ dialog.search-query-editor[data-layout="screen"] {
     --search-return-label: none;
   }
 }
-@container (width < calc(365px + 7rem)) {
+@container (width < calc(409px + 7rem)) {
   .channels-frame[data-macos-overlay]
     .channels-search-field:has(+ .search-drawer-return:not([hidden]))
     .channels-search-clear {
