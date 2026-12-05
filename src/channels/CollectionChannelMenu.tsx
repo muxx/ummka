@@ -611,7 +611,11 @@ export function CollectionChannelMenu({
           {quick ? quickActions() : menu}
         </WindowDialog>
       ) : open ? (
-        <div ref={popover} className="collection-channel-popover anchored-menu">
+        <div
+          ref={popover}
+          className="collection-channel-popover anchored-menu"
+          data-compact={compact || undefined}
+        >
           {menuHeader}
           {menu}
         </div>

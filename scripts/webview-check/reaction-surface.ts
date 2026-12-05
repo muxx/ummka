@@ -1028,6 +1028,41 @@ try {
           }, heading),
         `the full ${menu} heading in a focused tooltip`,
       );
+      if (menu === "channel") {
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const menu = document.querySelector(selector);
+              const label = menu?.querySelector("h2");
+              const close = menu?.querySelector(
+                ".anchored-menu__heading > button",
+              );
+              const tooltip = document.querySelector(
+                ".text-tooltip:not([hidden])",
+              );
+              const viewport = window.visualViewport;
+              if (!label || !close || !tooltip || viewport?.scale !== 4)
+                return false;
+              const tip = tooltip.getBoundingClientRect();
+              const button = close.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                button.x + button.width / 2,
+                button.y + button.height / 2,
+              );
+              return (
+                document.activeElement === label &&
+                tip.left >= viewport.offsetLeft &&
+                tip.right <= viewport.offsetLeft + viewport.width &&
+                tip.top >= viewport.offsetTop &&
+                tip.bottom <= viewport.offsetTop + viewport.height &&
+                close.contains(hit)
+              );
+            }, menuSelector),
+          "the open heading tooltip fits after visual zoom while Close remains reachable",
+        );
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+      }
       await key("Escape");
       await waitFor(
         () =>
@@ -1048,6 +1083,15 @@ try {
         assert.ok(
           await point(menuSelector),
           "the open desktop channel menu remains anchored",
+        );
+        assert.ok(
+          await evaluate((selector) => {
+            const row = document.querySelector(
+              `${selector} .collection-channel-action`,
+            );
+            return (row?.getBoundingClientRect().height ?? 0) >= 44;
+          }, menuSelector),
+          "the compact desktop channel menu keeps 44px action targets",
         );
       }
       await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);

@@ -79,6 +79,7 @@ export function observeTextTooltips(target: Window) {
   let warmUntil = 0;
   let overTip = false;
   let coveredMousePress = false;
+  let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
   const observer = new MutationObserver(() => {
@@ -93,6 +94,10 @@ export function observeTextTooltips(target: Window) {
   function hide() {
     target.clearTimeout(pending);
     target.clearTimeout(leaving);
+    if (viewportFrame !== null) {
+      target.cancelAnimationFrame(viewportFrame);
+      viewportFrame = null;
+    }
     tooltipSources.delete(tip);
     if (shown()) {
       tip.hidden = true;
@@ -367,6 +372,19 @@ export function observeTextTooltips(target: Window) {
   );
   target.addEventListener("resize", hide, { signal });
   target.addEventListener("blur", hide, { signal });
+  function repositionForViewport() {
+    if (!shown() || viewportFrame !== null) return;
+    viewportFrame = target.requestAnimationFrame(() => {
+      viewportFrame = null;
+      if (source && shown()) show(source);
+    });
+  }
+  target.visualViewport?.addEventListener("resize", repositionForViewport, {
+    signal,
+  });
+  target.visualViewport?.addEventListener("scroll", repositionForViewport, {
+    signal,
+  });
   return () => {
     lifetime.abort();
     hide();

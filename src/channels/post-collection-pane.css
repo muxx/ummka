@@ -145,6 +145,9 @@
 .collection-channel-actions .collection-channel-action {
   min-height: 35px;
 }
+.collection-channel-popover[data-compact] .collection-channel-action {
+  min-height: 44px;
+}
 .collection-channel-actions svg {
   width: 16px;
   height: 16px;
