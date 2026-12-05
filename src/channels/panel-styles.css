@@ -1,3 +1,6 @@
+:root {
+  --reading-heading-height: 70px;
+}
 :where(.channels-pane-head, .context-panel-header) {
   --pane-action-inset: 17px;
   --pane-action-gap: 2px;

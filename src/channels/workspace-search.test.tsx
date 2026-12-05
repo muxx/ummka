@@ -262,6 +262,18 @@ test("resumes the same page and row without running the search again", async () 
   expect((await open()).input.value).toBe("");
 });
 
+test("clears folded results from the toolbar and restores the search opener", async () => {
+  render(<Window account={fixture()} drawerControls />);
+  await submitSearch("выпуск");
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть" }));
+  fireEvent.click(screen.getByRole("button", { name: "Очистить запрос" }));
+  expect(screen.queryByRole("button", { name: "К результатам" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Поиск" }),
+  );
+  expect((await open()).input.value).toBe("");
+});
+
 test("editing a result filter preserves the unsubmitted team draft", async () => {
   const account = fixture();
   render(<Window account={account} />);

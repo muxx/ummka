@@ -91,9 +91,11 @@ export async function checkChannelsFrame() {
           onTeam={() => {}}
           onAccount={() => {}}
           searchTrigger={
-            <button type="button" className="channels-search-trigger">
-              Search
-            </button>
+            <div className="channels-search-field">
+              <button type="button" className="channels-search-trigger">
+                Search
+              </button>
+            </div>
           }
           toolbar={["Mentions", "Saved", "Appearance"].map((action) => (
             <button
@@ -275,7 +277,7 @@ export async function checkChannelsFrame() {
           throw Error(`frame-brand-layout-${width}`);
         if (narrow) {
           const search = control(
-            ".channels-search-trigger",
+            ".channels-search-field",
           ).getBoundingClientRect();
           if (width === 740 && overlay) {
             const gapEnd = account.getBoundingClientRect().left;
@@ -319,7 +321,7 @@ export async function checkChannelsFrame() {
         }
         if (!narrow) {
           const search = control(
-            ".channels-search-trigger",
+            ".channels-search-field",
           ).getBoundingClientRect();
           if (
             barBounds.height !== 46 ||

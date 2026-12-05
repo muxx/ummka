@@ -13,6 +13,7 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
@@ -354,7 +355,7 @@ export function SearchFilterField({
               aria-label={text.clear}
               onClick={() => replace("", 0)}
             >
-              ×
+              <PaneActionIcon name="close" />
             </button>
           )}
         </div>

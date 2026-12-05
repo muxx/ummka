@@ -2,7 +2,7 @@
   min-width: 0;
 }
 
-.search-drawer-return {
+.channels-bar .search-drawer-return {
   display: inline-grid;
   place-items: center;
   min-inline-size: 44px;
@@ -12,8 +12,10 @@
   border-radius: 6px;
   background: transparent;
   color: var(--on-topbar);
-  font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
+  line-height: normal;
+  margin-inline-start: 20px;
+  cursor: pointer;
 }
 
 .search-drawer-return svg {
@@ -22,23 +24,48 @@
 .search-drawer-return span {
   display: var(--search-return-label, inline);
 }
-.channels-bar .channels-search-trigger {
+.channels-bar .channels-search-field {
   display: flex;
   align-items: center;
-  gap: 9px;
   box-sizing: border-box;
   flex: 0 1 min(520px, 44cqi);
   min-width: 0;
   min-height: 30px;
   margin-inline-start: 20px;
-  padding-inline: 9px;
+  padding: 0;
   border: 1px solid color-mix(in srgb, var(--on-topbar) 18%, transparent);
   border-radius: 7px;
   color: var(--on-topbar);
   background: color-mix(in srgb, var(--on-topbar) 7%, transparent);
+}
+.channels-bar .channels-search-trigger,
+.channels-bar .channels-search-clear {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.channels-bar .channels-search-trigger {
+  flex: 1;
+  gap: 9px;
   font-size: 0.8rem;
   font-weight: 400;
   cursor: pointer;
+}
+.channels-search-field[data-has-query] .channels-search-trigger {
+  font-weight: 600;
+}
+.channels-bar .channels-search-clear {
+  justify-content: center;
+  padding: 0;
+  width: 28px;
+  flex: none;
 }
 .channels-search-trigger span {
   overflow: hidden;
@@ -50,7 +77,7 @@
   width: 15px;
   height: 15px;
 }
-.channels-bar .channels-search-trigger:hover {
+.channels-search-field > button:hover {
   background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
 }
 .channels-bar:has(.channels-search-trigger) .channels-bar-brand {
@@ -60,12 +87,17 @@
   .channels-bar:has(.channels-search-trigger) .channels-bar-brand {
     flex: none;
   }
-  .channels-bar .channels-search-trigger {
+  .channels-bar .channels-search-field {
     flex: 1;
     max-width: 380px;
     margin-inline: 0 7px;
-    padding-inline: 8px;
     min-height: 32px;
+  }
+  .channels-bar .search-drawer-return {
+    margin-inline: 0 7px;
+  }
+  .channels-bar .channels-search-trigger {
+    padding-inline: 8px;
     font-size: 0.78rem;
   }
 }
@@ -132,6 +164,13 @@
   font-size: 1.08rem;
   margin: 0;
 }
+.search-drawer-heading h2 {
+  font-size: 0.9375rem;
+  line-height: 1.35;
+  font-weight: 700;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .channels-search-dialog form {
   display: grid;
   gap: 0.85rem;
@@ -155,6 +194,9 @@
   align-items: center;
   gap: 10px;
   color: var(--muted);
+}
+.search-scope .window-select__label {
+  font-size: 0.8rem;
 }
 .search-scope .window-select__trigger {
   max-width: 18em;
@@ -248,7 +290,10 @@
   border-bottom: 1px solid var(--divider);
 }
 .search-result-tabs .panel-tabs__tab {
+  min-height: 36px;
   padding: 8px 1px;
+  font-size: 0.84rem;
+  line-height: normal;
 }
 .search-result-tabs .panel-tabs__tab[aria-pressed="true"] {
   border-color: var(--accent);
@@ -256,12 +301,15 @@
 }
 
 .search-result-list {
-  padding: 12px 8px;
+  padding: 15px 8px 32px;
 }
 .search-result-explanation {
   margin: 0;
   padding: 8px 16px;
   overflow-wrap: anywhere;
+}
+.search-result-tabs + .search-result-conditions:empty + ul {
+  margin-block-start: 10px;
 }
 .search-result-list .search-edit-link {
   text-decoration: underline;
@@ -278,7 +326,8 @@
   display: grid;
   gap: 0.375rem;
   min-inline-size: 0;
-  padding: 0.375rem 8px;
+  padding: 0 8px;
+  margin-block: 10px;
 }
 .search-result-conditions:empty {
   display: none;
@@ -359,7 +408,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: 10px;
   color: var(--muted);
   font-size: 0.72rem;
   font-weight: 700;
@@ -804,12 +853,30 @@ dialog.search-query-editor[data-layout="screen"] {
 }
 .search-results-pane .channels-pane-head {
   gap: var(--pane-action-gap);
-  min-height: 68px;
-  padding-inline: 16px;
+  min-height: var(--search-heading-height, var(--reading-heading-height));
+  padding: 10px 16px;
 }
 .search-drawer-layer[data-layout="screen"] .channels-pane-head {
-  gap: 8px;
+  gap: 2px;
   padding-inline-start: var(--compact-window-controls-inset, 16px);
+}
+@container (width <= 740px) {
+  .search-drawer-layer[data-layout="screen"] .channels-pane-head {
+    min-height: 52px;
+    padding-block: 4px;
+    gap: 0;
+  }
+  .search-drawer-layer[data-layout="screen"] .search-drawer-heading {
+    margin-inline-start: 3px;
+  }
+  .search-drawer-layer[data-layout="screen"] .search-drawer-heading p {
+    font-size: 0.7rem;
+  }
+  .search-result-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
 }
 .search-drawer-heading {
   flex: 1;
@@ -819,21 +886,31 @@ dialog.search-query-editor[data-layout="screen"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.76rem;
+  line-height: 1.5;
 }
 .channels-frame[data-mobile] .search-drawer-return {
   min-block-size: 44px;
 }
 /* Fixed toolbar controls, a 44px search opener, and the localized return label. */
 @container (width < calc(288px + 7rem)) {
+  .channels-search-field:has(+ .search-drawer-return) .channels-search-trigger {
+    min-inline-size: 44px;
+  }
+  .channels-bar .channels-search-clear {
+    display: none;
+  }
   .channels-bar {
     --search-return-glyph: block;
     --search-return-label: none;
   }
 }
 @container (width < calc(365px + 7rem)) {
+  .channels-frame[data-macos-overlay] .channels-search-clear {
+    display: none;
+  }
   .channels-frame[data-macos-overlay] .channels-bar {
     --search-return-glyph: block;
     --search-return-label: none;
@@ -842,7 +919,7 @@ dialog.search-query-editor[data-layout="screen"] {
 
 .search-result-card.search-open-result {
   position: relative;
-  padding: 8px;
+  padding: 9px 8px;
 }
 .search-result-byline {
   display: grid;
@@ -912,4 +989,23 @@ dialog.search-query-editor[data-layout="screen"] {
 }
 .search-file-open:hover {
   background: var(--row-hover);
+}
+
+/* The drawer ends at the reading surface. Reserve the prototype's typing
+   space above the editor only while that surface is covered. */
+.channels-frame:has(
+    .search-drawer-layer[data-layout="anchored"][data-surface="conversation"]:not(
+        [hidden]
+      )
+  )
+  .channel-composer,
+.channels-frame:has(
+    .search-drawer-layer[data-layout="anchored"][data-surface="thread"]:not(
+        [hidden]
+      )
+  )
+  .thread-window {
+  --drawer-composer-gap: calc(5px + 1.25rem);
+  --drawer-typing-slot: 1.25rem;
+  --drawer-typing-padding: 5px;
 }

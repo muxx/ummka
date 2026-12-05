@@ -15,6 +15,7 @@ import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import type {
   SearchAccount,
@@ -367,6 +368,11 @@ export function useWorkspaceSearch(
     closeDialog();
     leaveResults();
   }
+  function clearSearch() {
+    retainedDraft.current = null;
+    dismiss();
+    restoreTrigger.current = { layer: "results", opener: trigger.current };
+  }
   function currentQuery(): SearchInput {
     return {
       terms: entry?.query.terms ?? "",
@@ -539,19 +545,7 @@ export function useWorkspaceSearch(
           else fold(true);
         }}
       >
-        <svg
-          aria-hidden="true"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M4 5h16M4 10h10M4 15h5m5-2-3 3 3 3m-3-3h9v-5" />
-        </svg>
+        <PaneActionIcon name="results" />
         <span>{text.back}</span>
       </button>
     ),
@@ -614,20 +608,36 @@ export function useWorkspaceSearch(
       return run(query, { owner: "dialog", origin, onOpened });
     },
     trigger: (
-      <button
-        ref={trigger}
-        className="channels-search-trigger"
-        type="button"
-        aria-haspopup="dialog"
-        aria-label={text.open}
-        onClick={(event) => edit(retainedDraft, event.currentTarget)}
+      <div
+        className="channels-search-field"
+        data-has-query={Boolean(entry) || undefined}
       >
-        <SearchMark />
-        <span>
-          {entry?.query.terms || text.open}
-          {entry?.query.terms && scopeLabel && ` · ${scopeLabel}`}
-        </span>
-      </button>
+        <button
+          ref={trigger}
+          className="channels-search-trigger"
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={text.open}
+          onClick={(event) => edit(retainedDraft, event.currentTarget)}
+        >
+          <SearchMark />
+          <span>
+            {entry?.query.terms || text.open}
+            {entry?.query.terms && scopeLabel && ` · ${scopeLabel}`}
+          </span>
+        </button>
+        {entry && (
+          <button
+            className="channels-search-clear"
+            type="button"
+            aria-label={text.clear}
+            data-tooltip={text.clear}
+            onClick={clearSearch}
+          >
+            <PaneActionIcon name="close" />
+          </button>
+        )}
+      </div>
     ),
     dialog: form && (
       <Suspense fallback={null}>
@@ -738,10 +748,7 @@ export function useWorkspaceSearch(
           authorName={names.author}
           authorProfile={names.authorProfile}
           edit={(event) => edit(entry.draft, event.currentTarget)}
-          dismiss={() => {
-            retainedDraft.current = null;
-            dismiss();
-          }}
+          dismiss={clearSearch}
         />
       </Suspense>
     ),

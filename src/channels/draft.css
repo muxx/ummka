@@ -1,13 +1,13 @@
 .draft-wrap {
   flex: none;
   min-width: 0;
-  padding: 5px clamp(12px, 2.1vw, 32px) 12px;
+  padding: var(--drawer-composer-gap, 5px) clamp(12px, 2.1vw, 32px) 12px;
 }
-.draft-wrap:has(
-  > .composer-typing:first-child,
-  > .draft-box:first-child + .composer-typing
-) {
-  padding-block-start: 0;
+.draft-wrap:has(> .draft-box:first-child + .composer-typing) {
+  padding-block-start: var(--drawer-composer-gap, 0px);
+}
+.draft-wrap:has(> .composer-typing:first-child) {
+  padding-block-start: var(--drawer-typing-padding, 0px);
 }
 .draft-wrap:has(> .composer-typing:not(.composer-typing--above)):not(
   :has(> .draft-pending)
@@ -329,6 +329,7 @@
   color: var(--muted);
 }
 .composer-typing--above {
+  min-block-size: var(--drawer-typing-slot, 0px);
   align-content: start;
   block-size: 0;
   margin-block-start: 0;

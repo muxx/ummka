@@ -3,7 +3,7 @@
   cursor: pointer;
 }
 .channels-conversation > .channels-pane-head:has(> .directory-heading) {
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
   padding: 10px clamp(16px, 2.1cqi, 34px);
 }
 .directory-heading {

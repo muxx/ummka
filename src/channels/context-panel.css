@@ -4,7 +4,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
   padding: 4px var(--pane-action-inset);
   background: var(--canvas);
   border-bottom: 1px solid var(--divider);

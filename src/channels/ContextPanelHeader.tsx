@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from "react";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import "./context-panel.css";
 
 type Action = { label: string; run: () => void; disabled?: boolean };
@@ -46,15 +47,7 @@ export function ContextPanelHeader({
           disabled={back.disabled}
           onClick={back.run}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-          >
-            <path d="m11 5-7 7 7 7M4 12h16" />
-          </svg>
+          <PaneActionIcon name="back" />
         </button>
       )}
       <div className="context-panel-header__labels">
@@ -101,15 +94,7 @@ export function ContextPanelHeader({
               disabled={close.disabled}
               onClick={close.run}
             >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              >
-                <path d="m6 6 12 12m0-12L6 18" />
-              </svg>
+              <PaneActionIcon name="close" />
             </button>
           )}
         </div>

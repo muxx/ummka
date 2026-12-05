@@ -285,7 +285,7 @@
 
 .channels-pane-head:has(.inbox-heading),
 .inbox-placeholder .channels-pane-head {
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
 }
 .inbox-heading {
   min-width: 0;

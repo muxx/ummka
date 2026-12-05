@@ -100,6 +100,59 @@ test("anchors reopened results within a standalone reading pane", () => {
   }
 });
 
+test("anchors thread results between the channel heading and the live reply editor", () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerHeight", 840);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".channels-thread"))
+        return new DOMRect(760, 46, 420, 794);
+      if (this.matches(".thread-composer-frame"))
+        return new DOMRect(760, 700, 420, 140);
+      if (this.matches(".channels-conversation > header"))
+        return new DOMRect(260, 46, 500, 78);
+      return new DOMRect();
+    });
+  const thread = {
+    id: "root",
+    title: "Thread",
+    close: vi.fn(),
+    content: (
+      <div className="thread-window">
+        <button type="button">Reply item</button>
+        <div className="thread-composer-frame">
+          <textarea aria-label="Reply draft" defaultValue="Keep this draft" />
+        </div>
+      </div>
+    ),
+  };
+  const collapse = vi.fn();
+  try {
+    const view = render(
+      <ChannelsFrame
+        {...frame()}
+        thread={thread}
+        searchDrawer={{ queryKey: "search", content: "Results", collapse }}
+      />,
+    );
+    const overlay = view.getByText("Results");
+    expect(overlay.style.height).toBe("654px");
+    expect(overlay.style.getPropertyValue("--search-heading-height")).toBe(
+      "78px",
+    );
+    expect(view.getByText("Reply item").inert).toBe(true);
+    const editor = view.getByRole("textbox", { name: "Reply draft" });
+    fireEvent.pointerDown(editor);
+    expect(collapse).toHaveBeenCalledOnce();
+    view.rerender(<ChannelsFrame {...frame()} thread={thread} />);
+    expect(view.getByRole("button", { name: "Reply item" }).inert).toBe(false);
+    expect(view.getByDisplayValue("Keep this draft")).toBe(editor);
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 test("keeps one named conversation and wires the team, account and navigation actions", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);

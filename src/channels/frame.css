@@ -299,7 +299,7 @@
   background: var(--canvas);
 }
 .channels-conversation > .channels-pane-head:has(> .collection-channel-menu) {
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
   padding-block: 10px;
   padding-inline-start: clamp(16px, 2.1cqi, 34px);
 }
@@ -627,7 +627,7 @@
 }
 
 .channels-thread-head {
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
   gap: var(--pane-action-gap);
   padding: 4px var(--pane-action-inset);
 }

@@ -526,6 +526,51 @@ export async function verifyWorkspaceBack(
     await results.findByRole("button", {
       name: "Search found this fixture post",
     });
+    const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
+    if (layer?.dataset.layout === "anchored") {
+      const field = search.closest(".channels-search-field");
+      const editor = reply.closest(".draft-box");
+      const channelHead = channel
+        .closest(".channels-conversation")
+        ?.querySelector(".channels-pane-head");
+      const head = resultsNode.querySelector("header");
+      const back = ui.getByRole("button", {
+        name: /^Back to results, window fixture/,
+      });
+      if (
+        !field ||
+        !editor ||
+        !head ||
+        !channelHead ||
+        layer.dataset.surface !== "thread"
+      )
+        throw Error(
+          "The anchored results need the open thread, editor and toolbar",
+        );
+      await waitFor(() => {
+        const rem = Number.parseFloat(
+          getComputedStyle(document.documentElement).fontSize,
+        );
+        const editorGap =
+          editor.getBoundingClientRect().top -
+          layer.getBoundingClientRect().bottom;
+        const buttonGap =
+          back.getBoundingClientRect().left -
+          field.getBoundingClientRect().right;
+        if (
+          reply.closest("[inert]") ||
+          Math.abs(editorGap - (5 + 1.25 * rem)) > 1 ||
+          Math.abs(
+            head.getBoundingClientRect().bottom -
+              channelHead.getBoundingClientRect().bottom,
+          ) > 1 ||
+          Math.abs(buttonGap - 20) > 1
+        )
+          throw Error(
+            `Search misaligned over the thread: editor gap ${editorGap}, toolbar gap ${buttonGap}`,
+          );
+      });
+    }
     const editQuery = results.getByRole("button", {
       name: /Edit.*window fixture/i,
     });

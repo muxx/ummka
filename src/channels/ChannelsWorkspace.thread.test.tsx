@@ -1168,7 +1168,10 @@ test("search results keep the underlying thread selected until the user returns 
     await screen.findByRole("complementary", { name: "Search results" }),
   );
   expect(await results.findByText("Found in search")).toBeTruthy();
-  expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+  expect(within(pane).queryByRole("heading", { name: "Thread" })).toBeNull();
+  expect(
+    within(pane).getByRole("textbox", { name: "Reply in thread…" }),
+  ).toBeTruthy();
   fireEvent.keyDown(window, { key: "Escape" });
   const close = screen.queryByRole("button", { name: "Close search" });
   if (close) fireEvent.click(close);
@@ -1248,7 +1251,7 @@ test.each(["/search", "/search fixture"])(
   },
 );
 
-test("a search accepted from a reply clears only that draft when the results replace its editor", async () => {
+test("a search accepted from a reply clears only that draft while the results cover the thread feed", async () => {
   // Let React commit the results before the caller awaiting the search resumes.
   let finishSearch!: () => void;
   const accepted = new Promise<void>((resolve) => {
@@ -1292,7 +1295,10 @@ test("a search accepted from a reply clears only that draft when the results rep
       name: "Search results",
     });
     expect(await within(results).findByText("Found in search")).toBeTruthy();
-    expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
+    expect(within(pane).queryByRole("heading", { name: "Thread" })).toBeNull();
+    expect(
+      within(pane).getByRole("textbox", { name: "Reply in thread…" }),
+    ).toBeTruthy();
     await act(async () => {
       finishSearch();
     });
@@ -17541,7 +17547,12 @@ test("the results drawer retains the same thread editor and restores its own row
     name: "Found in search",
   });
   expect(thread.isConnected).toBe(true);
-  expect(thread.inert).toBe(true);
+  expect(
+    within(thread).getByRole("textbox", { name: "Reply in thread…" }),
+  ).toBe(reply);
+  expect(
+    within(thread).queryByRole("button", { name: "Close thread" }),
+  ).toBeNull();
   row.focus();
   const list = row.closest<HTMLElement>(".search-result-list");
   if (!list) throw Error("No scroll container");
