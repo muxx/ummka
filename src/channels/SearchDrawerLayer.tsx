@@ -42,6 +42,9 @@ export function SearchDrawerLayer({
             ".channels-conversation > .channels-pane-head",
           )
         : null;
+    const channelBody = channelHead?.parentElement?.querySelector<HTMLElement>(
+      ".channels-conversation-body",
+    );
     const initialMinHeight = channelHead?.style.minBlockSize ?? "";
     const covered = new Map<HTMLElement, string | null>();
     function updateCovered(nodes: Set<HTMLElement>) {
@@ -66,27 +69,41 @@ export function SearchDrawerLayer({
       const bottom = composer?.getBoundingClientRect().top ?? rect.bottom;
       cover.style.width = width + "px";
       const header = headingRow?.parentElement;
-      if (headingRow && header && channelHead) {
-        const border = header.offsetHeight - header.clientHeight;
-        const intrinsic = headingRow.getBoundingClientRect().height + border;
-        channelHead.style.minBlockSize = `max(var(--reading-heading-height), ${intrinsic}px)`;
-      }
-      const headHeight =
-        surface === "thread" && channelHead?.getBoundingClientRect().height;
-      if (headHeight)
-        cover.style.setProperty("--search-heading-height", headHeight + "px");
-      else cover.style.removeProperty("--search-heading-height");
+      if (channelHead) channelHead.style.minBlockSize = initialMinHeight;
+      const naturalChannelHeight =
+        channelHead?.getBoundingClientRect().height ?? 0;
+      const intrinsic =
+        headingRow && header
+          ? headingRow.getBoundingClientRect().height +
+            header.offsetHeight -
+            header.clientHeight
+          : 0;
       // When the draft leaves less than a touch target below the heading,
       // use the reading pane's full height until the editor fits again.
       const readingPane =
         base.closest<HTMLElement>(".channels-conversation") ?? base;
       const available = Math.min(rect.bottom, bottom) - rect.top;
       const heading = Math.max(
-        headHeight || 0,
-        headingRow?.offsetHeight ?? 0,
-        header?.offsetHeight ?? 0,
+        naturalChannelHeight,
+        intrinsic,
+        channelHead ? 0 : (header?.offsetHeight ?? 0),
       );
       const short = readingPane.clientHeight > 0 && available < heading + 44;
+      if (
+        !short &&
+        channelHead &&
+        channelBody &&
+        heading > naturalChannelHeight
+      ) {
+        // The channel editor stays live beside the drawer. Only borrow space
+        // from its timeline and leave at least one target visible there.
+        const spare = Math.max(0, channelBody.clientHeight - 44);
+        channelHead.style.minBlockSize =
+          Math.min(heading, naturalChannelHeight + spare) + "px";
+      }
+      if (!short && naturalChannelHeight)
+        cover.style.setProperty("--search-heading-height", heading + "px");
+      else cover.style.removeProperty("--search-heading-height");
       const area = short ? readingPane.getBoundingClientRect() : rect;
       const height = Math.max(0, short ? area.height : available);
       cover.style.inset = `${area.top}px auto auto ${rect.right - width}px`;
@@ -168,6 +185,7 @@ export function SearchDrawerLayer({
       composer = editor;
       if (composer) observer.observe(composer);
       if (channelHead) observer.observe(channelHead);
+      if (channelBody) observer.observe(channelBody);
       base = current;
       if (base) {
         observer.observe(base);

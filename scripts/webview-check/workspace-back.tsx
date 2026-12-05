@@ -577,6 +577,11 @@ export async function verifyWorkspaceBack(
       const frame = layer.closest<HTMLElement>(".channels-frame");
       if (!frame) throw Error("Missing Channels frame around results");
       const originalHeight = frame.style.height;
+      const originalWidth = frame.style.width;
+      const channelSend = channel
+        .closest(".draft-box")
+        ?.querySelector(".draft-send");
+      if (!channelSend) throw Error("Missing send button beside thread search");
       try {
         html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
         await checkSeam();
@@ -588,9 +593,28 @@ export async function verifyWorkspaceBack(
               "Short thread search needs a scrollable results list above the draft",
             );
         });
+        frame.style.height = "260px";
+        for (const width of [748, 820]) {
+          frame.style.width = `${width}px`;
+          await waitFor(() => {
+            for (const control of [channel, channelSend]) {
+              const box = control.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2,
+              );
+              if (!control.contains(hit))
+                throw Error(
+                  `The channel editor beside thread search lost its target at ${width}px`,
+                );
+            }
+          });
+        }
+        frame.style.width = originalWidth;
         frame.style.height = originalHeight;
         await checkSeam();
       } finally {
+        frame.style.width = originalWidth;
         frame.style.height = originalHeight;
         html.style.fontSize = fontSize;
       }
