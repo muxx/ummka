@@ -50,8 +50,10 @@ class HttpCheckInstrumentation : Instrumentation() {
                 check(!androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(app))
                 val intent = DocumentPicker.galleryIntent(app, 2)
                 check(intent.action == android.content.Intent.ACTION_OPEN_DOCUMENT)
+                check(intent.hasCategory(android.content.Intent.CATEGORY_OPENABLE))
+                check(intent.getStringArrayExtra(android.content.Intent.EXTRA_MIME_TYPES)?.toSet() == setOf("image/*", "video/*"))
                 check(!intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false))
-                result.putString("legacyGallery", "single")
+                result.putString("legacyGallery", "single-openable-media")
                 finish(Activity.RESULT_OK, result)
                 return
             }

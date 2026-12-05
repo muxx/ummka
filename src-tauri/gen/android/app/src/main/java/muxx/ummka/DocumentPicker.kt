@@ -122,9 +122,11 @@ internal class DocumentPicker(private val activity: Activity) {
         fun galleryIntent(context: android.content.Context, limit: Int): Intent {
             val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
             // DocumentsUI ignores the maximum in multi-select mode. Ask it for one item per visit.
-            return if (limit == 1 || !ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context))
+            val intent = if (limit == 1 || !ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context))
                 ActivityResultContracts.PickVisualMedia().createIntent(context, request)
             else ActivityResultContracts.PickMultipleVisualMedia(limit).createIntent(context, request)
+            if (intent.action == Intent.ACTION_OPEN_DOCUMENT) intent.addCategory(Intent.CATEGORY_OPENABLE)
+            return intent
         }
 
         private var sessionStarted = false
