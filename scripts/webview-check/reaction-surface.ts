@@ -942,41 +942,74 @@ try {
       await viewport(400, 450, true);
       await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);
       if (menu === "category") {
+        const openRename = () =>
+          evaluate((selector) => {
+            document
+              .querySelector<HTMLButtonElement>(
+                `${selector} [data-sidebar-menu-option="rename"]`,
+              )
+              ?.click();
+          }, menuSelector);
+        const visibleAtZoom = (scenario: string) =>
+          waitFor(
+            () =>
+              evaluate((selector) => {
+                const menu = document.querySelector(selector);
+                const field = menu?.querySelector(".sidebar-rename input");
+                const heading = menu?.querySelector(".anchored-menu__title");
+                const controls = menu?.querySelectorAll(
+                  ".anchored-menu__heading > button",
+                );
+                const body = menu?.querySelector(".anchored-menu__actions");
+                if (!field || !heading || controls?.length !== 2 || !body)
+                  return false;
+                const receivesInput = (element: Element) => {
+                  const { x, y, width, height } =
+                    element.getBoundingClientRect();
+                  return element.contains(
+                    document.elementFromPoint(x + width / 2, y + height / 2),
+                  );
+                };
+                return (
+                  window.visualViewport?.scale === 4 &&
+                  document.activeElement === field &&
+                  body.scrollTop > 0 &&
+                  body.scrollWidth <= body.clientWidth + 1 &&
+                  heading.getBoundingClientRect().width > 30 &&
+                  [field, ...controls].every(receivesInput)
+                );
+              }, menuSelector),
+            `visible rename field, Back and Close at 4× ${scenario}`,
+          );
+        await openRename();
+        await visibleAtZoom("when opening Rename");
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await viewport(900, 1000, true);
         await evaluate((selector) => {
           document
             .querySelector<HTMLButtonElement>(
-              `${selector} [data-sidebar-menu-option="rename"]`,
+              `${selector} .anchored-menu__heading > button:first-of-type`,
             )
             ?.click();
         }, menuSelector);
         await waitFor(
+          () => point(`${menuSelector} [data-sidebar-menu-option="rename"]`),
+          "return to category actions",
+        );
+        await openRename();
+        await waitFor(
           () =>
             evaluate((selector) => {
-              const menu = document.querySelector(selector);
-              const field = menu?.querySelector(".sidebar-rename input");
-              const heading = menu?.querySelector(".anchored-menu__title");
-              const controls = menu?.querySelectorAll(
-                ".anchored-menu__heading > button",
+              const field = document.querySelector(
+                `${selector} .sidebar-rename input`,
               );
-              const body = menu?.querySelector(".anchored-menu__actions");
-              if (!field || !heading || controls?.length !== 2 || !body)
-                return false;
-              const receivesInput = (element: Element) => {
-                const { x, y, width, height } = element.getBoundingClientRect();
-                return element.contains(
-                  document.elementFromPoint(x + width / 2, y + height / 2),
-                );
-              };
-              return (
-                document.activeElement === field &&
-                body.scrollTop > 0 &&
-                body.scrollWidth <= body.clientWidth + 1 &&
-                heading.getBoundingClientRect().width > 30 &&
-                [field, ...controls].every(receivesInput)
-              );
+              return Boolean(field && document.activeElement === field);
             }, menuSelector),
-          "visible rename field, Back and Close at 4×",
+          "focused rename field before resizing",
         );
+        await viewport(400, 450, true);
+        await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
+        await visibleAtZoom("when resizing an open Rename form");
       }
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }

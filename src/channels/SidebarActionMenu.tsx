@@ -121,7 +121,7 @@ export function SidebarActionMenu({
   useLayoutEffect(() => {
     const box = dialog.current;
     if (!box) return;
-    const stopPositioning = observeAnchoredMenu(
+    return observeAnchoredMenu(
       box,
       () => {
         const element = anchor();
@@ -135,23 +135,31 @@ export function SidebarActionMenu({
       },
       { actionSheet: () => prefersActionSheet(compact) },
     );
-    const active = document.activeElement;
+  }, [anchor, dialog, compact]);
+  useLayoutEffect(() => {
+    const input = document.activeElement;
     const scrollport = actions.current;
     if (
-      focus &&
-      scrollport &&
-      active instanceof HTMLInputElement &&
-      box.contains(active)
-    ) {
-      const field = active.getBoundingClientRect();
+      !focus ||
+      !scrollport ||
+      !(input instanceof HTMLInputElement) ||
+      !scrollport.contains(input)
+    )
+      return;
+    const revealInput = () => {
+      if (document.activeElement !== input) return;
+      const field = input.getBoundingClientRect();
       const bounds = scrollport.getBoundingClientRect();
       scrollport.scrollTop +=
         field.top < bounds.top
           ? field.top - bounds.top
           : Math.max(0, field.bottom - bounds.bottom);
-    }
-    return stopPositioning;
-  }, [anchor, dialog, compact, focus]);
+    };
+    revealInput();
+    const resize = new ResizeObserver(revealInput);
+    resize.observe(scrollport);
+    return () => resize.disconnect();
+  }, [focus]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;
