@@ -2,6 +2,7 @@ package io.github.muxx.ummka.viewercheck
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.UiAutomation
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
@@ -20,10 +21,24 @@ class GalleryLimitCheck : Instrumentation() {
         start()
     }
 
+    private fun awaitPicker(automation: UiAutomation): String? {
+        // A newly connected accessibility service can see no active root yet.
+        val until = SystemClock.uptimeMillis() + 3_000
+        while (SystemClock.uptimeMillis() < until) {
+            val owner = automation.rootInActiveWindow?.packageName?.toString()
+            if (owner?.contains("providers.media") == true) return owner
+            SystemClock.sleep(50)
+        }
+        return null
+    }
+
     override fun onStart() {
         val automation = checkNotNull(uiAutomation)
-        val picker = checkNotNull(automation.rootInActiveWindow?.packageName)
-        check(picker.toString().contains("providers.media"))
+        val picker = awaitPicker(automation)
+        if (picker == null) {
+            finish(Activity.RESULT_CANCELED, Bundle().apply { putString("galleryLimit", "picker unavailable") })
+            return
+        }
         val notice = "Select up to 2 items"
         val result = Bundle()
         val code = try {
@@ -39,10 +54,10 @@ class GalleryLimitCheck : Instrumentation() {
                     }
                 }
             }, { event ->
-                event.packageName == picker && (
+                event.packageName?.toString() == picker && (
                     event.text.any { it.toString() == notice } ||
                     automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(notice)?.any {
-                        it.packageName == picker && it.text?.toString() == notice
+                        it.packageName?.toString() == picker && it.text?.toString() == notice
                     } == true
                 )
             }, 10_000)
