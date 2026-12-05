@@ -238,6 +238,45 @@ async function acceptAndroidMedia(
         others.every((button) => after.includes(button)),
       "Media changed the neighboring draft",
     );
+    if (media === "gallery") {
+      const full = "This message already has 10 files.";
+      for (const action of ["Take a photo", "Open gallery"]) {
+        const button = ui.getByRole("button", { name: action });
+        await waitFor(() =>
+          check(
+            button.getAttribute("aria-disabled") !== "true",
+            "The full composer did not accept the media action",
+          ),
+        );
+        flushSync(() => button.click());
+        check(
+          !scope?.querySelector(".draft-attachment-note"),
+          "The previous capacity notice was not cleared",
+        );
+        await waitFor(() => {
+          check(
+            scope?.querySelector(".draft-attachment-note")?.textContent ===
+              full &&
+              ui
+                .queryAllByRole("status")
+                .some((node) => node.textContent === full),
+            "The media action did not explain the attachment limit",
+          );
+        });
+        check(
+          ui.queryAllByText(/Uploaded/).length === 10 && field.value === before,
+          "Capacity refusal changed the draft",
+        );
+      }
+      await waitFor(() =>
+        check(
+          ui
+            .getByRole("button", { name: "Open gallery" })
+            .getAttribute("aria-disabled") !== "true",
+          "Capacity refusal did not release its workspace",
+        ),
+      );
+    }
     for (const row of rows) {
       within(row)
         .getByRole("button", { name: /^Remove / })

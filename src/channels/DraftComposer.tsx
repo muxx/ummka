@@ -1065,7 +1065,7 @@ function DraftField({
                 ? {
                     start: startMobileToken,
                     hasText: Boolean(state.message),
-                    mediaEnabled: attachEnabled && visibleFiles.length < 10,
+                    mediaEnabled: attachEnabled,
                     pick:
                       attachments &&
                       upload?.kind === "allowed" &&
