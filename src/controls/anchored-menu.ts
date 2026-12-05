@@ -7,7 +7,21 @@ type MenuAnchor = {
 
 const edge = 8;
 const gap = 4;
+const minimumMenuHeight = 64;
 const compactAttribute = "data-anchored-menu-compact";
+
+function revealFocusedAction(scrollport: HTMLElement) {
+  const active = document.activeElement;
+  if (!active || !scrollport.contains(active)) return;
+  const action = active.getBoundingClientRect();
+  const bounds = scrollport.getBoundingClientRect();
+  scrollport.scrollTop +=
+    action.height > bounds.height
+      ? action.top - bounds.top + (action.height - bounds.height) / 2
+      : action.top < bounds.top
+        ? action.top - bounds.top
+        : Math.max(0, action.bottom - bounds.bottom);
+}
 
 export function observeAnchoredMenu(
   menu: HTMLElement,
@@ -18,6 +32,7 @@ export function observeAnchoredMenu(
   }: { actionSheet?: () => boolean; belowClearance?: number } = {},
 ) {
   const viewport = window.visualViewport;
+  const scrollport = menu.querySelector<HTMLElement>(".anchored-menu__actions");
   function position() {
     if (actionSheet?.()) {
       menu.style.removeProperty("left");
@@ -36,11 +51,17 @@ export function observeAnchoredMenu(
     const availableHeight = viewport?.height ?? window.innerHeight;
     const right = left + availableWidth;
     const bottom = top + availableHeight;
+    const verticalEdge = Math.min(
+      edge,
+      Math.max(0, (availableHeight - minimumMenuHeight) / 2),
+    );
     const maxWidth = Math.max(0, availableWidth - 2 * edge);
-    const maxHeight = Math.max(0, availableHeight - 2 * edge);
+    const maxHeight = availableHeight - 2 * verticalEdge;
     menu.style.setProperty("--anchored-menu-max-width", `${maxWidth}px`);
     menu.style.setProperty("--anchored-menu-max-height", `${maxHeight}px`);
-    menu.toggleAttribute(compactAttribute, maxWidth <= 200 || maxHeight <= 144);
+    if (maxWidth <= 200 || maxHeight <= 144)
+      menu.setAttribute(compactAttribute, maxHeight <= 80 ? "short" : "");
+    else menu.removeAttribute(compactAttribute);
     const { width, height } = menu.getBoundingClientRect();
     const below = bottom - rect.bottom;
     const y =
@@ -49,11 +70,16 @@ export function observeAnchoredMenu(
         : rect.top - height - gap;
     const x = anchor.align === "right" ? rect.right - width : rect.left;
     menu.style.left = `${Math.max(left + edge, Math.min(x, right - width - edge))}px`;
-    menu.style.top = `${Math.max(top + edge, Math.min(y, bottom - height - edge))}px`;
+    menu.style.top = `${Math.max(top + verticalEdge, Math.min(y, bottom - height - verticalEdge))}px`;
   }
   position();
-  const observer = new ResizeObserver(position);
+  const observer = new ResizeObserver((entries) => {
+    position();
+    if (scrollport && entries.some((entry) => entry.target === scrollport))
+      revealFocusedAction(scrollport);
+  });
   observer.observe(menu);
+  if (scrollport) observer.observe(scrollport);
   const anchor = getAnchor();
   if (anchor) observer.observe(anchor.element);
   window.addEventListener("resize", position);

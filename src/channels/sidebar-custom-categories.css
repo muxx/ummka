@@ -225,6 +225,17 @@
   grid-area: 1 / 2;
   justify-self: end;
 }
+.sidebar-action-menu[data-anchored-menu-compact="short"]
+  > .anchored-menu__heading:has(> button:first-child) {
+  display: flex;
+  gap: 1px;
+  padding-inline: 2px;
+}
+.sidebar-action-menu[data-anchored-menu-compact="short"]
+  > .anchored-menu__heading:has(> button:first-child)
+  small {
+  display: none;
+}
 .sidebar-rename {
   display: grid;
   gap: 12px;
@@ -247,6 +258,9 @@
   background: var(--canvas);
   border: 1px solid var(--divider);
   border-radius: 6px;
+}
+.sidebar-action-menu[data-anchored-menu-compact="short"] .sidebar-rename input {
+  padding-block: 5px;
 }
 .sidebar-rename button {
   padding: 8px;

@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -93,7 +94,6 @@ export function SidebarActionMenu({
   const lastFocused = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const actions = useRef<HTMLDivElement>(null);
   function close() {
     if (busy) return;
     dialog.current?.close();
@@ -136,30 +136,6 @@ export function SidebarActionMenu({
       { actionSheet: () => prefersActionSheet(compact) },
     );
   }, [anchor, dialog, compact]);
-  useLayoutEffect(() => {
-    const input = document.activeElement;
-    const scrollport = actions.current;
-    if (
-      !focus ||
-      !scrollport ||
-      !(input instanceof HTMLInputElement) ||
-      !scrollport.contains(input)
-    )
-      return;
-    const revealInput = () => {
-      if (document.activeElement !== input) return;
-      const field = input.getBoundingClientRect();
-      const bounds = scrollport.getBoundingClientRect();
-      scrollport.scrollTop +=
-        field.top < bounds.top
-          ? field.top - bounds.top
-          : Math.max(0, field.bottom - bounds.bottom);
-    };
-    revealInput();
-    const resize = new ResizeObserver(revealInput);
-    resize.observe(scrollport);
-    return () => resize.disconnect();
-  }, [focus]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;
@@ -245,14 +221,8 @@ export function SidebarActionMenu({
           </span>
         )}
         <div className="sidebar-action-menu__heading anchored-menu__title">
-          <h2 data-tooltip={title} data-tooltip-overflow="">
-            {title}
-          </h2>
-          {subtitle && (
-            <small data-tooltip={subtitle} data-tooltip-overflow="">
-              {subtitle}
-            </small>
-          )}
+          <AnchoredMenuLabel text={title} />
+          {subtitle && <AnchoredMenuLabel as="small" text={subtitle} />}
         </div>
         <button
           type="button"
@@ -276,7 +246,7 @@ export function SidebarActionMenu({
           </svg>
         </button>
       </header>
-      <div className="modal-scroll anchored-menu__actions" ref={actions}>
+      <div className="modal-scroll anchored-menu__actions">
         <fieldset
           className="collection-channel-actions"
           disabled={busy}

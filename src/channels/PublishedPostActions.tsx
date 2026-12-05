@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isMobile } from "../build-platform.ts";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -443,10 +444,8 @@ function ActionDialog({
           {avatar}
         </span>
         <div className="anchored-menu__title">
-          <h2 id={title} data-tooltip={text.actions} data-tooltip-overflow="">
-            {text.actions}
-          </h2>
-          <small data-tooltip={authorLine} data-tooltip-overflow="">
+          <AnchoredMenuLabel id={title} text={text.actions} />
+          <AnchoredMenuLabel as="small" text={authorLine}>
             {author}
             {postTime && (
               <>
@@ -455,7 +454,7 @@ function ActionDialog({
                 {editedLabel && ` · ${editedLabel}`}
               </>
             )}
-          </small>
+          </AnchoredMenuLabel>
           {excerpt && (
             <p
               className="post-actions-excerpt anchored-menu__preview"

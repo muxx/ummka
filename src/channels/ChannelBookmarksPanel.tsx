@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -187,14 +188,11 @@ function BookmarkActions({
       }}
     >
       <header className="anchored-menu__heading">
-        <h2
+        <AnchoredMenuLabel
           className="anchored-menu__title"
           id={id}
-          data-tooltip={title}
-          data-tooltip-overflow=""
-        >
-          {title}
-        </h2>
+          text={title}
+        />
         <button
           type="button"
           className="bookmark-dismiss"

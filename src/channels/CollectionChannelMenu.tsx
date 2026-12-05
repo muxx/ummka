@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -483,14 +484,15 @@ export function CollectionChannelMenu({
           name={mark}
         />
       )}
-      <h2
-        className={showDialog ? undefined : "anchored-menu__title"}
-        id={`${id}-heading`}
-        data-tooltip={showDialog ? undefined : title}
-        data-tooltip-overflow={showDialog ? undefined : ""}
-      >
-        {title}
-      </h2>
+      {showDialog ? (
+        <h2 id={`${id}-heading`}>{title}</h2>
+      ) : (
+        <AnchoredMenuLabel
+          className="anchored-menu__title"
+          id={`${id}-heading`}
+          text={title}
+        />
+      )}
       <button
         type="button"
         className="channels-icon-action"
