@@ -30,14 +30,23 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
     async within(remaining: number, ...args: string[]) {
       const globalRemaining = mediaDriverTimeout - elapsed;
       const cap =
-        args[0] === "exec-out" || args.includes("instrument")
+        args[0] === "exec-out" ||
+        args.includes("instrument") ||
+        args.includes("/proc/uptime")
           ? mediaControlTimeout
           : args[1] === "dumpsys"
             ? mediaFocusTimeout
             : mediaDriverTimeout;
       assert.equal(remaining, Math.min(cap, globalRemaining));
+      if (args.includes("/proc/uptime")) {
+        return `${(300_000 + elapsed) / 1000} 0.00`;
+      }
       if (args.includes("instrument")) {
         assert.equal(args[args.indexOf("x") + 1], "14");
+        assert.equal(
+          Number(args[args.indexOf("cutoff") + 1]),
+          300_000 + elapsed + remaining,
+        );
         assert.equal(taps, 2);
         // The helper observes the event on device. By the time ADB returns, the notice is gone.
         taps++;
@@ -171,6 +180,7 @@ test("a stalled focus or UI read identifies the picker state and enforces its lo
         async within(ms: number, ...args: string[]) {
           if (args[1] === "dumpsys" && stage !== "focus")
             return "mCurrentFocus=providers.media";
+          if (args.includes("/proc/uptime")) return "300.00 0.00";
           if (args.includes("instrument")) {
             taps++;
             return "INSTRUMENTATION_RESULT: galleryLimit=missing\nINSTRUMENTATION_CODE: 0";

@@ -76,14 +76,17 @@ function mediaControls(adb: TimedAdb) {
     assert(at);
     await adb("shell", "input", "tap", ...at);
   }
-  async function chooseMedia(media: "gallery" | "camera", multiple: boolean) {
+  async function chooseMedia(
+    media: "gallery" | "camera",
+    multipleDeadline?: number,
+  ) {
     if (media === "gallery") {
       await tapSystem(
         gallery,
         /content-desc="Photo taken/iu,
         "seeded gallery photo",
       );
-      if (multiple) {
+      if (multipleDeadline !== undefined) {
         await tapSystem(
           gallery,
           /content-desc="Video taken/iu,
@@ -104,8 +107,26 @@ function mediaControls(adb: TimedAdb) {
         );
         const third = nodeCenter(xml, thirdPhoto);
         assert(third);
-        const acknowledgment = await adb.within(
+        // /proc/uptime and Android elapsedRealtime both measure time since boot, including sleep.
+        // Subtract the completed clock round trip before handing the input cutoff to the device.
+        const end = Math.min(
+          multipleDeadline,
+          performance.now() + mediaControlTimeout,
+        );
+        const uptime = await adb.within(
           mediaControlTimeout,
+          "shell",
+          "cat",
+          "/proc/uptime",
+        );
+        const bootMillis = Number(uptime.trim().split(/\s+/u)[0]) * 1000;
+        const remaining = Math.floor(end - performance.now());
+        assert(
+          Number.isFinite(bootMillis) && bootMillis > 0 && remaining > 0,
+          "Expired gallery instrumentation clock",
+        );
+        const acknowledgment = await adb.within(
+          remaining,
           "shell",
           "am",
           "instrument",
@@ -116,6 +137,9 @@ function mediaControls(adb: TimedAdb) {
           "-e",
           "y",
           third[1],
+          "-e",
+          "cutoff",
+          String(Math.floor(bootMillis) + remaining),
           "io.github.muxx.ummka.viewercheck/.GalleryLimitCheck",
         );
         assert.match(
@@ -217,7 +241,7 @@ export async function driveAndroidMedia(
   await waitForFocus(
     media === "camera" ? "com.android.camera2" : "providers.media",
   );
-  if (accept) await mediaControls(input).chooseMedia(media, true);
+  if (accept) await mediaControls(input).chooseMedia(media, deadline);
   else await input("shell", "input", "keyevent", "KEYCODE_BACK");
   await waitForFocus(app);
 }
@@ -343,9 +367,9 @@ export async function checkDocumentPicker(
       await adb("shell", "input", "keyevent", "KEYCODE_BACK");
     }
     await waitStage("select-photo");
-    await chooseMedia("gallery", false);
+    await chooseMedia("gallery");
     await waitStage("take-photo");
-    await chooseMedia("camera", false);
+    await chooseMedia("camera");
     await waitStage("checked");
     await waitUi(returnedToApp, "return to ummka after reopening");
     console.log(

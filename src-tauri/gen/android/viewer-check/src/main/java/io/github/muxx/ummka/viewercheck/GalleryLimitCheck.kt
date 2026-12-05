@@ -12,11 +12,13 @@ import java.util.concurrent.TimeoutException
 
 /** Observe the system picker's transient rejection at the instant we tap the third tile. */
 class GalleryLimitCheck : Instrumentation() {
+    private var cutoff = 0L
     private var x = 0f
     private var y = 0f
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
+        cutoff = requireNotNull(arguments.getString("cutoff")).toLong()
         x = requireNotNull(arguments.getString("x")).toFloat()
         y = requireNotNull(arguments.getString("y")).toFloat()
         start()
@@ -24,8 +26,8 @@ class GalleryLimitCheck : Instrumentation() {
 
     private fun awaitPicker(automation: UiAutomation): String? {
         // A newly connected accessibility service can see no active root yet.
-        val until = SystemClock.uptimeMillis() + 3_000
-        while (SystemClock.uptimeMillis() < until) {
+        val until = minOf(cutoff, SystemClock.elapsedRealtime() + 3_000)
+        while (SystemClock.elapsedRealtime() < until) {
             val owner = automation.rootInActiveWindow?.packageName?.toString()
             if (owner?.contains("providers.media") == true) return owner
             SystemClock.sleep(50)
@@ -43,21 +45,25 @@ class GalleryLimitCheck : Instrumentation() {
         val receipt = GalleryCapacityReceipt(picker)
         val result = Bundle()
         val code = try {
+            val eventBudget = minOf(10_000L, cutoff - SystemClock.elapsedRealtime())
+            if (eventBudget <= 0) throw TimeoutException()
             automation.executeAndWaitForEvent({
-                val down = SystemClock.uptimeMillis()
-                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val motion = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
-                    try {
-                        motion.source = InputDevice.SOURCE_TOUCHSCREEN
-                        check(automation.injectInputEvent(motion, false))
-                    } finally {
-                        motion.recycle()
+                tapWithinPickerBudget(cutoff, SystemClock::elapsedRealtime) {
+                    val down = SystemClock.uptimeMillis()
+                    for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val motion = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                        try {
+                            motion.source = InputDevice.SOURCE_TOUCHSCREEN
+                            check(automation.injectInputEvent(motion, false))
+                        } finally {
+                            motion.recycle()
+                        }
                     }
                 }
             }, { event ->
                 receipt.observe(event.packageName, event.windowId, event.eventType, event.contentChangeTypes,
                     event.contentDescription, event.text)
-            }, 10_000)
+            }, eventBudget)
             result.putString("galleryLimit", "observed")
             Activity.RESULT_OK
         } catch (_: TimeoutException) {
@@ -68,6 +74,10 @@ class GalleryLimitCheck : Instrumentation() {
     }
 }
 
+internal inline fun tapWithinPickerBudget(cutoff: Long, now: () -> Long, tap: () -> Unit) {
+    if (now() >= cutoff) throw TimeoutException("Picker input cutoff expired")
+    tap()
+}
 
 /** The pinned picker emits a photo click followed by an Alert pane in that window when it refuses the third item. */
 internal class GalleryCapacityReceipt(private val picker: String) {
