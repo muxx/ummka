@@ -197,7 +197,9 @@ export async function checkGeneratedRequests(ports: string[]) {
   await fixtureStep("result-traversal", () =>
     checkResultTraversal(`${origin}/collection-window`),
   );
-  await checkCollectionWindow(`${origin}/collection-window`, ports[1]);
+  await withVisibleTestWindow(() =>
+    checkCollectionWindow(`${origin}/collection-window`, ports[1]),
+  );
   await androidFixtureStep("unavailable-history", () =>
     checkUnavailableHistoryServer(origin),
   );
