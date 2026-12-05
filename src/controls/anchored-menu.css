@@ -6,6 +6,7 @@
   flex: none;
 }
 .anchored-menu > .anchored-menu__heading :is(h2, small) {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

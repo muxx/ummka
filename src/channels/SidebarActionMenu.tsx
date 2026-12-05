@@ -93,6 +93,7 @@ export function SidebarActionMenu({
   const lastFocused = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
   function close() {
     if (busy) return;
     dialog.current?.close();
@@ -110,9 +111,7 @@ export function SidebarActionMenu({
     if (!box) return;
     box.showModal();
     const target = focus
-      ? box.querySelector<HTMLButtonElement>(
-          `[data-sidebar-menu-option="${focus}"]`,
-        )
+      ? box.querySelector<HTMLElement>(`[data-sidebar-menu-option="${focus}"]`)
       : null;
     (target ?? box.querySelector<HTMLButtonElement>(optionsSelector))?.focus({
       preventScroll: true,
@@ -122,7 +121,7 @@ export function SidebarActionMenu({
   useLayoutEffect(() => {
     const box = dialog.current;
     if (!box) return;
-    return observeAnchoredMenu(
+    const stopPositioning = observeAnchoredMenu(
       box,
       () => {
         const element = anchor();
@@ -136,7 +135,23 @@ export function SidebarActionMenu({
       },
       { actionSheet: () => prefersActionSheet(compact) },
     );
-  }, [anchor, dialog, compact]);
+    const active = document.activeElement;
+    const scrollport = actions.current;
+    if (
+      focus &&
+      scrollport &&
+      active instanceof HTMLInputElement &&
+      box.contains(active)
+    ) {
+      const field = active.getBoundingClientRect();
+      const bounds = scrollport.getBoundingClientRect();
+      scrollport.scrollTop +=
+        field.top < bounds.top
+          ? field.top - bounds.top
+          : Math.max(0, field.bottom - bounds.bottom);
+    }
+    return stopPositioning;
+  }, [anchor, dialog, compact, focus]);
   useLayoutEffect(() => {
     const box = dialog.current;
     const previous = lastFocused.current;
@@ -222,8 +237,14 @@ export function SidebarActionMenu({
           </span>
         )}
         <div className="sidebar-action-menu__heading anchored-menu__title">
-          <h2>{title}</h2>
-          {subtitle && <small>{subtitle}</small>}
+          <h2 data-tooltip={title} data-tooltip-overflow="">
+            {title}
+          </h2>
+          {subtitle && (
+            <small data-tooltip={subtitle} data-tooltip-overflow="">
+              {subtitle}
+            </small>
+          )}
         </div>
         <button
           type="button"
@@ -247,7 +268,7 @@ export function SidebarActionMenu({
           </svg>
         </button>
       </header>
-      <div className="modal-scroll anchored-menu__actions">
+      <div className="modal-scroll anchored-menu__actions" ref={actions}>
         <fieldset
           className="collection-channel-actions"
           disabled={busy}

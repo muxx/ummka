@@ -486,6 +486,8 @@ export function CollectionChannelMenu({
       <h2
         className={showDialog ? undefined : "anchored-menu__title"}
         id={`${id}-heading`}
+        data-tooltip={showDialog ? undefined : title}
+        data-tooltip-overflow={showDialog ? undefined : ""}
       >
         {title}
       </h2>

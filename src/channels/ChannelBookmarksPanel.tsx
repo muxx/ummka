@@ -187,7 +187,12 @@ function BookmarkActions({
       }}
     >
       <header className="anchored-menu__heading">
-        <h2 className="anchored-menu__title" id={id}>
+        <h2
+          className="anchored-menu__title"
+          id={id}
+          data-tooltip={title}
+          data-tooltip-overflow=""
+        >
           {title}
         </h2>
         <button

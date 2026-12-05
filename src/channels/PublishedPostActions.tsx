@@ -310,6 +310,10 @@ function ActionDialog({
     return summary ?? attachmentExcerpt(attachments, language);
   }, [attachments, cards, language, message, showExcerpt]);
   const { close, ownsRoute, text } = scope;
+  const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
+  const authorLine = postTime
+    ? [author, stamp, editedLabel].filter(Boolean).join(" · ")
+    : author;
   useLayoutEffect(() => {
     const modal = dialog.current;
     if (!modal) return;
@@ -439,15 +443,15 @@ function ActionDialog({
           {avatar}
         </span>
         <div className="anchored-menu__title">
-          <h2 id={title}>{text.actions}</h2>
-          <small>
+          <h2 id={title} data-tooltip={text.actions} data-tooltip-overflow="">
+            {text.actions}
+          </h2>
+          <small data-tooltip={authorLine} data-tooltip-overflow="">
             {author}
             {postTime && (
               <>
                 {" · "}
-                <time dateTime={postTime.dateTime}>
-                  {postTime.dayLabel}, {postTime.label}
-                </time>
+                <time dateTime={postTime.dateTime}>{stamp}</time>
                 {editedLabel && ` · ${editedLabel}`}
               </>
             )}

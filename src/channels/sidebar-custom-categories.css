@@ -208,10 +208,33 @@
   :is(input, button) {
   min-height: 44px;
 }
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 0;
+}
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child)
+  > .anchored-menu__title {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.sidebar-action-menu[data-anchored-menu-compact]
+  > .anchored-menu__heading:has(> button:first-child)
+  > button:last-child {
+  grid-area: 1 / 2;
+  justify-self: end;
+}
 .sidebar-rename {
   display: grid;
   gap: 12px;
   padding: 12px;
+}
+.sidebar-action-menu[data-anchored-menu-compact] .sidebar-rename {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 4px;
+  overflow-wrap: anywhere;
 }
 .sidebar-rename label {
   display: grid;

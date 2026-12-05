@@ -638,6 +638,8 @@ try {
       if (!menu || !close || !lastAction || !scrollArea) return null;
       lastAction.scrollIntoView({ block: "end" });
       const bounds = menu.getBoundingClientRect();
+      const title = menu.querySelector(".anchored-menu__title");
+      const titleRight = title?.getBoundingClientRect().right ?? 0;
       const button = close.getBoundingClientRect();
       const receivesInput = (element: Element) => {
         const { x, y, width, height } = element.getBoundingClientRect();
@@ -646,6 +648,13 @@ try {
         );
       };
       return {
+        labelsStayInsideHeader:
+          Boolean(title) &&
+          [
+            ...menu.querySelectorAll(".anchored-menu__heading :is(h2, small)"),
+          ].every(
+            (label) => label.getBoundingClientRect().right <= titleRight + 1,
+          ),
         fitsWidth: scrollArea.scrollWidth <= scrollArea.clientWidth + 1,
         lastActionReachable:
           scrollArea.scrollTop > 0 && receivesInput(lastAction),
@@ -659,7 +668,12 @@ try {
     }, selector);
     assert.deepEqual(
       scrolled,
-      { fitsWidth: true, lastActionReachable: true, closeReachable: true },
+      {
+        fitsWidth: true,
+        labelsStayInsideHeader: true,
+        lastActionReachable: true,
+        closeReachable: true,
+      },
       `${label} scrolls to the last action with Close reachable at 4×`,
     );
     console.log(`${label}: actions scroll and Close stays visible at 4×`);
@@ -908,8 +922,62 @@ try {
       await button(opener, "mousePressed");
       await button(opener, "mouseReleased");
       await waitFor(() => point(menuSelector), `${menu} menu`);
+      const heading = `${menuSelector} h2`;
+      const at = await waitFor(() => point(heading), `${menu} menu heading`);
+      await move(at);
+      await waitFor(
+        () =>
+          evaluate((selector) => {
+            const heading = document.querySelector(selector);
+            const tooltip = document.querySelector(
+              ".text-tooltip:not([hidden])",
+            );
+            return Boolean(
+              heading && tooltip?.textContent === heading.textContent,
+            );
+          }, heading),
+        `the full ${menu} heading in the shared tooltip`,
+      );
+      await move({ x: 880, y: 980 });
       await viewport(400, 450, true);
       await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);
+      if (menu === "category") {
+        await evaluate((selector) => {
+          document
+            .querySelector<HTMLButtonElement>(
+              `${selector} [data-sidebar-menu-option="rename"]`,
+            )
+            ?.click();
+        }, menuSelector);
+        await waitFor(
+          () =>
+            evaluate((selector) => {
+              const menu = document.querySelector(selector);
+              const field = menu?.querySelector(".sidebar-rename input");
+              const heading = menu?.querySelector(".anchored-menu__title");
+              const controls = menu?.querySelectorAll(
+                ".anchored-menu__heading > button",
+              );
+              const body = menu?.querySelector(".anchored-menu__actions");
+              if (!field || !heading || controls?.length !== 2 || !body)
+                return false;
+              const receivesInput = (element: Element) => {
+                const { x, y, width, height } = element.getBoundingClientRect();
+                return element.contains(
+                  document.elementFromPoint(x + width / 2, y + height / 2),
+                );
+              };
+              return (
+                document.activeElement === field &&
+                body.scrollTop > 0 &&
+                body.scrollWidth <= body.clientWidth + 1 &&
+                heading.getBoundingClientRect().width > 30 &&
+                [field, ...controls].every(receivesInput)
+              );
+            }, menuSelector),
+          "visible rename field, Back and Close at 4×",
+        );
+      }
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", {

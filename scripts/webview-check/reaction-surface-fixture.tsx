@@ -12,19 +12,21 @@ import {
   usePostActionScope,
 } from "../../src/channels/post-action-scope.ts";
 import {
-  SidebarActionMenu,
-  SidebarMenuItem,
-} from "../../src/channels/SidebarActionMenu.tsx";
+  type SidebarCommandContext,
+  SidebarCommands,
+} from "../../src/channels/SidebarCommands.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import {
   PublishedReactions,
   usePublishedReactions,
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
+import { observeTextTooltips } from "../../src/controls/text-tooltip.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
 import "../../src/appearance/base.css";
 import "../../src/channels/sidebar-custom-categories.css";
+import "../../src/controls/text-tooltip.css";
 
 const params = new URLSearchParams(location.search);
 const userId = "a".repeat(26);
@@ -231,6 +233,37 @@ function Fixture() {
   );
 }
 
+const commandContext: SidebarCommandContext = {
+  connection: account,
+  team: {
+    id: "team",
+    name: "fixture",
+    displayName: "Север",
+    preferenceRank: null,
+  },
+  serverUrl: "https://example.test",
+  online: true,
+  catalogReady: true,
+  collapsedThreads: false,
+  separateUnreads: true,
+  actions: {
+    run: () => false,
+    blocked: () => undefined,
+    retry: noChange,
+    retryAll: noChange,
+    display: null,
+    available: (source) => source,
+    departed: new Set(),
+    needsCheck: false,
+    limit: undefined,
+  },
+  categoryNameTaken: () => false,
+  snapshot: null,
+  limit: 40,
+  report: noChange,
+  sessionIssue: noChange,
+};
+
 function Menus({ menu }: { menu: string }) {
   const [sidebar, setSidebar] = useState(false);
   const [channel, setChannel] =
@@ -253,34 +286,27 @@ function Menus({ menu }: { menu: string }) {
           Личные сообщения
         </button>
         {sidebar && (
-          <SidebarActionMenu
+          <SidebarCommands
             id="dm-menu"
-            title="Личные сообщения дежурной команды"
-            subtitle="Сортировка по последней активности"
+            title="Инструкция по выпуску и координации дежурства"
+            subtitle="Уведомления и сортировка по последней активности дежурной команды"
             icon="folder"
             language="ru"
             compact={false}
             anchor={() => categoryTrigger.current}
             dismiss={() => setSidebar(false)}
-          >
-            <SidebarMenuItem
-              icon="recent"
-              label="Сортировка"
-              detail="По последней активности"
-              onClick={noChange}
-            />
-            <SidebarMenuItem
-              icon="teams"
-              label="Показывать"
-              detail="40"
-              onClick={noChange}
-            />
-            <SidebarMenuItem
-              icon="chat"
-              label="Написать сообщение"
-              onClick={noChange}
-            />
-          </SidebarActionMenu>
+            context={commandContext}
+            category={{
+              id: "studio",
+              kind: "custom",
+              displayName: "Студия",
+              sorting: "alpha",
+              collapsed: false,
+              muted: false,
+              channelIds: [],
+            }}
+            unread={false}
+          />
         )}
       </>
     );
@@ -332,4 +358,5 @@ observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 const menu = params.get("menu");
+if (menu) observeTextTooltips(window);
 createRoot(mount).render(menu ? <Menus menu={menu} /> : <Fixture />);
