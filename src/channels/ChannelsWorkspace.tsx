@@ -1469,7 +1469,13 @@ export function ChannelsWorkspace({
       },
       release: browser.releaseSearch,
       cancelOpening: browser.cancelOpening,
-      stop: browser.stop,
+      stop: (session) => {
+        if (
+          browser.source?.model === session ||
+          browser.handoff?.source.model === session
+        )
+          browser.stop();
+      },
       showResults: () => {
         if (drawerOpener) setPage("conversation");
       },

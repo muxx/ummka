@@ -1,5 +1,5 @@
 .channels-pane-head.collection-header {
-  min-height: 70px;
+  min-height: var(--reading-heading-height);
   padding: 10px var(--pane-action-inset);
   gap: var(--pane-action-gap);
 }

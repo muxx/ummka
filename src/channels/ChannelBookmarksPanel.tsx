@@ -36,6 +36,7 @@ import {
   withinPlace,
 } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import {
   AttachmentWindow,
@@ -212,7 +213,7 @@ function BookmarkActions({
           aria-label={bookmarkCopy[language].dismiss}
           onClick={dismiss}
         >
-          <BookmarkIcon kind="close" />
+          <PaneActionIcon name="close" />
         </button>
       </header>
       <div className="modal-scroll">

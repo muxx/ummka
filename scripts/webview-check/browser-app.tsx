@@ -561,6 +561,79 @@ async function checkBrowserSearchAndChannels(
     { timeout: 10_000 },
   );
   const traversal = await ui.findByRole("group", { name: "«window fixture»" });
+  if (isAndroid) {
+    const clear = ui.getByRole("button", { name: "Clear query" });
+    const opener = ui.getByRole("button", { name: "Search" });
+    const frame = clear.closest<HTMLElement>(".channels-frame");
+    const toolbar = clear.closest<HTMLElement>(".channels-bar");
+    if (!frame || !toolbar)
+      throw Error("Missing toolbar around the search targets");
+    const html = document.documentElement;
+    const font = html.style.fontSize,
+      width = frame.style.width,
+      padding = toolbar.style.paddingInline;
+    const baseFont = Number.parseFloat(getComputedStyle(html).fontSize);
+    const checkTargets = () => {
+      for (const button of [opener, clear]) {
+        const rect = button.getBoundingClientRect();
+        const hitHeight = Number.parseFloat(
+          getComputedStyle(button, "::before").height,
+        );
+        if (Math.round(rect.width) < 44 || hitHeight < 44)
+          throw Error(
+            "Search and Clear query need separate 44 × 44 touch targets",
+          );
+        for (const dx of [-21, 21])
+          for (const dy of [-21, 21]) {
+            const hit = document.elementFromPoint(
+              rect.left + rect.width / 2 + dx,
+              rect.top + rect.height / 2 + dy,
+            );
+            if (!button.contains(hit))
+              throw Error(
+                `The ${button.ariaLabel} touch target misses offset ${dx}, ${dy}`,
+              );
+          }
+      }
+      const rect = clear.getBoundingClientRect();
+      if (
+        !opener.contains(
+          document.elementFromPoint(rect.left - 1, rect.top + rect.height / 2),
+        )
+      )
+        throw Error("The query opener lost its edge beside Clear query");
+      const label = opener.querySelector("span");
+      if (
+        !label ||
+        label.clientWidth + 1 <
+          Math.min(
+            label.scrollWidth,
+            4 * Number.parseFloat(getComputedStyle(label).fontSize),
+          )
+      )
+        throw Error("The toolbar cannot display the active query");
+    };
+    try {
+      await waitFor(checkTargets);
+      for (const [width, inset] of [
+        [320, 0],
+        [320, 24],
+        [355, 24],
+        [390, 0],
+      ]) {
+        frame.style.width = width + "px";
+        toolbar.style.paddingInline = inset ? inset + "px" : padding;
+        for (const scale of [1, 2]) {
+          html.style.fontSize = baseFont * scale + "px";
+          await waitFor(checkTargets);
+        }
+      }
+    } finally {
+      html.style.fontSize = font;
+      frame.style.width = width;
+      toolbar.style.paddingInline = padding;
+    }
+  }
   const controls = within(traversal);
   const compact =
     (host.querySelector(".channels-frame")?.clientWidth ?? 0) <= 740;

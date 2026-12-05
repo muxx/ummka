@@ -8,7 +8,7 @@ import {
 import { createPortal } from "react-dom";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
-import { BookmarkIcon } from "./BookmarkIcon.tsx";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./channel-directory.css";
@@ -259,7 +259,7 @@ export function BookmarkEditor({
             aria-label={t.back}
             onClick={back}
           >
-            <BookmarkIcon kind="back" />
+            <PaneActionIcon name="back" />
           </button>
         )}
         <h2 id={id}>{removing ? t.confirm : existing ? t.change : t.add}</h2>
@@ -269,7 +269,7 @@ export function BookmarkEditor({
           aria-label={t.close}
           onClick={dismiss}
         >
-          <BookmarkIcon kind="close" />
+          <PaneActionIcon name="close" />
         </button>
       </header>
       <form

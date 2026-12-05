@@ -77,6 +77,26 @@ export async function verifySearchAttachment(
     const target = resume.getBoundingClientRect();
     if (target.width < 44 || target.height < 44)
       throw Error("The toolbar must leave room to reopen search results");
+    const frame = resume.closest<HTMLElement>(".channels-frame");
+    if (!frame) throw Error("Missing Channels frame around folded search");
+    const previousWidth = frame.style.width;
+    try {
+      const opener = ui.getByRole("button", { name: "Search" });
+      for (const width of [399, 400, 414, 443, 444, 445, 491, 492, 493]) {
+        frame.style.width = `${width}px`;
+        const field = opener.getBoundingClientRect();
+        const label = opener.querySelector("span")?.getBoundingClientRect();
+        if (
+          Math.round(field.width) < 44 ||
+          !label ||
+          label.width < 1 ||
+          field.right > resume.getBoundingClientRect().left + 1
+        )
+          throw Error(`The folded search opener lost its space at ${width}px`);
+      }
+    } finally {
+      frame.style.width = previousWidth;
+    }
     flushSync(() => fireEvent.click(resume));
     results = within(
       await ui.findByRole("complementary", { name: "Search results" }),

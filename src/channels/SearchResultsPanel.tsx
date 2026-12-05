@@ -16,6 +16,7 @@ import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import type { SearchAccount } from "./SearchDialog.tsx";
@@ -310,22 +311,13 @@ export function SearchResultsPanel({
   const foldButton = (
     <button
       key="fold"
-      className="channels-icon-action search-drawer-fold"
+      className="channels-icon-action pane-header-action search-drawer-fold"
       type="button"
       aria-label={text.fold}
+      data-tooltip={text.fold}
       onClick={fold}
     >
-      <svg
-        aria-hidden="true"
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      >
-        <path d={screen ? "M19 12H5m7-7-7 7 7 7" : "m9 5 7 7-7 7"} />
-      </svg>
+      <PaneActionIcon name={screen ? "back" : "fold"} />
     </button>
   );
   return (
@@ -339,49 +331,46 @@ export function SearchResultsPanel({
         className="channels-pane-head"
         data-tauri-drag-region={dragRegion}
       >
-        {screen && foldButton}
         <div
-          className="search-drawer-heading"
+          className="search-drawer-heading-row"
           data-tauri-drag-region={dragRegion}
         >
-          <h2
-            id={id}
-            ref={heading}
-            tabIndex={-1}
+          {screen && foldButton}
+          <div
+            className="search-drawer-heading"
             data-tauri-drag-region={dragRegion}
           >
-            {text.results}
-          </h2>
-          <p data-tauri-drag-region={dragRegion}>{terms}</p>
-        </div>
-        <button
-          ref={editButton}
-          className="channels-icon-action"
-          type="button"
-          aria-label={terms ? text.edit + ", " + terms : text.edit}
-          onClick={edit}
-        >
-          <svg
-            aria-hidden="true"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
+            <h2
+              id={id}
+              ref={heading}
+              tabIndex={-1}
+              data-tauri-drag-region={dragRegion}
+            >
+              {text.results}
+            </h2>
+            <p data-tauri-drag-region={dragRegion}>{terms}</p>
+          </div>
+          <button
+            ref={editButton}
+            className="channels-icon-action pane-header-action"
+            type="button"
+            aria-label={terms ? text.edit + ", " + terms : text.edit}
+            data-tooltip={text.edit}
+            onClick={edit}
           >
-            <path d="M13 5H5v14h14v-8M10 14l1-4L19 2l3 3-8 8z" />
-          </svg>
-        </button>
-        {!screen && foldButton}
-        <button
-          className="channels-icon-action pane-header-action"
-          type="button"
-          onClick={dismiss}
-          aria-label={text.close}
-        >
-          ×
-        </button>
+            <PaneActionIcon name="edit" />
+          </button>
+          {!screen && foldButton}
+          <button
+            className="channels-icon-action pane-header-action"
+            type="button"
+            onClick={dismiss}
+            aria-label={text.close}
+            data-tooltip={text.close}
+          >
+            <PaneActionIcon name="close" />
+          </button>
+        </div>
       </header>
       <div
         ref={list}

@@ -14,6 +14,7 @@ import type { ResultStepFailure } from "../entry/use-result-browser.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CollectionReturnButton } from "./CollectionReturnBar.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 
 const copy = {
   en: {
@@ -329,7 +330,7 @@ export function CollectionResultSteps({
         data-tooltip={finish}
         onClick={(event) => end(event.currentTarget)}
       >
-        <StepIcon path="m6 6 12 12M18 6 6 18" />
+        <PaneActionIcon name="close" />
       </button>
       {!search && notice && (
         <FeedbackNotice role="status">{notice.text}</FeedbackNotice>

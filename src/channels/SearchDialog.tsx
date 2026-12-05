@@ -11,6 +11,7 @@ import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
+import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import {
   SearchFilterField,
   type SearchRoomName,
@@ -177,7 +178,7 @@ function RecentTerms({
                   aria-label={`${text.forget}, ${term}`}
                   onClick={() => void forget(term)}
                 >
-                  ×
+                  <PaneActionIcon name="close" />
                 </button>
               </li>
             ))}
@@ -409,7 +410,7 @@ export function SearchDialog({
       aria-label={text.close}
       onClick={close}
     >
-      ×
+      <PaneActionIcon name="close" />
     </button>
   );
   const header = (

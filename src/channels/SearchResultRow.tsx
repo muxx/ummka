@@ -14,7 +14,7 @@ import {
   publishedPersonMentionLabel,
 } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
-import { initials } from "./profile-initials.ts";
+import { firstGrapheme } from "./profile-initials.ts";
 import {
   type CompactPostText,
   compactTextRange,
@@ -169,7 +169,11 @@ export function SearchPostResult({
           aria-hidden="true"
         >
           <ProfileAvatar profile={author ? profile : undefined}>
-            {author ? initials(author) : <ResultIcon name="member" />}
+            {author ? (
+              firstGrapheme(author.trim()).toLocaleUpperCase()
+            ) : (
+              <ResultIcon name="member" />
+            )}
           </ProfileAvatar>
         </span>
         <span className="search-result-main">

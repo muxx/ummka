@@ -526,6 +526,120 @@ export async function verifyWorkspaceBack(
     await results.findByRole("button", {
       name: "Search found this fixture post",
     });
+    const layer = resultsNode.closest<HTMLElement>(".search-drawer-layer");
+    if (layer?.dataset.layout === "anchored") {
+      const field = search.closest(".channels-search-field");
+      const editor = reply.closest(".draft-box");
+      const channelHead = channel
+        .closest(".channels-conversation")
+        ?.querySelector(".channels-pane-head");
+      const head = resultsNode.querySelector("header");
+      const back = ui.getByRole("button", {
+        name: /^Back to results, window fixture/,
+      });
+      if (
+        !field ||
+        !editor ||
+        !head ||
+        !channelHead ||
+        layer.dataset.surface !== "thread"
+      )
+        throw Error(
+          "The anchored results need the open thread, editor and toolbar",
+        );
+      const checkSeam = () =>
+        waitFor(() => {
+          const rem = Number.parseFloat(
+            getComputedStyle(document.documentElement).fontSize,
+          );
+          const editorGap =
+            editor.getBoundingClientRect().top -
+            layer.getBoundingClientRect().bottom;
+          const buttonGap =
+            back.getBoundingClientRect().left -
+            field.getBoundingClientRect().right;
+          if (
+            reply.closest("[inert]") ||
+            Math.abs(editorGap - (5 + 1.25 * rem)) > 1 ||
+            Math.abs(
+              head.getBoundingClientRect().bottom -
+                channelHead.getBoundingClientRect().bottom,
+            ) > 1 ||
+            Math.abs(buttonGap - 20) > 1
+          )
+            throw Error(
+              `Search misaligned over the thread: editor gap ${editorGap}, toolbar gap ${buttonGap}`,
+            );
+        });
+      await checkSeam();
+      const html = document.documentElement;
+      const fontSize = html.style.fontSize;
+      const frame = layer.closest<HTMLElement>(".channels-frame");
+      if (!frame) throw Error("Missing Channels frame around results");
+      const originalHeight = frame.style.height;
+      const originalWidth = frame.style.width;
+      const channelSend = channel
+        .closest(".draft-box")
+        ?.querySelector(".draft-send");
+      if (!channelSend) throw Error("Missing send button beside thread search");
+      try {
+        html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
+        await checkSeam();
+        frame.style.height = "215px";
+        await waitFor(() => {
+          const list = resultsNode.querySelector(".search-result-list");
+          if (!reply.closest("[inert]") || !list || list.clientHeight < 44)
+            throw Error(
+              "Short thread search needs a scrollable results list above the draft",
+            );
+        });
+        frame.style.height = "260px";
+        for (const width of [748, 820]) {
+          frame.style.width = `${width}px`;
+          await waitFor(() => {
+            for (const control of [channel, channelSend]) {
+              const box = control.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2,
+              );
+              if (!control.contains(hit))
+                throw Error(
+                  `The channel editor beside thread search lost its target at ${width}px`,
+                );
+            }
+          });
+        }
+        html.style.fontSize = fontSize;
+        frame.style.width = "500px";
+        const glyph = back.querySelector("svg");
+        const bounds = back.getBoundingClientRect();
+        if (
+          !glyph ||
+          getComputedStyle(glyph).display === "none" ||
+          bounds.height < 44 ||
+          ![-21, 21].every((dy) =>
+            back.contains(
+              document.elementFromPoint(
+                bounds.left + bounds.width / 2,
+                bounds.top + bounds.height / 2 + dy,
+              ),
+            ),
+          )
+        )
+          throw Error(
+            "The compact Mac search return needs a 44px pointer target",
+          );
+        frame.style.width = originalWidth;
+        frame.style.height = originalHeight;
+        await checkSeam();
+      } finally {
+        frame.style.width = originalWidth;
+        frame.style.height = originalHeight;
+        html.style.fontSize = fontSize;
+      }
+      await checkSeam();
+    }
     const editQuery = results.getByRole("button", {
       name: /Edit.*window fixture/i,
     });
@@ -913,6 +1027,11 @@ export async function checkDesktopBack(port: string, server: string) {
     await checkDesktopEditPaste(pane);
   });
   await verifyWorkspaceBack(host, port, opener, channel);
+  flushSync(() =>
+    fireEvent.input(channel, {
+      target: { value: "A multiline draft\n".repeat(12) },
+    }),
+  );
   flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Search" })));
   const query = within(
     await ui.findByRole("dialog", { name: "What are you looking for?" }),
@@ -927,6 +1046,110 @@ export async function checkDesktopBack(port: string, server: string) {
   );
   if (document.visibilityState !== "visible")
     throw Error("The desktop file result needs a visible channel origin");
+  const layer = (
+    await ui.findByRole("complementary", { name: "Search results" })
+  ).closest<HTMLElement>(".search-drawer-layer");
+  const frame = layer?.closest<HTMLElement>(".channels-frame");
+  const info = ui.getByRole("button", { name: "Channel info", hidden: true });
+  if (!layer || !frame || layer.dataset.surface !== "conversation")
+    throw Error("The desktop file result needs an open channel drawer");
+  const originalHeight = frame.style.height;
+  const html = document.documentElement;
+  const originalFont = html.style.fontSize;
+  try {
+    html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
+    const channelHeader = info.closest("header");
+    if (!channelHeader)
+      throw Error("Missing channel header above wide results");
+    const tightHeight = Math.ceil(
+      channelHeader.getBoundingClientRect().bottom -
+        frame.getBoundingClientRect().top +
+        88,
+    );
+    for (const height of [260, tightHeight, 170, 260]) {
+      frame.style.height = height + "px";
+      await waitFor(() => {
+        const box = info.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        const exposed = height !== 170;
+        if (
+          layer.clientWidth < 900 ||
+          !channel.closest("[inert]") ||
+          info.contains(hit) !== exposed ||
+          Boolean(info.closest("[inert]")) === exposed
+        )
+          throw Error(
+            `The short wide drawer did not preserve the exposed channel controls at ${height}px`,
+          );
+        for (const action of layer.querySelectorAll<HTMLButtonElement>(
+          ".search-drawer-heading-row > button",
+        )) {
+          const box = action.getBoundingClientRect();
+          for (const y of [box.top + 1, box.bottom - 1]) {
+            if (
+              !action.contains(
+                document.elementFromPoint(box.left + box.width / 2, y),
+              )
+            )
+              throw Error(
+                `The drawer clipped ${action.ariaLabel} at height ${height}px`,
+              );
+          }
+        }
+      });
+    }
+  } finally {
+    frame.style.height = originalHeight;
+    html.style.fontSize = originalFont;
+  }
+  await waitFor(() => {
+    if (
+      channel.closest("[inert]") ||
+      Math.abs(layer.getBoundingClientRect().width - 420) > 1
+    )
+      throw Error("Restoring the window did not uncover the channel editor");
+  });
+  const composer = channel.closest<HTMLElement>(".channel-composer");
+  const list = layer.querySelector(".search-result-list");
+  const body = frame.querySelector(".channels-conversation-body");
+  const head = layer.querySelector("header");
+  if (!composer || !list || !body || !head)
+    throw Error("Missing channel search layout");
+  const normalHeading = head.getBoundingClientRect().height;
+  const display = composer.style.display;
+  try {
+    composer.style.display = "none";
+    const threshold = Math.ceil(
+      body.getBoundingClientRect().top -
+        frame.getBoundingClientRect().top +
+        normalHeading +
+        44,
+    );
+    for (const delta of [4, 0, -2, -4, -8, -4, -2, 0, 4]) {
+      frame.style.height = threshold + delta + "px";
+      for (let pass = 0; pass < 2; pass++) {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+        const area = layer.getBoundingClientRect(),
+          rows = list.getBoundingClientRect();
+        const visible =
+          Math.min(area.bottom, rows.bottom) - Math.max(area.top, rows.top);
+        const short = body.getBoundingClientRect().height < normalHeading + 44;
+        if (visible < 44 || layer.hasAttribute("data-short") !== short)
+          throw Error(
+            `Search changed presentation or clipped the list at delta ${delta}, pass ${pass}`,
+          );
+      }
+    }
+  } finally {
+    composer.style.display = display;
+    frame.style.height = originalHeight;
+  }
   const results = await verifySearchAttachment(host, port, channel);
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Close search" })),
