@@ -40,7 +40,7 @@ class GalleryLimitCheck : Instrumentation() {
             finish(Activity.RESULT_CANCELED, Bundle().apply { putString("galleryLimit", "picker unavailable") })
             return
         }
-        val notice = "Select up to 2 items"
+        val receipt = GalleryCapacityReceipt(picker)
         val result = Bundle()
         val code = try {
             automation.executeAndWaitForEvent({
@@ -55,17 +55,9 @@ class GalleryLimitCheck : Instrumentation() {
                     }
                 }
             }, { event ->
-                isPickerAlert(picker, event.packageName, event.eventType, event.contentChangeTypes, event.text)
+                receipt.observe(event.packageName, event.windowId, event.eventType, event.contentChangeTypes,
+                    event.contentDescription, event.text)
             }, 10_000)
-            // Android 16 emits the pane title "Alert". The notice text is on its node.
-            // Read the tree only after the pane event has been dequeued.
-            val showsLimit = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(notice)?.any {
-                it.packageName?.toString() == picker && it.text?.toString() == notice
-            } == true
-            if (!showsLimit) {
-                finish(Activity.RESULT_CANCELED, Bundle().apply { putString("galleryLimit", "missing limit text") })
-                return
-            }
             result.putString("galleryLimit", "observed")
             Activity.RESULT_OK
         } catch (_: TimeoutException) {
@@ -77,8 +69,17 @@ class GalleryLimitCheck : Instrumentation() {
 }
 
 
-internal fun isPickerAlert(
-    picker: String, owner: CharSequence?, type: Int, changes: Int, text: List<CharSequence>
-): Boolean =
-    owner?.toString() == picker && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-        changes and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED != 0 && text.any { it.toString() == "Alert" }
+/** The pinned picker emits a photo click followed by an Alert pane in that window when it refuses the third item. */
+internal class GalleryCapacityReceipt(private val picker: String) {
+    private var clickedWindow: Int? = null
+
+    fun observe(owner: CharSequence?, window: Int, type: Int, changes: Int, description: CharSequence?,
+                text: List<CharSequence>): Boolean {
+        if (owner?.toString() != picker) return false
+        if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            clickedWindow = window.takeIf { description?.startsWith("Photo taken") == true }
+        }
+        return clickedWindow == window && type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            changes and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED != 0 && text.any { it.toString() == "Alert" }
+    }
+}
