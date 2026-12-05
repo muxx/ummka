@@ -10,6 +10,7 @@ import {
   openAccountRestConnection,
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
+import { fixtureStep } from "./fixture-step.ts";
 import { systemRoot } from "./link-examples.ts";
 
 const place = { channelId: "c".repeat(26) };
@@ -349,7 +350,9 @@ export async function checkChannelFilePicker(
           ),
         { timeout: 10000 },
       );
-      await acceptAndroidMedia(field, port, "gallery");
+      await fixtureStep("android-gallery-selection", () =>
+        acceptAndroidMedia(field, port, "gallery"),
+      );
       for (let slot = 1; slot <= 8; slot++) {
         const remove = ui.getByRole("button", {
           name: "Remove composer-slot" + slot + ".txt",
@@ -465,7 +468,10 @@ export async function checkThreadFilePicker(
   port: string,
 ) {
   const ui = editor(field);
-  if (isAndroid) await acceptAndroidMedia(field, port, "camera");
+  if (isAndroid)
+    await fixtureStep("android-camera-selection", () =>
+      acceptAndroidMedia(field, port, "camera"),
+    );
   await checkSystemPaste(field);
   if (usesMacOSOverlay) {
     await ui.findByRole("button", { name: "Attach a file" });
