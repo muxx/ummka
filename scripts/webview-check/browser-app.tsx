@@ -564,20 +564,27 @@ async function checkBrowserSearchAndChannels(
   if (isAndroid) {
     const clear = ui.getByRole("button", { name: "Clear query" });
     const opener = ui.getByRole("button", { name: "Search" });
-    const rect = clear.getBoundingClientRect();
-    const middle = (rect.top + rect.bottom) / 2;
-    const edge = rect.right - 1;
-    if (
-      rect.width < 44 ||
-      rect.left < opener.getBoundingClientRect().right ||
-      ![middle - 21, middle + 21].every((y) =>
-        clear.contains(document.elementFromPoint(edge, y)),
-      )
-    ) {
-      throw Error(
-        "The toolbar cannot clear this result with a full phone touch target",
-      );
-    }
+    await waitFor(() => {
+      const rect = clear.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      for (const dx of [-21.5, 21.5]) {
+        for (const dy of [-21.5, 21.5]) {
+          if (
+            !clear.contains(
+              document.elementFromPoint(centerX + dx, centerY + dy),
+            )
+          )
+            throw Error(
+              `The Clear query touch target misses offset ${dx}, ${dy}`,
+            );
+        }
+      }
+      // Fractional device scaling gives adjacent DOMRects slightly different
+      // coordinates for their shared edge. Check which button owns the tap.
+      if (!opener.contains(document.elementFromPoint(rect.left - 1, centerY)))
+        throw Error("The query opener lost its edge beside Clear query");
+    });
   }
   const controls = within(traversal);
   const compact =
