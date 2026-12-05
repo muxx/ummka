@@ -86,7 +86,7 @@ export function SearchDrawerLayer({
         headingRow?.offsetHeight ?? 0,
         header?.offsetHeight ?? 0,
       );
-      const short = available < heading + 44;
+      const short = readingPane.clientHeight > 0 && available < heading + 44;
       const area = short ? readingPane.getBoundingClientRect() : rect;
       const height = Math.max(0, short ? area.height : available);
       cover.style.inset = `${area.top}px auto auto ${rect.right - width}px`;
