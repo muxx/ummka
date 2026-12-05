@@ -89,6 +89,21 @@ impl MacCredentialStore {
         Ok(file)
     }
 
+    pub(crate) fn has_other_login(
+        &self,
+        source: &str,
+        installations: impl FnOnce() -> Result<Vec<String>, CredentialError>,
+    ) -> Result<bool, CredentialError> {
+        // Read registry membership and Keychain attributes as one snapshot of Ummka's saved logins.
+        let _guard = self.write_guard()?;
+        for server in installations()? {
+            if server != source && !self.account_ids(&server)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn remove_entry(
         &self,
         account: &Account,

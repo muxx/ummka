@@ -22,6 +22,58 @@ fn close(view: &Webview<MockRuntime>, rid: ResourceId) -> Result<(), Value> {
     invoke(view, "close_rest_connection", LOCAL, json!({"rid": rid})).map(drop)
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_banner_login_lookup_uses_the_local_main_capability() {
+    use crate::sessions::fixture;
+    use tauri::utils::config::AppDirectoriesOverride;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut context = crate::context();
+    context.config_mut().app.app_directories_override =
+        Some(AppDirectoriesOverride::Root(dir.path().into()));
+    let app = crate::build(mock_builder(), context).unwrap();
+    let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let main = window.as_ref();
+    let sessions = fixture::using(std::sync::Arc::new(fixture::TestVault::default()));
+    let user = "a".repeat(26);
+    let signed = tauri::async_runtime::block_on(async {
+        sessions
+            .activate(SERVER, &user, "fixture-token")
+            .await
+            .unwrap();
+        RestConnection::new(SERVER)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap()
+    });
+    let rid = main.resources_table().add(Session::new(signed));
+    invoke(
+        main,
+        "connect_installation",
+        LOCAL,
+        json!({"serverUrl": SERVER}),
+    )
+    .unwrap();
+    let lookup = |view, origin| invoke(view, "mac_has_other_login", origin, json!({"rid": rid}));
+    assert!(!lookup(main, LOCAL).unwrap().deserialize::<bool>().unwrap());
+    for (view, origin) in [
+        (&sibling(main), LOCAL),
+        (main, "https://remote.example.test/"),
+    ] {
+        assert!(
+            lookup(view, origin)
+                .unwrap_err()
+                .as_str()
+                .unwrap()
+                .contains("not allowed")
+        );
+    }
+}
+
 struct Marker;
 impl Resource for Marker {}
 

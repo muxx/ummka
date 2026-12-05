@@ -16,13 +16,16 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     setBadgeLabel: badge,
   } as unknown as ReturnType<typeof getCurrentWindow>);
   const show = vi.fn();
+  const lookup = vi.fn<(rid: number) => Promise<boolean>>();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "mac_has_other_login")
+      return (await lookup((args as { rid: number }).rid)) as never;
     if (name === "delivered_mac_posts") return [] as never;
-    if (name === "post_mac_notification") show(args);
+    if (name === "post_mac_notification") await show(args);
     return true as never;
   });
   const a = macNotifications("ru");
-  function account(server: string, rid: number) {
+  function account(server: string, rid: number, siteName: string) {
     const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
     const connection = {
@@ -30,13 +33,14 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       subscribeDesktopReads: () => () => {},
       lifetime: owner.signal,
       readDesktopUnread: vi.fn(async () => ({ ...state })),
-      prepareDesktopPost: vi.fn(async () => ({
+      prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => ({
         team: "garden",
         teamId: "t",
         channelId: "c",
-        postId: "p",
+        postId,
         rootId: null,
         title: "дежурство",
+        siteName,
         body: "упомянули вас",
         force: false,
       })),
@@ -46,21 +50,16 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       userId: "u",
       connection,
     } as unknown as AccountEventSource;
-    a.listener.opened(login);
     return { login, state, owner, connection };
   }
   const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  const north = account("https://north.test", 1),
-    south = account("https://south.test", 2);
+  const north = account("https://north.test", 1, "Север"),
+    south = account("https://south.test/chat", 2, "Mattermost");
+  a.listener.opened(north.login);
   expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
   network.mockRestore();
   window.dispatchEvent(new Event("online"));
-  const reading = vi.fn(() => true);
-  a.registerReading(north.login.serverUrl, "u", reading);
-  await vi.waitFor(() =>
-    expect(south.connection.readDesktopUnread).toHaveBeenCalledOnce(),
-  );
   const post = {
     kind: "created",
     channelId: "c",
@@ -69,6 +68,40 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     audience: { mentioned: true, following: false },
     notification: {},
   } as const;
+  // South’s saved identity matters before its observer opens.
+  let failLookup!: (error: string) => void;
+  lookup
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          failLookup = reject;
+        }),
+    )
+    .mockResolvedValue(true);
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "startup" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() =>
+    expect(lookup).toHaveBeenCalledWith(north.connection.rid),
+  );
+  expect(show).not.toHaveBeenCalled();
+  failLookup("credential_storage_unavailable");
+  await vi.waitFor(() =>
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notice: expect.objectContaining({ title: "Север · дежурство" }),
+      }),
+    ),
+  );
+  show.mockClear();
+  a.listener.opened(south.login);
+  const reading = vi.fn(() => true);
+  a.registerReading(north.login.serverUrl, "u", reading);
+  await vi.waitFor(() =>
+    expect(south.connection.readDesktopUnread).toHaveBeenCalledOnce(),
+  );
   south.state.unread = true;
   a.listener.notice(
     south.login,
@@ -87,7 +120,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   expect(badge).toHaveBeenLastCalledWith("1");
   expect(show.mock.calls[0][0]).toMatchObject({
     rid: 2,
-    notice: { postId: "p", title: "south.test · дежурство" },
+    notice: { postId: "p", title: "south.test/chat · дежурство" },
   });
   expect(reading).not.toHaveBeenCalled();
   a.listener.notice(
@@ -102,6 +135,58 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   );
   await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce());
   expect(show).toHaveBeenCalledOnce();
+  reading.mockReturnValue(false);
+  let finishWrite!: () => void;
+  show.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "named" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+  expect(show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rid: 1,
+      notice: expect.objectContaining({ title: "Север · дежурство" }),
+    }),
+  );
+  // Logout has removed the saved identity while the second observer still exists.
+  let confirmSignOut!: (multiple: boolean) => void;
+  lookup.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        confirmSignOut = resolve;
+      }),
+  );
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "next" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() =>
+    expect(north.connection.prepareDesktopPost).toHaveBeenCalledWith(
+      expect.objectContaining({ postId: "next" }),
+      "ru",
+      expect.anything(),
+    ),
+  );
+  expect(confirmSignOut).toBeUndefined();
+  finishWrite();
+  await vi.waitFor(() => expect(confirmSignOut).toBeTypeOf("function"));
+  expect(show).toHaveBeenCalledTimes(2);
+  confirmSignOut(false);
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+  expect(show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rid: 1,
+      notice: expect.objectContaining({ title: "дежурство" }),
+    }),
+  );
   a.listener.closed(south.login.serverUrl, "u", true);
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
@@ -116,7 +201,45 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   north.state.mentions = 0;
   a.windowFocused();
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
-  a.listener.closed(north.login.serverUrl, "u", false);
+  // A slow identity read for the next banner must leave existing North cards removable.
+  let finishLookup!: (multiple: boolean) => void;
+  lookup.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishLookup = resolve;
+      }),
+  );
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "pending" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() => expect(finishLookup).toBeTypeOf("function"));
+  a.listener.notice(
+    north.login,
+    { kind: "ownReadChange", scope: "channelViews", channelTimes: { c: 200 } },
+    north.owner.signal,
+  );
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+      filter: {
+        server: north.login.serverUrl,
+        user: "u",
+        channel: "c",
+        through: 200,
+        thread: "",
+      },
+    }),
+  );
+  a.listener.closed(north.login.serverUrl, "u", true);
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
+      filter: { server: north.login.serverUrl, user: "u" },
+    }),
+  );
+  finishLookup(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(show).toHaveBeenCalledTimes(3);
 });
 
 test.each(["thread", "team", "root deletion", "archive"] as const)(

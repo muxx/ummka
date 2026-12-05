@@ -76,6 +76,37 @@ async fn result(start: impl FnOnce(*mut c_void, Reply)) -> Result<bool, &'static
     recv.await.map_err(|_| "notification_cancelled")
 }
 #[tauri::command]
+pub(crate) async fn mac_has_other_login<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+) -> Result<bool, &'static str> {
+    let current = session(&webview, rid).map_err(|_| "unknown_connection")?;
+    let source = current
+        .http
+        .account()
+        .ok_or("unsigned_connection")?
+        .installation()
+        .to_owned();
+    let app = webview.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let installations = || {
+            crate::registry_ipc::saved_selection(&app)
+                .map(|selection| selection.installations)
+                .map_err(|_| crate::credentials::CredentialError::StorageUnavailable)
+        };
+        // One registered source needs no Keychain lookup. Re-read under the writer lock for multiple installations.
+        if installations()?.iter().all(|server| server == &source) {
+            return Ok(false);
+        }
+        crate::credentials::mac_store(&app.config().identifier)?
+            .has_other_login(&source, installations)
+    })
+    .await
+    .map_err(|_| "credential_storage_unavailable")?
+    .map_err(|_| "credential_storage_unavailable")
+}
+
+#[tauri::command]
 pub(crate) async fn mac_badges_enabled() -> Result<bool, &'static str> {
     if APP.get().is_none() {
         return Ok(false);

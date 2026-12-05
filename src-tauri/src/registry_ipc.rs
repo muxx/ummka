@@ -39,11 +39,15 @@ pub(crate) async fn list_installations<R: Runtime>(
 pub(crate) async fn read_installation_selection<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<InstallationSelection, RegistryError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        InstallationRegistry::read_selection(&data_directory(&app)?.join(FILE_NAME))
-    })
-    .await
-    .map_err(|_| RegistryError::Storage)?
+    tauri::async_runtime::spawn_blocking(move || saved_selection(&app))
+        .await
+        .map_err(|_| RegistryError::Storage)?
+}
+
+pub(crate) fn saved_selection<R: Runtime>(
+    app: &AppHandle<R>,
+) -> Result<InstallationSelection, RegistryError> {
+    InstallationRegistry::read_selection(&data_directory(app)?.join(FILE_NAME))
 }
 
 #[tauri::command]

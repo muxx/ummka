@@ -20,7 +20,10 @@ test.each([
         const profile = {
           id: userId,
           username: "reader",
-          notify_props: { desktop: forced ? "none" : "mention" },
+          notify_props: {
+            desktop: forced ? "none" : "mention",
+            desktop_notification_sound: "Crackle",
+          },
         };
         if (path.endsWith("/posts/" + postId))
           return Response.json({
@@ -59,7 +62,10 @@ test.each([
         team: "winter",
         teamId: "t".repeat(26),
         channel: { id: channelId, type: "O", displayName: "Winter" },
-        membership: { lastViewedAt: forced ? 200 : 0, notifyProps: {} },
+        membership: {
+          lastViewedAt: forced ? 200 : 0,
+          notifyProps: forced ? { desktopSound: "off" } : {},
+        },
         collapsed: false,
         nameFormat: "username",
         allowGroups: false,
@@ -72,6 +78,7 @@ test.each([
     expect(result).toMatchObject({
       postId,
       force: forced,
+      sound: forced ? undefined : "crackle",
       body: status === 200 ? "@writer: Forced" : "@signed-sender: Forced",
     });
     expect(cancel).toHaveBeenCalledTimes(status === 503 ? 1 : 0);

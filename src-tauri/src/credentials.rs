@@ -53,12 +53,17 @@ impl From<CredentialError> for crate::rest::TransportError {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+pub(crate) fn mac_store(id: &str) -> Result<macos::MacCredentialStore, CredentialError> {
     #[cfg(feature = "webview-check")]
-    let store = macos::MacCredentialStore::for_check(id)?;
+    let open = macos::MacCredentialStore::for_check;
     #[cfg(not(feature = "webview-check"))]
-    let store = macos::MacCredentialStore::for_user(id)?;
-    Ok(Box::new(store))
+    let open = macos::MacCredentialStore::for_user;
+    open(id)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn for_application(id: &str) -> Result<Box<dyn CredentialStore>, CredentialError> {
+    Ok(Box::new(mac_store(id)?))
 }
 
 #[cfg(target_os = "android")]

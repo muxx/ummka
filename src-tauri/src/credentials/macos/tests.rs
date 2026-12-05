@@ -282,6 +282,18 @@ fn check_one_process() {
             );
             save(&store, &neighbor, "fixture-neighbor").unwrap();
             save(&other_app, &first, "fixture-other-app").unwrap();
+            let snapshot = |servers: &[&str]| {
+                store.has_other_login(BASE, || {
+                    // A concurrent login cannot write between the registry read and the last identity read.
+                    assert!(matches!(
+                        File::open(&store.writer).unwrap().try_lock(),
+                        Err(std::fs::TryLockError::WouldBlock)
+                    ));
+                    Ok(servers.iter().map(|s| (*s).to_owned()).collect())
+                })
+            };
+            assert_eq!(snapshot(&[BASE]), Ok(false));
+            assert_eq!(snapshot(&[BASE, "https://absent.test", PREFIX]), Ok(true));
         }
         "writer-held" => {
             let guard = File::open(&store.writer).unwrap();
