@@ -104,18 +104,27 @@ function mediaControls(adb: TimedAdb) {
         );
         const third = nodeCenter(xml, thirdPhoto);
         assert(third);
-        await adb("shell", "input", "tap", ...third);
-        await waitUi(
-          (value) =>
-            !!nodeCenter(
-              value,
-              (node) =>
-                gallery.test(node) &&
-                node.includes(':id/snackbar_text"') &&
-                node.includes('text="Select up to 2 items"'),
-            ),
-          "capacity notice after the third gallery tap",
+        const acknowledgment = await adb.within(
+          mediaControlTimeout,
+          "shell",
+          "am",
+          "instrument",
+          "-w",
+          "-e",
+          "x",
+          third[0],
+          "-e",
+          "y",
+          third[1],
+          "io.github.muxx.ummka.viewercheck/.GalleryLimitCheck",
         );
+        assert.match(
+          acknowledgment,
+          /^INSTRUMENTATION_RESULT: galleryLimit=observed\r?$/mu,
+          "Missing capacity notice after the third gallery tap: " +
+            acknowledgment,
+        );
+        assert.match(acknowledgment, /^INSTRUMENTATION_CODE: -1\r?$/mu);
         const addTwo = (node: string) =>
           gallery.test(node) &&
           node.includes(':id/button_add"') &&

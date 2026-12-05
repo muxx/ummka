@@ -29,12 +29,20 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
     async within(remaining: number, ...args: string[]) {
       const globalRemaining = mediaDriverTimeout - elapsed;
       const cap =
-        args[0] === "exec-out"
+        args[0] === "exec-out" || args.includes("instrument")
           ? mediaControlTimeout
           : args[1] === "dumpsys"
             ? mediaFocusTimeout
             : mediaDriverTimeout;
       assert.equal(remaining, Math.min(cap, globalRemaining));
+      if (args.includes("instrument")) {
+        assert.equal(args[args.indexOf("x") + 1], "14");
+        assert.equal(taps, 2);
+        // The helper observes the event on device. By the time ADB returns, the notice is gone.
+        taps++;
+        advance(9_000);
+        return "INSTRUMENTATION_RESULT: galleryLimit=observed\nINSTRUMENTATION_CODE: -1";
+      }
       if (args[1] === "am") {
         advance(4_000);
         return "";
@@ -51,8 +59,7 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
       }
       if (args[0] === "exec-out") {
         dumps++;
-        // The fourth dump witnesses rejection, the fifth sees the button uncovered.
-        advance(dumps === 4 ? 3_000 : dumps === 5 ? 12_000 : 15_000);
+        advance(dumps === 4 ? 12_000 : 15_000);
         const node = (attr: string, x: number) =>
           `<node package="com.android.providers.media" ${attr} bounds="[${x},0][${x + 8},8]"/>`;
         const nodes = [
@@ -61,19 +68,12 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
           node(`content-desc="Video taken" selected="${taps > 1}"`, 20),
           node('resource-id="picker:id/button_add" text="Add (2)"', 40),
         ];
-        if (dumps === 4)
-          nodes.push(
-            node(
-              'resource-id="picker:id/snackbar_text" text="Select up to 2 items"',
-              40,
-            ),
-          );
         if (taps >= 2) [nodes[0], nodes[1]] = [nodes[1], nodes[0]];
         return nodes.join("");
       }
       assert.deepEqual(args.slice(0, 3), ["shell", "input", "tap"]);
       assert.equal(args[3], ["4", "24", "14", "44"][taps]);
-      if (taps === 3) assert.equal(dumps, 5);
+      if (taps === 3) assert.equal(dumps, 4);
       taps++;
       advance(6_000);
       return "";
@@ -131,19 +131,23 @@ test("a stalled focus or UI read identifies the picker state and enforces its lo
   t.mock.method(performance, "now", () => now);
   for (const stage of ["focus", "photo", "capacity"] as const) {
     let taps = 0;
-    let readsAfterThird = 0;
+
     const run = driveAndroidMedia(
       {
         async within(ms: number, ...args: string[]) {
           if (args[1] === "dumpsys" && stage !== "focus")
             return "mCurrentFocus=providers.media";
+          if (args.includes("instrument")) {
+            taps++;
+            return "INSTRUMENTATION_RESULT: galleryLimit=missing\nINSTRUMENTATION_CODE: 0";
+          }
           if (args[2] === "tap") {
             taps++;
             return "";
           }
           if (args[0] === "exec-out" && stage === "capacity") {
             // The picker remains actionable even if the third tap was ignored.
-            if (taps === 3 && ++readsAfterThird > 1) now += ms;
+
             return [
               '<node package="providers.media" content-desc="Photo taken" selected="true" bounds="[0,0][8,8]"/>',
               '<node package="providers.media" content-desc="Photo taken" selected="false" bounds="[10,0][18,8]"/>',
