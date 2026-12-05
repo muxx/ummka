@@ -13,13 +13,13 @@ typedef void (*OpenPost)(const char *, const char *, const char *);
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+    UNNotificationPresentationOptions sound = notification.request.content.sound ? UNNotificationPresentationOptionSound : 0;
     if (@available(macOS 11.0, *)) {
-        done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList |
-             UNNotificationPresentationOptionSound);
+        done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | sound);
     } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        done(UNNotificationPresentationOptionAlert | UNNotificationPresentationOptionSound);
+        done(UNNotificationPresentationOptionAlert | sound);
 #pragma clang diagnostic pop
     }
 }

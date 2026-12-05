@@ -62,6 +62,7 @@ function observeAccount(
   publish: (value: DesktopUnread) => void,
   reading: Reading,
   authorize: () => Promise<boolean>,
+  bannerTitle: (title: string, siteName: string) => string,
   updateCenter: UpdateCenter,
 ) {
   const owner = new AbortController();
@@ -287,7 +288,7 @@ function observeAccount(
             rid: account.connection.rid,
             notice: {
               ...content,
-              title: `${content.siteName || new URL(account.serverUrl).host} · ${content.title}`,
+              title: bannerTitle(content.title, content.siteName),
             },
           });
           acceptedByCenter = accepted;
@@ -608,6 +609,16 @@ export function macNotifications(locale: EntryLanguage) {
           focused.user === account.userId &&
           focused.reading(address),
         authorize,
+        (title, siteName) => {
+          if (accounts.size <= 1) return title;
+          const name = siteName?.trim();
+          const server = new URL(account.serverUrl);
+          const label =
+            name && name.toLowerCase() !== "mattermost"
+              ? name
+              : server.host + server.pathname.replace(/\/$/u, "");
+          return `${label} · ${title}`;
+        },
         (operation) =>
           writeCenter(account.serverUrl, account.userId, operation),
       );

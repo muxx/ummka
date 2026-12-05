@@ -22,7 +22,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     return true as never;
   });
   const a = macNotifications("ru");
-  function account(server: string, rid: number) {
+  function account(server: string, rid: number, siteName: string) {
     const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
     const connection = {
@@ -30,13 +30,14 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       subscribeDesktopReads: () => () => {},
       lifetime: owner.signal,
       readDesktopUnread: vi.fn(async () => ({ ...state })),
-      prepareDesktopPost: vi.fn(async () => ({
+      prepareDesktopPost: vi.fn(async ({ postId }: { postId: string }) => ({
         team: "garden",
         teamId: "t",
         channelId: "c",
-        postId: "p",
+        postId,
         rootId: null,
         title: "дежурство",
+        siteName,
         body: "упомянули вас",
         force: false,
       })),
@@ -50,8 +51,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     return { login, state, owner, connection };
   }
   const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  const north = account("https://north.test", 1),
-    south = account("https://south.test", 2);
+  const north = account("https://north.test", 1, "Север"),
+    south = account("https://south.test/chat", 2, "Mattermost");
   expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
   network.mockRestore();
@@ -87,7 +88,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   expect(badge).toHaveBeenLastCalledWith("1");
   expect(show.mock.calls[0][0]).toMatchObject({
     rid: 2,
-    notice: { postId: "p", title: "south.test · дежурство" },
+    notice: { postId: "p", title: "south.test/chat · дежурство" },
   });
   expect(reading).not.toHaveBeenCalled();
   a.listener.notice(
@@ -102,11 +103,36 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   );
   await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce());
   expect(show).toHaveBeenCalledOnce();
+  reading.mockReturnValue(false);
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "named" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+  expect(show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rid: 1,
+      notice: expect.objectContaining({ title: "Север · дежурство" }),
+    }),
+  );
   a.listener.closed(south.login.serverUrl, "u", true);
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
     filter: { server: south.login.serverUrl, user: "u" },
   });
+  a.listener.notice(
+    north.login,
+    { kind: "posts", changes: [{ ...post, postId: "next" }] },
+    north.owner.signal,
+  );
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+  expect(show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rid: 1,
+      notice: expect.objectContaining({ title: "дежурство" }),
+    }),
+  );
   // A silent server-side view becomes visible at the next window activation.
   north.state.unread = true;
   north.state.mentions = 1;
