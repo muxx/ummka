@@ -9,12 +9,9 @@ import {
 import { checkWebviewFailure } from "../webview-check/webview-receipt.ts";
 import {
   checkDocumentPicker,
-  mediaControls,
+  driveAndroidMedia,
 } from "./android-document-picker.ts";
-import {
-  mediaFocusTimeout,
-  mediaSelectionTimeout,
-} from "./android-media-timing.ts";
+import { mediaSelectionTimeout } from "./android-media-timing.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -415,44 +412,7 @@ export async function launchWebview(
     },
     waitForIme,
     foreground,
-    async (media, accept) => {
-      if (accept && media === "gallery")
-        await adb(
-          "shell",
-          "am",
-          "broadcast",
-          "-n",
-          app + "/muxx.ummka.DocumentPickerSignal",
-          "-a",
-          "ummka.fixture.DOCUMENTS_SEED",
-        );
-      if (media === "camera")
-        await adb(
-          "shell",
-          "pm",
-          "grant",
-          "com.android.camera2",
-          "android.permission.CAMERA",
-        );
-      await keyevent("KEYCODE_ENTER");
-      const target =
-        media === "camera" ? "com.android.camera2" : "providers.media";
-      const deadline = Date.now() + mediaFocusTimeout;
-      for (;;) {
-        const window = await adb("shell", "dumpsys", "window");
-        const focused = window
-          .split("\n")
-          .find((line) => line.includes("mCurrentFocus="));
-        if (focused?.includes(target)) break;
-        assert(
-          Date.now() < deadline,
-          "Keyboard did not open Android " + media + ": " + focused,
-        );
-        await delay(100);
-      }
-      if (accept) await mediaControls(adb).chooseMedia(media, true);
-      else await keyevent("KEYCODE_BACK");
-    },
+    (media, accept) => driveAndroidMedia(adb, app, media, accept),
   );
   if (runningPid === undefined) {
     assert.match(

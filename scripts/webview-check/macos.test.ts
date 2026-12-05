@@ -6,8 +6,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
-import { mediaControls } from "../native-http/android-document-picker.ts";
-import { mediaSelectionTimeout } from "../native-http/android-media-timing.ts";
+import { driveAndroidMedia } from "../native-http/android-document-picker.ts";
+import {
+  mediaDriverTimeout,
+  mediaSelectionTimeout,
+} from "../native-http/android-media-timing.ts";
 import { startExternalLinkReceiver } from "../native-http/external-link.ts";
 import { startFixture } from "../native-http/fixture.ts";
 import {
@@ -187,36 +190,84 @@ test("Android media selection can exceed 30 seconds and a stalled picker reports
     value: { __TAURI_INTERNALS__: { invoke: async () => {} } },
   });
   t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  function advance(ms: number) {
+    elapsed += ms;
+    t.mock.timers.tick(ms);
+  }
   let taps = 0;
   let dumps = 0;
-  const picker = mediaControls(async (...args) => {
-    if (args[0] === "exec-out") {
-      dumps++;
-      t.mock.timers.tick(15_000);
-      const node = (attr: string, x: number) =>
-        `<node package="com.android.providers.media" ${attr} bounds="[${x},0][${x + 8},8]"/>`;
-      const nodes = [
-        // After the second tap, present the unselected photo first.
-        node(`content-desc="Photo taken first" selected="${taps > 0}"`, 0),
-        node('content-desc="Photo taken third" selected="false"', 10),
-        node(`content-desc="Video taken" selected="${taps > 1}"`, 20),
-        node('text="Select up to 2 items"', 30),
-        node('resource-id="picker:id/button_add" text="Add (2)"', 40),
-      ];
-      if (taps >= 2) [nodes[0], nodes[1]] = [nodes[1], nodes[0]];
-      return nodes.join("");
-    }
-    assert.deepEqual(args.slice(0, 3), ["shell", "input", "tap"]);
-    assert.equal(args[3], ["4", "24", "14", "44"][taps]);
-    taps++;
-    return "";
-  });
-  await androidMediaPickerStep("gallery", async () => {
-    t.mock.timers.tick(8_000);
-    await picker.chooseMedia("gallery", true);
-  });
+  const adb = {
+    async within(remaining: number, ...args: string[]) {
+      assert.equal(remaining, mediaDriverTimeout - elapsed);
+      if (args[1] === "am") {
+        advance(4_000);
+        return "";
+      }
+      if (args[2] === "keyevent") {
+        advance(3_000);
+        return "";
+      }
+      if (args[1] === "dumpsys") {
+        advance(8_000);
+        return (
+          "mCurrentFocus=" + (taps === 4 ? "fixture/Main" : "providers.media")
+        );
+      }
+      if (args[0] === "exec-out") {
+        dumps++;
+        // The last two dumps share one wait while the limit notice covers Add.
+        advance(dumps === 4 ? 3_000 : dumps === 5 ? 12_000 : 15_000);
+        const node = (attr: string, x: number) =>
+          `<node package="com.android.providers.media" ${attr} bounds="[${x},0][${x + 8},8]"/>`;
+        const nodes = [
+          node(`content-desc="Photo taken first" selected="${taps > 0}"`, 0),
+          node('content-desc="Photo taken third" selected="false"', 10),
+          node(`content-desc="Video taken" selected="${taps > 1}"`, 20),
+          node('resource-id="picker:id/button_add" text="Add (2)"', 40),
+        ];
+        if (dumps === 4)
+          nodes.push(
+            node(
+              'resource-id="picker:id/snackbar_text" text="Select up to 2 items"',
+              40,
+            ),
+          );
+        if (taps >= 2) [nodes[0], nodes[1]] = [nodes[1], nodes[0]];
+        return nodes.join("");
+      }
+      assert.deepEqual(args.slice(0, 3), ["shell", "input", "tap"]);
+      assert.equal(args[3], ["4", "24", "14", "44"][taps]);
+      if (taps === 3) assert.equal(dumps, 5);
+      taps++;
+      advance(6_000);
+      return "";
+    },
+  };
+  await androidMediaPickerStep("gallery", () =>
+    driveAndroidMedia(adb, "fixture", "gallery", true),
+  );
   assert.equal(taps, 4);
-  assert.equal(dumps, 4);
+  assert.equal(elapsed, 107_000);
+
+  let commands = 0;
+  await assert.rejects(
+    driveAndroidMedia(
+      {
+        async within(remaining: number) {
+          commands++;
+          advance(remaining);
+          return "";
+        },
+      },
+      "fixture",
+      "gallery",
+      true,
+    ),
+    /Android gallery picker deadline expired/u,
+  );
+  assert.equal(commands, 1);
   for (const media of ["gallery", "camera"] as const) {
     const result = new Promise<string>((resolve) =>
       setTimeout(() => resolve(media), 35_000),

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { mediaControlTimeout } from "./android-media-timing.ts";
+import {
+  mediaControlTimeout,
+  mediaDriverTimeout,
+  mediaFocusTimeout,
+} from "./android-media-timing.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
 const documents = /package="[^"]*\.documentsui"/iu;
@@ -29,13 +33,14 @@ function nodeCenter(xml: string, matches: (node: string) => boolean) {
 const camera = /package="com.android.camera2"/u;
 const gallery = /package="[^"]*providers\.media[^"]*"/u;
 
-export function mediaControls(adb: Adb) {
+function mediaControls(adb: Adb) {
   const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
   async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = Date.now() + mediaControlTimeout;
+    const deadline = performance.now() + mediaControlTimeout;
     let last = "";
-    while (Date.now() < deadline) {
+    while (performance.now() < deadline) {
       last = await ui();
+      if (performance.now() >= deadline) break;
       if (match(last)) return last;
       await delay(100);
     }
@@ -92,6 +97,7 @@ export function mediaControls(adb: Adb) {
           (value) =>
             selectedPair(value) &&
             !!nodeCenter(value, thirdPhoto) &&
+            !value.includes(':id/snackbar_text"') &&
             !!nodeCenter(value, addTwo),
           "two selected media and the Add (2) button after tapping a third item",
         );
@@ -113,6 +119,64 @@ export function mediaControls(adb: Adb) {
     );
   }
   return { waitUi, chooseMedia };
+}
+
+export async function driveAndroidMedia(
+  adb: { within(timeout: number, ...args: string[]): Promise<string> },
+  app: string,
+  media: "gallery" | "camera",
+  accept: boolean,
+) {
+  const deadline = performance.now() + mediaDriverTimeout;
+  const input = async (...args: string[]) => {
+    const remaining = Math.floor(deadline - performance.now());
+    assert(remaining > 0, `Android ${media} picker deadline expired`);
+    const value = await adb.within(remaining, ...args);
+    assert(
+      performance.now() < deadline,
+      `Android ${media} picker deadline expired`,
+    );
+    return value;
+  };
+  if (accept && media === "gallery")
+    await input(
+      "shell",
+      "am",
+      "broadcast",
+      "-n",
+      app + "/muxx.ummka.DocumentPickerSignal",
+      "-a",
+      "ummka.fixture.DOCUMENTS_SEED",
+    );
+  if (media === "camera")
+    await input(
+      "shell",
+      "pm",
+      "grant",
+      "com.android.camera2",
+      "android.permission.CAMERA",
+    );
+  async function waitForFocus(owner: string) {
+    const until = performance.now() + mediaFocusTimeout;
+    let focused: string | undefined;
+    while (performance.now() < until) {
+      const window = await input("shell", "dumpsys", "window");
+      focused = window
+        .split("\n")
+        .find((line) => line.includes("mCurrentFocus="));
+      if (performance.now() >= until) break;
+      if (focused?.includes(owner)) return;
+      await delay(100);
+    }
+    throw Error(`Android ${media} expected focus on ${owner}: ${focused}`);
+  }
+  await input("shell", "input", "keyevent", "KEYCODE_ENTER");
+  await waitForFocus(
+    media === "camera" ? "com.android.camera2" : "providers.media",
+  );
+  if (accept) await mediaControls(input).chooseMedia(media, true);
+  else await input("shell", "input", "keyevent", "KEYCODE_BACK");
+  await waitForFocus(app);
 }
 
 export async function checkDocumentPicker(
