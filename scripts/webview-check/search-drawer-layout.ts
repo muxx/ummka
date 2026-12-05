@@ -1,0 +1,132 @@
+import { waitFor, within } from "@testing-library/dom";
+
+export async function checkShortChannelSearch(
+  host: HTMLElement,
+  channel: HTMLTextAreaElement,
+) {
+  const ui = within(host);
+  const layer = (
+    await ui.findByRole("complementary", { name: "Search results" })
+  ).closest<HTMLElement>(".search-drawer-layer");
+  const frame = layer?.closest<HTMLElement>(".channels-frame");
+  const info = ui.getByRole("button", { name: "Channel info", hidden: true });
+  if (!layer || !frame || layer.dataset.surface !== "conversation")
+    throw Error("The desktop file result needs an open channel drawer");
+  const body = frame.querySelector(".channels-conversation-body");
+  if (!body) throw Error("Missing channel reading surface");
+  const originalWidth = frame.style.width;
+  const originalMargin = frame.style.marginInlineStart;
+  const originalHeight = frame.style.height;
+  const html = document.documentElement;
+  const originalFont = html.style.fontSize;
+  try {
+    // The hosted Mac may have a narrower screen than the 1320px fixture.
+    // Keep the frame's right edge in the WebView for real pointer hit tests.
+    const right = Math.min(innerWidth, frame.getBoundingClientRect().right);
+    frame.style.width = "1320px";
+    frame.style.marginInlineStart =
+      right - frame.getBoundingClientRect().right + "px";
+    await waitFor(() => {
+      if (body.getBoundingClientRect().width < 900)
+        throw Error(
+          "The wide fixture needs at least 900px in the reading pane",
+        );
+    });
+    html.style.fontSize = `${2 * Number.parseFloat(getComputedStyle(html).fontSize)}px`;
+    const tightHeight = Math.ceil(
+      body.getBoundingClientRect().top - frame.getBoundingClientRect().top + 88,
+    );
+    for (const height of [
+      tightHeight + 20,
+      tightHeight,
+      tightHeight - 8,
+      tightHeight + 20,
+    ]) {
+      frame.style.height = height + "px";
+      await waitFor(() => {
+        const box = info.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        const exposed = height >= tightHeight;
+        if (
+          layer.clientWidth < 900 ||
+          !channel.closest("[inert]") ||
+          info.contains(hit) !== exposed ||
+          Boolean(info.closest("[inert]")) === exposed
+        )
+          throw Error(
+            `Channel info at ${height}px: drawer width ${layer.clientWidth}, target exposed ${info.contains(hit)}, header inert ${Boolean(info.closest("[inert]"))}, expected exposed ${exposed}`,
+          );
+        for (const action of layer.querySelectorAll<HTMLButtonElement>(
+          ".search-drawer-heading-row > button",
+        )) {
+          const box = action.getBoundingClientRect();
+          for (const y of [box.top + 1, box.bottom - 1]) {
+            if (
+              !action.contains(
+                document.elementFromPoint(box.left + box.width / 2, y),
+              )
+            )
+              throw Error(
+                `The drawer clipped ${action.ariaLabel} at height ${height}px`,
+              );
+          }
+        }
+      });
+    }
+    frame.style.height = originalHeight;
+    html.style.fontSize = originalFont;
+    await waitFor(() => {
+      if (
+        channel.closest("[inert]") ||
+        Math.abs(layer.getBoundingClientRect().width - 420) > 1
+      )
+        throw Error("Restoring the window did not uncover the channel editor");
+    });
+    const composer = channel.closest<HTMLElement>(".channel-composer");
+    const list = layer.querySelector(".search-result-list");
+    const head = layer.querySelector("header");
+    if (!composer || !list || !head)
+      throw Error("Missing channel search layout");
+    const normalHeading = head.getBoundingClientRect().height;
+    const display = composer.style.display;
+    try {
+      composer.style.display = "none";
+      const threshold = Math.ceil(
+        body.getBoundingClientRect().top -
+          frame.getBoundingClientRect().top +
+          normalHeading +
+          44,
+      );
+      for (const delta of [4, 0, -2, -4, -8, -4, -2, 0, 4]) {
+        frame.style.height = threshold + delta + "px";
+        for (let pass = 0; pass < 2; pass++) {
+          window.dispatchEvent(new Event("resize"));
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
+          const area = layer.getBoundingClientRect(),
+            rows = list.getBoundingClientRect();
+          const visible =
+            Math.min(area.bottom, rows.bottom) - Math.max(area.top, rows.top);
+          const short =
+            body.getBoundingClientRect().height < normalHeading + 44;
+          if (visible < 44 || layer.hasAttribute("data-short") !== short)
+            throw Error(
+              `Search changed presentation or clipped the list at delta ${delta}, pass ${pass}`,
+            );
+        }
+      }
+    } finally {
+      composer.style.display = display;
+      frame.style.height = originalHeight;
+    }
+  } finally {
+    frame.style.width = originalWidth;
+    frame.style.marginInlineStart = originalMargin;
+    frame.style.height = originalHeight;
+    html.style.fontSize = originalFont;
+  }
+}
