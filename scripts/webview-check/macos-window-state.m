@@ -115,6 +115,28 @@ static void report_saved_frame(NSString *domain, NSString *step) {
     printf("%s: %s\n", step.UTF8String, [[saved description] UTF8String] ?: "no saved frame");
 }
 
+static CGRect zoomed_frame(id app, NSString *domain, CGRect ordinary, NSString *step) {
+    __block CGRect previous = CGRectNull;
+    __block NSTimeInterval unchangedSince = 0;
+    wait_for(step, ^BOOL{
+        CGRect current = frame(attribute(app, kAXMainWindowAttribute));
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (CGRectIsNull(current) || current.size.width <= ordinary.size.width ||
+            !saved_mode(domain, CFSTR("MainWindowZoomed"), NULL)) {
+            previous = CGRectNull;
+            return NO;
+        }
+        // The saved Zoom flag can change while AppKit is still animating the frame.
+        if (!CGRectEqualToRect(current, previous)) {
+            previous = current;
+            unchangedSince = now;
+        }
+        return now - unchangedSince >= 0.4;
+    });
+    puts(step.UTF8String);
+    return previous;
+}
+
 static id expect_fullscreen(id app, NSString *domain, CGFloat ordinaryWidth) {
     __block id window;
     wait_for(@"a completed fullscreen transition", ^BOOL{
@@ -167,13 +189,7 @@ int main(int argc, char **argv) {
             app = accessibility_app(process);
             expect_frame(app, ordinary, @"Restored the ordinary frame");
             zoom(process, app);
-            __block CGRect zoomed;
-            id zoomApp = app;
-            wait_for(@"the zoomed window", ^BOOL{
-                zoomed = frame(attribute(zoomApp, kAXMainWindowAttribute));
-                return !CGRectIsNull(zoomed) && zoomed.size.width > ordinary.size.width &&
-                    saved_mode(domain, CFSTR("MainWindowZoomed"), NULL);
-            });
+            CGRect zoomed = zoomed_frame(app, domain, ordinary, @"Zoomed before quitting");
             quit(process);
 
             process = launch(bundle);
@@ -207,7 +223,8 @@ int main(int argc, char **argv) {
                 @"The relaunched window must stay in ordinary mode");
 
             zoom(process, app);
-            expect_frame(app, zoomed, @"Zoomed before entering fullscreen");
+            // The desktop work area can change after leaving another Space.
+            CGRect beforeFullscreen = zoomed_frame(app, domain, ordinary, @"Zoomed before entering fullscreen");
             set_attribute(attribute(app, kAXMainWindowAttribute), CFSTR("AXFullScreen"), kCFBooleanTrue);
             expect_fullscreen(app, domain, ordinary.size.width);
             quit(process);
@@ -219,7 +236,7 @@ int main(int argc, char **argv) {
             window = expect_fullscreen(app, domain, ordinary.size.width);
             set_attribute(window, CFSTR("AXFullScreen"), kCFBooleanFalse);
             expect_fullscreen_exit(domain);
-            expect_frame(app, zoomed, @"Recovered the zoomed frame after restoring and leaving fullscreen");
+            expect_frame(app, beforeFullscreen, @"Recovered the zoomed frame after restoring and leaving fullscreen");
             zoom(process, app);
             expect_frame(app, ordinary, @"Recovered the ordinary frame after leaving fullscreen and unzooming");
             quit(process);
