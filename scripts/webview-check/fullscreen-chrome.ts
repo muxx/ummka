@@ -16,6 +16,8 @@ export async function checkFullscreenChrome(
 ) {
   const window = getCurrentWindow();
   const search = within(host).getByRole("button", { name: "Search" });
+  const field = search.closest<HTMLElement>(".channels-search-field");
+  if (!field) throw Error("Missing the toolbar search field");
   const mark = host.querySelector<HTMLImageElement>(
     ".channels-fullscreen-brand",
   );
@@ -31,7 +33,7 @@ export async function checkFullscreenChrome(
     invoke<{ mode: ChromeMode; revision: number }>(
       "read_desktop_window_chrome",
     );
-  const searchBox = () => JSON.stringify(search.getBoundingClientRect());
+  const searchBox = () => JSON.stringify(field.getBoundingClientRect());
   const visual = (expected: ChromeMode, width?: number, scrollTop?: number) =>
     waitFor(
       async () => {
@@ -55,10 +57,10 @@ export async function checkFullscreenChrome(
           );
         if (
           width === compactWidth &&
-          search.getBoundingClientRect().left !== 88
+          field.getBoundingClientRect().left !== 88
         )
           throw Error(
-            "Compact Search did not leave room for the macOS controls",
+            `Compact Search starts at ${field.getBoundingClientRect().left}px; expected 88px for macOS controls`,
           );
         if (visible) {
           await mark.decode();
