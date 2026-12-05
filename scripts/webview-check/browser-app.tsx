@@ -568,8 +568,13 @@ async function checkBrowserSearchAndChannels(
       const rect = clear.getBoundingClientRect();
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
-      for (const dx of [-21.5, 21.5]) {
-        for (const dy of [-21.5, 21.5]) {
+      const hitHeight = Number.parseFloat(
+        getComputedStyle(clear, "::before").height,
+      );
+      if (Math.round(rect.width) < 44 || hitHeight < 44)
+        throw Error("Clear query needs a 44 × 44 touch target");
+      for (const dx of [-21, 21]) {
+        for (const dy of [-21, 21]) {
           if (
             !clear.contains(
               document.elementFromPoint(centerX + dx, centerY + dy),
