@@ -1,4 +1,4 @@
-import { type ComponentProps, useRef, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
@@ -7,6 +7,7 @@ import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
 import {
   PostActionScope,
   usePostActionScope,
@@ -266,6 +267,17 @@ const commandContext: SidebarCommandContext = {
 
 function Menus({ menu }: { menu: string }) {
   const [sidebar, setSidebar] = useState(false);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const workspace = document.getElementById("root");
+    if (!workspace) return;
+    const size = () =>
+      setCompact(workspaceWidthClass(workspace.clientWidth) === "compact");
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(workspace);
+    return () => observer.disconnect();
+  }, []);
   const [channel, setChannel] =
     useState<ComponentProps<typeof CollectionChannelMenu>["open"]>(null);
   const categoryTrigger = useRef<HTMLButtonElement>(null);
@@ -292,7 +304,7 @@ function Menus({ menu }: { menu: string }) {
             subtitle="Уведомления и сортировка по последней активности дежурной команды"
             icon="folder"
             language="ru"
-            compact={false}
+            compact={compact}
             anchor={() => categoryTrigger.current}
             dismiss={() => setSidebar(false)}
             context={commandContext}
@@ -335,7 +347,7 @@ function Menus({ menu }: { menu: string }) {
       kind="O"
       archived={false}
       language="ru"
-      compact={false}
+      compact={compact}
       trigger={channelTrigger}
       quickTrigger={quickTrigger}
       open={channel}

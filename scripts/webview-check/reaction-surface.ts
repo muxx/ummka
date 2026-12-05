@@ -1003,6 +1003,16 @@ try {
         "Escape hides the tooltip and retains menu focus",
       );
       await viewport(400, 450, true);
+      if (menu === "channel") {
+        await waitFor(
+          () => point(".collection-channel-menu [data-compact-heading]"),
+          "the channel heading crosses the workspace compact breakpoint",
+        );
+        assert.ok(
+          await point(menuSelector),
+          "the open desktop channel menu remains anchored",
+        );
+      }
       await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);
       if (menu === "category") {
         const openRename = () =>
@@ -1092,6 +1102,18 @@ try {
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
+    await viewport(390, 800, true);
+    await load("light", androidAddress.port, { menu: "channel" });
+    const channelMenuOpener = await waitFor(
+      () => point(".collection-channel-trigger"),
+      "Android channel menu opener",
+    );
+    await touch("touchStart", [channelMenuOpener]);
+    await touch("touchEnd", []);
+    await waitFor(
+      () => point("dialog.collection-channel-sheet[open]"),
+      "the compact Android channel title opens its modal sheet",
+    );
     await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");

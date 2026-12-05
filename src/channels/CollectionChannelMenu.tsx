@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { isMobile } from "../build-platform.ts";
 import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
@@ -244,7 +245,8 @@ export function CollectionChannelMenu({
   const titleLabel = useRef<HTMLElement>(null);
   const selected = useRef("info");
   const quick = open === "quick";
-  const showDialog = compact || quick;
+  const titleSheet = isMobile && compact;
+  const showDialog = titleSheet || quick;
   const menuTrigger = quick ? quickTrigger : trigger;
   const labels = channelMenuCopy[language];
   const actions = [
@@ -294,6 +296,7 @@ export function CollectionChannelMenu({
       run: onRestore,
     },
   ] as const;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The compact heading can move the anchor without resizing its label.
   useLayoutEffect(() => {
     if (showDialog || !open) return;
     const menu = popover.current;
@@ -303,7 +306,7 @@ export function CollectionChannelMenu({
       element: anchor,
       align: "left",
     }));
-  }, [showDialog, open]);
+  }, [showDialog, open, compact]);
   useLayoutEffect(() => {
     if (!open) return;
     const modal = showDialog ? sheet.current : null;
@@ -360,7 +363,7 @@ export function CollectionChannelMenu({
       role="menu"
       aria-label={text.menu}
       className={
-        compact
+        compact && showDialog
           ? "collection-sheet-actions"
           : "collection-channel-actions anchored-menu__actions"
       }
@@ -556,13 +559,13 @@ export function CollectionChannelMenu({
           aria-label={`${text.menu}, ${title}`}
           aria-describedby={canOpenTopic ? undefined : descriptionId}
           aria-controls={
-            open === "title" ? (compact ? `${id}-sheet` : id) : undefined
+            open === "title" ? (titleSheet ? `${id}-sheet` : id) : undefined
           }
           aria-expanded={open === "title"}
-          aria-haspopup={compact ? "dialog" : "menu"}
+          aria-haspopup={titleSheet ? "dialog" : "menu"}
           onClick={(event) => {
             selected.current = "info";
-            if (compact || open === "title")
+            if (titleSheet || open === "title")
               event.currentTarget.focus({ preventScroll: true });
             setOpen(open === "title" ? null : "title");
           }}

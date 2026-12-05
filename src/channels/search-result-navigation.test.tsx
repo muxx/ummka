@@ -15,7 +15,7 @@ import {
 import { App } from "../App.tsx";
 import * as androidMotion from "../appearance/android-screen-motion.ts";
 import * as buildPlatform from "../build-platform.ts";
-import { isAndroid } from "../build-platform.ts";
+import { isAndroid, isMobile } from "../build-platform.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
@@ -2865,17 +2865,23 @@ test.each([
     const { account } = fixture();
     const opener = await screen.findByRole("button", { name });
     fireEvent.click(opener);
-    const dialog = await screen.findByRole("dialog", { name: "Home" });
-    const action = await within(dialog).findByRole(role, { name: item });
+    const menu =
+      role === "button" || isMobile
+        ? await screen.findByRole("dialog", { name: "Home" })
+        : await screen.findByRole("menu", { name: "Channel menu" });
+    const action = await within(menu).findByRole(role, { name: item });
     if (role === "button") {
-      expect(within(dialog).getByRole("button", { name: "Mute" })).toBeTruthy();
+      expect(within(menu).getByRole("button", { name: "Mute" })).toBeTruthy();
       expect(
-        within(dialog).getByRole("button", { name: "Copy link" }),
+        within(menu).getByRole("button", { name: "Copy link" }),
       ).toBeTruthy();
-      expect(within(dialog).queryByRole("menu")).toBeNull();
-      expect(dialog.querySelector(".collection-sheet-mark")).toBeNull();
+      expect(within(menu).queryByRole("menu")).toBeNull();
+      expect(menu.querySelector(".collection-sheet-mark")).toBeNull();
     } else {
-      expect(dialog.querySelector(".collection-sheet-mark")).not.toBeNull();
+      const heading = screen.getByRole("heading", { name: "Home", level: 2 });
+      expect(
+        heading.parentElement?.querySelector(".collection-sheet-mark"),
+      ).toBeTruthy();
     }
     expect(document.activeElement).toBe(action);
     expect(account.readChannelMemberCount).not.toHaveBeenCalled();
@@ -4592,7 +4598,7 @@ test.skipIf(!isAndroid)(
   },
 );
 
-test("the title menu keeps the keyboard choice when switching between the desktop popover and mobile sheet", async () => {
+test("the title menu keeps its keyboard choice across the compact breakpoint", async () => {
   const resize = resizeWorkspace(820);
   const { account } = fixture();
   const opener = await screen.findByRole("button", {
@@ -4610,9 +4616,14 @@ test("the title menu keeps the keyboard choice when switching between the deskto
   expect(document.activeElement).toBe(items[1]);
 
   resize(390);
-  const sheet = within(screen.getByRole("dialog", { name: "Home" }));
+  if (isMobile)
+    expect(screen.getByRole("dialog", { name: "Home" })).toBeTruthy();
+  else {
+    expect(screen.queryByRole("dialog", { name: "Home" })).toBeNull();
+    expect(screen.getByRole("menu")).toBe(popover);
+  }
   expect(document.activeElement).toBe(
-    sheet.getByRole("menuitem", { name: "Members" }),
+    screen.getByRole("menuitem", { name: "Members" }),
   );
   resize(820);
   expect(document.activeElement).toBe(

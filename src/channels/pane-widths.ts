@@ -1,3 +1,7 @@
+export function workspaceWidthClass(width: number) {
+  return width <= 740 ? "compact" : width <= 900 ? "medium" : "wide";
+}
+
 export type PaneWidthMode = "closed" | "right" | "thread";
 export type PaneWidthKey = "navigation" | "right" | "thread";
 export type PaneWidthChoices = Partial<Record<PaneWidthKey, number>>;
