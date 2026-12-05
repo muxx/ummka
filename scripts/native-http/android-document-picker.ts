@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { mediaControlTimeout } from "./android-media-timing.ts";
+
 type Adb = (...args: string[]) => Promise<string>;
 const documents = /package="[^"]*\.documentsui"/iu;
 
-function nodeCenter(
-  xml: string,
-  matches: (node: string) => boolean,
-  index = 0,
-) {
+function nodeCenter(xml: string, matches: (node: string) => boolean) {
   for (const node of xml.match(/<node\b[^>]*>/gu) ?? []) {
-    if (!matches(node) || index-- > 0) continue;
+    if (!matches(node)) continue;
     const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/u.exec(node);
     if (bounds) {
       const [left, top, right, bottom] = bounds.slice(1).map(Number) as [
@@ -34,7 +32,7 @@ const gallery = /package="[^"]*providers\.media[^"]*"/u;
 export function mediaControls(adb: Adb) {
   const ui = () => adb("exec-out", "uiautomator", "dump", "/dev/tty");
   async function waitUi(match: (xml: string) => boolean, label: string) {
-    const deadline = Date.now() + 16_000;
+    const deadline = Date.now() + mediaControlTimeout;
     let last = "";
     while (Date.now() < deadline) {
       last = await ui();
@@ -67,32 +65,39 @@ export function mediaControls(adb: Adb) {
       if (multiple) {
         await tapSystem(
           gallery,
-          /content-desc="Video/iu,
+          /content-desc="Video taken/iu,
           "seeded gallery video",
         );
+        const selected = (node: string) => node.includes('selected="true"');
         const photo = (node: string) =>
           gallery.test(node) && /content-desc="Photo taken/iu.test(node);
+        const video = (node: string) =>
+          gallery.test(node) && /content-desc="Video taken/iu.test(node);
+        const thirdPhoto = (node: string) => photo(node) && !selected(node);
+        const selectedPair = (xml: string) =>
+          !!nodeCenter(xml, (node) => photo(node) && selected(node)) &&
+          !!nodeCenter(xml, (node) => video(node) && selected(node));
         const xml = await waitUi(
-          (value) => !!nodeCenter(value, photo, 1),
-          "third eligible item",
+          (value) => selectedPair(value) && !!nodeCenter(value, thirdPhoto),
+          "selected photo and video and one more eligible photo",
         );
-        const third = nodeCenter(xml, photo, 1);
+        const third = nodeCenter(xml, thirdPhoto);
         assert(third);
         await adb("shell", "input", "tap", ...third);
-        const afterThird = await ui();
-        assert.match(
-          afterThird,
-          /(?:text|content-desc)="[^"]*(?:Add|selected)[^"]*2[^"]*"/iu,
-          "Gallery must cap the system selection at the two remaining slots: " +
-            (afterThird.match(/(?:text|content-desc)="[^"]+"/gu) ?? []).join(
-              ", ",
-            ),
+        const addTwo = (node: string) =>
+          gallery.test(node) &&
+          node.includes(':id/button_add"') &&
+          node.includes('text="Add (2)"');
+        const final = await waitUi(
+          (value) =>
+            selectedPair(value) &&
+            !!nodeCenter(value, thirdPhoto) &&
+            !!nodeCenter(value, addTwo),
+          "two selected media and the Add (2) button after tapping a third item",
         );
-        await tapSystem(
-          gallery,
-          /text="(?:add|select|done)(?:[^"]*)?"|:id\/(?:button_add|button_positive|action_add)"/iu,
-          "confirm gallery selection",
-        );
+        const confirm = nodeCenter(final, addTwo);
+        assert(confirm);
+        await adb("shell", "input", "tap", ...confirm);
       }
       return;
     }

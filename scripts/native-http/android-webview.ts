@@ -11,6 +11,10 @@ import {
   checkDocumentPicker,
   mediaControls,
 } from "./android-document-picker.ts";
+import {
+  mediaFocusTimeout,
+  mediaSelectionTimeout,
+} from "./android-media-timing.ts";
 import { checkAndroidViewerGrant } from "./android-original-viewer.ts";
 
 type Adb = (...args: string[]) => Promise<string>;
@@ -433,7 +437,7 @@ export async function launchWebview(
       await keyevent("KEYCODE_ENTER");
       const target =
         media === "camera" ? "com.android.camera2" : "providers.media";
-      const deadline = Date.now() + 12000;
+      const deadline = Date.now() + mediaFocusTimeout;
       for (;;) {
         const window = await adb("shell", "dumpsys", "window");
         const focused = window
@@ -553,7 +557,17 @@ export async function launchWebview(
       }
       if (viewerRun && latest === "completed seed-offline-registry")
         browserFinished = browserStarted;
-      deadline = Math.min(phaseDeadline, now + idleBudget);
+      const openingMedia =
+        state === "started" &&
+        (name === "android-gallery-selection" ||
+          name === "android-camera-selection");
+      // The WebView is in the background while the system picker handles input.
+      // Credit each distinct picker once and allow the WebView to report its own timeout.
+      if (openingMedia) phaseDeadline += mediaSelectionTimeout;
+      const stageBudget = openingMedia
+        ? mediaSelectionTimeout + 5_000
+        : idleBudget;
+      deadline = Math.min(phaseDeadline, now + stageBudget);
     }
     if (latest !== browserStage) {
       browserStage = latest;

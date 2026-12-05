@@ -14,6 +14,10 @@ import {
   openNativeRestConnection,
 } from "../../src/mattermost/native-rest.ts";
 import {
+  mediaFilesTimeout,
+  mediaWorkspaceTimeout,
+} from "../native-http/android-media-timing.ts";
+import {
   checkFirstTeamChoice,
   openChannelNavigation,
 } from "./account-team-window.tsx";
@@ -229,7 +233,7 @@ async function checkThreadReply(
   await fixtureStep(
     "thread-file-picker",
     () => checkThreadFilePicker(field, server, controlPort),
-    isAndroid ? 90_000 : undefined,
+    isAndroid ? mediaFilesTimeout : undefined,
   );
   await fixtureStep("own-published-reply", () =>
     checkOwnPublishedReply(pane, field, server),
@@ -379,7 +383,7 @@ async function checkBrowserWorkspace(
   await fixtureStep(
     "channel-file-picker",
     () => checkChannelFilePicker(townDraft, server, controlPort),
-    isAndroid ? 90_000 : undefined,
+    isAndroid ? mediaFilesTimeout : undefined,
   );
   flushSync(() =>
     fireEvent.input(townDraft, {
@@ -969,7 +973,7 @@ export async function checkBrowserApp(server: string, controlPort: string) {
       "browser-workspace",
       () => checkBrowserWorkspace(host, server, controlPort),
       // Android opens system media activities before the remaining workspace checks.
-      isAndroid ? 120_000 : undefined,
+      isAndroid ? mediaWorkspaceTimeout : undefined,
     );
     // This journey drives the native Back button across a sequence of screens.
     await fixtureStep(
@@ -980,7 +984,7 @@ export async function checkBrowserApp(server: string, controlPort: string) {
     await fixtureStep(
       "browser-thread-reply",
       () => checkThreadReply(host, townActions, townDraft, server, controlPort),
-      isAndroid ? 120_000 : undefined,
+      isAndroid ? mediaWorkspaceTimeout : undefined,
     );
     await fixtureStep("browser-search-and-channels", () =>
       checkBrowserSearchAndChannels(host, server, controlPort, townDraft),

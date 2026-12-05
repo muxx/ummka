@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import { mediaSelectionTimeout } from "../native-http/android-media-timing.ts";
+
 export async function fixtureDeadline<T>(
   step: string,
   operation: () => Promise<T> | T,
@@ -56,5 +58,9 @@ export function androidMediaPickerStep<T>(
   media: "gallery" | "camera",
   operation: () => Promise<T>,
 ) {
-  return fixtureStep(`android-${media}-selection`, operation, 60_000);
+  return fixtureStep(
+    `android-${media}-selection`,
+    operation,
+    mediaSelectionTimeout,
+  );
 }
