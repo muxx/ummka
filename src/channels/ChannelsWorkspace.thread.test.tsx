@@ -3165,7 +3165,9 @@ test("one return at a time preserves search, thread and channel, including each 
       })
     ).value,
   ).toBe("Unsent thread reply");
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^Back to results, winter/i }),
+  );
   step();
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
   expect(document.activeElement).toBe(opener);
@@ -3194,7 +3196,7 @@ test("one return at a time preserves search, thread and channel, including each 
 test("canceling a pending search edit and the account dialog leaves the channel search results intact", async () => {
   const { readSearchTimezone } = mount(true);
   await screen.findByRole("textbox", { name: "Message #General…" });
-  const { trigger, panel } = await enterSearch();
+  const { panel } = await enterSearch();
   const step = () =>
     androidBack ? act(() => androidBack?.()) : handleEscape();
   await within(panel).findByText("Found in search");
@@ -3225,7 +3227,9 @@ test("canceling a pending search edit and the account dialog leaves the channel 
   expect(within(panel).getByText("winter")).toBeTruthy();
   step();
   expect(panel.isConnected).toBe(false);
-  expect(document.activeElement).toBe(trigger);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /^Back to results, winter/i }),
+  );
   expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull();
 });
 
@@ -17520,3 +17524,183 @@ test.each([
     expect(account.readPostSearchPage).not.toHaveBeenCalled();
   },
 );
+
+test("the results drawer retains the same thread editor and restores its own row without searching again", async () => {
+  const account = mount(true);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  const reply = await within(thread).findByRole<HTMLTextAreaElement>(
+    "textbox",
+    { name: "Reply in thread…" },
+  );
+  fireEvent.change(reply, { target: { value: "still editing" } });
+  const { panel } = await enterSearch();
+  const row = await within(panel).findByRole("button", {
+    name: "Found in search",
+  });
+  expect(thread.isConnected).toBe(true);
+  expect(thread.inert).toBe(true);
+  row.focus();
+  const list = row.closest<HTMLElement>(".search-result-list");
+  if (!list) throw Error("No scroll container");
+  list.scrollTop = 31;
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Collapse results" }),
+  );
+  const back = screen.getByRole("button", {
+    name: /^Back to results, winter/i,
+  });
+  expect(document.activeElement).toBe(back);
+  expect(await screen.findByRole("complementary", { name: "Thread" })).toBe(
+    thread,
+  );
+  expect(reply.value).toBe("still editing");
+  fireEvent.click(back);
+  const restored = await screen.findByRole("button", {
+    name: "Found in search",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.closest(".search-result-list")?.scrollTop).toBe(31);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
+test.runIf(isAndroid)(
+  "rotating the open results keeps both the toolbar and the conversation covered",
+  async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    mount(true);
+    await screen.findByText(root.message);
+    const { panel, trigger } = await enterSearch();
+    const layer = panel.closest<HTMLElement>(".search-drawer-layer");
+    const toolbar = trigger.closest<HTMLElement>(".channels-bar");
+    expect(layer?.dataset.layout).toBe("screen");
+    expect(toolbar?.hasAttribute("inert")).toBe(true);
+    vi.stubGlobal("innerWidth", 840);
+    vi.stubGlobal("innerHeight", 360);
+    fireEvent.resize(window);
+    expect(layer?.dataset.layout).toBe("screen");
+    expect(toolbar?.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Close search" }),
+    );
+    expect(toolbar?.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  },
+);
+
+test.each(["channel", "thread"])(
+  "resuming results preserves a covered %s edit through Back",
+  async (surface) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const post = (await screen.findByText(root.message)).closest("article");
+    if (!post) throw Error("Missing root row");
+    if (surface === "thread") {
+      fireEvent.click(
+        within(post).getByRole("button", { name: /Open thread/ }),
+      );
+      await screen.findByText(reply.message);
+    }
+    const { panel } = await enterSearch();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Collapse results" }),
+    );
+    const composer = screen.getByRole("textbox", {
+      name: surface === "thread" ? "Reply in thread…" : "Message #General…",
+    });
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "ArrowUp" });
+    const edit = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    fireEvent.change(edit, { target: { value: "Keep my unsaved edit" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results,/ }));
+    const open = await screen.findByRole("complementary", {
+      name: "Search results",
+    });
+    const heading = within(open).getByRole("heading", {
+      name: "Search results",
+    });
+    const fold = within(open).getByRole("button", { name: "Collapse results" });
+    expect(
+      fold.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    if (isAndroid) {
+      expect(androidBack).toBeTypeOf("function");
+      await act(async () => androidBack?.());
+    } else fireEvent.keyDown(heading, { key: "Escape" });
+    expect(
+      screen.queryByRole("complementary", { name: "Search results" }),
+    ).toBeNull();
+    expect(await screen.findByRole("textbox", { name: "Edit message" })).toBe(
+      edit,
+    );
+    expect(edit.value).toBe("Keep my unsaved edit");
+    expect(account.editOwnPostMessage).not.toHaveBeenCalled();
+  },
+);
+
+test("the full-screen drawer covers update actions and a running install locks the drawer", async () => {
+  const support = vi
+    .spyOn(buildPlatform, "updatesFromGitHub", "get")
+    .mockReturnValue(true);
+  const overlay = vi
+    .spyOn(buildPlatform, "usesMacOSOverlay", "get")
+    .mockReturnValue(!isAndroid);
+  const menu = vi
+    .spyOn(updateClient, "nativeUpdateMenu")
+    .mockReturnValue(() => {});
+  const check = vi
+    .spyOn(updateClient, "checkUpdate")
+    .mockResolvedValue({ version: "0.1.6", downloaded: true });
+  const handoff = deferred<"installer" | "restarting">();
+  const install = vi
+    .spyOn(updateClient, "installUpdate")
+    .mockReturnValue(handoff.promise);
+  onTestFinished(() => {
+    support.mockRestore();
+    overlay.mockRestore();
+    menu.mockRestore();
+    check.mockRestore();
+    install.mockRestore();
+  });
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 840);
+  const account = mount(true, true, { updateReady: true });
+  await screen.findByText(root.message);
+  const action = await screen.findByRole("button", {
+    name: isAndroid ? "Install" : "Restart",
+  });
+  const notice = action.closest("section");
+  const { panel } = await enterSearch();
+  const row = await within(panel).findByRole("button", {
+    name: "Found in search",
+  });
+  expect(notice?.hasAttribute("inert")).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: isAndroid ? "Install" : "Restart" }),
+  ).toBeNull();
+  vi.stubGlobal("innerWidth", 1300);
+  vi.stubGlobal("innerHeight", 900);
+  fireEvent.resize(window);
+  expect(notice?.hasAttribute("inert")).toBe(false);
+  fireEvent.click(action);
+  await waitFor(() => expect(install).toHaveBeenCalledOnce());
+  expect(
+    row.closest<HTMLElement>(".search-drawer-layer")?.hasAttribute("inert"),
+  ).toBe(true);
+  expect(fireEvent.click(row)).toBe(false);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+  vi.stubGlobal("innerWidth", 390);
+  fireEvent.resize(window);
+  expect(notice?.hasAttribute("inert")).toBe(false);
+  expect(row.closest<HTMLElement>(".search-drawer-layer")?.hidden).toBe(true);
+  await act(async () =>
+    handoff.resolve(isAndroid ? "installer" : "restarting"),
+  );
+});

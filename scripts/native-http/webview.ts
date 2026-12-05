@@ -4091,10 +4091,10 @@ export function webviewServers(
         !(await press(async () => {
           if (step === "back-reopened" && !androidIme) {
             // The saved draft is visible before the signed forward refresh.
-            // Keep the thread open until both desktop refreshes reach the fixture.
+            // Covering the thread with search preserves its window; reopening it refreshes once.
             const refresh = "live-thread-from-reply-down";
             const signal = AbortSignal.timeout(10_000);
-            while (visits.filter((visit) => visit === refresh).length < 2)
+            while (!visits.includes(refresh))
               await once(events, refresh, { signal });
           }
           await sendBack(quickSwitchBack ? "Activity" : undefined);
@@ -4936,10 +4936,8 @@ export function webviewServers(
           // Entry reads the signed state of the exact root, including an unfollowed visit.
           "unfollowed-town-thread",
           "followed-town-thread",
-          "followed-town-thread",
           // Reopening this reply window refreshes forward from its last saved reply.
           "live-window-thread",
-          "live-thread-from-reply-down",
           "live-thread-from-reply-down",
         );
       if (platform === "android")
@@ -5015,15 +5013,11 @@ export function webviewServers(
           "search-step-pending-back",
           "browser-action-confirmed",
           "live-search-posts",
-          // Each return checks thread membership, even when the replies are cached.
-          // The later visit after publishing a reply observes the followed thread.
-          "unfollowed-town-thread",
+          // Opening a thread refreshes membership. Folding search keeps the current thread mounted.
           "unfollowed-town-thread",
           "unfollowed-town-thread",
           "unfollowed-town-thread",
           "followed-town-thread",
-          // The channel, search and Back reuse the thread already opened above.
-          "live-thread-from-reply-down",
           "live-thread-from-reply-down",
           "live-thread-from-reply-down",
           "live-window-send-reply",

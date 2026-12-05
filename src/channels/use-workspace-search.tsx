@@ -113,7 +113,7 @@ export function useWorkspaceSearch(
   names: {
     format?: NameFormat;
     roomName: SearchRoomName;
-    channel: (id: string) => string | undefined;
+    channel: (id: string, allTeams?: boolean) => string | undefined;
     author: (id: string) => string | undefined;
     authorProfile?: (id: string) => ProfileAvatarIdentity | undefined;
     condition: (
@@ -270,15 +270,42 @@ export function useWorkspaceSearch(
     if (result.current) navigation.release(result.current);
   });
   const trigger = useRef<HTMLButtonElement>(null);
-  const previousPolicy = useRef(policyKey);
-  const restoreTrigger = useRef<HTMLElement | null>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const drawerEdit = useRef<HTMLButtonElement>(null);
+  const drawerPlace = useRef<(() => RestoredSearchRow | null) | null>(null);
+  const focusReturn = useRef(false);
   useLayoutEffect(() => {
-    if (!open && restoreTrigger.current) {
-      const opener = restoreTrigger.current;
-      restoreTrigger.current = null;
-      (opener.isConnected ? opener : trigger.current)?.focus();
+    if (collapsed && focusReturn.current) {
+      focusReturn.current = false;
+      returnButton.current?.focus({ preventScroll: true });
     }
-  }, [open]);
+  }, [collapsed]);
+  function collapse(place: RestoredSearchRow | null, focus = false) {
+    if (!entry || collapsed) return;
+    setRestore(place);
+    focusReturn.current = focus;
+    setCollapsed(true);
+  }
+  function fold(focus: boolean) {
+    navigation.cancelOpening();
+    collapse(drawerPlace.current?.() ?? null, focus);
+  }
+
+  const previousPolicy = useRef(policyKey);
+  const restoreTrigger = useRef<{
+    layer: "editor" | "results";
+    opener: HTMLElement | null;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const restore = restoreTrigger.current;
+    if (!restore || (restore.layer === "editor" ? open : entry !== null))
+      return;
+    restoreTrigger.current = null;
+    const target = [restore.opener, drawerEdit.current, trigger.current].find(
+      (button) => button?.isConnected && !button.closest("[inert], [hidden]"),
+    );
+    target?.focus({ preventScroll: true });
+  }, [open, entry]);
   useLayoutEffect(() => {
     if (previousPolicy.current === policyKey) return;
     previousPolicy.current = policyKey;
@@ -292,7 +319,8 @@ export function useWorkspaceSearch(
     if (result.current) {
       result.current.close();
       result.current = null;
-      if (!open) trigger.current?.focus();
+      if (!open)
+        restoreTrigger.current = { layer: "results", opener: trigger.current };
     }
     setEntry(null);
   }, [policyKey, open, stop]);
@@ -310,9 +338,10 @@ export function useWorkspaceSearch(
       setPending(null);
     }
     setIssues((current) => ({ ...current, dialog: undefined }));
-    // The modal makes its opener inert until React commits the dismissal.
-    if (form) restoreTrigger.current = form.opener ?? trigger.current;
-    else trigger.current?.focus();
+    // The modal or compact drawer keeps its opener inert until dismissal commits.
+    if (form) restoreTrigger.current = { layer: "editor", opener: form.opener };
+    else if (entry && !collapsed)
+      restoreTrigger.current = { layer: "results", opener: trigger.current };
     setForm(null);
   }
   function leaveSearchSource() {
@@ -494,13 +523,38 @@ export function useWorkspaceSearch(
     session,
     policyKey,
     panelKey,
-    restoring: Boolean(restore),
     rows: denied ? undefined : tab?.items,
-    collapse(place: RestoredSearchRow | null) {
-      if (!entry || collapsed) return;
-      setRestore(place);
-      setCollapsed(true);
-    },
+    collapse,
+    collapseOutside: () => fold(false),
+    returnTrigger: entry && entry.policyKey === policyKey && (
+      <button
+        ref={returnButton}
+        type="button"
+        className="search-drawer-return"
+        data-tooltip={text.back}
+        aria-expanded={!collapsed}
+        aria-label={`${text.back}, ${entry.query.terms}`}
+        onClick={() => {
+          if (collapsed) setCollapsed(false);
+          else fold(true);
+        }}
+      >
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 5h16M4 10h10M4 15h5m5-2-3 3 3 3m-3-3h9v-5" />
+        </svg>
+        <span>{text.back}</span>
+      </button>
+    ),
     resume: collapsed && entry ? () => setCollapsed(false) : null,
     restoreSource(source: SearchSource, row: RestoredSearchRow) {
       if (source.policy !== policyKey) return false;
@@ -526,7 +580,7 @@ export function useWorkspaceSearch(
           if (!closeChoices.current?.()) closeDialog();
         }
       : !collapsed && entry && entry.policyKey === policyKey
-        ? dismiss
+        ? () => fold(true)
         : null,
     openInConversation(
       room: Parameters<typeof searchChannelValue>[0] | null,
@@ -607,6 +661,9 @@ export function useWorkspaceSearch(
         <SearchResultsPanel
           key={panelKey}
           session={session}
+          fold={() => fold(true)}
+          place={drawerPlace}
+          editButton={drawerEdit}
           kind={entry.query.kind}
           pending={pending === "results"}
           issue={issues.results ?? null}
@@ -673,7 +730,11 @@ export function useWorkspaceSearch(
           filesAllowed={settings?.files === true}
           language={language}
           online={online}
-          channelName={names.channel}
+          channelName={(id) => names.channel(id, entry.query.scope === null)}
+          cancelOpening={navigation.cancelOpening}
+          readFile={(channel, id, signal) =>
+            connection.readChannelFile(channel, id, signal)
+          }
           authorName={names.author}
           authorProfile={names.authorProfile}
           edit={(event) => edit(entry.draft, event.currentTarget)}

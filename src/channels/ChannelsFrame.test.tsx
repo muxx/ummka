@@ -63,6 +63,43 @@ function frame() {
   };
 }
 
+test("anchors reopened results within a standalone reading pane", () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerHeight", 840);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("mentions-pane")
+        ? new DOMRect(260, 46, 920, 794)
+        : new DOMRect();
+    });
+  const base = <aside className="mentions-pane">Mentions</aside>;
+  try {
+    const view = render(
+      <ChannelsFrame
+        {...frame()}
+        standalonePanel
+        sidePanel={base}
+        searchDrawer={{
+          queryKey: "window",
+          content: "Search results",
+          collapse() {},
+        }}
+      />,
+    );
+    const overlay = view.getByText("Search results");
+    expect(overlay.style.width).toBe("420px");
+    expect(overlay.style.height).toBe("794px");
+    expect(overlay.style.left).toBe("760px");
+    view.rerender(
+      <ChannelsFrame {...frame()} standalonePanel sidePanel={base} />,
+    );
+    expect(view.getByText("Mentions")).toBeTruthy();
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 test("keeps one named conversation and wires the team, account and navigation actions", () => {
   const props = frame();
   const { rerender } = render(<ChannelsFrame {...props} />);

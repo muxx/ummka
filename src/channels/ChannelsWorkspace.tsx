@@ -1429,12 +1429,14 @@ export function ChannelsWorkspace({
           settings?.nameFormat ?? "username",
           language,
         ),
-      channel: (id) => {
+      channel: (id, allTeams) => {
         const room = resultRooms.get(id);
-        if (room?.title)
-          return room.kind === "O" || room.kind === "P"
-            ? `# ${room.title}`
-            : room.title;
+        if (!room?.title) return undefined;
+        if (room.kind !== "O" && room.kind !== "P") return room.title;
+        const teamLabel = allTeams
+          ? room.team || (room.current ? team.displayName || team.name : "")
+          : "";
+        return [`# ${room.title}`, teamLabel].filter(Boolean).join(" · ");
       },
       author: (id) => author(id)?.name,
       authorProfile: (id) => profiles.byId.get(id),
@@ -1479,7 +1481,22 @@ export function ChannelsWorkspace({
     },
   );
   const mentionItems = collections.mentionState?.items;
-  const resultItems = savedItems ?? mentionItems ?? search.rows;
+  const collectionItems = savedItems ?? mentionItems;
+  const resultItems = useMemo(
+    () =>
+      collectionItems && search.rows
+        ? [...collectionItems, ...search.rows]
+        : (collectionItems ?? search.rows),
+    [collectionItems, search.rows],
+  );
+  const collectionModel = collections.view?.model;
+  const resultOwner = useMemo(
+    () =>
+      collectionModel || search.session
+        ? { collectionModel, search: search.session }
+        : null,
+    [collectionModel, search.session],
+  );
   const resultChannelIds = useMemo(
     () =>
       new Set(resultItems?.map((row) => row.channelId).filter(isMattermostId)),
@@ -1493,7 +1510,7 @@ export function ChannelsWorkspace({
   }, [resultChannelIds, channels]);
   const extraRooms = useResultChannelIdentities(
     connection,
-    collections.view?.model ?? search.session,
+    resultOwner,
     missingRooms,
     online,
     sessionIssue,
@@ -1680,7 +1697,7 @@ export function ChannelsWorkspace({
   const resultRooms = useMemo(() => {
     const result = new Map<
       string,
-      { title: string; kind: string; team?: string }
+      { title: string; kind: string; team?: string; current: boolean }
     >();
     if (!resultChannelIds.size) return result;
     for (const room of [...extraRooms.values(), ...(channels ?? [])]) {
@@ -1699,6 +1716,7 @@ export function ChannelsWorkspace({
       result.set(room.id, {
         title,
         kind: room.kind,
+        current: !("teamId" in room) || room.teamId === team.id,
         ...(other && { team: other.displayName || other.name }),
       });
     }
@@ -3983,14 +4001,12 @@ export function ChannelsWorkspace({
           : channelMenuButton
         ).current?.focus();
       };
-    if (search.dialog) return search.back;
+    if (search.dialog || visibleSearchPanel) return search.back;
     if (drawerOpener) return dismissDrawer;
     if (ownPublished.form?.kind === "edit")
       return () => {
         ownPublished.close();
       };
-    if ((directoryOpen || inbox.visible || draftVisible) && visibleSearchPanel)
-      return search.back;
     if (draftVisible && page === "conversation")
       return () => {
         if (cancelDraftChoice.current?.()) return;
@@ -4018,13 +4034,12 @@ export function ChannelsWorkspace({
     if (readingBackVisible) return closeThread;
     if (browser.attempt && !browser.attempt.failure)
       return browser.cancelPending;
-    if (draftAddress && !visibleSearchPanel) return returnToDrafts;
+    if (draftAddress) return returnToDrafts;
     if (manualThread) return closeThread;
     if (savedSource) return returnToSaved;
     if (canReturnToResults) return returnToResults;
     if (collectionDestination) return returnToCollection;
     if (collections.view && !position) return () => collections.close();
-    if (visibleSearchPanel) return search.back;
     return activeThread ? closeThread : null;
   }
   function workingDraftTitle(row: WorkingDraftRow) {
@@ -4141,7 +4156,6 @@ export function ChannelsWorkspace({
     directoryOpen,
     historyDenied,
     collections.view?.key,
-    Boolean(search.panel),
   ]);
   const regroupChannel =
     manageableChannel?.kind === "G" && manageableChannel.deleteAt === 0
@@ -4159,7 +4173,7 @@ export function ChannelsWorkspace({
   }, [recipientDialog, activeRecipient]);
   const attachments = useAttachmentWindow(
     workspace,
-    presentationScope,
+    visibleSearchPanel ? "search:" + presentationScope : presentationScope,
     displayedTitle,
     browser.position ? position?.resultFile : undefined,
   );
@@ -5154,7 +5168,12 @@ export function ChannelsWorkspace({
           chooseTeam: text.switchTeam,
           closeThread: text.closeThread,
         }}
-        searchTrigger={search.trigger}
+        searchTrigger={
+          <>
+            {search.trigger}
+            {!position && !browser.handoff && search.returnTrigger}
+          </>
+        }
         toolbar={
           <>
             <button
@@ -5484,11 +5503,18 @@ export function ChannelsWorkspace({
                     )
                   : undefined
         }
+        searchDrawer={
+          visibleSearchPanel
+            ? {
+                queryKey: search.panelKey,
+                content: visibleSearchPanel,
+                collapse: search.collapseOutside,
+              }
+            : undefined
+        }
         sidePanelHidden={fileDestination}
         sidePanel={
-          draftVisible ? (
-            visibleSearchPanel
-          ) : (infoOpen || fileDestination) &&
+          draftVisible ? null : (infoOpen || fileDestination) &&
             infoChannel?.stage === "files" &&
             channel ? (
             <ChannelFilesPanel
@@ -5681,9 +5707,7 @@ export function ChannelsWorkspace({
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />
-          ) : (
-            visibleSearchPanel
-          )
+          ) : null
         }
         threadReturn={readingInThread ? readingBar : undefined}
         resultReturn={
@@ -5964,15 +5988,9 @@ export function ChannelsWorkspace({
             ? (infoChannel.stage === "overview" &&
                 Boolean(infoChannel.returnedFrom)) ||
               (infoChannel.stage === "files" && Boolean(infoChannel.fileOrigin))
-            : collections.view
-              ? Boolean(collections.restore)
-              : search.restoring
+            : Boolean(collections.view && collections.restore)
         }
-        panelRoute={
-          infoOpen
-            ? infoChannel?.stage
-            : (collections.view?.key ?? search.panelKey)
-        }
+        panelRoute={infoOpen ? infoChannel.stage : collections.view?.key}
         dismissNavigation={
           drawerOpener
             ? { label: closeText.closeList, run: dismissDrawer }

@@ -3,6 +3,10 @@ import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import {
+  AttachmentWindow,
+  ChannelFilePreview,
+} from "./PublishedAttachments.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import {
   type MentionProfiles,
@@ -15,6 +19,7 @@ import {
   type CompactPostText,
   compactTextRange,
 } from "./published-post-excerpt.ts";
+import type { SearchAccount } from "./SearchDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { markedText, searchPostFragment } from "./search-result-text.ts";
 
@@ -153,7 +158,7 @@ export function SearchPostResult({
         aria-current={restored || undefined}
         aria-disabled={!online}
         aria-label={label}
-        aria-describedby={date ? `${id} ${id}-date` : id}
+        aria-describedby={id}
         onClick={(event) => {
           if (online) open(event.currentTarget);
         }}
@@ -168,10 +173,15 @@ export function SearchPostResult({
           </ProfileAvatar>
         </span>
         <span className="search-result-main">
-          <span id={id}>
+          <span className="search-result-byline" id={id}>
             <strong>
               <bdi>{author || text.member}</bdi>
             </strong>
+            {date && (
+              <time dateTime={date.toISOString()}>
+                {shortDate[language].format(date)}
+              </time>
+            )}
             {where && (
               <small>
                 <bdi>{where}</bdi>
@@ -186,11 +196,6 @@ export function SearchPostResult({
             )}
           </span>
         </span>
-        {date && (
-          <time id={`${id}-date`} dateTime={date.toISOString()}>
-            {shortDate[language].format(date)}
-          </time>
-        )}
       </button>
     </li>
   );
@@ -205,7 +210,11 @@ export function SearchFileResult({
   online,
   restored,
   open,
+  cancelOpening,
+  readFile,
 }: ResultContext & {
+  cancelOpening: () => void;
+  readFile: SearchAccount["readChannelFile"];
   row: Omit<FileInfo, "postId"> & { id: string; postId: string | null };
   pattern: RegExp | null;
   online: boolean;
@@ -213,6 +222,7 @@ export function SearchFileResult({
   open: Open;
 }) {
   const id = useId();
+  const viewer = useContext(AttachmentWindow);
   const text = searchCopy[language];
   const name =
     typeof row.name === "string" && row.name.trim() ? row.name : text.unnamed;
@@ -223,7 +233,21 @@ export function SearchFileResult({
       className="search-result-row search-file-result"
       aria-current={restored || undefined}
     >
-      <div className="search-result-card">
+      <button
+        type="button"
+        className="search-result-card search-file-open"
+        data-search-place={row.id + ":name"}
+        aria-label={name}
+        aria-describedby={
+          [where && id, date && id + "-date"].filter(Boolean).join(" ") ||
+          undefined
+        }
+        onClick={(event) => {
+          if (!viewer) return;
+          cancelOpening();
+          viewer.open(id, row.id, event.currentTarget);
+        }}
+      >
         <ResultIcon
           name={
             typeof row.mimeType === "string" &&
@@ -249,7 +273,7 @@ export function SearchFileResult({
             {shortDate[language].format(date)}
           </time>
         )}
-      </div>
+      </button>
       {row.postId && (
         <button
           type="button"
@@ -263,11 +287,22 @@ export function SearchFileResult({
           data-tooltip={text.filePost(name)}
           aria-disabled={!online}
           onClick={(event) => {
-            if (online) open(event.currentTarget);
+            if (!online) return;
+            viewer?.backOwner?.close();
+            open(event.currentTarget);
           }}
         >
           <ResultIcon name="jump" />
         </button>
+      )}
+      {viewer && (
+        <ChannelFilePreview
+          previewContext={where}
+          row={id}
+          file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
+          language={language}
+          read={(signal) => readFile(row.channelId ?? null, row.id, signal)}
+        />
       )}
     </li>
   );

@@ -90,12 +90,15 @@ function fileAddress(file: FileInfo, fileId: string) {
 
 export async function readChannelFile(
   files: Pick<FilesApi, "getFileInfoRaw">,
-  channelId: string,
+  channelId: string | null,
   fileId: string,
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  if (!isMattermostId(channelId) || !isMattermostId(fileId))
+  if (
+    (channelId !== null && !isMattermostId(channelId)) ||
+    !isMattermostId(fileId)
+  )
     throw TypeError("Invalid Mattermost channel file address.");
   const reply = await files.getFileInfoRaw({ fileId }, { signal });
   if (reply.raw.status !== 200) {
@@ -105,7 +108,7 @@ export async function readChannelFile(
   const info = await reply.value();
   signal?.throwIfAborted();
   const address = fileAddress(info, fileId);
-  if (address.channelId !== channelId)
+  if (channelId !== null && address.channelId !== channelId)
     throw TypeError("Mattermost returned a file from another channel.");
   return { file: receivedFileDetails(info), postId: address.postId };
 }

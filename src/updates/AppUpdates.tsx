@@ -151,9 +151,11 @@ export function useUpdateInteractionLock() {
     : {};
 }
 export function UpdateNotice({
+  searchLayout,
   saveDrafts,
   anchor,
 }: {
+  searchLayout?: "screen" | "anchored";
   saveDrafts?: SaveUpdateDrafts;
   anchor?: string;
 }) {
@@ -176,12 +178,20 @@ export function UpdateNotice({
   }, [regionReady]);
   const notice = regionReady ? update?.notice : null;
   const showing = Boolean(notice);
+  const [overlapsDrawer, setOverlapsDrawer] = useState(false);
+  const covered =
+    searchLayout === "screen" ||
+    (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer);
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
     if (!card || !frame || !showing) return;
     const panes = frame.querySelector<HTMLElement>(".channels-panes");
     if (!panes) return;
+    const drawer =
+      searchLayout === "anchored" && anchor
+        ? frame.querySelector<HTMLElement>(".search-drawer-layer")
+        : null;
     let content: HTMLElement | null = null;
     const measure = () => {
       card.toggleAttribute("data-narrow", card.clientWidth <= 207);
@@ -210,6 +220,16 @@ export function UpdateNotice({
         );
         card.style.setProperty("--update-height", `${card.offsetHeight}px`);
         card.setAttribute("data-positioned", "");
+        if (drawer) {
+          const offer = card.getBoundingClientRect();
+          const results = drawer.getBoundingClientRect();
+          setOverlapsDrawer(
+            offer.left < results.right &&
+              results.left < offer.right &&
+              offer.top < results.bottom &&
+              results.top < offer.bottom,
+          );
+        }
       }
     };
     let pendingFrame = 0;
@@ -232,6 +252,12 @@ export function UpdateNotice({
         card.removeAttribute("data-positioned");
         // Details panes can mount lazily or replace a retained, hidden panel.
         layout.observe(panes, { childList: true });
+        // The drawer can move when the sidebar or thread is resized.
+        if (drawer)
+          layout.observe(drawer, {
+            attributes: true,
+            attributeFilter: ["style"],
+          });
         for (const pane of panes.children) {
           layout.observe(pane, {
             childList: true,
@@ -252,7 +278,7 @@ export function UpdateNotice({
       card.style.removeProperty("--update-anchor");
       card.removeAttribute("data-positioned");
     };
-  }, [showing, anchor]);
+  }, [showing, anchor, searchLayout]);
   const previousFocus = useRef<HTMLElement | null>(null);
   const controlsRef = useCallback((controls: HTMLSpanElement | null) => {
     const strip = controls?.closest("section");
@@ -281,6 +307,9 @@ export function UpdateNotice({
   return (
     <section
       ref={surface}
+      inert={covered || undefined}
+      aria-hidden={covered || undefined}
+      style={covered ? { visibility: "hidden" } : undefined}
       onFocusCapture={(event) => {
         const from = event.relatedTarget;
         if (

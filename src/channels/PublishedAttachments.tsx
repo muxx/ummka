@@ -334,6 +334,7 @@ function FileImage({
 
 export function AttachmentPreview({
   postId,
+  previewContext,
   workspace,
   read,
   showMessage,
@@ -346,6 +347,7 @@ export function AttachmentPreview({
   window,
 }: {
   postId?: string | null;
+  previewContext?: string;
   workspace?: number;
   read: (
     signal: AbortSignal,
@@ -467,9 +469,9 @@ export function AttachmentPreview({
       ? (signal: AbortSignal) =>
           window.saveOriginal(resolvedPost, displayed, name, signal, workspace)
       : undefined;
-  const context = inThread
-    ? `${text.inThread} ${window.roomTitle}`
-    : window.roomTitle;
+  const context =
+    previewContext ??
+    (inThread ? `${text.inThread} ${window.roomTitle}` : window.roomTitle);
   const preview = Boolean(pdf || picture || (format && readDocument));
   useLayoutEffect(() => {
     const modal = preview ? dialog.current : null;
@@ -479,6 +481,7 @@ export function AttachmentPreview({
     const article = button.closest<HTMLElement>("[data-post-id]");
     const pane =
       article?.closest<HTMLElement>(".timeline-scroll") ??
+      button.closest<HTMLElement>(".search-result-list") ??
       button.closest<HTMLElement>(
         "[data-channel-files], .draft-attachments, li",
       );
@@ -1117,11 +1120,13 @@ export function ChannelFileCard({
 export function ChannelFilePreview({
   row,
   file,
+  previewContext,
   read,
   showMessage,
   language,
 }: {
   row: string;
+  previewContext?: string;
   file: PublishedFile;
   read: (
     signal: AbortSignal,
@@ -1138,6 +1143,7 @@ export function ChannelFilePreview({
   return (
     <AttachmentPreview
       key={file.id}
+      previewContext={previewContext}
       file={file}
       read={read}
       showMessage={showMessage}

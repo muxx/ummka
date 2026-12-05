@@ -37,6 +37,7 @@ const post = "p".repeat(26);
 function fixture() {
   let rows = ["from:anya выпуск", "ретро"];
   return {
+    readChannelFile: vi.fn<SearchAccount["readChannelFile"]>(),
     readSearchAuthors: vi
       .fn<SearchAccount["readSearchAuthors"]>()
       .mockResolvedValue([]),
@@ -444,6 +445,8 @@ test("marks only the displayed result's words and exposes thread context without
     name: /^Первый экрана/,
     description: /Анна.*Релизы.*ответ в обсуждении/,
   });
+  const byline = first.querySelector(".search-result-byline");
+  expect(first.getAttribute("aria-describedby")).toBe(byline?.id);
   expect(first.querySelector("mark")?.textContent).toBe("экрана");
   expect(first.querySelector("img")).toBeNull();
   expect(first.querySelector("time")?.dateTime).toBe(
@@ -682,6 +685,28 @@ test("all-team search removes scoped filters, retains the date and skips recent 
   ).toBeTruthy();
   expect(account.rememberTeamSearch).not.toHaveBeenCalled();
   expect(account.readPostSearchPage.mock.calls[0]?.[0].teamId).toBeNull();
+});
+
+test("resuming a refined search restores scrolling without a focused result", async () => {
+  const account = fixture();
+  render(<Window account={account} drawerControls />);
+  await submitSearch("выпуск from:anya");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Убрать фильтр от Анна" }),
+  );
+  const result = await screen.findByRole("button", {
+    name: "Готово к выпуску",
+  });
+  const list = result.closest(".search-result-list");
+  if (!list) throw Error("Missing results list");
+  list.scrollTop = 367;
+  fireEvent.click(screen.getByRole("button", { name: "Свернуть результаты" }));
+  fireEvent.click(screen.getByRole("button", { name: "К результатам" }));
+  const resumed = await screen.findByRole("button", {
+    name: "Готово к выпуску",
+  });
+  expect(resumed.closest(".search-result-list")?.scrollTop).toBe(367);
+  expect(account.readPostSearchPage).toHaveBeenCalledTimes(2);
 });
 
 test("removes one condition with the keyboard, preserves literal phrases and restores focus", async () => {
@@ -1066,6 +1091,29 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("counts only loaded result kinds, including zero and message-only mode", async () => {
+  const panel = () =>
+    within(screen.getByRole("complementary", { name: "Результаты поиска" }));
+  const account = fixture();
+  account.readFileSearchPage.mockResolvedValue({
+    items: [],
+    isEnd: true,
+    firstInaccessibleFileTime: 0,
+  });
+  const view = render(<Window account={account} />);
+  await submitSearch("выпуск");
+  const files = panel().getByRole("button", { name: "Файлы" });
+  expect(files.querySelector(".search-count")).toBeNull();
+  fireEvent.click(files);
+  await waitFor(() =>
+    expect(files.querySelector(".search-count")?.textContent).toBe("0"),
+  );
+  view.unmount();
+  render(<Window account={fixture()} restricted />);
+  await submitSearch("другой");
+  expect(panel().queryByRole("button", { name: /Файлы/ })).toBeNull();
+  expect(panel().getByText("Сообщения · 1")).toBeTruthy();
+});
 test("editing a file search keeps the displayed team and submitted scope while the directory is pending", async () => {
   const account = fixture();
   render(<Window account={account} />);

@@ -63,6 +63,25 @@ export async function verifySearchAttachment(
   let results = within(
     await ui.findByRole("complementary", { name: "Search results" }),
   );
+  if (navigator.userAgent.includes("Android")) {
+    const files = results.getByRole("button", { name: "Files" });
+    const tab = files.getBoundingClientRect();
+    if (tab.width < 44 || tab.height < 44)
+      throw Error("The unqueried Files tab needs a full touch target");
+    flushSync(() =>
+      fireEvent.click(
+        results.getByRole("button", { name: "Collapse results" }),
+      ),
+    );
+    const resume = await ui.findByRole("button", { name: /^Back to results/ });
+    const target = resume.getBoundingClientRect();
+    if (target.width < 44 || target.height < 44)
+      throw Error("The toolbar must leave room to reopen search results");
+    flushSync(() => fireEvent.click(resume));
+    results = within(
+      await ui.findByRole("complementary", { name: "Search results" }),
+    );
+  }
   flushSync(() =>
     fireEvent.click(results.getByRole("button", { name: "Files" })),
   );

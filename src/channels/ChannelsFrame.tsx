@@ -7,6 +7,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useSyncExternalStore,
 } from "react";
 import smallMark from "../../src-tauri/icons/symbols/ummka-small.svg?no-inline";
 import {
@@ -28,6 +29,8 @@ import {
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedMentionProfiles } from "./PublishedMention.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { SearchDrawerLayer } from "./SearchDrawerLayer.tsx";
+import { fullScreenSearch, watchSearchLayout } from "./search-layout.ts";
 import { type TeamIconSource, TeamSidebarIcon } from "./TeamSidebarIcon.tsx";
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome.ts";
 import {
@@ -86,6 +89,11 @@ type FrameProps = {
     id: string,
     ref: RefObject<HTMLHeadingElement | null>,
   ) => ReactNode;
+  searchDrawer?: {
+    queryKey: string | undefined;
+    content: ReactNode;
+    collapse: () => void;
+  };
   sidePanel?: ReactNode;
   standalonePanel?: boolean;
   language?: EntryLanguage;
@@ -205,6 +213,7 @@ export function ChannelsFrame({
   toolbar,
   channelHeading,
   sidePanel,
+  searchDrawer,
   standalonePanel,
   language = "en",
   sidePanelHidden,
@@ -238,6 +247,14 @@ export function ChannelsFrame({
   const threadOpener = useRef<HTMLElement>(null);
   const lastFocus = useRef<HTMLElement>(null);
   const interactionLock = useUpdateInteractionLock();
+  const screenSearch = useSyncExternalStore(
+    watchSearchLayout,
+    fullScreenSearch,
+  );
+  const covered = Boolean(searchDrawer && screenSearch);
+  const workspaceLock = covered
+    ? { ...interactionLock, inert: true, "aria-hidden": true as const }
+    : interactionLock;
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
@@ -301,6 +318,7 @@ export function ChannelsFrame({
     };
     if (
       !isAndroid ||
+      searchDrawer ||
       (!paneChanged && !(enteringAddress && addressFromDialog)) ||
       !root.current ||
       root.current.clientWidth > 740
@@ -357,6 +375,7 @@ export function ChannelsFrame({
       cancel?.();
     };
   }, [
+    searchDrawer,
     visiblePage,
     contentPage,
     workspaceSection,
@@ -593,7 +612,7 @@ export function ChannelsFrame({
     >
       {panes.storageUnavailable && <PaneWidthNotice language={language} />}
       <header
-        {...interactionLock}
+        {...workspaceLock}
         className="channels-bar"
         data-surface="topbar"
         data-tauri-drag-region={overlay || undefined}
@@ -677,6 +696,13 @@ export function ChannelsFrame({
         </div>
       </header>
       <UpdateNotice
+        searchLayout={
+          searchDrawer && !interactionLock.inert
+            ? screenSearch
+              ? "screen"
+              : "anchored"
+            : undefined
+        }
         saveDrafts={saveDrafts}
         anchor={
           compact || isAndroid
@@ -692,12 +718,16 @@ export function ChannelsFrame({
         }
       />
       <div
-        {...interactionLock}
+        {...workspaceLock}
         className="channels-panes"
         data-page={visiblePage}
         data-android-route={
           isAndroid
-            ? JSON.stringify([routePending ? "pending" : visiblePage, routeId])
+            ? JSON.stringify(
+                searchDrawer
+                  ? ["search", searchDrawer.queryKey]
+                  : [routePending ? "pending" : visiblePage, routeId],
+              )
             : undefined
         }
         data-drawer-open={drawerOpen || undefined}
@@ -936,6 +966,25 @@ export function ChannelsFrame({
           )}
         </PaneExpansion.Provider>
       </div>
+      {searchDrawer && (
+        <SearchDrawerLayer
+          screen={screenSearch}
+          interactionLock={interactionLock}
+          surface={
+            showingPanel && standalonePanel
+              ? "details"
+              : !showingPanel &&
+                  (thread || (inboxSingle && !conversationVisible))
+                ? "thread"
+                : "conversation"
+          }
+          collapse={searchDrawer.collapse}
+        >
+          <PublishedMentionProfiles value={mentions}>
+            {searchDrawer.content}
+          </PublishedMentionProfiles>
+        </SearchDrawerLayer>
+      )}
       {accountMenu?.(status)}
     </div>
   );

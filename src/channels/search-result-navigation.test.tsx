@@ -444,6 +444,145 @@ test.skipIf(!isAndroid)(
   },
 );
 
+test("distinguishes identically named team rooms and resolves each unknown room once", async () => {
+  const { account } = fixture();
+  const foreign = "x".repeat(26);
+  const unknown = "y".repeat(26);
+  account.readChannelIdentity.mockImplementation(async (id) => ({
+    id,
+    kind: "O",
+    teamId: id === foreign ? summer : "q".repeat(26),
+    name: "design",
+    displayName: "Design",
+    deleteAt: 0,
+  }));
+  account.readPostSearchPage.mockResolvedValue({
+    items: [design, foreign, foreign, unknown].map((channelId, index) => ({
+      id: String(index + 1).repeat(26),
+      channelId,
+      message: "match " + index,
+      cards: [],
+    })),
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+    matches: null,
+  });
+  const result = await search(true);
+  await result.findByText("# Design · Winter");
+  await waitFor(() =>
+    expect(result.getAllByText("# Design · Summer")).toHaveLength(2),
+  );
+  expect(result.getByText("# Design")).toBeTruthy();
+  expect(
+    account.readChannelIdentity.mock.calls.filter(([id]) => id === foreign),
+  ).toHaveLength(1);
+});
+
+test("opens a standalone file from search and returns to its name without fetching the page again", async () => {
+  const { account } = fixture();
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  const filename = await results.findByRole("button", { name: "bookmark.pdf" });
+  // jsdom provides no layout boxes, even for an unobscured button.
+  vi.spyOn(filename, "getClientRects").mockReturnValue([
+    new DOMRect(0, 0, 180, 44),
+  ] as unknown as DOMRectList);
+  filename.focus();
+  fireEvent.click(filename);
+  const details = within(
+    await screen.findByRole("dialog", { name: "bookmark.pdf" }),
+  );
+  expect(details.getByRole("heading", { name: "bookmark.pdf" })).toBeTruthy();
+  expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
+    design,
+    bookmark,
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(details.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(filename));
+  expect(account.readFileAnchor).not.toHaveBeenCalled();
+  expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
+});
+
+test.each(["first.pdf", "second.pdf"])(
+  "requesting the message for %s supersedes a pending file preview",
+  async (name) => {
+    const { account } = fixture();
+    const read = account.readChannelFile.getMockImplementation();
+    if (!read) throw Error("Missing file metadata fixture");
+    let release!: () => void;
+    let metadata: AbortSignal | undefined;
+    account.readChannelFile.mockImplementationOnce(
+      async (channel, id, request) => {
+        metadata = request;
+        await new Promise<void>((done) => {
+          release = done;
+        });
+        return read(channel, id, request);
+      },
+    );
+    let finish!: () => void;
+    account.readFileAnchor.mockImplementationOnce(async (fileId) => {
+      await new Promise<void>((done) => {
+        finish = done;
+      });
+      return { fileId, channelId: design, postId: root.id };
+    });
+    const pane = await search();
+    fireEvent.click(await pane.findByRole("button", { name: "Files" }));
+    if (name === "second.pdf") {
+      fireEvent.click(await pane.findByRole("button", { name: "Load more" }));
+      await pane.findByRole("button", { name });
+    }
+    fireEvent.click(await pane.findByRole("button", { name: "first.pdf" }));
+    await waitFor(() => expect(metadata).toBeDefined());
+    fireEvent.click(
+      pane.getByRole("button", { name: "Show message with file " + name }),
+    );
+    await waitFor(() => expect(account.readFileAnchor).toHaveBeenCalledOnce());
+    expect(metadata?.aborted).toBe(true);
+    await act(async () => release());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => finish());
+  },
+);
+
+test.each(["preview", "tab"])(
+  "choosing another %s cancels a held file message jump",
+  async (action) => {
+    const { account } = fixture();
+    const original = account.readFileAnchor.getMockImplementation();
+    if (!original) throw Error("Missing file anchor fixture");
+    let signal: AbortSignal | undefined;
+    let release!: () => void;
+    account.readFileAnchor.mockImplementationOnce(async (id, request) => {
+      signal = request;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return original(id, request);
+    });
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name: "Files" }));
+    fireEvent.click(
+      await results.findByRole("button", {
+        name: "Show message with file first.pdf",
+      }),
+    );
+    await waitFor(() => expect(signal).toBeDefined());
+    if (action === "preview")
+      fireEvent.click(results.getByRole("button", { name: "bookmark.pdf" }));
+    else fireEvent.click(results.getByRole("button", { name: /^Messages/ }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => release());
+    if (action === "preview")
+      await screen.findByRole("dialog", { name: "bookmark.pdf" });
+    else await results.findByRole("button", { name: "Search root snippet" });
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
+    expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
+  },
+);
+
 test("restores the second file for one post and keeps bookmarks without a post action", async () => {
   const { account } = fixture();
   const results = await search();
@@ -469,6 +608,85 @@ test("restores the second file for one post and keeps bookmarks without a post a
   await waitFor(() => expect(document.activeElement).toBe(target));
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(2);
   expect(account.rememberTeamSearch).toHaveBeenCalledTimes(1);
+});
+
+test.each(["pdf", "png"])(
+  "previews a found %s through the authorized file without jumping to its message",
+  async (ext) => {
+    const { account } = fixture();
+    const name = "first." + ext;
+    account.readChannelFile.mockResolvedValue({
+      file: { id: firstFile, name, extension: ext, size: 512 },
+      postId: root.id,
+    });
+    const openCachedPdf = vi.fn().mockResolvedValue({
+      pages: 1,
+      readPageSize: vi.fn(),
+      readPage: vi.fn(),
+      renderPageRegion: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+    Object.assign(account, {
+      observeOriginal: createOriginalObservations(async () => true, vi.fn())
+        .observe,
+      openCachedPdf,
+    });
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name: "Files" }));
+    fireEvent.click(await results.findByRole("button", { name: "first.pdf" }));
+    const modal = await screen.findByRole("dialog", { name });
+    if (ext === "pdf") {
+      await within(modal).findByRole("document", { name: /Pages of/ });
+      expect(openCachedPdf).toHaveBeenCalledExactlyOnceWith(
+        firstFile,
+        undefined,
+      );
+    } else expect(modal.classList.contains("media-gallery")).toBe(true);
+    expect(account.readChannelFile).toHaveBeenCalledExactlyOnceWith(
+      design,
+      firstFile,
+      expect.any(AbortSignal),
+    );
+    expect(account.readFileAnchor).not.toHaveBeenCalled();
+  },
+);
+test("opening search results cancels a held attachment from the conversation", async () => {
+  const { account } = fixture();
+  const file = { id: firstFile, name: "first.pdf", extension: "pdf" };
+  const published = {
+    ...root,
+    attachments: { fileIds: [firstFile], files: [] },
+  };
+  account.readChannelWindow.mockImplementation(async (query) => ({
+    posts: query.channelId === design ? [published] : [],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  let request: AbortSignal | undefined;
+  let release!: () => void;
+  Object.assign(account, {
+    async readPostFiles(_channel: string, _post: string, signal: AbortSignal) {
+      request = signal;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return [file];
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Open attachment/ }),
+  );
+  await waitFor(() => expect(request).toBeDefined());
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  expect(request?.aborted).toBe(true);
+  await act(async () => release());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(results.getByRole("heading", { name: "Search results" })).toBe(
+    document.activeElement,
+  );
 });
 
 test("opens the PDF on the published card addressed from file search and returns to the same result", async () => {
@@ -3499,6 +3717,44 @@ test("search labels an outside channel and retains its result when another chann
   expect(account.readChannelIdentity).toHaveBeenCalledTimes(2);
 });
 
+test("resuming all-team results over Saved keeps the labels of both sets", async () => {
+  const { account } = fixture();
+  const foreign = "v".repeat(26);
+  account.readPostSearchPage.mockResolvedValue({
+    items: [
+      { id: root.id, channelId: foreign, message: "Release note", cards: [] },
+    ],
+    matches: null,
+    isEnd: true,
+    firstInaccessiblePostTime: 0,
+  });
+  account.readChannelIdentity.mockResolvedValue({
+    id: foreign,
+    kind: "O",
+    name: "release",
+    displayName: "Shared releases",
+    teamId: summer,
+    deleteAt: 0,
+  });
+  const first = await search(true);
+  await first.findByText("# Shared releases · Summer");
+  fireEvent.click(first.getByRole("button", { name: "Collapse results" }));
+  fireEvent.click(screen.getByRole("button", { name: "Saved messages" }));
+  const saved = within(
+    await screen.findByRole("complementary", { name: "Saved messages" }),
+  );
+  const savedRow = await saved.findByRole("button", {
+    name: /Saved root preview/,
+  });
+  const previous = savedRow.textContent;
+  fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+  await screen.findByText("# Shared releases · Summer");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse results" }));
+  expect(savedRow.isConnected).toBe(true);
+  expect(savedRow.textContent).toBe(previous);
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
 test("steps between a saved channel post and reply, then Back opens the same selected row without rereading the list", async () => {
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
@@ -4790,6 +5046,10 @@ test.skipIf(!isAndroid)(
 test.skipIf(!isAndroid)(
   "the drawer distinguishes new searches from returning to the same search results",
   async () => {
+    vi.stubGlobal("innerWidth", 390);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     fixture({ collapsed: true });
     const bear = await screen.findByRole("button", { name: "Open channels" });
     const motion = compactScreenMotion();
@@ -4814,10 +5074,15 @@ test.skipIf(!isAndroid)(
     const pane = match.closest("aside");
     expect(pane).toBeInstanceOf(HTMLElement);
     expect(motion).toHaveBeenLastCalledWith(pane, "forward");
-    fireEvent.click(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(motion).toHaveBeenLastCalledWith(pane, "back");
-    fireEvent.click(bear);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    await act(async () => nativeBack?.());
+    expect(pane?.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    const returned = await screen.findByRole("complementary", {
+      name: "Search results",
+    });
+    expect(motion).toHaveBeenLastCalledWith(returned, "back");
+    await act(async () => nativeBack?.());
     await search(false, "second query");
     await waitFor(() => expect(pane?.isConnected).toBe(false));
     const replyMatch = await screen.findByRole("button", {
@@ -4901,22 +5166,23 @@ test.skipIf(!isAndroid)(
 );
 
 test.skipIf(!isAndroid)(
-  "Back dismisses the drawer above Directory search results before leaving the results",
+  "Android Back folds full-screen search to reveal the same Directory",
   async () => {
+    vi.stubGlobal("innerWidth", 390);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
     fixture();
     fireEvent.click(await screen.findByRole("button", { name: /^Team menu,/ }));
     fireEvent.click(screen.getByRole("button", { name: "Channel directory" }));
+    const directory = await screen.findByRole("main", { name: "Directory" });
     const results = await search();
     const match = await results.findByRole("button", {
       name: "Search reply snippet",
     });
-    const bear = screen.getByRole("button", { name: "Open channels" });
-    fireEvent.click(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(bear.getAttribute("aria-expanded")).toBe("false");
-    expect(match.isConnected).toBe(true);
-    expect(document.activeElement).toBe(bear);
-    fireEvent.keyDown(window, { key: "Escape" });
+    expect(directory.isConnected).toBe(true);
+    expect(screen.queryByRole("button", { name: "Open channels" })).toBeNull();
+    await act(async () => nativeBack?.());
     expect(match.isConnected).toBe(false);
     await screen.findByRole("main", { name: "Directory" });
   },
@@ -6051,3 +6317,103 @@ test("a replaced user cannot open a pasted post with an old workspace connection
   expect(account.readPostAnchor).not.toHaveBeenCalled();
   expect(account.selectSidebarChannel).not.toHaveBeenCalled();
 });
+
+test.skipIf(!isAndroid)(
+  "Back folds full-screen results above the open channel drawer",
+  async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 840);
+    fixture();
+    const results = await search();
+    fireEvent.click(
+      await results.findByRole("button", { name: "Collapse results" }),
+    );
+    const bear = screen.getByRole("button", { name: "Open channels" });
+    fireEvent.click(bear);
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /^Back to results/ }));
+    await screen.findByRole("button", { name: "Search root snippet" });
+    await act(async () => nativeBack?.());
+    await screen.findByRole("button", { name: /^Back to results/ });
+    expect(bear.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => nativeBack?.());
+    expect(bear.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test("closing the toolbar editor after resizing returns focus to the visible results", async () => {
+  vi.stubGlobal("innerWidth", 1180);
+  vi.stubGlobal("innerHeight", 840);
+  const { account } = fixture();
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  const trigger = screen.getByRole("button", { name: "Search" });
+  fireEvent.click(trigger);
+  const editor = await screen.findByRole("dialog");
+  vi.stubGlobal("innerWidth", 390);
+  fireEvent.resize(window);
+  expect(trigger.closest("[inert]")).toBeTruthy();
+  fireEvent.click(within(editor).getByRole("button", { name: "Close search" }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      results.getByRole("button", { name: /^Edit search/ }),
+    ),
+  );
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
+test("moving focus from the toolbar into the reading pane folds results and keeps the query", async () => {
+  vi.stubGlobal("innerWidth", 1560);
+  vi.stubGlobal("innerHeight", 900);
+  const { account } = fixture();
+  const results = await search();
+  await results.findByRole("button", { name: "Search root snippet" });
+  const accountButton =
+    document.querySelector<HTMLElement>(".channels-account");
+  const composer = screen.getByRole("textbox", { name: /Message #/ });
+  accountButton?.focus();
+  expect(document.activeElement).toBe(accountButton);
+  await act(async () => composer.focus());
+  expect(document.activeElement).toBe(composer);
+  const resume = screen.getByRole("button", { name: /^Back to results,/ });
+  expect(resume.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(resume);
+  await screen.findByRole("button", { name: "Search root snippet" });
+  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+});
+
+test.each(["Escape", "Collapse"])(
+  "folding via %s cancels a held destination but keeps the result list",
+  async (action) => {
+    const { account } = fixture({});
+    const original = account.readPostAnchor.getMockImplementation();
+    if (!original) throw Error("Missing signed post fixture");
+    let release!: () => void;
+    let request: AbortSignal | undefined;
+    account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+      request = signal;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return original(id, signal);
+    });
+    const panel = await search();
+    const origin = await panel.findByRole("button", {
+      name: "Search root snippet",
+    });
+    fireEvent.click(origin);
+    await waitFor(() => expect(request).toBeDefined());
+    if (action === "Escape") fireEvent.keyDown(origin, { key: "Escape" });
+    else
+      fireEvent.click(panel.getByRole("button", { name: "Collapse results" }));
+    expect(request?.aborted).toBe(true);
+    await act(async () => release());
+    const back = screen.getByRole("button", { name: /^Back to results,/ });
+    fireEvent.click(back);
+    const restored = await screen.findByRole("button", {
+      name: "Search root snippet",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  },
+);
