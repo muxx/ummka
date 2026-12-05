@@ -519,9 +519,13 @@ try {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
-  const load = (theme: string, appPort = address.port) =>
+  const load = (
+    theme: string,
+    appPort = address.port,
+    params: Record<string, string> = {},
+  ) =>
     cdp("Page.navigate", {
-      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?theme=${theme}`,
+      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?${new URLSearchParams({ theme, ...params })}`,
     });
   const checkWideMore = async (input: "pen" | "touch", theme: string) => {
     await viewport(900);
@@ -603,7 +607,7 @@ try {
     );
   };
   const moreDialog = ".post-actions-dialog[open]";
-  const checkZoomedMore = async (label: string) => {
+  const checkZoomedMenu = async (selector: string, label: string) => {
     await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
     await waitFor(
       () =>
@@ -620,50 +624,45 @@ try {
             menu.right <= right - 7 &&
             menu.bottom <= bottom - 7
           );
-        }, moreDialog),
-      `${label} More fits the visual viewport at 4×`,
+        }, selector),
+      `${label} fits the visual viewport at 4×`,
     );
     const scrolled = await evaluate((selector) => {
       const menu = document.querySelector(selector);
       const close = menu?.querySelector(
-        '.post-actions-heading button[aria-label="Close"]',
+        ".anchored-menu__heading > button:last-of-type",
       );
-      const lastAction = menu?.querySelector(
-        ".post-actions-options > button:last-of-type",
-      );
-      const scrollArea = menu?.querySelector(".modal-scroll");
+      const scrollArea = menu?.querySelector(".anchored-menu__actions");
+      const lastAction =
+        scrollArea && [...scrollArea.querySelectorAll("button")].at(-1);
       if (!menu || !close || !lastAction || !scrollArea) return null;
-      const topBeforeScroll = lastAction.getBoundingClientRect().top;
       lastAction.scrollIntoView({ block: "end" });
       const bounds = menu.getBoundingClientRect();
-      const action = lastAction.getBoundingClientRect();
-      const scrollBounds = scrollArea.getBoundingClientRect();
       const button = close.getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        button.left + button.width / 2,
-        button.top + button.height / 2,
-      );
+      const receivesInput = (element: Element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(
+          document.elementFromPoint(x + width / 2, y + height / 2),
+        );
+      };
       return {
         fitsWidth: scrollArea.scrollWidth <= scrollArea.clientWidth + 1,
-        lastActionVisible:
-          scrollArea.scrollTop > 0 &&
-          action.top < topBeforeScroll &&
-          action.top >= scrollBounds.top &&
-          action.bottom <= scrollBounds.bottom + 1,
+        lastActionReachable:
+          scrollArea.scrollTop > 0 && receivesInput(lastAction),
         closeReachable:
           button.top >= bounds.top &&
           button.left >= bounds.left &&
           button.right <= bounds.right &&
           button.bottom <= bounds.bottom &&
-          close.contains(hit),
+          receivesInput(close),
       };
-    }, moreDialog);
+    }, selector);
     assert.deepEqual(
       scrolled,
-      { fitsWidth: true, lastActionVisible: true, closeReachable: true },
-      `${label} More scrolls to the last action with Close reachable at 4×`,
+      { fitsWidth: true, lastActionReachable: true, closeReachable: true },
+      `${label} scrolls to the last action with Close reachable at 4×`,
     );
-    console.log(`${label} More: actions scroll and Close stays visible at 4×`);
+    console.log(`${label}: actions scroll and Close stays visible at 4×`);
   };
   const away = { x: 1170, y: 1 };
   for (const [theme, { ink, canvas, row, own, alpha }] of Object.entries(
@@ -857,13 +856,14 @@ try {
       ["mouse", 400, 450],
       ["touch", 650, 750],
       ["touch", 400, 450],
+      ["touch", 900, 450],
     ] as const) {
       await viewport(900, 1000, true);
       await cdp("Emulation.setTouchEmulationEnabled", {
         enabled: input === "touch",
         maxTouchPoints: 1,
       });
-      await load("light");
+      await load("light", address.port, { longAuthor: "1" });
       const source = tool(channel, ".timeline-post-actions");
       if (input === "mouse") {
         const message = await waitFor(() => point(`${channel} p`), "message");
@@ -879,7 +879,37 @@ try {
       }
       await waitFor(() => point(moreDialog), "desktop More");
       await viewport(width, height, true);
-      await checkZoomedMore(`Desktop ${input} at ${width} × ${height}`);
+      await checkZoomedMenu(
+        moreDialog,
+        `Desktop More with ${input} at ${width} × ${height}`,
+      );
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    }
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    for (const [menu, openerSelector, menuSelector] of [
+      [
+        "category",
+        "#category-menu-trigger",
+        "dialog.sidebar-action-menu[open]",
+      ],
+      [
+        "channel",
+        ".collection-channel-trigger",
+        "div.collection-channel-popover",
+      ],
+      ["bookmark", ".channel-bookmark-row", "dialog.bookmark-actions[open]"],
+    ] as const) {
+      await viewport(900, 1000, true);
+      await load("light", address.port, { menu });
+      const opener = await waitFor(
+        () => point(openerSelector),
+        `${menu} menu opener`,
+      );
+      await button(opener, "mousePressed");
+      await button(opener, "mouseReleased");
+      await waitFor(() => point(menuSelector), `${menu} menu`);
+      await viewport(400, 450, true);
+      await checkZoomedMenu(menuSelector, `Desktop ${menu} menu at 400 × 450`);
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", {
@@ -898,7 +928,7 @@ try {
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
     await waitFor(() => point(dialog), "Android More");
     await viewport(900, 750, true);
-    await checkZoomedMore("Android");
+    await checkZoomedMenu(dialog, "Android More");
     await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     await viewport(390, 800, true);
     await waitFor(

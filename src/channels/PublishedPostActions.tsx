@@ -421,7 +421,7 @@ function ActionDialog({
       presentation="actions"
       ref={dialog}
       id={`${anchor.id}-menu`}
-      className="post-actions-dialog modal-layout"
+      className="post-actions-dialog modal-layout anchored-menu"
       aria-labelledby={title}
       onKeyDown={guardButtonActivation}
       onCancel={(event) => {
@@ -431,14 +431,14 @@ function ActionDialog({
       onPointerMove={rememberPointer}
       onPointerDown={rememberPointer}
     >
-      <header className="post-actions-heading">
+      <header className="post-actions-heading anchored-menu__heading">
         <span
           aria-hidden="true"
-          className="timeline-avatar post-actions-avatar"
+          className="timeline-avatar post-actions-avatar anchored-menu__mark"
         >
           {avatar}
         </span>
-        <div>
+        <div className="anchored-menu__title">
           <h2 id={title}>{text.actions}</h2>
           <small>
             {author}
@@ -453,7 +453,10 @@ function ActionDialog({
             )}
           </small>
           {excerpt && (
-            <p className="post-actions-excerpt" dir="auto">
+            <p
+              className="post-actions-excerpt anchored-menu__preview"
+              dir="auto"
+            >
               {excerpt}
             </p>
           )}
@@ -473,7 +476,7 @@ function ActionDialog({
           </svg>
         </button>
       </header>
-      <div className="modal-scroll">
+      <div className="modal-scroll anchored-menu__actions">
         <PostReactionToolbar
           post={reactionPost}
           surface={surface}

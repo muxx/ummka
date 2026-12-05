@@ -65,6 +65,7 @@ test("keeps a menu aligned and within the visual viewport as its anchor or size 
   expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe(
     "184px",
   );
+  expect(menu.hasAttribute("data-anchored-menu-compact")).toBe(true);
   expect(placement()).toEqual(["92px", "266px"]);
   viewport.offsetLeft = 170;
   viewport.dispatchEvent(new Event("scroll"));
@@ -79,19 +80,25 @@ test("keeps a menu aligned and within the visual viewport as its anchor or size 
 });
 
 test("lets the mobile sheet styles take over when a viewport resize changes presentation", () => {
-  const { menu, element, placement } = fixture();
+  const { menu, element, viewport, placement } = fixture();
   element.getBoundingClientRect = () => new DOMRect(110, 140, 30, 20);
   let sheet = false;
   const stop = observeAnchoredMenu(menu, () => ({ element, align: "left" }), {
     actionSheet: () => sheet,
   });
   expect(placement()).toEqual(["110px", "164px"]);
+  expect(menu.hasAttribute("data-anchored-menu-compact")).toBe(false);
+  viewport.height = 140;
+  viewport.dispatchEvent(new Event("resize"));
+  expect(menu.hasAttribute("data-anchored-menu-compact")).toBe(true);
   sheet = true;
   window.dispatchEvent(new Event("resize"));
   expect(placement()).toEqual(["", ""]);
   expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe("");
   expect(menu.style.getPropertyValue("--anchored-menu-max-height")).toBe("");
+  expect(menu.hasAttribute("data-anchored-menu-compact")).toBe(false);
   sheet = false;
+  viewport.height = 300;
   window.dispatchEvent(new Event("resize"));
   expect(placement()).toEqual(["110px", "164px"]);
   expect(menu.style.getPropertyValue("--anchored-menu-max-width")).toBe(

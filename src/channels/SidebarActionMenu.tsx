@@ -165,7 +165,7 @@ export function SidebarActionMenu({
         )
           lastFocused.current = event.target;
       }}
-      className="collection-channel-popover sidebar-favorite-menu sidebar-action-menu"
+      className="collection-channel-popover sidebar-favorite-menu sidebar-action-menu anchored-menu"
       onCancel={(event) => {
         event.preventDefault();
         cancel();
@@ -197,7 +197,7 @@ export function SidebarActionMenu({
       }}
       onBackdropDismiss={close}
     >
-      <header>
+      <header className="anchored-menu__heading">
         {back ? (
           <button
             type="button"
@@ -210,16 +210,18 @@ export function SidebarActionMenu({
             <SidebarActionIcon name="back" />
           </button>
         ) : (
-          (mark ?? (
-            <SidebarActionIcon
-              name={icon}
-              className={
-                icon === "folder" ? "collection-sheet-mark" : undefined
-              }
-            />
-          ))
+          <span className="sidebar-action-menu__mark anchored-menu__mark">
+            {mark ?? (
+              <SidebarActionIcon
+                name={icon}
+                className={
+                  icon === "folder" ? "collection-sheet-mark" : undefined
+                }
+              />
+            )}
+          </span>
         )}
-        <div className="sidebar-action-menu__heading">
+        <div className="sidebar-action-menu__heading anchored-menu__title">
           <h2>{title}</h2>
           {subtitle && <small>{subtitle}</small>}
         </div>
@@ -245,13 +247,15 @@ export function SidebarActionMenu({
           </svg>
         </button>
       </header>
-      <fieldset
-        className="collection-channel-actions"
-        disabled={busy}
-        inert={busy || undefined}
-      >
-        {children}
-      </fieldset>
+      <div className="modal-scroll anchored-menu__actions">
+        <fieldset
+          className="collection-channel-actions"
+          disabled={busy}
+          inert={busy || undefined}
+        >
+          {children}
+        </fieldset>
+      </div>
     </WindowDialog>
   );
 }

@@ -320,10 +320,6 @@
   padding-block: 15px 9px;
   padding-inline: 18px;
 }
-.post-actions-heading:has(time) > div {
-  flex: 1;
-  min-inline-size: 0;
-}
 .post-actions-heading:has(time) h2 {
   line-height: 1.35;
 }

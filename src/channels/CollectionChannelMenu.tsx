@@ -359,7 +359,9 @@ export function CollectionChannelMenu({
       role="menu"
       aria-label={text.menu}
       className={
-        compact ? "collection-sheet-actions" : "collection-channel-actions"
+        compact
+          ? "collection-sheet-actions"
+          : "collection-channel-actions anchored-menu__actions"
       }
       onKeyDown={(event) => {
         const key = event.key;
@@ -474,9 +476,19 @@ export function CollectionChannelMenu({
     </div>
   );
   const menuHeader = (
-    <header>
-      {!quick && <SheetIcon className="collection-sheet-mark" name={mark} />}
-      <h2 id={`${id}-heading`}>{title}</h2>
+    <header className={showDialog ? undefined : "anchored-menu__heading"}>
+      {!quick && (
+        <SheetIcon
+          className="collection-sheet-mark anchored-menu__mark"
+          name={mark}
+        />
+      )}
+      <h2
+        className={showDialog ? undefined : "anchored-menu__title"}
+        id={`${id}-heading`}
+      >
+        {title}
+      </h2>
       <button
         type="button"
         className="channels-icon-action"
@@ -590,7 +602,7 @@ export function CollectionChannelMenu({
           {quick ? quickActions() : menu}
         </WindowDialog>
       ) : open ? (
-        <div ref={popover} className="collection-channel-popover">
+        <div ref={popover} className="collection-channel-popover anchored-menu">
           {menuHeader}
           {menu}
         </div>

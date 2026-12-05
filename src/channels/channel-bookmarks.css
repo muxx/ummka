@@ -83,12 +83,10 @@
   background: var(--surface);
 }
 .bookmark-actions h2 {
-  flex: 1;
   margin: 0;
   font-size: 0.8rem;
   line-height: 1.35;
   letter-spacing: -0.026em;
-  overflow-wrap: anywhere;
 }
 .bookmark-actions .modal-scroll {
   padding: 4px 5px 5px;

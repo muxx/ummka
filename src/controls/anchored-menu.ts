@@ -1,3 +1,5 @@
+import "./anchored-menu.css";
+
 type MenuAnchor = {
   element: HTMLElement;
   align: "left" | "right";
@@ -5,6 +7,7 @@ type MenuAnchor = {
 
 const edge = 8;
 const gap = 4;
+const compactAttribute = "data-anchored-menu-compact";
 
 export function observeAnchoredMenu(
   menu: HTMLElement,
@@ -21,6 +24,7 @@ export function observeAnchoredMenu(
       menu.style.removeProperty("top");
       menu.style.removeProperty("--anchored-menu-max-width");
       menu.style.removeProperty("--anchored-menu-max-height");
+      menu.removeAttribute(compactAttribute);
       return;
     }
     const anchor = getAnchor();
@@ -32,14 +36,11 @@ export function observeAnchoredMenu(
     const availableHeight = viewport?.height ?? window.innerHeight;
     const right = left + availableWidth;
     const bottom = top + availableHeight;
-    menu.style.setProperty(
-      "--anchored-menu-max-width",
-      `${Math.max(0, availableWidth - 2 * edge)}px`,
-    );
-    menu.style.setProperty(
-      "--anchored-menu-max-height",
-      `${Math.max(0, availableHeight - 2 * edge)}px`,
-    );
+    const maxWidth = Math.max(0, availableWidth - 2 * edge);
+    const maxHeight = Math.max(0, availableHeight - 2 * edge);
+    menu.style.setProperty("--anchored-menu-max-width", `${maxWidth}px`);
+    menu.style.setProperty("--anchored-menu-max-height", `${maxHeight}px`);
+    menu.toggleAttribute(compactAttribute, maxWidth <= 200 || maxHeight <= 144);
     const { width, height } = menu.getBoundingClientRect();
     const below = bottom - rect.bottom;
     const y =

@@ -175,7 +175,7 @@ function BookmarkActions({
     <WindowDialog
       presentation="actions"
       ref={dialog}
-      className="bookmark-actions modal-layout"
+      className="bookmark-actions modal-layout anchored-menu"
       data-bookmark-menu={owner.dataset.bookmarkId}
       aria-labelledby={id}
       onFocus={(event) => {
@@ -186,8 +186,10 @@ function BookmarkActions({
         dismiss();
       }}
     >
-      <header>
-        <h2 id={id}>{title}</h2>
+      <header className="anchored-menu__heading">
+        <h2 className="anchored-menu__title" id={id}>
+          {title}
+        </h2>
         <button
           type="button"
           className="bookmark-dismiss"
@@ -197,7 +199,7 @@ function BookmarkActions({
           <BookmarkIcon kind="close" />
         </button>
       </header>
-      <div className="modal-scroll">
+      <div className="modal-scroll anchored-menu__actions">
         {actions.map(({ label, icon, run }) => (
           <button
             key={icon}
