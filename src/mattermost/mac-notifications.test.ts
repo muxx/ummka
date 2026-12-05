@@ -1,16 +1,13 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { AccountEventSource } from "./account-event-connections.ts";
-import { listInstallations } from "./installation-registry.ts";
 import { macNotifications } from "./mac-notifications.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
-vi.mock("./installation-registry.ts", () => ({ listInstallations: vi.fn() }));
-beforeEach(() => vi.mocked(listInstallations).mockResolvedValue([]));
 afterEach(() => vi.resetAllMocks());
 
 test("a background server updates the Dock, clicks carry its account, and a retired login contributes nothing", async () => {
@@ -19,10 +16,10 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     setBadgeLabel: badge,
   } as unknown as ReturnType<typeof getCurrentWindow>);
   const show = vi.fn();
-  const lookup = vi.fn<(server: string) => Promise<string | null>>();
+  const lookup = vi.fn<(rid: number) => Promise<boolean>>();
   vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "get_current_account_id")
-      return (await lookup((args as { serverUrl: string }).serverUrl)) as never;
+    if (name === "mac_has_other_login")
+      return (await lookup((args as { rid: number }).rid)) as never;
     if (name === "delivered_mac_posts") return [] as never;
     if (name === "post_mac_notification") await show(args);
     return true as never;
@@ -58,10 +55,6 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const north = account("https://north.test", 1, "Север"),
     south = account("https://south.test/chat", 2, "Mattermost");
-  vi.mocked(listInstallations).mockResolvedValue([
-    north.login.serverUrl,
-    south.login.serverUrl,
-  ]);
   a.listener.opened(north.login);
   expect(north.connection.readDesktopUnread).not.toHaveBeenCalled();
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
@@ -84,14 +77,14 @@ test("a background server updates the Dock, clicks carry its account, and a reti
           failLookup = reject;
         }),
     )
-    .mockResolvedValue("u");
+    .mockResolvedValue(true);
   a.listener.notice(
     north.login,
     { kind: "posts", changes: [{ ...post, postId: "startup" }] },
     north.owner.signal,
   );
   await vi.waitFor(() =>
-    expect(lookup).toHaveBeenCalledWith(south.login.serverUrl),
+    expect(lookup).toHaveBeenCalledWith(north.connection.rid),
   );
   expect(show).not.toHaveBeenCalled();
   failLookup("credential_storage_unavailable");
@@ -163,7 +156,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     }),
   );
   // Logout has removed the saved identity while the second observer still exists.
-  let confirmSignOut!: (id: null) => void;
+  let confirmSignOut!: (multiple: boolean) => void;
   lookup.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -186,7 +179,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   finishWrite();
   await vi.waitFor(() => expect(confirmSignOut).toBeTypeOf("function"));
   expect(show).toHaveBeenCalledTimes(2);
-  confirmSignOut(null);
+  confirmSignOut(false);
   await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
   expect(show).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -209,7 +202,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   a.windowFocused();
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   // A slow identity read for the next banner must leave existing North cards removable.
-  let finishLookup!: (id: null) => void;
+  let finishLookup!: (multiple: boolean) => void;
   lookup.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -244,7 +237,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
       filter: { server: north.login.serverUrl, user: "u" },
     }),
   );
-  finishLookup(null);
+  finishLookup(false);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(show).toHaveBeenCalledTimes(3);
 });

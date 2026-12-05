@@ -18,7 +18,6 @@ import type {
 } from "./account-event-connections.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
-import { listInstallations } from "./installation-registry.ts";
 import { getCurrentAccountId } from "./native-rest.ts";
 import { missingThreadMembership } from "./thread-read-coordination.ts";
 
@@ -61,22 +60,16 @@ type UpdateCenter = <T>(
 ) => Promise<T>;
 
 async function macBannerTitle(
-  serverUrl: string,
+  account: AccountEventSource,
   title: string,
   siteName: string,
 ) {
-  // A socket may still be opening, or still be visible after sign-out.
-  // Read only the saved identity of other registered installations, never their tokens.
-  async function singleLogin() {
-    for (const other of await listInstallations()) {
-      if (other !== serverUrl && (await getCurrentAccountId(other)))
-        return false;
-    }
-    return true;
-  }
-  if (await singleLogin().catch(() => false)) return title;
+  const multiple = await invoke<boolean>("mac_has_other_login", {
+    rid: account.connection.rid,
+  }).catch(() => true);
+  if (!multiple) return title;
   const name = siteName?.trim();
-  const server = new URL(serverUrl);
+  const server = new URL(account.serverUrl);
   const label =
     name && name.toLowerCase() !== "mattermost"
       ? name
@@ -333,7 +326,7 @@ function observeAccount(
           async () => {
             signal.throwIfAborted();
             title = await macBannerTitle(
-              account.serverUrl,
+              account,
               content.title,
               content.siteName,
             );
