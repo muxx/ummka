@@ -370,8 +370,8 @@ export function accountEventConnections(listener: AccountEventListener) {
     raw?: Connection;
   };
   const entries = new Map<string, Entry>();
-  // Saved logins outlive connection attempts and temporary transport failures.
-  const signedInServers = new Set<string>();
+  // Omit the server label only when the other installations are confirmed signed out.
+  const possibleLogins = new Set<string>();
   const credentialReads = new Map<string, Promise<string | null>>();
   let membershipUpdate: Promise<void> | undefined;
   let wake: (() => void) | undefined;
@@ -380,10 +380,10 @@ export function accountEventConnections(listener: AccountEventListener) {
     wake = undefined;
     membershipUpdate = undefined;
   }
-  // A banner can pick its title as soon as two logins are known or all local reads settle.
+  // A banner needs at most two possible sources. REST connections can open independently.
   function loginCount() {
-    if (signedInServers.size > 1 || !credentialReads.size)
-      return signedInServers.size;
+    if (possibleLogins.size > 1 || !credentialReads.size)
+      return possibleLogins.size;
     membershipUpdate ??= new Promise<void>((resolve) => {
       wake = resolve;
     });
@@ -392,15 +392,14 @@ export function accountEventConnections(listener: AccountEventListener) {
   async function readLogin(server: string) {
     const read = getCurrentAccountId(server);
     credentialReads.set(server, read);
+    let user: string | null | undefined;
     try {
-      const user = await read;
-      if (credentialReads.get(server) === read) {
-        if (user) signedInServers.add(server);
-        else signedInServers.delete(server);
-      }
+      user = await read;
       return user;
     } finally {
       if (credentialReads.get(server) === read) {
+        if (user === null) possibleLogins.delete(server);
+        else possibleLogins.add(server);
         credentialReads.delete(server);
         changed();
       }
@@ -415,8 +414,6 @@ export function accountEventConnections(listener: AccountEventListener) {
   function remove(serverUrl: string, entry: Entry, removed = true) {
     if (entries.get(serverUrl) !== entry) return;
     entries.delete(serverUrl);
-    if (removed) signedInServers.delete(serverUrl);
-    changed();
     entry.owner.abort();
     listener.closed(serverUrl, entry.userId, removed);
     if (entry.leases === 0 && entry.raw)
@@ -430,7 +427,7 @@ export function accountEventConnections(listener: AccountEventListener) {
     const existing = entries.get(serverUrl);
     if (existing?.userId === userId) return existing;
     if (existing) remove(serverUrl, existing);
-    signedInServers.add(serverUrl);
+    possibleLogins.add(serverUrl);
     changed();
     const owner = new AbortController();
     const ready = openAccountRestConnection(serverUrl, userId)
@@ -504,7 +501,7 @@ export function accountEventConnections(listener: AccountEventListener) {
     signedOut(serverUrl: string) {
       background.get(serverUrl)?.lookup.abort();
       background.delete(serverUrl);
-      signedInServers.delete(serverUrl);
+      possibleLogins.delete(serverUrl);
       credentialReads.delete(serverUrl);
       changed();
       const entry = entries.get(serverUrl);
@@ -516,8 +513,8 @@ export function accountEventConnections(listener: AccountEventListener) {
       discovery.abort();
       discovery = new AbortController();
       background.clear();
-      for (const server of signedInServers)
-        if (!servers.includes(server)) signedInServers.delete(server);
+      for (const server of possibleLogins)
+        if (!servers.includes(server)) possibleLogins.delete(server);
       for (const [server, entry] of entries)
         if (!servers.includes(server)) remove(server, entry);
       for (const server of servers) {
@@ -582,7 +579,7 @@ export function accountEventConnections(listener: AccountEventListener) {
       }
     },
     close() {
-      signedInServers.clear();
+      possibleLogins.clear();
       credentialReads.clear();
       changed();
       discovery.abort();

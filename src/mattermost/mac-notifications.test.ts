@@ -67,11 +67,17 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   const pending = new Promise<void>((resolve) => {
     ready = resolve;
   });
+  let failLookup!: (error: string) => void;
   let found!: (id: string) => void;
-  const credentials = new Promise<string>((resolve) => {
+  const firstLookup = new Promise<string>((_, reject) => {
+    failLookup = reject;
+  });
+  const retryLookup = new Promise<string>((resolve) => {
     found = resolve;
   });
-  vi.spyOn(nativeRest, "getCurrentAccountId").mockReturnValue(credentials);
+  vi.spyOn(nativeRest, "getCurrentAccountId")
+    .mockReturnValueOnce(firstLookup)
+    .mockReturnValue(retryLookup);
   const open = vi
     .spyOn(nativeRest, "openAccountRestConnection")
     .mockImplementation(async (server) => {
@@ -109,10 +115,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     expect(north.connection.prepareDesktopPost).toHaveBeenCalledOnce(),
   );
   expect(show).not.toHaveBeenCalled();
-  found("u");
-  await vi.waitFor(() =>
-    expect(open).toHaveBeenCalledWith(south.login.serverUrl, "u"),
-  );
+  failLookup("credential_storage_unavailable");
   await vi.waitFor(() =>
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -121,6 +124,15 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     ),
   );
   expect(south.connection.readDesktopUnread).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalledWith(south.login.serverUrl, "u");
+  window.dispatchEvent(new Event("online"));
+  await vi.waitFor(() =>
+    expect(nativeRest.getCurrentAccountId).toHaveBeenCalledTimes(2),
+  );
+  found("u");
+  await vi.waitFor(() =>
+    expect(open).toHaveBeenCalledWith(south.login.serverUrl, "u"),
+  );
   show.mockClear();
   ready();
   const reading = vi.fn(() => true);
