@@ -38,9 +38,11 @@ pub(super) async fn pick_media<R: Runtime>(
     window: &WebviewWindow<R>,
     owner: &CancellationToken,
     media: Media,
+    slots: usize,
 ) -> Result<Vec<PickedDocument>, PresentationError> {
     match media {
-        Media::Gallery { limit } => {
+        Media::Gallery => {
+            let limit = u8::try_from(slots).map_err(|_| PresentationError::Unavailable)?;
             let mode = if limit == 1 {
                 SelectionMode::One
             } else {

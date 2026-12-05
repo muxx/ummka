@@ -1070,13 +1070,7 @@ function DraftField({
                       attachments &&
                       upload?.kind === "allowed" &&
                       !files?.denied
-                        ? (kind) =>
-                            chooseFiles({
-                              media:
-                                kind === "camera"
-                                  ? { kind }
-                                  : { kind, limit: 10 - visibleFiles.length },
-                            })
+                        ? (kind) => chooseFiles({ media: { kind } })
                         : undefined,
                   }
                 : undefined

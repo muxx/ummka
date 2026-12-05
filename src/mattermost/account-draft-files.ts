@@ -13,7 +13,7 @@ type UploadPolicy =
 export type ComposerFileSource =
   | string
   | { images: File[] }
-  | { media: { kind: "camera" } | { kind: "gallery"; limit: number } };
+  | { media: { kind: "camera" | "gallery" } };
 
 type Document = { name: string; size: string | null; mimeType: string | null };
 type Failure = {
@@ -44,7 +44,7 @@ type DraftFile = {
 };
 type Selection =
   | { kind: "added"; file: DraftFile }
-  | { kind: "unavailable" }
+  | { kind: "unavailable" | "full" }
   | { kind: "empty" | "tooLarge" | "limitReached"; document: Document };
 type Snapshot = {
   files: DraftFile[];

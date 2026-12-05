@@ -37,7 +37,7 @@ pub enum PickedDocument {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Media {
     Camera,
-    Gallery { limit: u8 },
+    Gallery,
 }
 impl PickedDocument {
     pub async fn into_source(self) -> Result<Arc<SelectedDocument>, DocumentUnavailable> {
@@ -97,15 +97,14 @@ pub(crate) async fn pick_for_draft_files<R: Runtime>(
     window: &WebviewWindow<R>,
     owner: &CancellationToken,
     media: Option<Media>,
+    slots: usize,
 ) -> Result<Vec<PickedDocument>, PresentationError> {
     if let Some(media) = media {
-        if matches!(media, Media::Gallery { limit } if !(1..=10).contains(&limit)) {
-            return Err(PresentationError::Unavailable);
-        }
         #[cfg(target_os = "android")]
-        return platform::pick_media(window, owner, media).await;
+        return platform::pick_media(window, owner, media, slots).await;
         #[cfg(not(target_os = "android"))]
         {
+            let _ = (media, slots);
             return Err(PresentationError::Unsupported);
         }
     }
