@@ -2606,3 +2606,63 @@ test.each(["Run anyway", "Cancel"])(
     expect(props.sendContext.resolveAttempt).not.toHaveBeenCalled();
   },
 );
+
+test.each(["reaction", "unconfirmed"] as const)(
+  "a %s result stays visible if reading the draft fails in older history",
+  async (kind) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.route.mockResolvedValue(
+      kind === "reaction"
+        ? { kind: "reaction", action: "add", emoji: "eyes" }
+        : { kind: "command" },
+    );
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      connection.readDraft.mockRejectedValueOnce("history_storage_unavailable");
+      if (kind === "reaction")
+        return {
+          kind: "reaction",
+          emoji: "eyes",
+          answer: { kind: "applied", action: "add" },
+        };
+      rows.set("A/", {
+        message: "/deploy",
+        revision: "attempt",
+        commandPending: true,
+      });
+      return {
+        kind: "command",
+        answer: { kind: "unconfirmed", attemptRevision: "attempt" },
+      };
+    });
+    render(<DraftComposer {...props} historical />);
+    const input = await field();
+    fireEvent.change(input, {
+      target: { value: kind === "reaction" ? "+:eyes:" : "/deploy" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: kind === "reaction" ? /reaction|send/i : "Run command",
+      }),
+    );
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await history.findByText("Couldn’t read the saved draft on this device.");
+    expect(
+      history.getByText(
+        kind === "reaction" ? /Added/ : /command may have run/i,
+      ),
+    ).toBeTruthy();
+    if (kind === "unconfirmed") {
+      expect(history.queryByRole("button", { name: "Run again" })).toBeNull();
+      fireEvent(window, new Event("focus"));
+      await history.findByRole("button", { name: "Run again" });
+    }
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);

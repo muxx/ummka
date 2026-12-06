@@ -22,7 +22,7 @@ export type PrivateNotice = {
   dismiss?: () => void;
   controls?: ReactNode;
   focus: { button?: string };
-  attemptRevision?: string;
+  group?: string | symbol;
 };
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
@@ -37,7 +37,7 @@ export function privateMessages() {
       place: DraftLocation,
       text: string,
       dismissible = false,
-      attemptRevision?: string,
+      group?: string | symbol,
     ) {
       const room = key(place);
       const noticeId = ++id;
@@ -58,7 +58,7 @@ export function privateMessages() {
           at: Date.now(),
           focus: {},
           text,
-          attemptRevision,
+          group,
           ...(dismissible && { dismiss: remove }),
         },
       ]);
@@ -131,9 +131,8 @@ export function usePrivateMessageWindow(
     (notice) =>
       notice === fresh ||
       notice === active ||
-      (notice.attemptRevision !== undefined &&
-        (notice.attemptRevision === fresh?.attemptRevision ||
-          notice.attemptRevision === active?.attemptRevision)),
+      (notice.group !== undefined &&
+        (notice.group === fresh?.group || notice.group === active?.group)),
   );
   return {
     feed: liveFeed

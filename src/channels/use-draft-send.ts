@@ -182,8 +182,7 @@ export function useDraftSend(
           signal,
         );
         if (!signal.aborted) {
-          present(answer);
-          await refreshAfter(answer, signal);
+          await presentAndRefresh(answer, signal);
         }
         return;
       }
@@ -211,40 +210,31 @@ export function useDraftSend(
       if (!action.confirmPost) finish(controller);
     }
   }
-  function present(feedback: ActionFeedback) {
-    if (feedback.kind === "command") {
-      const answer = feedback.answer;
-      if (answer.kind !== "attemptNotSaved") setFeedback(feedback);
-      if (
-        answer.kind === "unconfirmed" ||
-        (answer.kind === "conflict" && answer.draft.commandPending)
-      ) {
-        announce?.(draftActionFeedback(feedback, language));
-        return;
-      }
-      if (
-        answer.kind === "answered" &&
+  async function presentAndRefresh(
+    feedback: ActionFeedback,
+    signal: AbortSignal,
+  ) {
+    const answer = feedback.kind === "command" ? feedback.answer : undefined;
+    if (answer && answer.kind !== "attemptNotSaved") setFeedback(feedback);
+    const group =
+      answer?.kind === "answered" || answer?.kind === "unconfirmed"
+        ? answer.attemptRevision
+        : answer?.kind === "attemptNotSaved"
+          ? answer.revision
+          : answer?.kind === "conflict" && answer.draft.commandPending
+            ? (answer.draft.revision ?? Symbol())
+            : Symbol();
+    const inDraftRow =
+      answer?.kind === "unconfirmed" ||
+      (answer?.kind === "conflict" && answer.draft.commandPending) ||
+      (answer?.kind === "answered" &&
         answer.result.kind === "unknownCommand" &&
-        answer.settlement === "saved"
-      ) {
-        announce?.(draftActionFeedback(feedback, language));
-        return;
-      }
+        answer.settlement === "saved");
+    const result = draftActionFeedback(feedback, language);
+    if (result) {
+      if (!inDraftRow) personal?.add(editor.location, result, true, group);
+      announce?.(result);
     }
-    const text = draftActionFeedback(feedback, language);
-    if (text) {
-      const answer = feedback.kind === "command" ? feedback.answer : undefined;
-      const attempt =
-        answer?.kind === "answered"
-          ? answer.attemptRevision
-          : answer?.kind === "attemptNotSaved"
-            ? answer.revision
-            : undefined;
-      personal?.add(editor.location, text, true, attempt);
-      announce?.(text);
-    }
-  }
-  async function refreshAfter(feedback: ActionFeedback, signal: AbortSignal) {
     try {
       await editor.refresh();
     } catch (error) {
@@ -254,24 +244,13 @@ export function useDraftSend(
         sessionIssue(issue);
         return;
       }
-      const answer = feedback.kind === "command" ? feedback.answer : null;
-      const known = answer?.kind === "answered";
-      const message = known
-        ? draftCopy[language].answeredDraftReadFailed
-        : draftCopy[language].draftReadFailed;
-      const text =
-        known &&
-        answer.result.kind === "unknownCommand" &&
-        answer.settlement === "saved"
-          ? draftCopy[language].unknownCommand + "\n\n" + message
-          : message;
-      personal?.add(
-        editor.location,
-        text,
-        true,
-        known ? answer.attemptRevision : undefined,
-      );
-      announce?.(message);
+      const problem =
+        answer?.kind === "answered"
+          ? draftCopy[language].answeredDraftReadFailed
+          : draftCopy[language].draftReadFailed;
+      const text = inDraftRow && result ? result + "\n\n" + problem : problem;
+      personal?.add(editor.location, text, true, group);
+      announce?.(text);
     }
   }
   async function resolveAttempt(
@@ -306,7 +285,6 @@ export function useDraftSend(
         action,
       );
       if (!signal.aborted) {
-        present(result);
         if (
           result.kind === "command" &&
           result.answer.kind === "answered" &&
@@ -314,7 +292,7 @@ export function useDraftSend(
         )
           sessionIssue("unauthorized");
       }
-      if (!signal.aborted) await refreshAfter(result, signal);
+      if (!signal.aborted) await presentAndRefresh(result, signal);
       if (!signal.aborted) focus();
     } catch (error) {
       if (!signal.aborted) {
