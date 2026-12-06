@@ -26,6 +26,7 @@ function Pane({
         <article>
           <div data-quote-version="1">
             <strong>{thread ? "thread text" : "channel text"}</strong>
+            <a href="#release">release plan</a>
             <pre>
               <code>short</code>
             </pre>
@@ -223,4 +224,40 @@ test("tabbing backwards out of a mouse selection releases its keyboard shortcuts
   expect(fireEvent.keyDown(before, { key: "Tab" })).toBe(true);
   expect(fireEvent.keyDown(before, { key: "Escape" })).toBe(true);
   expect(document.activeElement).toBe(before);
+});
+
+test("cancels native text dragging only during a link-label selection", () => {
+  mockLayout();
+  render(<Pane insert={vi.fn()} />);
+  const link = screen.getByRole("link", { name: "release plan" });
+  const point = document.createRange();
+  point.selectNodeContents(link);
+  const original = Object.getOwnPropertyDescriptor(
+    document,
+    "caretRangeFromPoint",
+  );
+  Object.defineProperty(document, "caretRangeFromPoint", {
+    configurable: true,
+    value: () => point,
+  });
+  const mouse = { pointerType: "mouse", isPrimary: true, button: 0 };
+  try {
+    fireEvent.pointerDown(link, { ...mouse, clientX: 10, clientY: 10 });
+    expect(fireEvent.dragStart(link)).toBe(true);
+    fireEvent.pointerMove(link, {
+      ...mouse,
+      buttons: 1,
+      clientX: 16,
+      clientY: 10,
+    });
+    expect(fireEvent.dragStart(link)).toBe(false);
+    fireEvent.pointerUp(link, mouse);
+    expect(fireEvent.dragStart(link)).toBe(true);
+    fireEvent.pointerDown(link, mouse);
+    expect(fireEvent.click(link, { detail: 1 })).toBe(true);
+  } finally {
+    if (original)
+      Object.defineProperty(document, "caretRangeFromPoint", original);
+    else Reflect.deleteProperty(document, "caretRangeFromPoint");
+  }
 });

@@ -236,6 +236,14 @@ export function SelectionReply({
       options,
     );
     document.addEventListener(
+      "dragstart",
+      (event) => {
+        // Chromium can start dragging the text selected by the first pointermove.
+        if (link?.start) event.preventDefault();
+      },
+      options,
+    );
+    document.addEventListener(
       "click",
       (event) => {
         if (draggedLink && event.detail) {
