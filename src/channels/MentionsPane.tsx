@@ -273,7 +273,10 @@ export function MentionsPane({
                 <MentionExcerpt message={post.message} cards={post.cards} />
               </span>
               {post.createAt !== undefined && (
-                <time dateTime={new Date(post.createAt).toISOString()}>
+                <time
+                  data-post-timestamp=""
+                  dateTime={new Date(post.createAt).toISOString()}
+                >
                   {date.format(post.createAt)}
                 </time>
               )}

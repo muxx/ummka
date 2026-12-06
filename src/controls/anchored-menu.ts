@@ -29,17 +29,25 @@ export function observeAnchoredMenu(
   {
     actionSheet,
     belowClearance = edge,
-  }: { actionSheet?: () => boolean; belowClearance?: number } = {},
+    onCompactChange,
+  }: {
+    actionSheet?: () => boolean;
+    belowClearance?: number;
+    onCompactChange?: (compact: boolean, focused: Element | null) => void;
+  } = {},
 ) {
   const viewport = window.visualViewport;
   const scrollport = menu.querySelector<HTMLElement>(".anchored-menu__actions");
   function position() {
+    const wasCompact = menu.hasAttribute(compactAttribute);
+    const previousFocus = document.activeElement;
     if (actionSheet?.()) {
       menu.style.removeProperty("left");
       menu.style.removeProperty("top");
       menu.style.removeProperty("--anchored-menu-max-width");
       menu.style.removeProperty("--anchored-menu-max-height");
       menu.removeAttribute(compactAttribute);
+      if (wasCompact) onCompactChange?.(false, previousFocus);
       return;
     }
     const anchor = getAnchor();
@@ -82,6 +90,11 @@ export function observeAnchoredMenu(
           ".anchored-menu__heading > button:enabled",
         )
         ?.focus({ preventScroll: true });
+    const compact = menu.hasAttribute(compactAttribute);
+    if (compact !== wasCompact) {
+      onCompactChange?.(compact, previousFocus);
+      if (scrollport) revealFocusedAction(scrollport);
+    }
   }
   position();
   const observer = new ResizeObserver((entries) => {

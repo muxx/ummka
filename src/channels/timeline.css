@@ -428,6 +428,50 @@
   font-size: 0.72rem;
   overflow-wrap: anywhere;
 }
+.post-actions-byline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.28em;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.post-actions-byline > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+@media (max-width: 740px) and (any-pointer: coarse),
+  (orientation: landscape) and (max-height: 740px) and (any-pointer: coarse) {
+  .post-actions-dialog:not([data-anchored-menu-compact])
+    .post-actions-byline
+    .message-metadata-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
+  }
+}
+.post-actions-compact-timestamp,
+.post-actions-dialog[data-anchored-menu-compact]
+  .post-actions-byline__timestamp {
+  display: none;
+}
+.post-actions-dialog[data-anchored-menu-compact]
+  .post-actions-compact-timestamp {
+  display: block;
+  padding: 4px 5px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.post-actions-compact-timestamp .message-metadata-link {
+  display: block;
+  box-sizing: border-box;
+  padding: 4px;
+  min-height: 44px;
+  overflow-wrap: break-word;
+}
 .post-actions-dialog button {
   border: 0;
   border-radius: 6px;

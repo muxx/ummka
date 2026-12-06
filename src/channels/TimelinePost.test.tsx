@@ -1,10 +1,11 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { TimelinePost } from "./TimelinePost.tsx";
 
 const reply: LocalPost = {
-  id: "reply",
+  id: "r".repeat(26),
   channelId: "releases",
   rootId: "root",
   userId: "vera",
@@ -49,21 +50,29 @@ test.each([
       month: "long",
       timeZone: "UTC",
     });
-    const { getByText } = render(
-      <TimelinePost
-        post={reply}
-        author={() => ({ name: "Vera" })}
-        continuation
-        inThread
-        locale={locale}
-        time={time}
-        titleDate={titleDate}
-      />,
+    const { getByRole } = render(
+      <PublishedLinkNavigation.Provider
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <TimelinePost
+          post={reply}
+          author={() => ({ name: "Vera" })}
+          continuation
+          inThread
+          locale={locale}
+          time={time}
+          titleDate={titleDate}
+        />
+      </PublishedLinkNavigation.Provider>,
     );
-    const clock = getByText(label, { selector: "time" });
-    expect(clock).toBe(
-      getByText(label, { selector: ".timeline-continuation-time" }),
-    );
+    const link = getByRole("link", { name: label });
+    const clock = link.closest(".timeline-continuation-time");
+    if (!clock) throw Error("Missing the continuation timestamp");
+    expect(clock.hasAttribute("data-timestamp-focused")).toBe(false);
+    fireEvent.focus(link);
+    expect(clock.hasAttribute("data-timestamp-focused")).toBe(true);
+    fireEvent.blur(link);
+    expect(clock.hasAttribute("data-timestamp-focused")).toBe(false);
     expect(clock.getAttribute("datetime")).toBe("2026-11-19T00:00:20.000Z");
     expect(clock.getAttribute("data-tooltip")).toBe(
       `${titleDate.format(reply.createAt)}, ${time.format(reply.createAt)}`,

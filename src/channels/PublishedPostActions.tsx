@@ -25,6 +25,7 @@ import {
   postEditLimitLabel,
 } from "./own-published-post-copy.ts";
 import { CollectionMark } from "./PostCollectionPane.tsx";
+import { PostTimestamp } from "./PostTimestamp.tsx";
 import {
   PostReactionPeopleAction,
   PostReactionToolbar,
@@ -312,9 +313,6 @@ function ActionDialog({
   }, [attachments, cards, language, message, showExcerpt]);
   const { close, ownsRoute, text } = scope;
   const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
-  const authorLine = postTime
-    ? [author, stamp, editedLabel].filter(Boolean).join(" · ")
-    : author;
   useLayoutEffect(() => {
     const modal = dialog.current;
     if (!modal) return;
@@ -324,7 +322,24 @@ function ActionDialog({
     const stopPositioning = observeAnchoredMenu(
       modal,
       () => ({ element: anchor, align: "right" }),
-      { actionSheet: prefersActionSheet },
+      {
+        actionSheet: prefersActionSheet,
+        onCompactChange(compact, focused) {
+          if (
+            focused?.matches(
+              ".post-actions-byline__timestamp a, .post-actions-compact-timestamp a",
+            )
+          ) {
+            modal
+              .querySelector<HTMLAnchorElement>(
+                compact
+                  ? ".post-actions-compact-timestamp a"
+                  : ".post-actions-byline__timestamp a",
+              )
+              ?.focus();
+          }
+        },
+      },
     );
     (action.current ?? saveAction.current)?.focus({ preventScroll: true });
     return () => {
@@ -421,6 +436,21 @@ function ActionDialog({
     dismiss();
     scope.notify(anchor, message);
   }
+  const timestamp = postTime && (
+    <PostTimestamp
+      dateTime={postTime.dateTime}
+      label={stamp}
+      postId={post.id}
+      prepareOrigin={() => {
+        // Keep the link in the timeline as the source after the menu closes.
+        const origin = anchor
+          .closest(".timeline-post")
+          ?.querySelector<HTMLAnchorElement>("time > a.message-metadata-link");
+        if (origin) dismiss();
+        return origin ?? null;
+      }}
+    />
+  );
   return (
     <WindowDialog
       presentation="actions"
@@ -445,16 +475,16 @@ function ActionDialog({
         </span>
         <div className="anchored-menu__title">
           <AnchoredMenuLabel id={title} text={text.actions} />
-          <AnchoredMenuLabel as="small" text={authorLine}>
-            {author}
-            {postTime && (
-              <>
+          <div className="post-actions-byline">
+            <AnchoredMenuLabel as="small" text={author} />
+            {timestamp && (
+              <span className="post-actions-byline__timestamp">
                 {" · "}
-                <time dateTime={postTime.dateTime}>{stamp}</time>
+                {timestamp}
                 {editedLabel && ` · ${editedLabel}`}
-              </>
+              </span>
             )}
-          </AnchoredMenuLabel>
+          </div>
           {excerpt && (
             <p
               className="post-actions-excerpt anchored-menu__preview"
@@ -480,6 +510,12 @@ function ActionDialog({
         </button>
       </header>
       <div className="modal-scroll anchored-menu__actions">
+        {timestamp && (
+          <div className="post-actions-compact-timestamp">
+            {timestamp}
+            {editedLabel && <small>{editedLabel}</small>}
+          </div>
+        )}
         <PostReactionToolbar
           post={reactionPost}
           surface={surface}

@@ -1,4 +1,9 @@
-import { createContext, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+} from "react";
 import {
   publishedLinkHref,
   type publishedLinkTarget,
@@ -26,29 +31,37 @@ export function PublishedPostLink({
   target,
   label,
   children,
+  className,
+  description,
+  prepareOrigin,
 }: {
   target: ReturnType<typeof publishedLinkTarget>;
   label: string;
   children: ReactNode;
+  className?: string;
+  description?: string;
+  prepareOrigin?: () => HTMLAnchorElement | null;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (!href || !navigation) return children;
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const origin = prepareOrigin ? prepareOrigin() : event.currentTarget;
+    if (origin) navigation.open(href, origin);
+  };
   return (
     <a
       href={href}
+      className={className}
+      aria-description={description}
+      data-tooltip={description}
       data-published-link=""
       data-published-link-label={label}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        navigation.open(href, event.currentTarget);
-      }}
+      onClick={open}
       onAuxClick={(event) => {
-        if (event.button !== 1) return;
-        event.preventDefault();
-        event.stopPropagation();
-        navigation.open(href, event.currentTarget);
+        if (event.button === 1) open(event);
       }}
     >
       {children}

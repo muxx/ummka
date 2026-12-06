@@ -99,9 +99,23 @@
   > .timeline-continuation-time {
   opacity: 1;
 }
+.timeline-continuation-time[data-timestamp-focused] {
+  opacity: 1;
+}
 @media (hover: hover) {
-  .timeline-post:is(:hover, :focus-within) > .timeline-continuation-time {
+  .timeline-post:hover > .timeline-continuation-time {
     opacity: 1;
+  }
+  .timeline-post:focus-within > .timeline-continuation-time {
+    opacity: 1;
+  }
+}
+.timeline-continuation-time a {
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .timeline-post:hover .timeline-continuation-time a {
+    pointer-events: auto;
   }
 }
 .timeline-sending {
