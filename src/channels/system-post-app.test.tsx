@@ -4354,7 +4354,9 @@ test.each(["timeline", "message menu"] as const)(
       const menu = await screen.findByRole("dialog", {
         name: "Message actions",
       });
-      await userEvent.click(within(menu).getByRole("link"));
+      const byline = menu.querySelector<HTMLElement>(".post-actions-byline");
+      if (!byline) throw Error("Missing the message menu byline");
+      await userEvent.click(within(byline).getByRole("link"));
       expect(menu.isConnected).toBe(false);
     } else {
       await userEvent.click(groupedClock);

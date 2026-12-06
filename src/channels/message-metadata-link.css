@@ -1,4 +1,5 @@
-.message-metadata-link:is(:any-link, button) {
+a.message-metadata-link[href],
+button.message-metadata-link {
   color: inherit;
   text-decoration: none;
   cursor: pointer;
@@ -10,12 +11,15 @@ button.message-metadata-link {
   background: none;
   text-align: start;
 }
-.message-metadata-link:focus-visible,
-button:not([aria-disabled="true"]):focus-visible [data-post-timestamp] {
+:root[data-keyboard-navigation] .message-metadata-link:focus,
+:root[data-keyboard-navigation]
+  button:not([aria-disabled="true"]):focus
+  [data-post-timestamp] {
   text-decoration: underline;
 }
 @media (hover: hover) {
-  .message-metadata-link:hover,
+  a.message-metadata-link[href]:hover,
+  button.message-metadata-link:hover,
   button:not([aria-disabled="true"]) [data-post-timestamp]:hover {
     text-decoration: underline;
   }

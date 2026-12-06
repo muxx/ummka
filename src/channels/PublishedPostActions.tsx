@@ -322,7 +322,24 @@ function ActionDialog({
     const stopPositioning = observeAnchoredMenu(
       modal,
       () => ({ element: anchor, align: "right" }),
-      { actionSheet: prefersActionSheet },
+      {
+        actionSheet: prefersActionSheet,
+        onCompactChange(compact, focused) {
+          if (
+            focused?.matches(
+              ".post-actions-byline__timestamp a, .post-actions-compact-timestamp a",
+            )
+          ) {
+            modal
+              .querySelector<HTMLAnchorElement>(
+                compact
+                  ? ".post-actions-compact-timestamp a"
+                  : ".post-actions-byline__timestamp a",
+              )
+              ?.focus();
+          }
+        },
+      },
     );
     (action.current ?? saveAction.current)?.focus({ preventScroll: true });
     return () => {
@@ -419,6 +436,21 @@ function ActionDialog({
     dismiss();
     scope.notify(anchor, message);
   }
+  const timestamp = postTime && (
+    <PostTimestamp
+      dateTime={postTime.dateTime}
+      label={stamp}
+      postId={post.id}
+      prepareOrigin={() => {
+        // Keep the link in the timeline as the source after the menu closes.
+        const origin = anchor
+          .closest(".timeline-post")
+          ?.querySelector<HTMLAnchorElement>("time > a.message-metadata-link");
+        if (origin) dismiss();
+        return origin ?? null;
+      }}
+    />
+  );
   return (
     <WindowDialog
       presentation="actions"
@@ -445,27 +477,13 @@ function ActionDialog({
           <AnchoredMenuLabel id={title} text={text.actions} />
           <div className="post-actions-byline">
             <AnchoredMenuLabel as="small" text={author} />
-            {postTime && (
-              <span>
+            {timestamp && (
+              <span className="post-actions-byline__timestamp">
                 {" · "}
-                <PostTimestamp
-                  dateTime={postTime.dateTime}
-                  label={stamp}
-                  postId={post.id}
-                  prepareOrigin={() => {
-                    // Keep the link in the timeline as the source after the menu closes.
-                    const origin = anchor
-                      .closest(".timeline-post")
-                      ?.querySelector<HTMLAnchorElement>(
-                        "time > a.message-metadata-link",
-                      );
-                    if (origin) dismiss();
-                    return origin ?? null;
-                  }}
-                />
+                {timestamp}
+                {editedLabel && ` · ${editedLabel}`}
               </span>
             )}
-            {postTime && editedLabel && <span>{` · ${editedLabel}`}</span>}
           </div>
           {excerpt && (
             <p
@@ -492,6 +510,12 @@ function ActionDialog({
         </button>
       </header>
       <div className="modal-scroll anchored-menu__actions">
+        {timestamp && (
+          <div className="post-actions-compact-timestamp">
+            {timestamp}
+            {editedLabel && <small>{editedLabel}</small>}
+          </div>
+        )}
         <PostReactionToolbar
           post={reactionPost}
           surface={surface}
