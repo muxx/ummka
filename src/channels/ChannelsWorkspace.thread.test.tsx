@@ -1200,6 +1200,42 @@ test("search results keep the underlying thread selected until the user returns 
   expect(await within(restored).findByText(reply.message)).toBeTruthy();
 });
 
+test.each([false, true])(
+  "search reports a failed draft clear to its original conversation (thread %s)",
+  async (inThread) => {
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, { privateReplies: personal });
+    const save = account.saveDraft.getMockImplementation();
+    expect.assert(save !== undefined);
+    account.saveDraft.mockImplementation((change) =>
+      change.message === ""
+        ? Promise.reject("history_storage_unavailable")
+        : save(change),
+    );
+    if (inThread)
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    const field = await screen.findByRole("textbox", {
+      name: inThread ? "Reply in thread…" : "Message #General…",
+    });
+    fireEvent.change(field, { target: { value: "/search test" } });
+    const composer = field.closest<HTMLElement>(".draft-box");
+    expect.assert(composer !== null);
+    fireEvent.click(
+      within(composer).getByRole("button", {
+        name: "Run command",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        personal
+          .read({ channelId: general, rootId: inThread ? root.id : undefined })
+          .map((n) => n.text),
+      ).toContain("Search opened. Couldn’t clear the saved draft."),
+    );
+  },
+);
 test.each(["/search", "/search fixture"])(
   "%s keeps its originating reply field and query through delayed draft preparation",
   async (command) => {

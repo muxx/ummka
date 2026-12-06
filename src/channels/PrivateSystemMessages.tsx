@@ -206,7 +206,18 @@ export function PrivateSystemMessage({
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      controls()[focus.index]?.focus({ preventScroll: true });
+      const target = controls()[focus.index];
+      if (target) {
+        target.focus({ preventScroll: true });
+        const tray = node.closest<HTMLElement>(".historical-private-message");
+        if (tray) {
+          const bounds = tray.getBoundingClientRect();
+          const item = target.getBoundingClientRect();
+          if (item.top < bounds.top) tray.scrollTop += item.top - bounds.top;
+          else if (item.bottom > bounds.bottom)
+            tray.scrollTop += item.bottom - bounds.bottom;
+        }
+      }
     }
     delete focus.index;
     return () => {

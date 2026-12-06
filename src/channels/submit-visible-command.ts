@@ -31,23 +31,32 @@ export async function submitVisibleCommand(
   const [name] = draft.message.split(" ", 1);
   const trigger = name.toLowerCase();
   if (trigger === "/search") {
-    let cleared: ReturnType<typeof account.saveDraft> | undefined;
+    let cleared: Promise<{ error: unknown } | null> | undefined;
     await openSearch(
       draft.message.slice(name.length + 1),
       signal,
       () => {
         // Replacing the detail pane unmounts the originating thread editor.
         if (!signal.aborted && draft.isCurrent())
-          cleared = account.saveDraft({
-            channelId: location.channelId,
-            rootId: location.rootId,
-            expectedRevision: draft.revision,
-            message: "",
-          });
+          cleared = account
+            .saveDraft({
+              channelId: location.channelId,
+              rootId: location.rootId,
+              expectedRevision: draft.revision,
+              message: "",
+            })
+            .then(
+              () => null,
+              (error: unknown) => ({ error }),
+            );
       },
       draft.opener,
     );
-    await cleared;
+    const failure = await cleared;
+    if (failure) {
+      if (failure.error !== "history_storage_unavailable") throw failure.error;
+      return { kind: "search", draftClearFailed: true } as const;
+    }
     return { kind: "search" } as const;
   }
   if (trigger === "/leave") {

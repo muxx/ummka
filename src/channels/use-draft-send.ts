@@ -183,6 +183,13 @@ export function useDraftSend(
         );
         if (!signal.aborted) {
           await presentAndRefresh(answer, signal);
+        } else if (answer.kind === "search" && answer.draftClearFailed) {
+          // Opening search may already have unmounted the originating thread editor.
+          personal?.add(
+            editor.location,
+            draftActionFeedback(answer, language),
+            true,
+          );
         }
         return;
       }

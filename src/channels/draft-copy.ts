@@ -1,6 +1,7 @@
 export const draftCopy = {
   en: {
     runningCommand: "Running command…",
+    searchDraftClearFailed: "Search opened. Couldn’t clear the saved draft.",
     answeredDraftReadFailed:
       "The server responded. Couldn’t read the saved draft on this device.",
     draftReadFailed: "Couldn’t read the saved draft on this device.",
@@ -38,6 +39,8 @@ export const draftCopy = {
   },
   ru: {
     runningCommand: "Команда выполняется…",
+    searchDraftClearFailed:
+      "Поиск открыт. Не удалось очистить сохранённый черновик.",
     answeredDraftReadFailed:
       "Сервер ответил. Не удалось прочитать сохранённый черновик на устройстве.",
     draftReadFailed: "Не удалось прочитать сохранённый черновик на устройстве.",

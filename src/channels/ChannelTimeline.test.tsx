@@ -81,9 +81,21 @@ test("moving a focused retry cancellation to older channel history keeps focus o
     );
   });
   within(pane).getByRole("button", { name: "Cancel" }).focus();
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("historical-private-message"))
+        return new DOMRect(0, 600, 390, 200);
+      if (
+        this.textContent === "Cancel" &&
+        this.closest(".historical-private-message")
+      )
+        return new DOMRect(0, 1000, 90, 44);
+      return new DOMRect();
+    },
+  );
   view.rerender(show({ ...live, newer: { kind: "more", postId: "newer" } }));
   const moved = screen.getByRole("button", { name: "Cancel" });
-  expect(moved.closest(".historical-private-message")).toBeTruthy();
+  expect(moved.closest(".historical-private-message")?.scrollTop).toBe(244);
   expect(document.activeElement).toBe(moved);
 });
 
