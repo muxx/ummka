@@ -28,7 +28,10 @@ test("local WebApp commands keep their arguments in the client", async () => {
 test("routes only the complete search trigger and keeps case and spacing in its argument", async () => {
   const account = {
     submitDraftCommand: vi.fn().mockResolvedValue({ kind: "superseded" }),
-    saveDraft: vi.fn(),
+    saveDraft: vi.fn().mockResolvedValue({
+      kind: "saved",
+      draft: { message: "", revision: "cleared" },
+    }),
   };
   const open = vi.fn(
     async (_terms: string, _origin: AbortSignal, opened: () => void) => {

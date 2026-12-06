@@ -48,6 +48,7 @@ export type DraftSendContext = {
     prepared: PreparedDraft & {
       revision: string;
       opener: HTMLTextAreaElement | null;
+      group: symbol;
       announce?: (text: string) => void;
     },
     signal: AbortSignal,
@@ -176,21 +177,13 @@ export function useDraftSend(
         command = true;
         action.awaitingDraftWrite = route.kind === "command";
         setRunningCommand(route.kind === "command");
+        const group = Symbol();
         const answer = await context.performOther(
           route,
-          { ...prepared, revision: prepared.revision, opener, announce },
+          { ...prepared, revision: prepared.revision, opener, announce, group },
           signal,
         );
-        if (!signal.aborted) {
-          await presentAndRefresh(answer, signal);
-        } else if (answer.kind === "search" && answer.draftClearFailed) {
-          // Opening search may already have unmounted the originating thread editor.
-          personal?.add(
-            editor.location,
-            draftActionFeedback(answer, language),
-            true,
-          );
-        }
+        await presentAndRefresh(answer, signal, group);
         return;
       }
       if (maxPostSize !== undefined && prepared.message.length > maxPostSize) {
@@ -220,17 +213,19 @@ export function useDraftSend(
   async function presentAndRefresh(
     feedback: ActionFeedback,
     signal: AbortSignal,
+    submission = Symbol(),
   ) {
     const answer = feedback.kind === "command" ? feedback.answer : undefined;
-    if (answer && answer.kind !== "attemptNotSaved") setFeedback(feedback);
+    if (!signal.aborted && answer && answer.kind !== "attemptNotSaved")
+      setFeedback(feedback);
     const group =
       answer?.kind === "answered" || answer?.kind === "unconfirmed"
         ? answer.attemptRevision
         : answer?.kind === "attemptNotSaved"
           ? answer.revision
           : answer?.kind === "conflict" && answer.draft.commandPending
-            ? (answer.draft.revision ?? Symbol())
-            : Symbol();
+            ? (answer.draft.revision ?? submission)
+            : submission;
     const inDraftRow =
       answer?.kind === "unconfirmed" ||
       (answer?.kind === "conflict" && answer.draft.commandPending) ||
@@ -239,9 +234,11 @@ export function useDraftSend(
         answer.settlement === "saved");
     const result = draftActionFeedback(feedback, language);
     if (result) {
-      if (!inDraftRow) personal?.add(editor.location, result, true, group);
-      announce?.(result);
+      if (!inDraftRow || signal.aborted)
+        personal?.add(editor.location, result, true, group);
+      if (!signal.aborted) announce?.(result);
     }
+    if (signal.aborted) return;
     try {
       await editor.refresh();
       if (!signal.aborted && inDraftRow && result) {
@@ -314,7 +311,7 @@ export function useDraftSend(
         )
           sessionIssue("unauthorized");
       }
-      if (!signal.aborted) await presentAndRefresh(result, signal);
+      await presentAndRefresh(result, signal);
       if (!signal.aborted) focus();
     } catch (error) {
       if (!signal.aborted) {

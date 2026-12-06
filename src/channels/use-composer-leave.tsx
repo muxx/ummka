@@ -21,6 +21,7 @@ type Request = {
   isCurrent: () => boolean;
   opener: HTMLElement | null;
   announce?: (text: string) => void;
+  group?: symbol;
 };
 export type LeaveCommand = (
   place: DraftLocation,
@@ -78,10 +79,9 @@ export function useComposerLeave(
         : undefined);
     const channel = getChannel();
     if (!current.current.online || signal.aborted || !draft.isCurrent()) return;
-    const group = Symbol();
     const note = (text: string) => {
       if (personal) {
-        personal.add(place, text, true, group);
+        personal.add(place, text, true, draft.group);
         if (!signal.aborted && draft.opener?.isConnected)
           draft.announce?.(text);
       } else report(text);

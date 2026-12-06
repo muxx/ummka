@@ -20,6 +20,7 @@ export async function submitVisibleCommand(
     isCurrent: () => boolean;
     opener: HTMLElement | null;
     announce?: (text: string) => void;
+    group?: symbol;
   },
   signal: AbortSignal,
   unauthorized: () => void,

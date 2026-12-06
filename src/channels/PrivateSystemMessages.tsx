@@ -169,7 +169,18 @@ export function HistoricalPrivateMessage({
   timeZone?: string;
 }) {
   return notices.length ? (
-    <div className="historical-private-message">
+    <section
+      aria-label={locale === "ru" ? "Личные ответы" : "Private responses"}
+      className="historical-private-message"
+      onFocus={(event) => {
+        const tray = event.currentTarget;
+        const bounds = tray.getBoundingClientRect();
+        const item = event.target.getBoundingClientRect();
+        if (item.top < bounds.top) tray.scrollTop += item.top - bounds.top;
+        else if (item.bottom > bounds.bottom)
+          tray.scrollTop += item.bottom - bounds.bottom;
+      }}
+    >
       {notices.map((notice) => (
         <PrivateSystemMessage
           key={notice.id}
@@ -178,7 +189,7 @@ export function HistoricalPrivateMessage({
           timeZone={timeZone}
         />
       ))}
-    </div>
+    </section>
   ) : null;
 }
 
@@ -206,18 +217,7 @@ export function PrivateSystemMessage({
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      const target = controls()[focus.index];
-      if (target) {
-        target.focus({ preventScroll: true });
-        const tray = node.closest<HTMLElement>(".historical-private-message");
-        if (tray) {
-          const bounds = tray.getBoundingClientRect();
-          const item = target.getBoundingClientRect();
-          if (item.top < bounds.top) tray.scrollTop += item.top - bounds.top;
-          else if (item.bottom > bounds.bottom)
-            tray.scrollTop += item.bottom - bounds.bottom;
-        }
-      }
+      controls()[focus.index]?.focus({ preventScroll: true });
     }
     delete focus.index;
     return () => {

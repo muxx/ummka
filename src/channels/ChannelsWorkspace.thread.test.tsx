@@ -23,6 +23,7 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
@@ -17851,6 +17852,102 @@ test("losing the channel history position keeps the pending command actions avai
   }
 });
 
+test("a dispatched command delivers its private reply after the thread closes", async () => {
+  const personal = privateSystem.privateMessages();
+  const account = mount(true, true, { privateReplies: personal });
+  const response =
+    deferred<Awaited<ReturnType<Connection["submitDraftCommand"]>>>();
+  const execute = vi
+    .fn<Connection["submitDraftCommand"]>()
+    .mockReturnValue(response.promise);
+  account.accountConnection.submitDraftCommand = execute;
+  const open = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+  await screen.findByRole("button", { name: /Open thread, 1 reply/ });
+  open();
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const field = await thread.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(field, { target: { value: "/deploy" } });
+  fireEvent.click(thread.getByRole("button", { name: "Run command" }));
+  await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+  fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+  expect(field.isConnected).toBe(false);
+  await act(async () =>
+    response.resolve({
+      kind: "answered",
+      attemptRevision: "sent",
+      settlement: "saved",
+      draft: { message: "", revision: "cleared" },
+      result: {
+        kind: "executed",
+        response: CommandResponseFromJSON({
+          response_type: "ephemeral",
+          text: "Deployment receipt",
+        }),
+      },
+    }),
+  );
+  expect(personal.read({ channelId: general })).toHaveLength(0);
+  open();
+  expect(
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText("Deployment receipt"),
+  ).toBeTruthy();
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+test("a refused thread leave keeps its explanation together with a failed readback", async () => {
+  const personal = privateSystem.privateMessages();
+  const account = mount(true, true, { privateReplies: personal });
+  const save = account.saveDraft.getMockImplementation();
+  expect.assert(save !== undefined);
+  account.saveDraft.mockImplementation(async (change) => {
+    const answer = await save(change);
+    if (change.message === "")
+      account.readDraft.mockRejectedValueOnce("history_storage_unavailable");
+    return answer;
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const field = await thread.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  const pane = thread.getByRole("region", { name: "Replies" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 700 },
+    clientHeight: { value: 300 },
+  });
+  pane.scrollTop = 100;
+  vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 390, 300),
+  );
+  fireEvent.scroll(pane);
+  fireEvent.change(field, { target: { value: "/leave" } });
+  fireEvent.click(thread.getByRole("button", { name: "Run command" }));
+  await waitFor(() =>
+    expect(personal.read({ channelId: general, rootId: root.id })).toHaveLength(
+      2,
+    ),
+  );
+  const tray = screen
+    .getByRole("complementary", { name: "Thread" })
+    .querySelector<HTMLElement>(".historical-private-message");
+  expect.assert(tray != null);
+  expect(tray.textContent).toContain("doesn’t work in a thread");
+  expect(tray.textContent).toContain("Couldn’t read the saved draft");
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
 test("thread leave preserves its local refusal when the saved draft cannot be cleared", async () => {
   const personal = privateSystem.privateMessages();
   const account = mount(true, true, { privateReplies: personal });
