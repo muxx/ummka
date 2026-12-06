@@ -15317,6 +15317,128 @@ test("a channel still mounted under another channel's inbox thread observes a re
   expect(screen.queryByText(root.message)).toBeNull();
 });
 
+test.each(["notification", "inbox"] as const)(
+  "a reply opened in the %s marks a thread whose previously selected row was read",
+  async (entry) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = mount(true);
+    const post = localRoot();
+    const incoming = { ...reply, userId: foreign };
+    let unreadReplies = 0;
+    const mark = () => ({
+      id: post.id,
+      lastViewedAt: unreadReplies ? incoming.createAt - 1 : incoming.createAt,
+      unreadReplies,
+      unreadMentions: 0,
+    });
+    account.readFollowedThreads.mockImplementation(async () => ({
+      items: [{ ...inboxItem(post), ...mark() }],
+      nextBefore: null,
+    }));
+    account.readPostDestination.mockResolvedValue({
+      postId: post.id,
+      channel: { id: general, displayName: "General", kind: "O", joined: true },
+      team: {
+        id: team.id,
+        displayName: team.displayName,
+        kind: "O",
+        joined: true,
+      },
+    });
+    account.readPostAnchor.mockResolvedValue({
+      postId: post.id,
+      channelId: general,
+      rootId: null,
+      post,
+    });
+    account.readFollowedThreadState.mockImplementation(async () => ({
+      ...mark(),
+      following: true,
+    }));
+    account.readThreadPage.mockImplementation(async () => ({
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: unreadReplies ? [incoming] : [],
+    }));
+    const receipt = deferred<void>();
+    account.markFollowedThreadRead.mockImplementation(async () => {
+      await receipt.promise;
+      unreadReplies = 0;
+      return mark();
+    });
+    const threads = () => screen.getByRole("button", { name: /^Threads/ });
+    const row = () =>
+      screen.findByRole("button", { name: /Original question/ });
+    const pane = async () =>
+      within(await screen.findByRole("complementary", { name: "Thread" }));
+    await screen.findByRole("button", { name: /^Threads/ });
+    fireEvent.click(threads());
+    fireEvent.click(await row());
+    await (await pane()).findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Thread" }),
+      ).toBeNull(),
+    );
+
+    unreadReplies = 1;
+    focus.mockReturnValue(entry === "notification");
+    account.setPosition({
+      request: {
+        kind: "focus",
+        requestId: 1,
+        rid: account.rid,
+        teamId: team.id,
+        post: { ...incoming, messageSource: null },
+      },
+      membership: "",
+      system: {
+        deliveryId: "reply-notification",
+        target: {
+          kind: "permalink",
+          team: null,
+          postId: incoming.id,
+          serverUrl: "https://example.test",
+        },
+        signal: new AbortController().signal,
+        matchesUser: () => true,
+        conversationScope: {},
+        confirmedMembership: [],
+        rememberMembership: vi.fn(),
+        positioned: vi.fn(),
+        shown: vi.fn(),
+        showPendingActions: vi.fn(),
+        dismiss: vi.fn(),
+        stop: vi.fn(),
+      },
+    });
+    await (await pane()).findByText(incoming.message);
+    if (entry === "notification") {
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+      await act(async () => receipt.resolve());
+    } else {
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      focus.mockReturnValue(true);
+    }
+    fireEvent.click(threads());
+    const selected = await row();
+    if (entry === "inbox") {
+      await waitFor(() =>
+        expect(selected.closest("[data-unread]")).not.toBeNull(),
+      );
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+      await act(async () => receipt.resolve());
+    }
+    await waitFor(() => expect(selected.closest("[data-unread]")).toBeNull());
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+  },
+);
+
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({

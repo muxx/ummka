@@ -45,15 +45,19 @@ export function useThreadPaneRead(
 ) {
   const actionState = useThreadActionState(reads, rootId);
   const [visit, setVisit] = useState<ThreadReadVisit>();
-  const [listed] = useState(
-    () =>
-      initial ??
-      inbox
-        ?.getSnapshot()
-        .page.rows?.find(
-          (row) => row.id === rootId && row.post?.channelId === channelId,
-        ),
-  );
+  const [opening] = useState(() => {
+    const page = inbox?.getSnapshot().page;
+    const row = page?.rows?.find(
+      (row) => row.id === rootId && row.post?.channelId === channelId,
+    );
+    // A hidden or revalidating list can still contain the pre-notification mark.
+    return {
+      confirmed:
+        online && initial && page?.status === "ready" ? row : undefined,
+      cached: row ?? initial,
+    };
+  });
+  const listed = opening.confirmed;
   const [observation, setObservation] = useState<Mark | "missing" | null>();
   const [manual, setManual] = useState<{
     status:
@@ -248,6 +252,7 @@ export function useThreadPaneRead(
     ? undefined
     : (manual?.mark ??
       listed ??
+      (observation === undefined && !online ? opening.cached : undefined) ??
       (typeof observation === "object" ? observation : undefined));
   const known = commandMark ?? mark;
   const action = known
