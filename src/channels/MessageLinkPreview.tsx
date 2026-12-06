@@ -44,7 +44,7 @@ export const PermalinkAccount = createContext<{
     | "readPermalinkPost"
     | "subscribeToChannelHistory"
     | "readSavedProfiles"
-    | "readVisibleProfiles"
+    | "readConversationRecipient"
   >;
   online: boolean;
   nameFormat: NameFormat;
@@ -109,13 +109,13 @@ function Permalink({
       });
       if (!remote || (author && !statusProfiles)) return;
       try {
-        const profiles = await connection.readVisibleProfiles(
-          query,
+        const found = await connection.readConversationRecipient(
+          { kind: "user-id", id: post.userId },
           owner.signal,
         );
-        if (author || !current()) return;
-        const found = profiles.find((row) => row.id === post.userId);
-        if (found)
+        if (!current()) return;
+        if (!found) setQuoted({ post, author: "" });
+        else if (!author)
           setQuoted({
             post,
             profile: found,
