@@ -40,13 +40,21 @@ function preMarkdown(pre: HTMLElement): string {
   }
   const code = pre.querySelector("code");
   const language = code?.className.replace(/^language-/u, "");
-  return "\n\n" + fencedMarkdown(pre.textContent ?? "", language) + "\n\n";
+  // The parser retains the closing newline after a blank code line. The fence supplies it.
+  const text = (pre.textContent ?? "").replace(/\n$/u, "");
+  return "\n\n" + fencedMarkdown(text, language) + "\n\n";
 }
 
 format
   .addRule("published-inline-source", {
     filter: (node) => node.hasAttribute("data-quote-source"),
     replacement: (_, node) => node.dataset.quoteSource ?? "",
+  })
+  .addRule("published-break", {
+    filter: "br",
+    // The backslash keeps consecutive breaks in one paragraph during conversion.
+    replacement: (_, node) =>
+      node.previousSibling?.nodeName === "BR" ? "\\\n" : "\n",
   })
   .addRule("published-heading", {
     filter: ["h1", "h2", "h3", "h4", "h5", "h6"],

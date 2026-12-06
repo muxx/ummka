@@ -329,3 +329,30 @@ test("keeps a published emoji and whitespace-only inline code inside a selection
   ]);
   expect(fragment("<p><code>  </code></p>")).toBe("");
 });
+
+test.each([1, 2, 4])(
+  "preserves %i blank lines before the closing code fence",
+  (count) => {
+    const block = "first" + "\n".repeat(count + 1);
+    const source = "One\n\n```text\n" + block + "```\n\nTwo";
+    const message = fragment(
+      "<p>One</p><pre><code class='language-text'>" +
+        block +
+        "</code></pre><p>Two</p>",
+    );
+    expect(publishedPostDocument({ message })).toEqual([
+      { kind: "quote", blocks: publishedPostDocument({ message: source }) },
+    ]);
+  },
+);
+
+test.each([2, 3, 5])(
+  "preserves %i adjacent breaks in the same paragraph",
+  (count) => {
+    const message = fragment("<p>Before" + "<br>".repeat(count) + "After</p>");
+    const source = "Before" + "&#10;".repeat(count) + "After";
+    expect(publishedPostDocument({ message })).toEqual([
+      { kind: "quote", blocks: publishedPostDocument({ message: source }) },
+    ]);
+  },
+);
