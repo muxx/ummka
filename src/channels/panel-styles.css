@@ -120,6 +120,11 @@
   margin: auto 0;
   padding: 8px 0;
 }
+.channels-pane-body > .reading-pane-loading {
+  box-sizing: border-box;
+  min-height: 100%;
+  align-items: center;
+}
 .thread-feed > .reading-pane-loading {
   margin: 0;
 }
