@@ -62,6 +62,7 @@
 .page-edge[data-failed] .page-edge__action {
   flex: none;
 }
+.page-edge--list .page-edge__action,
 .page-edge--channel,
 .page-edge--channel:not([data-failed]) .page-edge__action {
   min-block-size: 44px;

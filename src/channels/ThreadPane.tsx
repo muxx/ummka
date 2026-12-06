@@ -36,6 +36,7 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
+import { ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessages,
@@ -405,7 +406,8 @@ export function ThreadPane(props: Props) {
     if (read.manual?.status === "confirmed" && read.manual.postId)
       eventReader.current?.rememberFollowing(true);
   }, [eventReader, read.manual]);
-  if (!session) return <div role="status">{copy[props.locale].loading}</div>;
+  if (!session)
+    return <ReadingPaneLoading message={copy[props.locale].loading} />;
   const personalUnread = collapsedThreads
     ? read.visit &&
       props.reading?.messageActions &&
@@ -1052,12 +1054,7 @@ function ThreadContent({
               </p>
             )}
           {waitingForReplies && (
-            <p
-              className="thread-window-loading panel-text--secondary"
-              role="status"
-            >
-              {workspace.loadingHistory}
-            </p>
+            <ReadingPaneLoading message={workspace.loadingHistory} />
           )}
           {!waitingForReplies && (
             <ThreadEdge

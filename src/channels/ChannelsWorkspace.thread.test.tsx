@@ -6187,7 +6187,8 @@ test("shows the cold root and returns to retained replies while the inbox revali
   let pane = await select(/Review this build/);
   expect(await pane.findByText(/Review/)).toBeTruthy();
   const loading = await pane.findByText("Loading messages…");
-  expect(loading.classList.contains("panel-text--secondary")).toBe(true);
+  expect(loading.getAttribute("role")).toBe("status");
+  expect(loading.closest(".reading-pane-loading")).toBeTruthy();
   expect(account.readThreadPage).not.toHaveBeenCalled();
   await act(async () => access.resolve());
   await pane.findByText("Original cached answer");
