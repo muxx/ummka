@@ -113,6 +113,7 @@ export function storedConversationVisibility(
     channelId: string,
     desired: Observation,
     signal: AbortSignal,
+    beforeWrite?: () => Promise<void>,
   ) {
     signal.throwIfAborted();
     const address = { rid, teamId, channelId };
@@ -136,6 +137,7 @@ export function storedConversationVisibility(
     }
     const { reservation, version, needsVerification } = start;
     try {
+      if (beforeWrite) await beforeWrite();
       signal.throwIfAborted();
       const openedAt = desired === "open" ? Date.now() : undefined;
       if (openedAt !== undefined)

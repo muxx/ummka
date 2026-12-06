@@ -3,16 +3,26 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { directoryProblem } from "../mattermost/account-directory-error.ts";
-import { mutationFailure } from "../mattermost/mutation-error.ts";
+import {
+  mutationFailure,
+  WriteSuperseded,
+} from "../mattermost/mutation-error.ts";
 import { ConversationVisibilityError } from "../mattermost/stored-conversation-visibility.ts";
 import { closeConversationCopy } from "./close-conversation-copy.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 
 type Commit = () => Promise<boolean>;
+type CloseCommand = {
+  catalogTeamId: string;
+  current: () => boolean;
+  beforeWrite: () => Promise<void>;
+  settled: (closed: boolean) => void;
+};
 type Operation = {
   step: "writing" | "checking" | "unknown" | "busy";
   commit?: Commit;
+  command?: CloseCommand;
 };
 type Connection = Pick<
   TeamWorkspace["connection"],
@@ -28,7 +38,7 @@ export type CloseConversationControl = {
   label: string;
   pending: boolean;
   confirm: boolean;
-  activate: () => void;
+  activate: (command?: CloseCommand) => void;
 };
 
 export function useCloseConversations({
@@ -94,12 +104,14 @@ export function useCloseConversations({
     if (signal.aborted) return;
     const { reloadVisibility, text, selectionError } = latest.current;
     reloadVisibility();
+    operation.command?.settled(true);
     owner.work.delete(id);
     repaint();
     if (kept === false) notify(`${text.closed}. ${selectionError}`);
     else notify(text.closed, true);
   }
   function reportOpen(id: string) {
+    owner.work.get(id)?.command?.settled(false);
     latest.current.reloadVisibility();
     owner.work.delete(id);
     repaint();
@@ -119,7 +131,7 @@ export function useCloseConversations({
     let value: "open" | "closed";
     try {
       value = await owner.connection.readKnownConversationVisibility(
-        owner.teamId,
+        op.command?.catalogTeamId ?? owner.teamId,
         id,
         signal,
       );
@@ -134,6 +146,11 @@ export function useCloseConversations({
   async function write(id: string, op: Operation, signal: AbortSignal) {
     const prepared = await prepare(id);
     if (signal.aborted) return;
+    if (op.command && !op.command.current()) {
+      owner.work.delete(id);
+      repaint();
+      return;
+    }
     if (!prepared) {
       owner.work.delete(id);
       repaint();
@@ -143,10 +160,24 @@ export function useCloseConversations({
     op.commit = prepared;
     notify(latest.current.text.writing);
     try {
-      await owner.connection.closeKnownConversation(owner.teamId, id, signal);
+      if (op.command) {
+        await owner.connection.closeKnownConversation(
+          op.command.catalogTeamId,
+          id,
+          signal,
+          op.command.beforeWrite,
+        );
+      } else {
+        await owner.connection.closeKnownConversation(owner.teamId, id, signal);
+      }
       signal.throwIfAborted();
     } catch (error) {
       if (signal.aborted) return;
+      if (error instanceof WriteSuperseded) {
+        owner.work.delete(id);
+        repaint();
+        return;
+      }
       const visibility =
         error instanceof ConversationVisibilityError ? error : null;
       if (visibility?.kind === "busy") {
@@ -176,6 +207,7 @@ export function useCloseConversations({
       ) {
         owner.work.delete(id);
         repaint();
+        op.command?.settled(false);
         notify(latest.current.text.refused);
         return;
       }
@@ -215,12 +247,13 @@ export function useCloseConversations({
       label,
       pending,
       confirm: phone && (!step || step === "busy") && online,
-      activate() {
+      activate(command) {
         const signal = owner.signal;
         if (!signal || signal.aborted) return;
         const previous = owner.work.get(id);
         if (previous && previous.step !== "busy") {
           if (previous.step !== "unknown") return;
+          if (command && !previous.command) previous.command = command;
           previous.step = "checking";
           repaint();
           void verify(id, previous, signal);
@@ -230,7 +263,7 @@ export function useCloseConversations({
           notify(latest.current.text.offline);
           return;
         }
-        const op: Operation = { step: "writing" };
+        const op: Operation = { step: "writing", command };
         owner.work.set(id, op);
         repaint();
         void write(id, op, signal);

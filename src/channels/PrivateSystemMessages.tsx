@@ -14,7 +14,12 @@ import { useTimelinePostFormat } from "./TimelinePost.tsx";
 
 import { isTimelineAtEnd } from "./timeline-viewport.ts";
 
-export type PrivateNotice = { id: number; at: number; text: string };
+export type PrivateNotice = {
+  id: number;
+  at: number;
+  text: string;
+  dismiss?: () => void;
+};
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
   JSON.stringify([place.channelId, place.rootId ?? null]);
@@ -24,11 +29,26 @@ export function privateMessages() {
   const listeners = new Set<() => void>();
   let id = 0;
   return {
-    add(place: DraftLocation, text: string) {
+    add(place: DraftLocation, text: string, dismissible = false) {
       const room = key(place);
+      const noticeId = ++id;
+      const dismiss = () => {
+        conversations.set(
+          room,
+          (conversations.get(room) ?? []).filter(
+            (notice) => notice.id !== noticeId,
+          ),
+        );
+        for (const notify of listeners) notify();
+      };
       conversations.set(room, [
         ...(conversations.get(room) ?? []),
-        { id: ++id, at: Date.now(), text },
+        {
+          id: noticeId,
+          at: Date.now(),
+          text,
+          ...(dismissible && { dismiss }),
+        },
       ]);
       for (const notify of listeners) notify();
     },
@@ -131,6 +151,33 @@ export function PrivateSystemMessage({
           <strong>{system}</strong>
           <time dateTime={new Date(notice.at).toISOString()}>{time}</time>
           <small>{visibility}</small>
+          {notice.dismiss && (
+            <button
+              type="button"
+              className="private-notice-dismiss"
+              aria-label={
+                locale === "ru"
+                  ? "Убрать ответ /leave"
+                  : "Dismiss /leave response"
+              }
+              onClick={(event) => {
+                const pane = event.currentTarget.closest(
+                  ".channels-thread, .channels-conversation",
+                );
+                const target =
+                  pane?.querySelector<HTMLElement>(
+                    ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
+                  ) ??
+                  pane?.querySelector<HTMLElement>(
+                    ".channels-pane-head :is(h1,h2)[tabindex], .channels-pane-head button:not(:disabled)",
+                  );
+                notice.dismiss?.();
+                target?.focus({ preventScroll: true });
+              }}
+            >
+              ×
+            </button>
+          )}
         </header>
         <PublishedPostBody
           message={notice.text}

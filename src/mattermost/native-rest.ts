@@ -3132,11 +3132,18 @@ export async function openAccountRestConnection(
       teamId: string,
       channelId: string,
       signal?: AbortSignal,
+      beforeWrite?: () => Promise<void>,
     ) {
       return withAccountLifetime(async (active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        await visibility.change(teamId, channelId, "closed", active);
+        await visibility.change(
+          teamId,
+          channelId,
+          "closed",
+          active,
+          beforeWrite,
+        );
         return "confirmed" as const;
       }, signal);
     },

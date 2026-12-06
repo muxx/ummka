@@ -4,6 +4,9 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 
+/** Local intent expired during preparation, before a write reached the server. */
+export class WriteSuperseded extends Error {}
+
 export type MutationRefusal = {
   status: number;
   code: string;

@@ -27,6 +27,7 @@ import { teamChoiceText } from "../entry/team-choice-text.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
+import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import {
@@ -222,6 +223,7 @@ import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
+import { useComposerLeave } from "./use-composer-leave.tsx";
 import {
   categoryNameKey,
   useCustomSidebarCategories,
@@ -500,7 +502,7 @@ export function ChannelsWorkspace({
     | {
         kind: "editor";
         address: DraftLocation;
-        personalChannel?: TeamSidebar["data"]["channels"][number];
+        personalChannel?: WorkingPersonalChannel;
         place: CollectionReadingPlace;
       }
     | null
@@ -1667,6 +1669,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     closeRoute.current = {
       chosen,
+      draftSection,
       page,
       thread: thread?.id,
       position: requestedPosition?.request.requestId,
@@ -1677,6 +1680,7 @@ export function ChannelsWorkspace({
     };
   }, [
     chosen,
+    draftSection,
     page,
     thread?.id,
     requestedPosition?.request.requestId,
@@ -2119,6 +2123,7 @@ export function ChannelsWorkspace({
       active.current === owner &&
       closeRoute.current === marker &&
       choice.current === userChoice;
+    const fromDrafts = openedDraft?.address.channelId === id && wasSelected;
     const stored =
       wasSelected && owner
         ? await workspace.messages
@@ -2127,7 +2132,7 @@ export function ChannelsWorkspace({
         : null;
     const prior = stored?.selection;
     if (wasSelected && current() && !prior) return null;
-    return async () => {
+    const commitSelection = async () => {
       const focus = document.activeElement;
       if (
         focus instanceof HTMLButtonElement &&
@@ -2137,6 +2142,7 @@ export function ChannelsWorkspace({
       if (
         !current() ||
         !prior ||
+        (fromDrafts && prior.kind === "initial") ||
         prior.kind === "list" ||
         (prior.kind === "channel" && prior.channelId !== id)
       )
@@ -2200,6 +2206,11 @@ export function ChannelsWorkspace({
             destination,
           );
           if (!applied || !current()) return true;
+          if (fromDrafts) {
+            setSelected(target ? { id: target, focus: "heading" } : null);
+            setExplicitList(target ? null : directoryScope);
+            return true;
+          }
           choice.current++;
           rememberChannelReading();
           closeThread();
@@ -2220,6 +2231,11 @@ export function ChannelsWorkspace({
           return true;
         })
         .catch(() => !current());
+    };
+    return async () => {
+      const kept = await commitSelection();
+      if (fromDrafts && current()) returnToDrafts();
+      return kept;
     };
   }
   function postingAccess(room: typeof channel | undefined) {
@@ -2686,6 +2702,20 @@ export function ChannelsWorkspace({
     limit: visibleConversationLimit(settings, compact),
     report: reportFeedback,
   };
+  const leaveCommand = useComposerLeave(
+    workspace,
+    language,
+    snapshot?.data.channels,
+    openedDraft?.personalChannel,
+    Boolean(
+      roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
+        team.roles?.split(" ").includes("team_guest"),
+    ),
+    online && !directoryDenied,
+    sidebarActions,
+    closing,
+    reportFeedback,
+  );
   const nav = (
     <>
       {quickSwitch.trigger}
@@ -4486,6 +4516,7 @@ export function ChannelsWorkspace({
     if (confirmClose && !closePrompt) setConfirmClose(null);
   }, [confirmClose, closePrompt]);
   const overlayOpen =
+    Boolean(leaveCommand.dialog) ||
     Boolean(closePrompt) ||
     accountOverlay !== null ||
     sidebarMenuOpen ||
@@ -5062,6 +5093,7 @@ export function ChannelsWorkspace({
           permission,
           settings?.collapsedThreads ?? null,
           search.fromCommand,
+          leaveCommand.submit,
           reader,
           acceptedReply,
         )}
@@ -6663,6 +6695,7 @@ export function ChannelsWorkspace({
           ? presenceAnnouncement.value
           : undefined}
       </span>
+      {leaveCommand.dialog}
       <WorkspaceFeedback
         hidden={Boolean(revocationActive || resultRevocation)}
         notice={feedback}

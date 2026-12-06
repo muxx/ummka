@@ -874,6 +874,7 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
       () => "allowed",
       true,
       vi.fn(),
+      vi.fn(),
       reader,
     );
     const message = "+:eyes:";

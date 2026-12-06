@@ -190,6 +190,14 @@ pub(super) fn write_owned_draft(
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorkingPersonalChannel {
+    catalog_team_id: String,
+    #[serde(flatten)]
+    channel: SidebarChannel,
+}
+
+#[derive(Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -204,7 +212,7 @@ pub(crate) enum WorkingDraftRead {
         server: ServerDraftState,
         draft: Option<Box<WorkingDraftDetail>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        personal_channel: Option<Box<SidebarChannel>>,
+        personal_channel: Option<Box<WorkingPersonalChannel>>,
         files: Vec<FileSnapshot>,
     },
 }
@@ -268,8 +276,14 @@ fn read(
         return Ok(WorkingDraftRead::Address {
             server,
             draft: Some(Box::new(draft)),
-            personal_channel: SidebarChannel::read_working_personal(tx, team, channel)?
-                .map(Box::new),
+            personal_channel: SidebarChannel::read_working_personal(tx, team, channel)?.map(
+                |(catalog_team_id, channel)| {
+                    Box::new(WorkingPersonalChannel {
+                        catalog_team_id,
+                        channel,
+                    })
+                },
+            ),
             files,
         });
     }
