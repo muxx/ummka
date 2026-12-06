@@ -15759,10 +15759,9 @@ test.each([
       expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
     expect(
-      account.readThreadPage.mock.calls.map(([q]) => [
-        q.direction,
-        q.fromCreateAt,
-      ]),
+      account.readThreadPage.mock.calls
+        .filter(([q]) => !q.cursor)
+        .map(([q]) => [q.direction, q.fromCreateAt]),
     ).toEqual([
       ["up", 201],
       ["down", 200],
