@@ -140,6 +140,12 @@ export function SelectionReply({
         range.commonAncestorContainer,
       )?.closest<HTMLElement>("[data-quote-version]");
       if (!body) return;
+      if (
+        keyboardSelection &&
+        document.activeElement !== document.body &&
+        !body.closest("article")?.contains(document.activeElement)
+      )
+        return;
       const item: Candidate = {
         body,
         range: range.cloneRange(),
@@ -287,6 +293,10 @@ export function SelectionReply({
           hide();
           return;
         }
+        if (event.key === "Tab" && event.shiftKey) {
+          hide();
+          return;
+        }
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -309,6 +319,20 @@ export function SelectionReply({
       () => {
         if (keyboardSelection) show();
         keyboardSelection = false;
+      },
+      options,
+    );
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        if (
+          current &&
+          event.target !== button &&
+          event.target !== current.body.closest("article")
+        ) {
+          keyboardSelection = false;
+          hide();
+        }
       },
       options,
     );

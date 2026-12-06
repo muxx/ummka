@@ -238,3 +238,22 @@ test.each([0, 2, 4])(
     ]);
   },
 );
+test("clipping a heading keeps visible hashes that are now at its end", () => {
+  const message = fragment(
+    "<h2>Version ### confirmed</h2>",
+    ["h2", 0],
+    ["h2", 11],
+  );
+  expect(publishedPostDocument({ message })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "heading",
+          level: 2,
+          children: [{ kind: "text", text: "Version ###" }],
+        },
+      ],
+    },
+  ]);
+});

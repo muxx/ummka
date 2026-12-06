@@ -189,3 +189,38 @@ test.each(["Escape", "Tab"])(
     expect(reply.hidden).toBe(true);
   },
 );
+test("tabbing backwards out of a mouse selection releases its keyboard shortcuts", () => {
+  mockLayout();
+  render(
+    <>
+      <button type="button">Before feed</button>
+      <Pane insert={vi.fn()} />
+    </>,
+  );
+  const body = screen.getByText("channel text");
+  fireEvent.pointerDown(body, {
+    pointerType: "mouse",
+    isPrimary: true,
+    button: 0,
+  });
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  fireEvent.pointerUp(body, {
+    pointerType: "mouse",
+    isPrimary: true,
+    button: 0,
+  });
+  const reply = screen.getByRole("button", {
+    name: "Reply with selection in channel",
+  });
+  expect(fireEvent.keyDown(body, { key: "Tab", shiftKey: true })).toBe(true);
+  const before = screen.getByRole("button", { name: "Before feed" });
+  before.focus();
+  expect(reply.hidden).toBe(true);
+  expect(fireEvent.keyDown(before, { key: "Tab" })).toBe(true);
+  expect(fireEvent.keyDown(before, { key: "Escape" })).toBe(true);
+  expect(document.activeElement).toBe(before);
+});

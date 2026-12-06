@@ -5,7 +5,6 @@ import {
 } from "./composer-markdown.ts";
 
 const format = composerMarkdown({
-  headingStyle: "atx",
   bulletListMarker: "-",
   br: "",
   // Turndown considers a whitespace-only pre and its containing elements blank.
@@ -35,6 +34,16 @@ function preMarkdown(pre: HTMLElement): string {
 }
 
 format
+  .addRule("published-heading", {
+    filter: ["h1", "h2", "h3", "h4", "h5", "h6"],
+    replacement(content, heading) {
+      // A trailing word of hashes becomes a closing ATX marker after clipping.
+      const text = content.replace(/(^|[ \t])(#+)([ \t]*)$/u, "$1\\$2$3");
+      return (
+        "\n\n" + "#".repeat(Number(heading.tagName[1])) + " " + text + "\n\n"
+      );
+    },
+  })
   .addRule("published-code-block", {
     filter: "pre",
     replacement: (_, pre) => preMarkdown(pre),
