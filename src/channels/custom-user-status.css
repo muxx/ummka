@@ -1,0 +1,96 @@
+.custom-user-status-mark,
+.custom-user-status-emoji {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.125em;
+  min-block-size: 1.125em;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.custom-user-status-mark {
+  margin-inline-start: 4px;
+  font-size: 1rem;
+}
+
+.custom-user-status-emoji {
+  font-size: 1.25rem;
+}
+
+:is(.custom-user-status-emoji, .custom-user-status-mark)
+  .published-inline-emoji {
+  display: block;
+  inline-size: 1em;
+  block-size: 1em;
+  object-fit: contain;
+  margin: 0;
+}
+
+.custom-user-status-detail {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.custom-user-status-detail time {
+  display: block;
+  color: var(--muted);
+}
+
+.custom-user-status-name {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.custom-user-status-name > :first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-post-body header:has(.custom-user-status-mark) {
+  flex-wrap: nowrap;
+}
+
+.timeline-post-body header:has(.custom-user-status-mark) :is(time, small) {
+  flex: none;
+}
+
+.timeline-post-body strong[data-custom-status] {
+  display: inline-flex;
+  align-items: center;
+}
+
+.timeline-post-body strong[data-custom-status] > button {
+  min-inline-size: 0;
+}
+
+.timeline-post-body strong[data-custom-status] bdi {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-heading-title .custom-user-status-mark {
+  margin-inline-start: 0;
+}
+
+.channels-account:has(.custom-user-status-mark) {
+  display: inline-flex;
+  align-items: center;
+  inline-size: auto;
+}
+
+.channels-account:has(.custom-user-status-mark) .channels-account-glyph {
+  flex: none;
+  inline-size: 26px;
+}

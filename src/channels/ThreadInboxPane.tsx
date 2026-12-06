@@ -15,6 +15,7 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
@@ -779,7 +780,14 @@ export function ThreadInboxPane({
                           )}
                         </span>
                         <span className="inbox-row-heading">
-                          <strong className="panel-text--author">{name}</strong>
+                          <strong className="panel-text--author">
+                            <CustomStatusName
+                              person={profile?.profile}
+                              language={locale}
+                            >
+                              {name}
+                            </CustomStatusName>
+                          </strong>
                           {(row.unreadMentions > 0 || unread) && (
                             <span className="inbox-row-indicator">
                               {row.unreadMentions > 0 ? (

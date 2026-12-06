@@ -1178,6 +1178,7 @@ export async function openAccountRestConnection(
     | "fileUpload"
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
+    | "customUserStatusesEnabled"
   > = {};
   let liveSyncedDrafts: ServerPolicy["syncedDraftsAllowed"];
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
@@ -1434,6 +1435,9 @@ export async function openAccountRestConnection(
         async (load, profiles) => {
           const card =
             "exactId" in scope ? profiles[0]?.cardDetails : undefined;
+          const statuses = new Map(
+            profiles.map(({ id, customStatus }) => [id, customStatus]),
+          );
           const {
             profiles: stored,
             nameClaims,
@@ -1444,9 +1448,10 @@ export async function openAccountRestConnection(
             observation,
           } = await profileLoad.store(
             load,
-            card
-              ? profiles.map(({ cardDetails: _details, ...profile }) => profile)
-              : profiles,
+            profiles.map(
+              ({ cardDetails: _details, customStatus: _status, ...profile }) =>
+                profile,
+            ),
           );
           const addressed = Object.keys(visibility);
           if (
@@ -1459,7 +1464,15 @@ export async function openAccountRestConnection(
           )
             throw "invalid_directory";
           const accepted = new Map(
-            stored.map((profile) => [profile.id, profile]),
+            stored.map((profile) => {
+              const customStatus = statuses.get(profile.id);
+              return [
+                profile.id,
+                profile.nameObservation === observation && customStatus
+                  ? { ...profile, customStatus }
+                  : profile,
+              ];
+            }),
           );
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
@@ -3020,6 +3033,7 @@ export async function openAccountRestConnection(
                   fileUpload,
                   mobileFileDownload,
                   lastActiveTimeEnabled,
+                  customUserStatusesEnabled,
                   ...server
                 },
                 syncedDraftsAllowed,
@@ -3049,6 +3063,9 @@ export async function openAccountRestConnection(
                     ...(fileUpload && { fileUpload }),
                     ...(mobileFileDownload && { mobileFileDownload }),
                     ...(lastActiveTimeEnabled && { lastActiveTimeEnabled }),
+                    ...(customUserStatusesEnabled && {
+                      customUserStatusesEnabled,
+                    }),
                   },
                   syncedDraftsAllowed,
                   typing,

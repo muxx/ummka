@@ -20,6 +20,7 @@ const interactive = [
   "[role=button]",
   "[role=link]",
   "[tabindex]",
+  ".custom-user-status-mark",
 ].join(",");
 
 function touchLayout() {

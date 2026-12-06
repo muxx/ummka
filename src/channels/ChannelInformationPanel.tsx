@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { StatusPerson } from "../mattermost/custom-user-status.ts";
 import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
@@ -8,6 +9,7 @@ import { ChannelFieldText } from "./ChannelFieldText.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { ContextPanelGroup, ContextPanelRow } from "./ContextPanelGroup.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
+import { CustomStatusDetail } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
@@ -66,6 +68,7 @@ type Props = {
   account: Pick<WorkspaceConnection, "readChannelNotifications">;
   count: { value: SectionValue<number>; retry: () => void };
   channel: Room;
+  directProfile?: StatusPerson;
   name: string;
   language: EntryLanguage;
   online: boolean;
@@ -196,6 +199,7 @@ export function ChannelInformationPanel({
   account,
   count,
   channel,
+  directProfile,
   name,
   language,
   online,
@@ -281,6 +285,7 @@ export function ChannelInformationPanel({
               </section>
             ),
         )}
+        <CustomStatusDetail person={directProfile} language={language} />
         <ContextPanelGroup>
           <ContextPanelRow
             icon={<MembersIcon />}

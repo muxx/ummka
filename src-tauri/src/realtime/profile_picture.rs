@@ -10,6 +10,14 @@ pub(crate) struct ProfilePictureChange {
     last_picture_update: i64,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileStatusChange {
+    user_id: String,
+    update_at: u64,
+    custom_status: String,
+}
+
 pub(crate) struct UpdatedUser<'a> {
     pub(crate) id: &'a str,
     fields: &'a Map<String, Value>,
@@ -70,6 +78,19 @@ impl UpdatedUser<'_> {
         Ok(Some(deleted_at == 0))
     }
 
+    pub(crate) fn status_change(&self) -> Option<ProfileStatusChange> {
+        let custom_status = self.fields.get("props")?.get("customStatus")?.as_str()?;
+        let update_at = self.fields.get("update_at")?.as_u64()?;
+        if update_at >= (1_u64 << 53) {
+            return None;
+        }
+        Some(ProfileStatusChange {
+            user_id: self.id.to_owned(),
+            update_at,
+            custom_status: custom_status.to_owned(),
+        })
+    }
+
     pub(crate) fn picture_change(
         &self,
     ) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
@@ -123,6 +144,33 @@ mod tests {
                 json!({"userId":id,"lastPictureUpdate":version})
             );
         }
+    }
+
+    #[test]
+    fn signed_status_update_and_clear_project_only_the_explicit_status() {
+        for status in [r#"{"emoji":"eye","text":"On duty"}"#, ""] {
+            let event = event(
+                json!({"id": PEER, "update_at": 18, "props": {"customStatus": status, "private": "ignored"}}),
+                json!({"user_id": ""}),
+            );
+            let update = event.updated_user(ACCOUNT).unwrap().unwrap();
+            assert_eq!(
+                serde_json::to_value(update.status_change().unwrap()).unwrap(),
+                json!({"userId": PEER, "updateAt": 18, "customStatus": status}),
+            );
+        }
+        let unrelated = event(
+            json!({"id": PEER, "update_at": 18, "props": {}}),
+            json!({"user_id": ""}),
+        );
+        assert!(
+            unrelated
+                .updated_user(ACCOUNT)
+                .unwrap()
+                .unwrap()
+                .status_change()
+                .is_none()
+        );
     }
 
     #[test]

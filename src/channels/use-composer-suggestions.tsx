@@ -15,6 +15,7 @@ import type {
 } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import {
   composerChannelTerm,
   composerMentionTerm,
@@ -659,6 +660,9 @@ export function useComposerSuggestions({
               : "draft-command-option"
         }
         id={optionId(index)}
+        aria-describedby={
+          mention?.kind === "person" ? `${optionId(index)}-status` : undefined
+        }
         key={optionCursor(option, index)}
         role="option"
         tabIndex={-1}
@@ -697,7 +701,13 @@ export function useComposerSuggestions({
           </span>
         )}
         <span className="draft-command-title">
-          {option.title}
+          <CustomStatusName
+            person={mention?.kind === "person" ? mention.person : undefined}
+            language={language}
+            descriptionId={`${optionId(index)}-status`}
+          >
+            {option.title}
+          </CustomStatusName>
           {option.hint && (
             <span className="draft-command-args"> {option.hint}</span>
           )}

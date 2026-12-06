@@ -11,6 +11,7 @@ import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { isTextTooltipWithin } from "../controls/text-tooltip.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { StatusPerson } from "../mattermost/custom-user-status.ts";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
 import { BookmarkIcon } from "./BookmarkIcon.tsx";
 import { bookmarkCopy } from "./ChannelBookmarksPanel.tsx";
@@ -23,6 +24,7 @@ import { useChannelFieldLabel } from "./ChannelFieldText.tsx";
 import { FileIcon, filePanelCopy } from "./ChannelFilesPanel.tsx";
 import { channelInformationTitle } from "./ChannelInformationPanel.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
+import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { collectionCopy } from "./collection-copy.ts";
@@ -178,6 +180,7 @@ export function CollectionChannelMenu({
   title,
   description,
   topic,
+  directProfile,
   openedTopic,
   kind,
   archived,
@@ -207,6 +210,7 @@ export function CollectionChannelMenu({
   title: string;
   description: string;
   topic?: CompactPostText;
+  directProfile?: StatusPerson;
   openedTopic?: { id: string; close: () => void };
   kind: string;
   archived: boolean;
@@ -519,7 +523,9 @@ export function CollectionChannelMenu({
       </button>
     </header>
   );
+  const customStatus = useCustomUserStatus(directProfile, language);
   const descriptionId = `${id}-description`;
+  const subtitle = customStatus?.text || description;
   const canOpenTopic = !compact && topic && onInfo;
   const topicLine = canOpenTopic ? (
     <ChannelTopicButton
@@ -533,14 +539,14 @@ export function CollectionChannelMenu({
     <span
       className="conversation-heading-description"
       id={descriptionId}
-      data-tooltip={topic ? undefined : description}
+      data-tooltip={topic ? undefined : subtitle}
       data-tooltip-overflow={topic ? undefined : ""}
     >
       <bdi>
         {topic ? (
           <PublishedCompactText content={topic} interactive={language} />
         ) : (
-          description
+          subtitle
         )}
       </bdi>
     </span>
@@ -559,7 +565,10 @@ export function CollectionChannelMenu({
           ref={trigger}
           className="collection-channel-trigger"
           aria-label={`${text.menu}, ${title}`}
-          aria-describedby={canOpenTopic ? undefined : descriptionId}
+          aria-describedby={
+            customStatus || canOpenTopic ? undefined : descriptionId
+          }
+          aria-description={customStatus?.description}
           aria-controls={
             open === "title" ? (titleSheet ? `${id}-sheet` : id) : undefined
           }
@@ -575,6 +584,7 @@ export function CollectionChannelMenu({
           <span className="conversation-heading-title">
             <SheetIcon className="conversation-heading-mark" name={mark} />
             <bdi ref={titleLabel}>{title}</bdi>
+            <CustomStatusMark status={customStatus} />
             <svg
               className="conversation-heading-chevron"
               width="13"

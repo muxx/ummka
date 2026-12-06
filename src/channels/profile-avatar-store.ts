@@ -11,7 +11,10 @@ import { workspaceFailure } from "./workspace-data.ts";
 export type ProfileAvatarIdentity = Pick<
   ChannelProfile,
   "id" | "lastPictureUpdate" | "nameObservation"
->;
+> &
+  Partial<
+    Pick<ChannelProfile, "customStatus" | "updateAt" | "isBot" | "deleteAt">
+  >;
 export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
   "lifetime" | "prepareProfileImage"

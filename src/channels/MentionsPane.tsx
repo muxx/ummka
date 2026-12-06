@@ -20,6 +20,7 @@ import {
   CollectionScroll,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
@@ -266,7 +267,16 @@ export function MentionsPane({
               </span>
               <span className="mention-result-copy">
                 <strong className="collection-result__heading">
-                  {name} · {channelName(post.channelId) || common.conversation}
+                  <CustomStatusName
+                    person={
+                      post.userId ? authorProfile?.(post.userId) : undefined
+                    }
+                    language={language}
+                  >
+                    {name}
+                  </CustomStatusName>
+                  {" · "}
+                  {channelName(post.channelId) || common.conversation}
                   {post.rootId &&
                     ` · ${common.reply.toLocaleLowerCase(language)}`}
                 </strong>

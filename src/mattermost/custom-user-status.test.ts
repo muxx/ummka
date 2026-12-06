@@ -1,0 +1,69 @@
+import { expect, test } from "vitest";
+import { channelProfile } from "./channel-profiles.ts";
+import { customUserStatus } from "./custom-user-status.ts";
+import { workspaceServerPolicy } from "./workspace-preferences.ts";
+
+const id = "v".repeat(26);
+const wire = {
+  emoji: "eye",
+  text: "На дежурстве",
+  duration: "date_and_time",
+  expires_at: "2026-12-07T09:00:00+03:00",
+};
+
+test("reads Mattermost's signed profile prop and respects the server feature switch", () => {
+  const profile = {
+    id,
+    username: "vera",
+    props: { customStatus: JSON.stringify(wire) },
+  };
+  expect(channelProfile(profile).customStatus).toEqual({
+    emoji: "eye",
+    text: "На дежурстве",
+    expiresAt: Date.UTC(2026, 11, 7, 6),
+  });
+  expect(
+    channelProfile({ ...profile, isBot: true }).customStatus,
+  ).toBeUndefined();
+  expect(
+    channelProfile({ ...profile, deleteAt: 1 }).customStatus,
+  ).toBeUndefined();
+  expect(
+    workspaceServerPolicy({ EnableCustomUserStatuses: "true" }, {})
+      .customUserStatusesEnabled,
+  ).toBe(true);
+  expect(
+    workspaceServerPolicy({ EnableCustomUserStatuses: "false" }, {})
+      .customUserStatusesEnabled,
+  ).toBeUndefined();
+});
+
+test("supports a lasting emoji and isolates malformed statuses from the profile", () => {
+  expect(
+    customUserStatus(
+      JSON.stringify({
+        emoji: "night-shift",
+        duration: "",
+        expires_at: "0001-01-01T00:00:00Z",
+      }),
+    ),
+  ).toEqual({ emoji: "night-shift", text: "", expiresAt: null });
+  expect(customUserStatus(JSON.stringify({ text: "Focusing" }))).toEqual({
+    emoji: "speech_balloon",
+    text: "Focusing",
+    expiresAt: null,
+  });
+  for (const value of [
+    "",
+    "{ invalid",
+    JSON.stringify({ ...wire, expires_at: "bad" }),
+  ]) {
+    const profile = channelProfile({
+      id,
+      username: "vera",
+      props: { customStatus: value },
+    });
+    expect(profile.username).toBe("vera");
+    expect(profile.customStatus).toBeUndefined();
+  }
+});

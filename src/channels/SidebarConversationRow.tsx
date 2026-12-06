@@ -1,6 +1,7 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { conversationRow } from "../mattermost/sidebar-rows.ts";
+import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { firstGrapheme } from "./profile-initials.ts";
@@ -60,6 +61,10 @@ export function SidebarConversationRow({
   moveHandle?: boolean;
 }) {
   const text = workspaceCopy[language];
+  const customStatus = useCustomUserStatus(
+    row.kind === "D" && !row.archived ? row.profile : undefined,
+    language,
+  );
   const hasMentions = row.mentions > 0;
   const activity = hasMentions
     ? text.formatMentions(row.mentions)
@@ -79,7 +84,9 @@ export function SidebarConversationRow({
       className="sidebar-conversation-row"
       type="button"
       aria-label={name}
-      aria-description={row.kind === "P" ? text.privateChannel : undefined}
+      aria-description={
+        row.kind === "P" ? text.privateChannel : customStatus?.description
+      }
       data-tooltip={row.title}
       data-tooltip-overflow=".sidebar-conversation-row__label"
       aria-current={row.current ? "page" : undefined}
@@ -104,7 +111,14 @@ export function SidebarConversationRow({
           name={row.kind === "P" ? "lock" : row.kind === "G" ? "group" : "hash"}
         />
       )}
-      <span className="sidebar-conversation-row__label">{row.title}</span>
+      {customStatus ? (
+        <span className="custom-user-status-name">
+          <span className="sidebar-conversation-row__label">{row.title}</span>
+          <CustomStatusMark status={customStatus} />
+        </span>
+      ) : (
+        <span className="sidebar-conversation-row__label">{row.title}</span>
+      )}
       {row.muted && <RowIcon name="muted" title={text.muted} />}
       {hasMentions ? (
         <span className="sidebar-conversation-row__count" aria-hidden="true">

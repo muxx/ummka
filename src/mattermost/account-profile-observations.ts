@@ -1,5 +1,6 @@
 import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
+import type { CustomUserStatus, StatusPerson } from "./custom-user-status.ts";
 import { isMattermostTime } from "./model-fields.ts";
 
 const accounts = new WeakMap<
@@ -137,6 +138,11 @@ function eligibleProfiles(ids: readonly string[] | null) {
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
+  const statusChanges = new Map<
+    string,
+    { updateAt: number; status: CustomUserStatus | null }
+  >();
+  const statusViews = new Map<string, number>();
   // An ID without a profile retains an exact claim across an ID refusal.
   // A refused username has neither, and only a newer signed match may restore it.
   type Binding = {
@@ -199,7 +205,10 @@ export function createWarmAuthorProfiles() {
     );
     const excess = dormant.length - retainedProfiles;
     if (excess <= 0) return false;
-    for (const id of dormant.slice(0, excess)) rows.delete(id);
+    for (const id of dormant.slice(0, excess)) {
+      rows.delete(id);
+      if (!statusViews.has(id)) statusChanges.delete(id);
+    }
     return true;
   }
 
@@ -392,6 +401,65 @@ export function createWarmAuthorProfiles() {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    subscribeStatus(id: string, listener: () => void) {
+      statusViews.set(id, (statusViews.get(id) ?? 0) + 1);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        const views = statusViews.get(id);
+        if (views && views > 1) statusViews.set(id, views - 1);
+        else {
+          statusViews.delete(id);
+          if (!rows.has(id)) statusChanges.delete(id);
+        }
+      };
+    },
+    statusFor(person: StatusPerson) {
+      const entry = rows.get(person.id);
+      const confirmed = entry?.profile;
+      if (
+        closed ||
+        confirmed === null ||
+        person.isBot ||
+        person.deleteAt ||
+        confirmed?.isBot ||
+        confirmed?.deleteAt
+      )
+        return null;
+      const latest =
+        confirmed &&
+        (confirmed.updateAt ?? 0) >= (person.updateAt ?? 0) &&
+        (confirmed.customStatus !== undefined ||
+          !person.customStatus ||
+          (confirmed.updateAt ?? 0) > (person.updateAt ?? 0))
+          ? confirmed
+          : person;
+      const change = statusChanges.get(person.id);
+      return change && change.updateAt >= (latest.updateAt ?? 0)
+        ? change.status
+        : (latest.customStatus ?? null);
+    },
+    observeStatus(
+      id: string,
+      updateAt: number,
+      status: CustomUserStatus | null,
+    ) {
+      const profile = rows.get(id)?.profile;
+      if (closed || profile === null || (!profile && !statusViews.has(id)))
+        return;
+      const previous = statusChanges.get(id);
+      if (updateAt < Math.max(previous?.updateAt ?? 0, profile?.updateAt ?? 0))
+        return;
+      if (
+        previous?.updateAt === updateAt &&
+        previous.status?.emoji === status?.emoji &&
+        previous.status?.text === status?.text &&
+        previous.status?.expiresAt === status?.expiresAt
+      )
+        return;
+      statusChanges.set(id, { updateAt, status });
+      changed();
     },
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
@@ -854,13 +922,23 @@ export function createWarmAuthorProfiles() {
                 pending.ownEdits?.delete(id);
               }
               // Profile body observations carry no live contact metadata.
-              const profile =
+              let profile =
                 !candidate.cardDetails &&
                 !candidate.isBot &&
                 !candidate.deleteAt &&
                 prior?.profile.cardDetails
                   ? { ...candidate, cardDetails: prior.profile.cardDetails }
                   : candidate;
+              if (
+                observedSource === "saved" &&
+                candidate.customStatus === undefined &&
+                candidate.updateAt === prior?.profile.updateAt &&
+                prior?.profile.customStatus !== undefined
+              )
+                profile = {
+                  ...profile,
+                  customStatus: prior.profile.customStatus,
+                };
               next = {
                 profile: ownEdits ? withOwnEdits(profile, ownEdits) : profile,
                 ownEdits,
@@ -876,6 +954,7 @@ export function createWarmAuthorProfiles() {
               if (receipt) verifiedBy.add(receipt);
             } else if (lane === "server" || previousState?.profile === null) {
               next = { profile: null, deniedThrough: denial };
+              statusChanges.delete(id);
               for (const active of reads) active.ownEdits?.delete(id);
             }
             // Keep a known ID through a refusal so a later accepted exact grant can restore it.
@@ -974,6 +1053,8 @@ export function createWarmAuthorProfiles() {
       for (const pending of reads) pending.ownEdits?.clear();
       reads.clear();
       rows.clear();
+      statusChanges.clear();
+      statusViews.clear();
       mentionOwners.clear();
       visibleNames.clear();
       active.clear();

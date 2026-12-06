@@ -403,3 +403,79 @@ test.each([403, 503])(
     }
   },
 );
+
+test("shows one live custom status in the message, DM header and sidebar", async () => {
+  const { account, profileReads } = fixture({
+    homeKind: "D",
+    homeName: [user, peer].join("__"),
+  });
+  account.readWorkspaceSettings.mockResolvedValue({
+    server: workspaceServerPolicy(
+      {
+        TeammateNameDisplay: "full_name",
+        EnableCustomUserStatuses: "true",
+        CollapsedThreads: "always_off",
+      },
+      {},
+    ),
+    preferences: sidebarPreferences(user, []),
+  });
+  account.readChannelWindow.mockResolvedValue({
+    posts: [post],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  profileReads.mockResolvedValue([
+    {
+      ...cached,
+      customStatus: { emoji: "eye", text: "On duty", expiresAt: null },
+    },
+  ]);
+  const marks = () => [
+    ...document.querySelectorAll(".custom-user-status-mark"),
+  ];
+  await waitFor(() => expect(marks()).toHaveLength(3));
+  const author = document.querySelector(".timeline-author-profile");
+  const postStatus = document.querySelector(
+    ".timeline-post-body .custom-user-status-mark",
+  );
+  expect(author?.nextElementSibling).toBe(postStatus);
+  expect(postStatus?.closest("button")).toBeNull();
+  expect(
+    marks().every((mark) => mark.getAttribute("data-tooltip") === "On duty"),
+  ).toBe(true);
+  expect(
+    document.querySelector(".conversation-heading-description")?.textContent,
+  ).toBe("On duty");
+  const observe = account.observeChannelEvents.mock.lastCall;
+  expect(observe).toBeDefined();
+  if (!observe) throw Error("No account event subscription");
+  const [dispatch, signal] = observe;
+  await act(() =>
+    dispatch(
+      {
+        kind: "profileStatus",
+        userId: peer,
+        updateAt: 11,
+        customStatus: JSON.stringify({
+          emoji: "house",
+          text: "Working remotely",
+        }),
+      },
+      signal,
+    ),
+  );
+  expect(
+    marks().every(
+      (mark) => mark.getAttribute("data-tooltip") === "Working remotely",
+    ),
+  ).toBe(true);
+  await act(() =>
+    dispatch(
+      { kind: "profileStatus", userId: peer, updateAt: 12, customStatus: "" },
+      signal,
+    ),
+  );
+  expect(marks()).toHaveLength(0);
+});

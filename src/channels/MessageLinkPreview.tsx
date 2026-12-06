@@ -9,6 +9,7 @@ import type {
   LinkPreview,
 } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
@@ -237,7 +238,9 @@ function Permalink({
               {initials(quoted.author)}
             </ProfileAvatar>
           </span>
-          {quoted.author}{" "}
+          <CustomStatusName person={quoted.profile} language={language}>
+            {quoted.author}
+          </CustomStatusName>{" "}
           <time dateTime={new Date(quoted.post.createAt).toISOString()}>
             {new Date(quoted.post.createAt).toLocaleString(language, {
               day: "numeric",

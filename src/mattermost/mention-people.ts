@@ -5,10 +5,17 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { profileNames, profilePictureVersion } from "./channel-profiles.ts";
 
+import {
+  type CustomUserStatus,
+  profileCustomStatus,
+} from "./custom-user-status.ts";
+
 const limit = 25;
 
 export type MentionPerson = ReturnType<typeof profileNames> & {
   lastPictureUpdate?: number;
+  customStatus?: CustomUserStatus;
+  updateAt?: number;
 };
 
 function mentionPerson(user: User): MentionPerson {
@@ -18,7 +25,13 @@ function mentionPerson(user: User): MentionPerson {
     throw new TypeError("Invalid Mattermost mention username.");
   // The picture version lets the shared avatar cache reuse a permitted image.
   const lastPictureUpdate = profilePictureVersion(user);
-  return lastPictureUpdate === null ? person : { ...person, lastPictureUpdate };
+  const customStatus =
+    user.isBot || user.deleteAt ? null : profileCustomStatus(user.props);
+  return {
+    ...person,
+    ...(lastPictureUpdate !== null && { lastPictureUpdate }),
+    ...(customStatus && { customStatus, updateAt: user.updateAt }),
+  };
 }
 
 export async function readMentionPeople(

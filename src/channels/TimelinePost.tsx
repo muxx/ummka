@@ -10,6 +10,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import {
@@ -272,6 +273,12 @@ export function TimelinePost({
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
+  const customStatus = useCustomUserStatus(
+    !system && !continuation && !post.outgoing && !person?.isBot
+      ? person?.profile
+      : undefined,
+    locale,
+  );
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const postElement = useRef<HTMLElement>(null);
   const authorElement = useRef<HTMLElement>(null);
@@ -497,20 +504,28 @@ export function TimelinePost({
               className={
                 continuation ? "timeline-continuation-author" : undefined
               }
+              data-custom-status={customStatus ? "" : undefined}
+              aria-description={
+                !openProfile ? customStatus?.description : undefined
+              }
             >
               {openProfile ? (
                 <button
                   type="button"
                   className="timeline-author-profile"
                   aria-haspopup="dialog"
+                  aria-description={customStatus?.description}
                   ref={rememberAuthor}
                   onClick={(event) => openProfile(event.currentTarget)}
                 >
-                  {name}
+                  {customStatus ? <bdi>{name}</bdi> : name}
                 </button>
+              ) : customStatus ? (
+                <bdi>{name}</bdi>
               ) : (
                 name
               )}
+              <CustomStatusMark status={customStatus} />
             </strong>
           )}
           {authorCard}

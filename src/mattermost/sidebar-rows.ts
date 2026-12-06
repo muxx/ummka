@@ -98,7 +98,7 @@ export function conversationRow(
     kind: c.kind,
     displayName: name,
     ...(person && {
-      profile: { id: person.id, lastPictureUpdate: person.lastPictureUpdate },
+      profile: person,
     }),
     title:
       c.kind === "G" && (!name || name === c.name)

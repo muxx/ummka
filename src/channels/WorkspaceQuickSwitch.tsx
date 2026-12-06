@@ -26,6 +26,7 @@ import { routeChannelsLink } from "../mattermost/route-channels-link.ts";
 import { sidebarCategoryName } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { directInitial } from "./SidebarConversationRow.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -418,6 +419,7 @@ function QuickSwitchDialog({
                 aria-description={
                   [detail, category].filter(Boolean).join(" · ") || undefined
                 }
+                aria-describedby={`${list}-${row.id}-status`}
                 aria-selected={row.id === current?.id}
                 onMouseDown={(event) => event.preventDefault()}
                 onPointerMove={() => setCursor(row.id)}
@@ -449,15 +451,25 @@ function QuickSwitchDialog({
                 </span>
                 <span className="quick-switch-copy">
                   <strong>
-                    {range ? (
-                      <>
-                        {row.title.slice(0, range[0])}
-                        <mark>{row.title.slice(range[0], range[1])}</mark>
-                        {row.title.slice(range[1])}
-                      </>
-                    ) : (
-                      row.title
-                    )}
+                    <CustomStatusName
+                      person={
+                        row.kind === "D" && !row.archived
+                          ? row.profile
+                          : undefined
+                      }
+                      language={language}
+                      descriptionId={`${list}-${row.id}-status`}
+                    >
+                      {range ? (
+                        <>
+                          {row.title.slice(0, range[0])}
+                          <mark>{row.title.slice(range[0], range[1])}</mark>
+                          {row.title.slice(range[1])}
+                        </>
+                      ) : (
+                        row.title
+                      )}
+                    </CustomStatusName>
                   </strong>
                   {detail && <small>{detail}</small>}
                 </span>

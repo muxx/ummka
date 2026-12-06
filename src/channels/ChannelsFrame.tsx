@@ -19,6 +19,7 @@ import compactLockup from "../entry/brand/lockup-small.svg?no-inline";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { SaveUpdateDrafts } from "../updates/AppUpdates";
 import { UpdateNotice, useUpdateInteractionLock } from "../updates/AppUpdates";
+import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelState } from "./PanelState.tsx";
 import {
@@ -243,6 +244,7 @@ export function ChannelsFrame({
   const dismissList = useRef<HTMLButtonElement>(null);
   const team = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const customStatus = useCustomUserStatus(accountProfile, language);
   const threadHeading = useRef<HTMLHeadingElement>(null);
   const lastConversationControl = useRef<HTMLElement>(null);
   const threadOpener = useRef<HTMLElement>(null);
@@ -669,7 +671,7 @@ export function ChannelsFrame({
             type="button"
             onClick={onAccount}
             aria-label={labels.account}
-            aria-description={accountDescription}
+            aria-description={customStatus?.description ?? accountDescription}
             aria-describedby={statusLabel ? statusDescription : undefined}
             data-tooltip={
               statusLabel
@@ -686,11 +688,12 @@ export function ChannelsFrame({
                 {Array.from(accountReady)[0]?.toLocaleUpperCase()}
               </ProfileAvatar>
             </span>
+            <CustomStatusMark status={customStatus} />
             {statusLabel && (
               <span id={statusDescription} hidden>
-                {accountDescription
-                  ? `${accountDescription}. ${statusLabel}`
-                  : statusLabel}
+                {[accountDescription, statusLabel, customStatus?.description]
+                  .filter(Boolean)
+                  .join(". ")}
               </span>
             )}
           </button>

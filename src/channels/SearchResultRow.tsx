@@ -2,6 +2,7 @@ import { Fragment, useContext, useId, useMemo } from "react";
 import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
@@ -154,7 +155,12 @@ export function SearchPostResult({
         <span className="search-result-main">
           <span className="search-result-byline" id={id}>
             <strong>
-              <bdi>{author || text.member}</bdi>
+              <CustomStatusName
+                person={author ? profile : undefined}
+                language={language}
+              >
+                <bdi>{author || text.member}</bdi>
+              </CustomStatusName>
             </strong>
             {date && (
               <time dateTime={date.toISOString()}>
