@@ -15383,6 +15383,9 @@ test.each(["notification", "inbox"] as const)(
     );
 
     unreadReplies = 1;
+    const membership =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
     focus.mockReturnValue(entry === "notification");
     account.setPosition({
       request: {
@@ -15414,6 +15417,8 @@ test.each(["notification", "inbox"] as const)(
       },
     });
     await (await pane()).findByText(incoming.message);
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    await act(async () => membership.resolve({ ...mark(), following: true }));
     if (entry === "notification") {
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
@@ -15440,8 +15445,9 @@ test.each(["notification", "inbox"] as const)(
 );
 
 test.each(["network", "missing", "read"] as const)(
-  "a warm inbox row displays replies during a slow membership check and respects its %s result offline",
+  "a retained thread displays replies during a slow membership check and respects its %s result offline",
   async (result) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
     const account = mount(true);
     const post = unreadInbox(account);
     const threads = () => screen.getByRole("button", { name: /^Threads/ });
@@ -15449,7 +15455,11 @@ test.each(["network", "missing", "read"] as const)(
       screen.findByRole("button", { name: /Review this build/ });
     await screen.findByRole("button", { name: /^Threads/ });
     fireEvent.click(threads());
-    await row();
+    fireEvent.click(await row());
+    await within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    ).findByText("Unread proof");
+    handleEscape();
     fireEvent.click(screen.getByRole("button", { name: "General" }));
 
     const refresh =
@@ -15572,21 +15582,10 @@ test.each(["warm inbox", "offline channel"] as const)(
     const pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
-    await pane.findByText("Reply number 61");
-    const editor = pane.getByRole("textbox", { name: "Reply in thread…" });
-    fireEvent.change(editor, {
-      target: { value: "A draft before the boundary arrives" },
-    });
-    const feed = pane.getByLabelText("Replies");
-    const focusTarget =
-      entry === "warm inbox"
-        ? feed
-        : pane
-            .getByText("Reply number 61")
-            .closest<HTMLElement>("[data-post-id]");
-    if (!focusTarget) throw Error("Missing focus target");
-    focusTarget.focus();
-    expect(document.activeElement).toBe(focusTarget);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    expect(account.readThreadPage).not.toHaveBeenCalled();
     await act(async () =>
       point.resolve({
         id: post.id,
@@ -15611,10 +15610,15 @@ test.each(["warm inbox", "offline channel"] as const)(
     await waitFor(() =>
       expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
     );
-    expect(document.activeElement).toBe(feed);
-    expect(pane.getByDisplayValue("A draft before the boundary arrives")).toBe(
-      editor,
-    );
+    expect(
+      account.readThreadPage.mock.calls.map(([q]) => [
+        q.direction,
+        q.fromCreateAt,
+      ]),
+    ).toEqual([
+      ["up", 201],
+      ["down", 200],
+    ]);
   },
 );
 

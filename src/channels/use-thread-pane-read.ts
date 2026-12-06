@@ -259,7 +259,6 @@ export function useThreadPaneRead(
       listed ??
       (typeof observation === "object" ? observation : undefined) ??
       (!online ? cached : undefined));
-  const openingMark = mark ?? (observation === undefined ? cached : undefined);
   const known = commandMark ?? mark;
   const action = known
     ? known.unreadReplies > 0
@@ -275,11 +274,6 @@ export function useThreadPaneRead(
     denied,
     manual,
     markFromPost,
-    openingLastViewedAt:
-      openingMark && openingMark.unreadReplies > 0
-        ? openingMark.lastViewedAt
-        : undefined,
-    hasOpeningMark: Boolean(openingMark),
     pending: Boolean(
       inbox &&
         online &&
@@ -288,12 +282,6 @@ export function useThreadPaneRead(
         !visit?.getAutoReview() &&
         !denied,
     ),
-    observedUnreadAt:
-      typeof observation === "object" &&
-      observation &&
-      observation.unreadReplies > 0
-        ? observation.lastViewedAt
-        : undefined,
     lastViewedAt:
       mark && mark.unreadReplies > 0 ? mark.lastViewedAt : undefined,
     confirmView,
