@@ -15598,8 +15598,11 @@ test.each([
     if (transient) {
       const retry = await pane.findByRole("button", { name: "Try again" });
       expect(account.readThreadPage).not.toHaveBeenCalled();
-      if (entry === "retry after error") fireEvent.click(retry);
-      else {
+      if (entry === "retry after error") {
+        retry.focus();
+        fireEvent.click(retry);
+        expect(document.activeElement).toBe(pane.getByLabelText("Replies"));
+      } else {
         account.setOnline(false);
         account.setOnline(true);
       }
@@ -15623,6 +15626,8 @@ test.each([
     ).toBeNull();
     await act(async () => unreadPage.resolve());
     await pane.findByText("Reply number 1");
+    if (entry === "retry after error")
+      expect(document.activeElement).toBe(pane.getByLabelText("Replies"));
     const divider = await pane.findByRole("separator", {
       name: "Unread replies",
     });
@@ -15687,10 +15692,22 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
     createAt: 202,
     message: "Parked reply",
   };
+  const tail = {
+    ...last,
+    id: "3".repeat(26),
+    createAt: 203,
+    message: "New tail reply",
+  };
+  const refresh = deferred<void>();
   const root = { ...post, rootId: "", messageSource: undefined };
   account.readThreadPage.mockImplementation(async ({ direction, cursor }) =>
     direction === "down"
-      ? { ...page, root, replies: [], next: null }
+      ? refresh.promise.then(() => ({
+          ...page,
+          root,
+          replies: [tail],
+          next: null,
+        }))
       : cursor
         ? { ...page, root, replies: [first], next: null }
         : {
@@ -15733,6 +15750,15 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
       unreadMentions: 0,
     }),
   );
+  const feed = pane.getByLabelText("Replies");
+  Object.defineProperties(feed, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 800 },
+  });
+  feed.scrollTop = 100;
+  fireEvent.scroll(feed);
+  await act(async () => refresh.resolve());
+  await pane.findByText(tail.message);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
   expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
   expect(scrollToOlder).toBeTruthy();

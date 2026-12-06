@@ -829,11 +829,15 @@ function ThreadContent({
             ? text.viewCheckedUnread
             : text.viewCheckedRead;
   }
+  const waitingForEarlierUnread = Boolean(
+    retained && position?.kind === "pending",
+  );
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"
       ? position.postId
-      : !observed &&
+      : !waitingForEarlierUnread &&
+          !observed &&
           !missingMembership &&
           manual?.mark?.unreadReplies !== 0 &&
           unseenReply?.reader === reader
@@ -900,6 +904,8 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  const divider =
+    firstUnread ?? (waitingForEarlierUnread ? undefined : live.marker);
   useLayoutEffect(() => {
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
@@ -964,9 +970,7 @@ function ThreadContent({
   ) {
     return (
       <div key={row.localId ?? row.id} className="thread-reply">
-        {row.id === (firstUnread ?? live.marker) && (
-          <LiveUnreadDivider language={locale} thread />
-        )}
+        {row.id === divider && <LiveUnreadDivider language={locale} thread />}
         <TimelinePost
           post={row}
           continuation={continuation}
@@ -1088,7 +1092,16 @@ function ThreadContent({
                 role="alert"
                 message={workspace.network}
                 action={
-                  <PanelRetry onClick={retryObservation}>
+                  <PanelRetry
+                    onClick={(event) => {
+                      const button = event.currentTarget;
+                      if (button === button.ownerDocument.activeElement)
+                        button
+                          .closest<HTMLElement>(".thread-feed")
+                          ?.focus({ preventScroll: true });
+                      retryObservation();
+                    }}
+                  >
                     {workspace.retry}
                   </PanelRetry>
                 }
@@ -1112,7 +1125,7 @@ function ThreadContent({
             messages={messages}
             locale={locale}
             author={resolve}
-            groupStarts={new Set([firstUnread ?? live.marker])}
+            groupStarts={new Set([divider])}
             unknownDate={text.unknownDate}
             boundary={
               !waitingForReplies && !deletedRoot
