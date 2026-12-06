@@ -279,14 +279,21 @@ export function useThreadPaneRead(
       openingMark && openingMark.unreadReplies > 0
         ? openingMark.lastViewedAt
         : undefined,
-    waitingForOpeningMark: Boolean(
+    hasOpeningMark: Boolean(openingMark),
+    pending: Boolean(
       inbox &&
         online &&
-        !openingMark &&
+        !listed &&
         observation === undefined &&
         !visit?.getAutoReview() &&
         !denied,
     ),
+    observedUnreadAt:
+      typeof observation === "object" &&
+      observation &&
+      observation.unreadReplies > 0
+        ? observation.lastViewedAt
+        : undefined,
     lastViewedAt:
       mark && mark.unreadReplies > 0 ? mark.lastViewedAt : undefined,
     confirmView,

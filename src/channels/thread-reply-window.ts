@@ -937,6 +937,15 @@ export function openThreadReplyWindow(
     },
     getSnapshot: () => state,
     hasReadPage: () => readReplies,
+    needsUnreadPage(time: number) {
+      if (state.unavailable) return false;
+      const first = state.replies[0];
+      const last = state.replies.at(-1);
+      return (
+        (state.up.status !== "end" && (!first || first.createAt > time)) ||
+        (state.down.status !== "end" && (!last || last.createAt <= time))
+      );
+    },
     rememberFollowing(value: boolean | undefined) {
       if (!collapsedThreads || lifetime.signal.aborted) return;
       // Keep the control's explicit confirmation (or uncertainty) for this visit.

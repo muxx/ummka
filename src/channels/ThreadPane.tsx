@@ -248,6 +248,7 @@ export function ThreadPane(props: Props) {
   const [session, setSession] = useState<{
     reader: Reader;
     following?: Following;
+    openingAt?: number;
     restoredRoot?: LocalPost;
     retained?: ParkedThreadWindow;
   } | null>(null);
@@ -264,10 +265,26 @@ export function ThreadPane(props: Props) {
   );
   const [opening, setOpening] = useState<{
     retained?: ParkedThreadWindow;
+    provisional?: boolean;
     lastViewedAt?: number;
   }>();
+  const signedAt = read.observedUnreadAt;
+  // A retained place or a targeted reply owns its position. An ordinary
+  // opening may have started at a cached boundary while membership was pending.
+  const seekUnread = Boolean(
+    signedAt !== undefined &&
+      opening?.provisional &&
+      session &&
+      !read.manual &&
+      !read.denied &&
+      signedAt !== opening.lastViewedAt &&
+      session.reader.needsUnreadPage(signedAt),
+  );
   useLayoutEffect(() => {
-    if (opening) return;
+    if (opening) {
+      if (seekUnread) setOpening({ lastViewedAt: signedAt });
+      return;
+    }
     const window =
       selectedWindow ??
       (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
@@ -276,12 +293,26 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
-    if (read.waitingForOpeningMark && !retained && !prepared && !post.rootId)
+    if (
+      read.pending &&
+      !read.hasOpeningMark &&
+      !retained &&
+      !prepared &&
+      !post.rootId
+    )
       return;
-    setOpening({ retained, lastViewedAt: read.openingLastViewedAt });
+    setOpening({
+      retained,
+      lastViewedAt: read.openingLastViewedAt,
+      provisional:
+        read.pending && !retained && !prepared && !post.rootId && !removedRoot,
+    });
   }, [
     opening,
-    read.waitingForOpeningMark,
+    read.pending,
+    read.hasOpeningMark,
+    seekUnread,
+    signedAt,
     read.openingLastViewedAt,
     selectedWindow,
     take,
@@ -320,7 +351,7 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    setSession({ reader, following, retained });
+    setSession({ reader, following, retained, openingAt: lastViewedAt });
     eventReader.current = reader;
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
@@ -343,7 +374,12 @@ export function ThreadPane(props: Props) {
           );
           following = follow(reader);
           eventReader.current = reader;
-          setSession({ reader, following, restoredRoot: restored.root });
+          setSession({
+            reader,
+            following,
+            restoredRoot: restored.root,
+            openingAt: lastViewedAt,
+          });
         }
         if (changes) reader.confirmBodies(changes);
         if (reaction) reader.applyReactionSnapshot(reaction);
@@ -409,6 +445,8 @@ export function ThreadPane(props: Props) {
   }, [eventReader, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
+  const currentOpening =
+    !seekUnread && session.openingAt === opening?.lastViewedAt;
   const personalUnread = collapsedThreads
     ? read.visit &&
       props.reading?.messageActions &&
@@ -446,8 +484,10 @@ export function ThreadPane(props: Props) {
         }
         commandAction={read.action}
         manual={read.manual}
-        lastViewedAt={read.lastViewedAt}
+        lastViewedAt={currentOpening ? read.lastViewedAt : undefined}
+        allowOpeningEnd={!read.pending && read.lastViewedAt === undefined}
         confirmView={
+          currentOpening &&
           props.reading?.visible &&
           !read.manual &&
           read.lastViewedAt !== undefined
@@ -489,6 +529,8 @@ function ThreadContent({
   readVisit,
   checkView,
   lastViewedAt,
+  allowOpeningEnd,
+  openingAt,
   manual,
   onUnavailable,
   inboxWindow,
@@ -500,6 +542,8 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  openingAt?: number;
+  allowOpeningEnd: boolean;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -983,11 +1027,14 @@ function ThreadContent({
         }
       >
         <ThreadFeed
+          key={openingAt ?? "latest"}
           ref={feedRef}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
-          placeOpeningAtEnd={reader.opensAtEnd && reader.hasReadPage()}
+          placeOpeningAtEnd={
+            allowOpeningEnd && reader.opensAtEnd && reader.hasReadPage()
+          }
           liveUnread={liveUnread}
           retainedPlace={post.rootId ? undefined : retained?.place}
           replyCount={replyCount}

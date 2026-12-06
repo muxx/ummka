@@ -15492,6 +15492,102 @@ test.each(["network", "missing", "read"] as const)(
   },
 );
 
+test("a late membership opens the first unread page before a warm unparked visit can mark it", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true);
+  const post = inboxRow(account);
+  account.readFollowedThreads.mockResolvedValue({
+    items: [{ ...inboxItem(post), unreadReplies: 0 }],
+    nextBefore: null,
+  });
+  const point =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(point.promise);
+  const unreadPage = deferred<void>();
+  const replies = Array.from({ length: 61 }, (_, i) => ({
+    ...reply,
+    channelId: post.channelId,
+    rootId: post.id,
+    userId: foreign,
+    id: (i + 1).toString(36).padStart(26, "0"),
+    message: `Reply number ${i + 1}`,
+    createAt: 201 + i,
+    updateAt: 201 + i,
+  }));
+  account.readThreadPage.mockImplementation(
+    async ({ direction, fromCreateAt }) => {
+      const latest = replies.slice(1).reverse();
+      if (fromCreateAt === undefined)
+        return {
+          ...page,
+          root: { ...post, rootId: "", messageSource: undefined },
+          replies: latest,
+          next: { id: replies[1].id, createAt: replies[1].createAt },
+        };
+      await unreadPage.promise;
+      return {
+        ...page,
+        root: { ...post, rootId: "", messageSource: undefined },
+        replies: direction === "down" ? replies.slice(0, 60) : [],
+        next:
+          direction === "down"
+            ? { id: replies[59].id, createAt: replies[59].createAt }
+            : null,
+      };
+    },
+  );
+  account.markFollowedThreadRead.mockResolvedValue({
+    id: post.id,
+    lastViewedAt: 300,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  await screen.findByRole("button", { name: /^Threads/ });
+  fireEvent.click(threads());
+  const row = () => screen.findByRole("button", { name: /Review this build/ });
+  await row();
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  account.readFollowedThreads.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>().promise,
+  );
+  fireEvent.click(threads());
+  fireEvent.click(await row());
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText("Reply number 61");
+  const editor = pane.getByRole("textbox", { name: "Reply in thread…" });
+  fireEvent.change(editor, {
+    target: { value: "A draft before the boundary arrives" },
+  });
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastViewedAt: 200,
+      unreadReplies: 61,
+      unreadMentions: 0,
+    }),
+  );
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(pane.queryByRole("separator", { name: "Unread replies" })).toBeNull();
+  await act(async () => unreadPage.resolve());
+  await pane.findByText("Reply number 1");
+  const divider = await pane.findByRole("separator", {
+    name: "Unread replies",
+  });
+  expect(divider.closest(".thread-reply")).toBe(
+    pane.getByText("Reply number 1").closest(".thread-reply"),
+  );
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+  expect(pane.getByDisplayValue("A draft before the boundary arrives")).toBe(
+    editor,
+  );
+});
+
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({
