@@ -1687,6 +1687,93 @@ test.each(["close", "forbidden", "deleted"] as const)(
   },
 );
 
+test("a full reconciliation recovers the first unread page after an opening failure", async () => {
+  const prior = local("p", 199),
+    unread = local("a", 201),
+    tail = local("z", 322);
+  const mark = { lastViewedAt: 200, userId: "v".repeat(26) };
+  const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+    if (query.direction === "up") return page([prior]);
+    if (query.fromCreateAt === 200) throw new TypeError("Connection lost");
+    expect(query.cursor).toBeUndefined();
+    return page([prior, unread, tail]);
+  });
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    {
+      root: { ...local("r", 120), rootId: null },
+      replies: [tail],
+      awaitingBody: [],
+    },
+  );
+  await reader.open(mark);
+  expect(reader.getSnapshot().down.status).toBe("error");
+  expect(reader.getUnreadPosition(mark)).toEqual({ kind: "pending" });
+  await reader.refreshEvents(true, [], [], new AbortController().signal);
+  expect(reader.getSnapshot().down.status).toBe("end");
+  expect(reader.getUnreadPosition(mark)).toEqual({
+    kind: "found",
+    postId: unread.id,
+  });
+});
+
+test("reconciling visible restored replies preserves the earlier signed paging cursor", async () => {
+  const edge = local("a", 260),
+    firstUnread = local("b", 262);
+  const tail = local("x", 321),
+    last = local("y", 322);
+  const userId = "v".repeat(26);
+  const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+    if (query.direction === "up") return page([]);
+    if (query.fromCreateAt === 200) return page([edge], cursor(edge));
+    if (query.fromCreateAt === 261 || query.cursor?.id === edge.id)
+      return page([firstUnread, tail, last]);
+    expect(query.cursor).toEqual(cursor(tail));
+    return page([last]);
+  });
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    {
+      root: { ...local("r", 120), rootId: null },
+      replies: [tail, last],
+      awaitingBody: [],
+    },
+  );
+  await reader.open({ lastViewedAt: 200, userId });
+  await reader.refreshEvents(
+    true,
+    [],
+    [],
+    new AbortController().signal,
+    last.id,
+  );
+  expect(reader.getSnapshot().down.status).toBe("ready");
+  const parked = reader.retain({ id: last.id });
+  expect(parked?.resumeFromMark).toBe(true);
+  await reader.more("down");
+  expect(readThreadPage.mock.lastCall?.[0].cursor).toEqual(cursor(edge));
+  reader.close();
+  const reopened = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    parked ?? undefined,
+  );
+  const mark = { lastViewedAt: 261, userId };
+  await reopened.open(mark);
+  expect(reopened.getUnreadPosition(mark)).toEqual({
+    kind: "found",
+    postId: firstUnread.id,
+  });
+});
+
 test("a restored pane keeps a cached page winner hidden until the reply itself is confirmed", async () => {
   const prior = { ...local("a", 160), updateAt: 245, message: "Cached edit" };
   const old = openThreadReplyWindow(

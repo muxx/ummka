@@ -87,6 +87,7 @@ type RetainedEdge = {
   cursor?: Cursor;
 };
 export type RetainedThreadReplies = {
+  resumeFromMark?: true;
   root: LocalPost;
   replies: readonly LocalPost[];
   isFollowing?: boolean;
@@ -158,18 +159,33 @@ type RestoredThread = {
   awaitingBody: string[];
 };
 
+type ReadBoundary = { lastViewedAt: number; userId: string };
+
+function boundaryEdges(time: number) {
+  return {
+    up: { status: time > 0 ? "ready" : "end" },
+    down: { status: time === Number.MAX_SAFE_INTEGER ? "end" : "ready" },
+  } as const;
+}
+
+function validBoundary(mark: ReadBoundary) {
+  return isMattermostTime(mark.lastViewedAt, 0) && isMattermostId(mark.userId);
+}
+
 export function openThreadReplyWindow(
   account: Account,
   scope: Scope,
-  start?: LocalPost | { lastViewedAt: number; userId: string },
+  start?: LocalPost | ReadBoundary,
   initialRoot?: LocalPost,
   saved?: RetainedThreadReplies | RestoredThread,
   removedRoot?: RemovedThreadRoot,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
-  const retained = saved && "up" in saved ? saved : undefined;
+  const parked = saved && "up" in saved ? saved : undefined;
+  const retained = parked?.resumeFromMark ? undefined : parked;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
-  const unread = start && "lastViewedAt" in start ? { ...start } : undefined;
+  const hasRestoredBodies = Boolean(restored || parked?.resumeFromMark);
+  let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
   const focused = start && "id" in start ? start : undefined;
   if (
     !isMattermostId(channelId) ||
@@ -179,11 +195,9 @@ export function openThreadReplyWindow(
       (removedRoot.id !== rootId ||
         removedRoot.channelId !== channelId ||
         !isMattermostTime(removedRoot.createAt, 1))) ||
-    (retained &&
-      (retained.root.id !== rootId || retained.root.channelId !== channelId)) ||
-    (unread &&
-      (!isMattermostTime(unread.lastViewedAt, 0) ||
-        !isMattermostId(unread.userId))) ||
+    (saved &&
+      (saved.root.id !== rootId || saved.root.channelId !== channelId)) ||
+    (unread && !validBoundary(unread)) ||
     (focused &&
       (focused.channelId !== channelId ||
         focused.rootId !== rootId ||
@@ -193,19 +207,9 @@ export function openThreadReplyWindow(
   ) {
     throw new TypeError("Invalid Mattermost thread window.");
   }
-  const opensAtEnd = start === undefined && retained === undefined;
+  let opensAtEnd = start === undefined && retained === undefined;
   const focus = focused && { ...focused };
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
-  const time = unread?.lastViewedAt;
-  // A strict upper query from t + 1 includes every reply at t. Zero is the
-  // server's unbounded-time sentinel; never send an imprecise maximum + 1.
-  const initialTime = {
-    up:
-      time !== undefined && time < Number.MAX_SAFE_INTEGER
-        ? time + 1
-        : undefined,
-    down: time || undefined,
-  };
   const cursors: Record<Direction, ThreadPageRequest["cursor"]> = {
     up: retained?.up.cursor ?? anchor,
     down: retained?.replies.length
@@ -217,23 +221,20 @@ export function openThreadReplyWindow(
   const listeners = new Set<() => void>();
   let opened: Promise<void> | undefined;
   let readReplies = false;
+  let readForwardPage = false;
+  const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
     replies: saved?.replies ?? (focus ? [focus] : []),
-    up: {
-      status:
-        retained?.up.status ??
-        (opensAtEnd || focus || (time !== undefined && time > 0)
-          ? "ready"
-          : "end"),
-    },
+    up: { status: retained?.up.status ?? edges?.up.status ?? "ready" },
     down: {
       status:
         retained?.down.status ??
-        (opensAtEnd || time === Number.MAX_SAFE_INTEGER ? "end" : "ready"),
+        edges?.down.status ??
+        (opensAtEnd ? "end" : "ready"),
     },
-    ...(retained && { isFollowing: retained.isFollowing }),
-    ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
+    ...(parked && { isFollowing: parked.isFollowing }),
+    ...(parked?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   const awaitingBody = new Set(restored?.awaitingBody);
@@ -253,7 +254,7 @@ export function openThreadReplyWindow(
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
       storedReactions.set(row.id, BigInt(row.reactionObservation));
-  const cardsByPost = new Map(retained?.cardRevisions);
+  const cardsByPost = new Map(parked?.cardRevisions);
   const deleted = new Set<string>();
   const withheld = new Set<string>();
   const confirmedBelowCutoff = new Set<string>();
@@ -496,15 +497,23 @@ export function openThreadReplyWindow(
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
+      const time = unread?.lastViewedAt;
+      // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
+      const fromCreateAt =
+        direction === "down"
+          ? time || undefined
+          : time !== undefined && time < Number.MAX_SAFE_INTEGER
+            ? time + 1
+            : undefined;
       const page = await account.readThreadPage(
         {
           channelId,
           rootId,
           collapsedThreads,
           direction,
-          ...(cursors[direction] || initialTime[direction] === undefined
+          ...(cursors[direction] || fromCreateAt === undefined
             ? { cursor: cursors[direction] }
-            : { fromCreateAt: initialTime[direction] }),
+            : { fromCreateAt }),
         },
         signal,
       );
@@ -522,8 +531,8 @@ export function openThreadReplyWindow(
           ? received.find(({ id }) => !seen.has(id))
           : undefined;
       let replies: LocalPost[];
-      if (received.some((row) => seen.has(row.id))) {
-        // An imported post's timestamp can change between two page reads.
+      if (hasRestoredBodies || received.some((row) => seen.has(row.id))) {
+        // Restored bodies can fall beyond either page. Imported timestamps can also change.
         const latest = new Map(state.replies.map((row) => [row.id, row]));
         for (const row of received) {
           latest.set(row.id, merge(latest.get(row.id), row, "keep", stamp));
@@ -540,6 +549,7 @@ export function openThreadReplyWindow(
         observeForwardPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
+      if (direction === "down") readForwardPage = true;
       cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
@@ -770,12 +780,34 @@ export function openThreadReplyWindow(
       seen.add(row.id);
     }
     const rows = [...merged.values()].sort(compareReplies);
-    // An interior reconciliation page cannot replace the cursor of a separately
-    // loaded later page.
+    // A refresh of visible replies can advance the forward cursor only if
+    // its page touches the range already loaded from the opening boundary.
+    const hasGap = hasRestoredBodies && state.down.status !== "end";
+    const coveredEnd = hasGap ? cursors.down : last;
+    const coversOpening =
+      reconcile &&
+      (!cursor || (unread && cursor.createAt <= unread.lastViewedAt)) &&
+      (!page.next || !unread || page.next.createAt >= unread.lastViewedAt);
+    const startsBeyondGap =
+      hasGap &&
+      cursor &&
+      (coveredEnd ? compareReplies(cursor, coveredEnd) > 0 : !coversOpening);
     const extendsEnd =
-      !reconcile || !last || !page.next || compareReplies(page.next, last) >= 0;
-    if (extendsEnd)
+      !reconcile ||
+      (!startsBeyondGap &&
+        (!coveredEnd ||
+          !page.next ||
+          compareReplies(page.next, coveredEnd) >= 0));
+    if (extendsEnd) {
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
+      if (coversOpening) {
+        readReplies = true;
+        readForwardPage = true;
+      }
+    }
+    const restoredFromStart =
+      hasRestoredBodies && reconcile && !cursor && !page.next;
+    if (restoredFromStart) cursors.up = undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
     // Every signed forward extension can supply pending posted addresses,
     // including the next partial page while a newer cursor is still open.
@@ -787,8 +819,9 @@ export function openThreadReplyWindow(
       root: newestRoot,
       replies: rows,
       ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
-      up:
-        !reconcile && !prior.length
+      up: restoredFromStart
+        ? { status: "end" }
+        : !reconcile && !prior.length
           ? { status: page.next ? "ready" : "end" }
           : state.up,
       down: extendsEnd
@@ -800,7 +833,9 @@ export function openThreadReplyWindow(
   return {
     channelId,
     rootId,
-    opensAtEnd,
+    get opensAtEnd() {
+      return opensAtEnd;
+    },
     signal: lifetime.signal,
     refreshEvents,
     applyReactionSnapshot({
@@ -976,7 +1011,7 @@ export function openThreadReplyWindow(
         lifetime.signal.aborted ||
         state.unavailable ||
         !state.root ||
-        (!retained && !readReplies)
+        (!parked && !readReplies && !(restored && state.replies.length))
       )
         return null;
       const { root, replies, isFollowing } = state;
@@ -992,6 +1027,19 @@ export function openThreadReplyWindow(
       );
       const end = start + retainedReplyLimit;
       const kept = replies.slice(start, end);
+      const oldest = kept[0];
+      const newest = kept.at(-1);
+      // A restored body may lie beyond a page still in flight. Preserve the
+      // visible slice, but only resume its cursors when both edges cover it.
+      const resumeFromMark =
+        hasRestoredBodies &&
+        (!readReplies ||
+          (state.up.status !== "end" &&
+            (!cursors.up ||
+              (oldest && compareReplies(oldest, cursors.up) < 0))) ||
+          (state.down.status !== "end" &&
+            (!cursors.down ||
+              (newest && compareReplies(newest, cursors.down) > 0))));
       const cardRevisions = new Map<string, CardRevision>();
       for (const { id } of [root, ...kept]) {
         const revision = cardsByPost.get(id);
@@ -1000,6 +1048,7 @@ export function openThreadReplyWindow(
       return {
         root,
         replies: kept,
+        ...(resumeFromMark && { resumeFromMark: true }),
         isFollowing,
         savedAuthorsPrepared: state.savedAuthorsPrepared,
         up:
@@ -1021,11 +1070,27 @@ export function openThreadReplyWindow(
     },
     getUnreadPosition(boundary = unread) {
       if (!boundary || lifetime.signal.aborted) return null;
+      // A parked slice can start after a mark moved back on another device.
+      if (
+        retained &&
+        state.up.status !== "end" &&
+        (!state.replies.length ||
+          state.replies[0].createAt > boundary.lastViewedAt)
+      )
+        return { kind: "pending" as const };
       const first = state.replies.find(
         (row) =>
           row.createAt > boundary.lastViewedAt &&
           row.userId !== boundary.userId,
       );
+      // Restored replies can be visible beyond the contiguous signed page.
+      if (
+        hasRestoredBodies &&
+        boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
+        (!readForwardPage ||
+          (first && cursors.down && compareReplies(first, cursors.down) > 0))
+      )
+        return { kind: "pending" as const };
       if (first) return { kind: "found" as const, postId: first.id };
       return state.down.status === "end"
         ? { kind: "none" as const }
@@ -1048,7 +1113,20 @@ export function openThreadReplyWindow(
         if (observeForwardPage === observer) observeForwardPage = undefined;
       };
     },
-    open() {
+    open(boundary?: ReadBoundary) {
+      if (
+        !opened &&
+        boundary &&
+        opensAtEnd &&
+        !readReplies &&
+        !lifetime.signal.aborted
+      ) {
+        if (!validBoundary(boundary))
+          throw new TypeError("Invalid Mattermost thread boundary.");
+        unread = { ...boundary };
+        opensAtEnd = false;
+        state = { ...state, ...boundaryEdges(boundary.lastViewedAt) };
+      }
       opened ??= retained
         ? load("down", state.down.status, "retained")
         : opensAtEnd

@@ -16,7 +16,7 @@ import type {
   ThreadInboxModel,
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Mark = Pick<ThreadInboxRow, "unreadReplies" | "lastViewedAt">;
 
@@ -45,16 +45,22 @@ export function useThreadPaneRead(
 ) {
   const actionState = useThreadActionState(reads, rootId);
   const [visit, setVisit] = useState<ThreadReadVisit>();
-  const [listed] = useState(
-    () =>
-      initial ??
-      inbox
-        ?.getSnapshot()
-        .page.rows?.find(
-          (row) => row.id === rootId && row.post?.channelId === channelId,
-        ),
-  );
-  const [observation, setObservation] = useState<Mark | "missing" | null>();
+  const [opening] = useState(() => {
+    const page = inbox?.getSnapshot().page;
+    const row = page?.rows?.find(
+      (row) => row.id === rootId && row.post?.channelId === channelId,
+    );
+    // A hidden or revalidating list can still contain the pre-notification mark.
+    return {
+      confirmed:
+        online && initial && page?.status === "ready" ? row : undefined,
+      cached: row ?? initial,
+    };
+  });
+  const listed = opening.confirmed;
+  const [observation, setObservation] = useState<
+    Mark | "missing" | "unavailable" | null
+  >();
   const [manual, setManual] = useState<{
     status:
       | "writing"
@@ -114,10 +120,16 @@ export function useThreadPaneRead(
     [inbox, rootId, sessionIssue],
   );
 
+  const manualObserved =
+    manual?.status === "confirmed" || manual?.status === "checked";
   useEffect(() => {
+    if (!online) {
+      if (observation === null) setObservation(undefined);
+      return;
+    }
     if (
-      !online ||
       !visit ||
+      manualObserved ||
       listed ||
       observation !== undefined ||
       denied ||
@@ -137,12 +149,14 @@ export function useThreadPaneRead(
         setObservation(
           error instanceof ResponseError && error.response.status === 404
             ? "missing"
-            : null,
+            : mayKeepCache(workspaceFailure(error, "network"))
+              ? null
+              : "unavailable",
         );
       },
     );
     return () => request.abort();
-  }, [online, visit, listed, observation, denied, handleError]);
+  }, [online, visit, listed, manualObserved, observation, denied, handleError]);
 
   async function confirmView(signal: AbortSignal) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
@@ -244,11 +258,13 @@ export function useThreadPaneRead(
     }
   }
   const missing = manual?.status === "checked" && !manual.mark;
+  const cached = observation == null && !denied ? opening.cached : undefined;
   const mark = missing
     ? undefined
     : (manual?.mark ??
       listed ??
-      (typeof observation === "object" ? observation : undefined));
+      (typeof observation === "object" ? observation : undefined) ??
+      (!online ? cached : undefined));
   const known = commandMark ?? mark;
   const action = known
     ? known.unreadReplies > 0
@@ -264,11 +280,16 @@ export function useThreadPaneRead(
     denied,
     manual,
     markFromPost,
+    retryObservation:
+      observation === null && !manualObserved && !denied
+        ? () => setObservation(undefined)
+        : undefined,
     pending: Boolean(
       inbox &&
         online &&
         !listed &&
-        observation === undefined &&
+        !manualObserved &&
+        observation == null &&
         !visit?.getAutoReview() &&
         !denied,
     ),

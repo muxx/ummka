@@ -36,7 +36,7 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
-import { ReadingPaneLoading } from "./PanelState.tsx";
+import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
@@ -276,11 +276,15 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
-    if (read.pending && !retained && !prepared && !post.rootId) return;
-    setOpening({ retained, lastViewedAt: read.lastViewedAt });
+    setOpening({
+      retained,
+      lastViewedAt:
+        retained && !retained.replies.resumeFromMark
+          ? read.lastViewedAt
+          : undefined,
+    });
   }, [
     opening,
-    read.pending,
     read.lastViewedAt,
     selectedWindow,
     take,
@@ -331,18 +335,20 @@ export function ThreadPane(props: Props) {
         if (restored && !historyByChannel?.get(post.channelId)?.revoked) {
           following?.close();
           if (reader !== prepared) reader.close();
-          const boundary =
-            lastViewedAt === undefined ? undefined : { lastViewedAt, userId };
           reader = openThreadReplyWindow(
             connection,
             scope,
-            boundary,
+            undefined,
             undefined,
             restored,
           );
           following = follow(reader);
           eventReader.current = reader;
-          setSession({ reader, following, restoredRoot: restored.root });
+          setSession({
+            reader,
+            following,
+            restoredRoot: restored.root,
+          });
         }
         if (changes) reader.confirmBodies(changes);
         if (reaction) reader.applyReactionSnapshot(reaction);
@@ -408,6 +414,15 @@ export function ThreadPane(props: Props) {
   }, [eventReader, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
+  // Recovery creates a new history window even when this visit originally had parked replies.
+  const observeBeforeOpen = Boolean(
+    props.reading?.inbox &&
+      !removedRoot &&
+      (session.restoredRoot ||
+        (!prepared &&
+          !post.rootId &&
+          (!session.retained || session.retained.replies.resumeFromMark))),
+  );
   const personalUnread = collapsedThreads
     ? read.visit &&
       props.reading?.messageActions &&
@@ -443,6 +458,9 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
+        waitingForMark={observeBeforeOpen && read.pending}
+        openingBoundary={observeBeforeOpen ? read.lastViewedAt : undefined}
+        retryObservation={read.retryObservation}
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
@@ -487,6 +505,9 @@ function ThreadContent({
   confirmView,
   readVisit,
   checkView,
+  waitingForMark,
+  openingBoundary,
+  retryObservation,
   lastViewedAt,
   manual,
   onUnavailable,
@@ -499,6 +520,9 @@ function ThreadContent({
   focusRef,
   composerRef,
 }: Props & {
+  waitingForMark: boolean;
+  openingBoundary?: number;
+  retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -512,6 +536,15 @@ function ThreadContent({
   focusRef: { current: ThreadReadingPlace["focus"] };
   composerRef: { current: HTMLDivElement | null };
 }) {
+  const restoreRetryFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button === button.ownerDocument.activeElement)
+        button
+          .closest<HTMLElement>(".thread-feed")
+          ?.focus({ preventScroll: true });
+    };
+  }, []);
   const [unseenReply, setUnseenReply] = useState<{
     reader: Reader;
     id: string;
@@ -538,10 +571,21 @@ function ThreadContent({
   );
   const mark = useEffectEvent((signal: AbortSignal) => confirmView?.(signal));
   const [opened, setOpened] = useState<Reader>();
+  const missingMembership = manual?.status === "checked" && !manual.mark;
+  const observed = review?.mark;
+  const boundary = observed?.lastViewedAt ?? lastViewedAt;
+  const position =
+    missingMembership ||
+    boundary === undefined ||
+    (manual?.mark ?? observed)?.unreadReplies === 0
+      ? null
+      : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const canMark = Boolean(
     confirmView &&
       !review &&
       opened === reader &&
+      reader.hasReadPage() &&
+      (post.rootId || position?.kind !== "pending") &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
@@ -649,12 +693,10 @@ function ThreadContent({
   const reportOpen = useEffectEvent(() => {
     const opened = reader.getSnapshot();
     if (opened.unavailable) return;
+    setOpened(reader);
     if (opened.up.status === "error" || opened.down.status === "error")
       onUnavailable?.("failed");
-    else {
-      if (reader.hasReadPage()) setOpened(reader);
-      onOpened?.();
-    }
+    else onOpened?.();
   });
   const observeForwardPage = useCallback<ReplyPageObserver>(
     (before, received, latest) =>
@@ -673,19 +715,25 @@ function ThreadContent({
     [reader, observeForwardPage],
   );
   const confirmedRoot = inboxWindow?.confirmedRoot;
-  const mayOpen = !inboxWindow || Boolean(confirmedRoot);
+  const mayOpen = !waitingForMark && (!inboxWindow || Boolean(confirmedRoot));
   useEffect(() => {
     let active = true;
     if (online && mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
-      void reader.open().then(() => {
-        if (active) reportOpen();
-      });
+      void reader
+        .open(
+          openingBoundary === undefined
+            ? undefined
+            : { lastViewedAt: openingBoundary, userId },
+        )
+        .then(() => {
+          if (active) reportOpen();
+        });
     }
     return () => {
       active = false;
     };
-  }, [online, reader, confirmedRoot, mayOpen]);
+  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
@@ -766,7 +814,6 @@ function ThreadContent({
           );
     target?.focus({ preventScroll: true });
   }, [wantedFocus]);
-  const missingMembership = manual?.status === "checked" && !manual.mark;
   const manualCheck =
     manual?.status === "unknown" || manual?.status === "checked";
   const needsCheck = Boolean(review || manualCheck);
@@ -793,21 +840,13 @@ function ThreadContent({
             ? text.viewCheckedUnread
             : text.viewCheckedRead;
   }
-  const observed = review?.mark;
-  const boundary = observed?.lastViewedAt ?? lastViewedAt;
-  const position =
-    missingMembership || (manual?.mark ?? observed)?.unreadReplies === 0
-      ? null
-      : reader.getUnreadPosition(
-          boundary !== undefined
-            ? { lastViewedAt: boundary, userId }
-            : undefined,
-        );
+  const waitingForEarlierUnread = position?.kind === "pending";
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"
       ? position.postId
-      : !observed &&
+      : !waitingForEarlierUnread &&
+          !observed &&
           !missingMembership &&
           manual?.mark?.unreadReplies !== 0 &&
           unseenReply?.reader === reader
@@ -874,6 +913,8 @@ function ThreadContent({
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
   const live = useLiveUnread(liveUnread, outgoing.messages);
+  const divider =
+    firstUnread ?? (waitingForEarlierUnread ? undefined : live.marker);
   useLayoutEffect(() => {
     if (state.unavailable) liveUnread?.denyAccess();
   }, [liveUnread, state.unavailable]);
@@ -917,7 +958,8 @@ function ThreadContent({
     online &&
     !retained &&
     state.replies.length === 0 &&
-    (inboxWindow?.opening ||
+    (waitingForMark ||
+      inboxWindow?.opening ||
       state.up.status === "loading" ||
       state.down.status === "loading");
   const replyComposer =
@@ -937,9 +979,7 @@ function ThreadContent({
   ) {
     return (
       <div key={row.localId ?? row.id} className="thread-reply">
-        {row.id === (firstUnread ?? live.marker) && (
-          <LiveUnreadDivider language={locale} thread />
-        )}
+        {row.id === divider && <LiveUnreadDivider language={locale} thread />}
         <TimelinePost
           post={row}
           continuation={continuation}
@@ -1054,15 +1094,28 @@ function ThreadContent({
                 {formatReplyCount(replyCount, locale)}
               </p>
             )}
-          {waitingForReplies && (
-            <ReadingPaneLoading message={workspace.loadingHistory} />
+          {!deletedRoot && online && waitingForMark && retryObservation ? (
+            <PanelState
+              variant="error"
+              role="alert"
+              message={workspace.network}
+              action={
+                <PanelRetry ref={restoreRetryFocus} onClick={retryObservation}>
+                  {workspace.retry}
+                </PanelRetry>
+              }
+            />
+          ) : (
+            waitingForReplies && (
+              <ReadingPaneLoading message={workspace.loadingHistory} />
+            )
           )}
           {!waitingForReplies && (
             <ThreadEdge
               reader={reader}
               direction="up"
               edge={state.up}
-              online={online}
+              online={online && !waitingForMark}
               locale={locale}
             />
           )}
@@ -1073,7 +1126,7 @@ function ThreadContent({
             messages={messages}
             locale={locale}
             author={resolve}
-            groupStarts={new Set([firstUnread ?? live.marker])}
+            groupStarts={new Set([divider])}
             unknownDate={text.unknownDate}
             boundary={
               !waitingForReplies && !deletedRoot
@@ -1085,7 +1138,7 @@ function ThreadContent({
                         reader={reader}
                         direction="down"
                         edge={state.down}
-                        online={online}
+                        online={online && !waitingForMark}
                         locale={locale}
                         gap={outgoing.afterGap.length > 0}
                       />
