@@ -5733,6 +5733,41 @@ function inboxRow(
   return source;
 }
 
+test("the thread heading opens its channel from Channels and Threads", async () => {
+  const account = mount(true);
+  inboxRow(account);
+  const channel = await screen.findByRole("main", { name: "General" });
+  await within(channel).findByText(root.message);
+  fireEvent.click(within(channel).getByRole("button", { name: /Open thread/ }));
+  const shown = await screen.findByRole("complementary", { name: "Thread" });
+  const sameChannel = within(shown).getByRole("button", {
+    name: /^#\s*General$/,
+  });
+  sameChannel.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(shown.isConnected).toBe(false));
+  expect(await screen.findByRole("main", { name: "General" })).toBe(channel);
+
+  if (isMobile)
+    fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const fromInbox = await screen.findByRole("complementary", {
+    name: "Thread",
+  });
+  await userEvent.click(
+    within(fromInbox).getByRole("button", { name: /^#\s*Design$/ }),
+  );
+  await screen.findByRole("main", { name: "Design" });
+  expect(fromInbox.isConnected).toBe(false);
+  expect(account.selectSidebarChannel).toHaveBeenLastCalledWith(
+    team.id,
+    design,
+  );
+});
+
 function unreadInbox(account: ReturnType<typeof mount>, direct = false) {
   const source = inboxRow(account, direct);
   const fresh = {

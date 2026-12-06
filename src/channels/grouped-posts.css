@@ -96,12 +96,21 @@
 }
 :root[data-keyboard-navigation]
   .timeline-post:focus-within
-  > .timeline-continuation-time {
+  > .timeline-continuation-time,
+.timeline-continuation-time:focus-within {
   opacity: 1;
 }
 @media (hover: hover) {
   .timeline-post:is(:hover, :focus-within) > .timeline-continuation-time {
     opacity: 1;
+  }
+}
+.timeline-continuation-time a {
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .timeline-post:is(:hover, :focus-within) .timeline-continuation-time a {
+    pointer-events: auto;
   }
 }
 .timeline-sending {

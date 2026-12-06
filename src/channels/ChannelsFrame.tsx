@@ -42,6 +42,7 @@ import {
 import { usePaneWidths } from "./use-pane-widths.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./frame.css";
+import "./message-metadata-link.css";
 
 export const ConversationPaneVisible = createContext(true);
 
@@ -115,6 +116,7 @@ type FrameProps = {
     id: string;
     title: string;
     subtitle?: string;
+    openChannel?: (origin: HTMLButtonElement) => void;
     unavailable?: boolean;
     controlsRef?: (node: HTMLDivElement | null) => void;
     retainOpener?: boolean;
@@ -904,7 +906,19 @@ export function ChannelsFrame({
                   </div>
                   {threadContextId && (
                     <p id={threadContextId} className="thread-heading-context">
-                      <bdi>{thread.subtitle}</bdi>
+                      {thread.openChannel ? (
+                        <button
+                          className="message-metadata-link"
+                          type="button"
+                          onClick={(event) =>
+                            thread.openChannel?.(event.currentTarget)
+                          }
+                        >
+                          <bdi>{thread.subtitle}</bdi>
+                        </button>
+                      ) : (
+                        <bdi>{thread.subtitle}</bdi>
+                      )}
                     </p>
                   )}
                 </div>

@@ -25,6 +25,7 @@ import {
   postEditLimitLabel,
 } from "./own-published-post-copy.ts";
 import { CollectionMark } from "./PostCollectionPane.tsx";
+import { PostTimestamp } from "./PostTimestamp.tsx";
 import {
   PostReactionPeopleAction,
   PostReactionToolbar,
@@ -450,7 +451,21 @@ function ActionDialog({
             {postTime && (
               <>
                 {" · "}
-                <time dateTime={postTime.dateTime}>{stamp}</time>
+                <PostTimestamp
+                  dateTime={postTime.dateTime}
+                  label={stamp}
+                  postId={post.id}
+                  prepareOrigin={() => {
+                    // Keep the link in the timeline as the source after the menu closes.
+                    const origin = anchor
+                      .closest(".timeline-post")
+                      ?.querySelector<HTMLAnchorElement>(
+                        "time > a.message-metadata-link",
+                      );
+                    if (origin) dismiss();
+                    return origin ?? null;
+                  }}
+                />
                 {editedLabel && ` · ${editedLabel}`}
               </>
             )}

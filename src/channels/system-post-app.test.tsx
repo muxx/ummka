@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -4265,6 +4265,113 @@ test.each(["consecutive", "interrupted"] as const)(
       root.id,
     ]);
     expect(acks).toEqual([]);
+  },
+);
+
+test.each(["timeline", "message menu"] as const)(
+  "channel and thread timestamps navigate from the %s to the exact published message",
+  async (source) => {
+    if (source === "message menu")
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches: query.includes("pointer: coarse"),
+      }));
+    const { account } = boot();
+    const question = { ...root, channelId: home, message: "Timestamp source" };
+    const first = {
+      ...reply,
+      channelId: home,
+      rootId: root.id,
+      displayPriority: "standard" as const,
+      aiAttribution: { kind: "none" as const },
+    };
+    const grouped = {
+      ...first,
+      id: "y".repeat(26),
+      message: "Timestamp continuation",
+      createAt: first.createAt + 1,
+      updateAt: first.updateAt + 1,
+    };
+    account.readPostDestination.mockImplementation(async (postId) => ({
+      postId,
+      channel: {
+        id: home,
+        displayName: "Town Square",
+        kind: "O",
+        joined: true,
+      },
+      team: { id: winter, displayName: "Winter", kind: "O", joined: true },
+    }));
+    account.readChannelWindow.mockResolvedValue({
+      posts: [question],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    account.readPostAnchor.mockImplementation(async (postId) => ({
+      postId,
+      rootId: postId === question.id ? null : question.id,
+      channelId: home,
+      post: postId === question.id ? question : grouped,
+    }));
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...question, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [grouped, first].map((post) => ({
+        ...post,
+        messageSource: undefined,
+        rootId: root.id,
+        deleteAt: 0,
+      })),
+      next: null,
+    });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const row = (await screen.findByText(question.message)).closest("article");
+    if (!row) throw Error("Missing the channel message");
+    const clock = within(row).getByRole("link");
+    expect(clock.getAttribute("href")).toBe(href(question.id));
+    clock.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitForPublishedReceipt(question.id);
+
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement))
+      throw Error("Missing the focused post");
+    fireEvent.click(
+      within(focused).getByRole("button", { name: /Open thread/ }),
+    );
+    const groupedRow = (await screen.findByText(grouped.message)).closest(
+      "article",
+    );
+    if (!groupedRow) throw Error("Missing the continuation");
+    const groupedClock = within(groupedRow).getByRole("link");
+    if (!isAndroid)
+      expect(groupedClock.closest(".timeline-continuation-time")).toBeTruthy();
+    expect(groupedClock.getAttribute("href")).toBe(href(grouped.id));
+    if (source === "message menu") {
+      await userEvent.click(
+        within(groupedRow).getByRole("button", { name: /^Message actions/ }),
+      );
+      const menu = await screen.findByRole("dialog", {
+        name: "Message actions",
+      });
+      await userEvent.click(within(menu).getByRole("link"));
+      expect(menu.isConnected).toBe(false);
+    } else {
+      await userEvent.click(groupedClock);
+    }
+    await waitForPublishedReceipt(grouped.id);
+    expect(document.activeElement?.closest(".thread-feed")).toBeTruthy();
+    expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
+      question.id,
+      grouped.id,
+    ]);
+    const back = await observedReadingHistory().prepareReturn(
+      new AbortController().signal,
+    );
+    expect(back).toMatchObject({
+      kind: "ready",
+      origin: { channelId: home, rootId: root.id, postId: grouped.id },
+    });
   },
 );
 
