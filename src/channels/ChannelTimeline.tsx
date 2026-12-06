@@ -27,6 +27,8 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
+import { PageEdge } from "./PageEdge.tsx";
+import { ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessages,
@@ -959,12 +961,15 @@ export function ChannelTimeline({
           ? text.loading
           : text.gap;
     return (
-      <div
+      <PageEdge
+        surface="history"
         className="timeline-gap"
-        tabIndex={-1}
+        description={description}
+        announce="status"
+        failed={read?.status === "error"}
+        loading={read?.status === "loading"}
         data-history-gap={offline ? undefined : postId}
       >
-        <span role="status">{description}</span>{" "}
         {read?.status === "error" && (
           <HistoryPageAction
             label={workspaceCopy[locale].retry}
@@ -974,7 +979,7 @@ export function ChannelTimeline({
             run={() => onReadEdge?.("older", postId)}
           />
         )}
-      </div>
+      </PageEdge>
     );
   }
   function boundary(direction: TimelineDirection) {
@@ -1163,18 +1168,16 @@ export function ChannelTimeline({
             </Fragment>
           )}
         </TimelineDays>
-        {!ordered.length && (page || !limited) && (
-          <p
-            className={
-              waitingMessage === undefined
-                ? "timeline-empty"
-                : "timeline-empty panel-text--secondary"
-            }
-          >
-            {waitingMessage ??
-              (!page ? text.cold : empty ? text.empty : text.partial)}
-          </p>
-        )}
+        {!ordered.length &&
+          (waitingMessage !== undefined ? (
+            <ReadingPaneLoading message={waitingMessage} />
+          ) : (
+            (page || !limited) && (
+              <p className="timeline-empty">
+                {!page ? text.cold : empty ? text.empty : text.partial}
+              </p>
+            )
+          ))}
         {boundary("newer")}
       </TimelineScroller>
       <HistoricalPrivateMessage

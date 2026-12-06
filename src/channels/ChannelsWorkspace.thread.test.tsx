@@ -6187,7 +6187,8 @@ test("shows the cold root and returns to retained replies while the inbox revali
   let pane = await select(/Review this build/);
   expect(await pane.findByText(/Review/)).toBeTruthy();
   const loading = await pane.findByText("Loading messages…");
-  expect(loading.classList.contains("panel-text--secondary")).toBe(true);
+  expect(loading.getAttribute("role")).toBe("status");
+  expect(loading.closest(".reading-pane-loading")).toBeTruthy();
   expect(account.readThreadPage).not.toHaveBeenCalled();
   await act(async () => access.resolve());
   await pane.findByText("Original cached answer");
@@ -11807,6 +11808,11 @@ test("a deleted Inbox row stays redacted across selection and reentry and reopen
   account.refreshChannelHistory.mockReturnValueOnce(access.promise);
   const placeholder = screen.getByRole("button", { name: "Message deleted" });
   fireEvent.click(placeholder);
+  const opening = await pane.findByText("Opening discussion…");
+  expect(opening.getAttribute("role")).toBe("status");
+  expect(
+    opening.closest(".channels-pane-body > .reading-pane-loading"),
+  ).toBeTruthy();
   await waitFor(() =>
     expect(account.refreshChannelHistory.mock.lastCall?.[0]).toMatchObject({
       channelId: first.channelId,

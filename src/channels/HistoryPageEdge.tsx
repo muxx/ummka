@@ -1,8 +1,8 @@
 import type { Ref } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { PageEdge } from "./PageEdge.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
 import type { HistoryPageFailure } from "./workspace-data.ts";
-import "./history-page-edge.css";
 
 const copy = {
   en: {
@@ -42,7 +42,7 @@ export function HistoryPageAction({
 }: PageAction & { description?: string }) {
   return (
     <button
-      className="history-page-edge__action"
+      className="page-edge__action"
       type="button"
       aria-label={description ? `${description} ${label}` : undefined}
       disabled={disabled}
@@ -82,18 +82,17 @@ export function HistoryPageEdge({
   const channel = direction === "older" || direction === "newer";
   const retry = workspaceCopy[locale].retry;
   return (
-    <div
+    <PageEdge
+      surface="history"
       ref={marker}
-      className={`history-page-edge${channel ? " history-page-edge--channel" : ""}`}
+      className={channel ? "page-edge--channel" : undefined}
       data-channel-edge={channel ? direction : undefined}
       data-thread-edge={channel ? undefined : direction}
-      data-loading={loading || undefined}
-      data-failed={failed || undefined}
-      tabIndex={-1}
+      description={description ?? ""}
+      announce="status"
+      loading={loading}
+      failed={failed}
     >
-      <span className="history-page-edge__caption" role="status">
-        {description}
-      </span>
       {action && !loading && (
         <HistoryPageAction
           {...action}
@@ -101,6 +100,6 @@ export function HistoryPageEdge({
           label={failed ? retry : action.label}
         />
       )}
-    </div>
+    </PageEdge>
   );
 }

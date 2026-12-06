@@ -177,7 +177,6 @@
     min-height: 44px;
   }
 }
-.directory-more,
 .channel-directory p button {
   min-height: 44px;
   border: 1px solid var(--divider);
@@ -187,11 +186,6 @@
   color: var(--text);
   font: inherit;
   cursor: pointer;
-}
-.directory-more {
-  width: 100%;
-  border-style: dashed;
-  margin-block: 8px;
 }
 .directory-join-dialog {
   --dialog-inset: 20px;

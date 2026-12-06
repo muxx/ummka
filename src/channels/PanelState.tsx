@@ -47,6 +47,14 @@ export function PanelState({
   );
 }
 
+export function ReadingPaneLoading({ message }: { message: string }) {
+  return (
+    <div className="reading-pane-loading">
+      <PanelState variant="pending" role="status" message={message} />
+    </div>
+  );
+}
+
 export function PanelRetry(
   props: Omit<ComponentProps<"button">, "type" | "className">,
 ) {

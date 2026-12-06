@@ -23,6 +23,7 @@ import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
@@ -654,18 +655,24 @@ export function PostCollectionPane({
           load={() => void model.loadMore()}
         />
         {!manualPage && state.value && state.continuation !== "none" && (
-          <div className="collection-edge" ref={edge} tabIndex={-1}>
-            <span role={nextFailed ? "alert" : "status"}>
-              {nextFailed
+          <PageEdge
+            surface="list"
+            className="collection-edge"
+            ref={edge}
+            loading={state.continuation === "loading"}
+            failed={nextFailed}
+            description={
+              nextFailed
                 ? text.edgeFailed
                 : state.continuation === "loading"
                   ? text.next
-                  : text.more}
-            </span>
+                  : text.more
+            }
+          >
             {nextFailed && canRead && !busy && (
               <button
                 type="button"
-                className="collection-page-action"
+                className="page-edge__action"
                 ref={retry}
                 aria-label={text.retryEarlier}
                 onClick={() => {
@@ -677,7 +684,7 @@ export function PostCollectionPane({
                 {text.retry}
               </button>
             )}
-          </div>
+          </PageEdge>
         )}
       </CollectionScroll>
     </aside>
