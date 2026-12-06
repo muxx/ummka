@@ -166,13 +166,15 @@ export function useComposerLeave(
       throw error;
     }
     const settled = (accepted: boolean, reason?: string | null) => {
-      if (!accepted)
+      if (!accepted) {
         note(
           reason ||
             (ru
-              ? "Сервер отклонил запрос. Вы по-прежнему в этой беседе."
-              : "The server declined the request. You are still in this conversation."),
+              ? "Вы по-прежнему в этой беседе."
+              : "You are still in this conversation."),
         );
+        return;
+      }
       void clear().catch(() =>
         report(
           ru ? "Не удалось очистить черновик." : "Couldn’t clear the draft.",

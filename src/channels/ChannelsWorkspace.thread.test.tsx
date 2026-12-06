@@ -528,6 +528,8 @@ function mount(
     closeKnownConversation: vi
       .fn<Connection["closeKnownConversation"]>()
       .mockResolvedValue("confirmed"),
+    readKnownConversationVisibility:
+      vi.fn<Connection["readKnownConversationVisibility"]>(),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -17945,6 +17947,49 @@ test.each(["D", "G"] as const)(
       (await account.readDraft({ channelId: general, rootId: root.id }))
         .message,
     ).toBe("keep reply");
+  },
+);
+
+test.each(["refused", "open after readback"] as const)(
+  "/leave keeps the conversation draft when hiding is %s",
+  async (outcome) => {
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, {
+      direct: "D",
+      directProfile: channelProfile({ id: "v".repeat(26), username: "vera" }),
+      privateReplies: personal,
+    });
+    const read = account.readTeamSidebar.getMockImplementation();
+    expect.assert(read);
+    account.readTeamSidebar.mockImplementation(async (...args) => ({
+      ...(await read(...args)),
+      selection: {
+        kind: "channel",
+        channelId: general,
+        version: "2".repeat(32),
+      },
+    }));
+    const error =
+      outcome === "refused"
+        ? new ResponseError(
+            Response.json({ id: "denied", status_code: 403 }, { status: 403 }),
+          )
+        : new TypeError("response lost");
+    account.closeKnownConversation.mockRejectedValueOnce(error);
+    account.readKnownConversationVisibility.mockResolvedValue("open");
+
+    const field = await screen.findByRole("textbox");
+    fireEvent.change(field, { target: { value: "/leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await screen.findByRole("button", { name: "Dismiss /leave response" });
+    expect(account.closeKnownConversation).toHaveBeenCalledTimes(1);
+    expect(account.readKnownConversationVisibility).toHaveBeenCalledTimes(
+      outcome === "refused" ? 0 : 1,
+    );
+    expect((await account.readDraft({ channelId: general })).message).toBe(
+      "/leave",
+    );
+    expect((field as HTMLTextAreaElement).value).toBe("/leave");
   },
 );
 
