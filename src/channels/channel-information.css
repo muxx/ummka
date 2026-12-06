@@ -174,3 +174,9 @@ button.channel-member-row {
   flex-basis: 100%;
   order: 1;
 }
+
+.channel-files-list .search-file-jump {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}

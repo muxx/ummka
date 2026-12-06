@@ -1,4 +1,10 @@
-import { useEffectEvent, useId, useLayoutEffect, useRef } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
@@ -6,7 +12,7 @@ import { readChannelFilesPage } from "./channel-files-page.ts";
 import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
-import { ChannelFileCard } from "./PublishedAttachments.tsx";
+import { AttachmentWindow, ChannelFileCard } from "./PublishedAttachments.tsx";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
@@ -73,6 +79,7 @@ type Props = {
 const fileId = (row: ChannelFile) => row.id;
 
 export function ChannelFilesPanel(props: Props) {
+  const viewer = useContext(AttachmentWindow);
   const {
     account,
     teamId,
@@ -204,8 +211,9 @@ export function ChannelFilesPanel(props: Props) {
                       )}
                       type="button"
                       onClick={(e) => {
-                        if (file.postId)
-                          showMessage(file.postId, e.currentTarget);
+                        if (!file.postId) return;
+                        viewer?.backOwner?.close();
+                        showMessage(file.postId, e.currentTarget);
                       }}
                     >
                       <ResultIcon name="jump" />

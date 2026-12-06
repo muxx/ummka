@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
@@ -27,6 +28,7 @@ export type ReaderConnection = Pick<
   | "openOriginalInViewer"
 >;
 type Props = {
+  inlineErrorAt?: HTMLButtonElement;
   onPresent?: () => void;
   connection: ReaderConnection;
   download?: (signal: AbortSignal) => Promise<unknown>;
@@ -76,6 +78,7 @@ function disabled(error: unknown) {
   );
 }
 export function PdfReader({
+  inlineErrorAt,
   onPresent,
   connection,
   download,
@@ -279,10 +282,6 @@ export function PdfReader({
     workspace === undefined &&
     (canRetry || state.status === "missing" || failure === "missing");
   const unreadable = failure && !canObtain && failure !== "closed";
-  useLayoutEffect(() => {
-    if (unreadable || canRetry || (canObtain && (!online || failure)))
-      onPresent?.();
-  }, [unreadable, canRetry, canObtain, online, failure, onPresent]);
   const stateTitle = useId();
   const stateDetail = useId();
   const stateKey = visible ? "reading" : (failure ?? state.status);
@@ -324,6 +323,68 @@ export function PdfReader({
       detail = disabled(state.error) ? text.disabled : text.interrupted;
     else if (title === text.missing)
       detail = online ? text.available : text.offline;
+  }
+  const recoveryActions = (
+    <>
+      {canObtain && (
+        <button
+          className="pdf-state-action pdf-fetch"
+          type="button"
+          data-pdf-focus
+          aria-disabled={!online || undefined}
+          aria-describedby={detail ? stateDetail : undefined}
+          onClick={() => {
+            if (online) {
+              inlineErrorAt?.focus({ preventScroll: true });
+              obtain();
+            }
+          }}
+        >
+          {canRetry ? text.retry : text.download}
+        </button>
+      )}
+      {unreadable && (
+        <>
+          {systemButton(true)}
+          {failure === "storage" && (
+            <button
+              type="button"
+              onClick={() => {
+                inlineErrorAt?.focus({ preventScroll: true });
+                setAttempt((v) => v + 1);
+              }}
+            >
+              {text.retry}
+            </button>
+          )}
+        </>
+      )}
+    </>
+  );
+  if (
+    inlineErrorAt?.parentElement &&
+    (unreadable || canRetry || (canObtain && (!online || failure)))
+  ) {
+    return createPortal(
+      <div role="status" className="attachment-status" data-file-open-error>
+        <div>
+          <strong id={stateTitle}>{title}</strong>
+          {detail && <p id={stateDetail}>{detail}</p>}
+        </div>
+        {recoveryActions}
+        <button
+          type="button"
+          onClick={() => {
+            inlineErrorAt.focus({ preventScroll: true });
+            close();
+          }}
+        >
+          {text.close}
+        </button>
+        {notice && <p>{text[notice]}</p>}
+      </div>,
+      inlineErrorAt.parentElement,
+    );
   }
   return (
     <>
@@ -409,33 +470,7 @@ export function PdfReader({
                 </button>
               </>
             )}
-            {canObtain && (
-              <button
-                className="pdf-state-action pdf-fetch"
-                type="button"
-                data-pdf-focus
-                aria-disabled={!online || undefined}
-                aria-describedby={detail ? stateDetail : undefined}
-                onClick={() => {
-                  if (online) obtain();
-                }}
-              >
-                {canRetry ? text.retry : text.download}
-              </button>
-            )}
-            {unreadable && (
-              <>
-                {systemButton(true)}
-                {failure === "storage" && (
-                  <button
-                    type="button"
-                    onClick={() => setAttempt((v) => v + 1)}
-                  >
-                    {text.retry}
-                  </button>
-                )}
-              </>
-            )}
+            {recoveryActions}
           </div>
         )}
         <span className="pdf-accessible" role="status">

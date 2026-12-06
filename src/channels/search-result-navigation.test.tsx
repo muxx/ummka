@@ -479,8 +479,17 @@ test("distinguishes identically named team rooms and resolves each unknown room 
   ).toHaveLength(1);
 });
 
+function provideCachedPdf(account: ReturnType<typeof fixture>["account"]) {
+  Object.assign(account, {
+    observeOriginal: createOriginalObservations(async () => true, vi.fn())
+      .observe,
+    openCachedPdf: vi.fn().mockResolvedValue(pdfViewportFixture()),
+  });
+}
+
 test("opens a standalone file from search and returns to its name without fetching the page again", async () => {
   const { account } = fixture();
+  provideCachedPdf(account);
   const results = await search();
   fireEvent.click(await results.findByRole("button", { name: "Files" }));
   const filename = await results.findByRole("button", { name: "bookmark.pdf" });
@@ -552,6 +561,7 @@ test.each(["preview", "tab"])(
   "choosing another %s cancels a held file message jump",
   async (action) => {
     const { account } = fixture();
+    provideCachedPdf(account);
     const original = account.readFileAnchor.getMockImplementation();
     if (!original) throw Error("Missing file anchor fixture");
     let signal: AbortSignal | undefined;
@@ -4382,8 +4392,40 @@ test("files from the title menu are scoped to the selected channel and Back skip
   expect(document.activeElement).toBe(menu);
 });
 
+test("the source action in channel files cancels a preview before starting the message lookup", async () => {
+  const { account } = fixture();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { level: 1, name: "Design" });
+  fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel files" }));
+  const open = await screen.findByRole("button", {
+    name: "Open attachment first.pdf",
+  });
+  const row = open.closest("li");
+  if (!row) throw Error("Missing file row");
+  const readFile = account.readChannelFile.getMockImplementation();
+  if (!readFile) throw Error("Missing file read");
+  let release!: () => void;
+  account.readChannelFile.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return readFile(...args);
+  });
+  account.readPostAnchor.mockImplementationOnce(() => new Promise(() => {}));
+  fireEvent.click(open);
+  const signal = account.readChannelFile.mock.lastCall?.[2];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(within(row).getByRole("button", { name: "Go to message" }));
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+  expect(signal?.aborted).toBe(true);
+  await act(async () => release());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("opens scoped files from channel info and returns from the message to the same file and list", async () => {
   const { account } = fixture();
+  provideCachedPdf(account);
   fireEvent.click(await screen.findByRole("button", { name: "Design" }));
   await screen.findByRole("heading", { level: 1, name: "Design" });
   const info = screen.getByRole("button", { name: "Channel info" });

@@ -851,6 +851,9 @@ export function AttachmentPreview({
         </>
       ) : pdf ? (
         <PdfReader
+          inlineErrorAt={
+            waitForContent && !showViewer ? selection.button : undefined
+          }
           onPresent={onPresent}
           workspace={workspace}
           headerAction={refreshFailure ?? jump}

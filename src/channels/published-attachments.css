@@ -154,6 +154,6 @@
   color: var(--text);
   border-inline-start: 2px solid var(--divider);
 }
-.attachment-status[data-file-open-error] > span {
+.attachment-status[data-file-open-error] > :first-child {
   flex: 1 1 12rem;
 }

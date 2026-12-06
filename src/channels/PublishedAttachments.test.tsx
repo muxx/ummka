@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
@@ -783,6 +784,28 @@ test("a failed document read offers retry at the file and only opens after the r
     await within(await screen.findByRole("dialog")).findByText("Second read"),
   ).toBeTruthy();
   expect(readMessageDocument).toHaveBeenCalledTimes(2);
+});
+
+test("a damaged PDF stays at the file row with its native save action", async () => {
+  const file = { id: a, name: "guide.pdf", extension: "pdf" };
+  const r = readerFixture(async () => true);
+  r.connection.openCachedPdf.mockRejectedValue(new CachedPdfError("invalid"));
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: b })}
+      connection={{ ...r.connection, readPostFiles: vi.fn() }}
+    />,
+  );
+  const trigger = screen.getByRole("button", { name: /Open attachment/ });
+  fireEvent.click(trigger);
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toContain("The file is damaged");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(within(status).getByRole("button", { name: "Save file…" }));
+  expect(r.connection.saveCachedAttachment).toHaveBeenCalledOnce();
+  fireEvent.click(within(status).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(trigger);
 });
 
 test("an open Files preview stays cache-only on reconnect until its access is confirmed", async () => {

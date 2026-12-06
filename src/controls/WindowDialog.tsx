@@ -94,12 +94,12 @@ export function WindowDialog({
 }) {
   const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
   useLayoutEffect(() => {
-    if (!isAndroid || presentation !== "screen") return;
+    if (!isAndroid || presentation !== "screen" || props.inert) return;
     // The parent opens the native dialog in its layout effect. Sample after both
     // effects, and again after removal when Back reveals the previous surface.
     queueMicrotask(syncAndroidSystemBars);
     return () => queueMicrotask(syncAndroidSystemBars);
-  }, [presentation]);
+  }, [presentation, props.inert]);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users dismiss the dialog with Escape or its close controls.
     <dialog
