@@ -155,5 +155,27 @@
   border-inline-start: 2px solid var(--divider);
 }
 .attachment-status[data-file-open-error] > :first-child {
-  flex: 1 1 12rem;
+  flex: 1 1 8rem;
+}
+
+.file-image-thumbnail[data-tile] {
+  position: relative;
+}
+.file-image-thumbnail[data-tile] > svg {
+  position: absolute;
+  inset: 20%;
+  width: 60%;
+  height: 60%;
+}
+.attachment-status[data-file-open-error] button:has(> svg) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.attachment-status[data-file-open-error] button > svg {
+  width: 16px;
+  height: 16px;
 }

@@ -47,6 +47,7 @@ import {
   type PublishedFile,
   textFormat,
 } from "./post-attachment-cards.ts";
+import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
@@ -275,6 +276,7 @@ function FileImage({
     if (failedPreview) onPresent?.(true);
   }, [failedPreview, onPresent]);
   const incoming = failedRequest ? undefined : address?.url;
+  const tile = compact && !inlinePhoto && variant === "thumbnail";
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
   const text = attachmentCopy[language];
@@ -286,12 +288,16 @@ function FileImage({
     <span
       ref={target}
       className={`file-image-${variant}`}
+      data-tile={tile || undefined}
       style={
         variant === "thumbnail" && !compact
           ? { width: thumbnailWidth, height: (thumbnailWidth * height) / width }
           : undefined
       }
     >
+      {tile && (!incoming || incoming !== paintedUrl) && (
+        <ResultIcon name="image" />
+      )}
       {!failedPreview &&
         imageUrls.map(
           (url) =>
@@ -305,8 +311,8 @@ function FileImage({
                 onLoad={() => {
                   if (url === incoming) onPresent?.();
                   if (
-                    variant === "preview" &&
-                    workspace === undefined &&
+                    (tile ||
+                      (variant === "preview" && workspace === undefined)) &&
                     url === incoming
                   )
                     setPaintedUrl(url);
@@ -375,7 +381,7 @@ export function AttachmentPreview({
 }) {
   const text = attachmentCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
-  const inlineStatus = useRef<HTMLDivElement>(null);
+  const [inlineStatus, setInlineStatus] = useState<HTMLDivElement | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusNewClose = useCallback((button: HTMLButtonElement | null) => {
     closeButton.current = button;
@@ -531,10 +537,8 @@ export function AttachmentPreview({
     ((!displayed && status === "loading") ||
       (downloadOnly && canSave && downloadAttempt !== null && !downloadError));
   useLayoutEffect(() => {
-    if (silentPending || (preview && !showViewer && opening !== "failed"))
-      return;
     const modal = showViewer ? dialog.current : null;
-    const surface = modal ?? inlineStatus.current;
+    const surface = modal ?? inlineStatus;
     if (!surface) return;
 
     const button = selection.button;
@@ -609,15 +613,7 @@ export function AttachmentPreview({
           target.focus({ preventScroll: true });
       });
     };
-  }, [
-    selection,
-    postId,
-    activeScope,
-    showViewer,
-    silentPending,
-    opening,
-    preview,
-  ]);
+  }, [selection, postId, activeScope, showViewer, inlineStatus]);
   const jumpLabel = language === "ru" ? "К сообщению" : "Go to message";
   const jump = state.kind === "ready" && state.postId && showMessage && (
     <button
@@ -648,7 +644,7 @@ export function AttachmentPreview({
   if (!preview || opening === "failed")
     return (
       <div
-        ref={inlineStatus}
+        ref={setInlineStatus}
         className="attachment-status"
         data-file-open-error={waitForContent || undefined}
         role="status"
@@ -740,10 +736,11 @@ export function AttachmentPreview({
         {jump}
         <button
           ref={closeButton}
+          aria-label={text.close}
           type="button"
           onClick={() => window.close(selection.row)}
         >
-          {text.close}
+          {waitForContent ? <MediaMark icon="close" /> : text.close}
         </button>
       </div>
     );
@@ -851,6 +848,7 @@ export function AttachmentPreview({
         </>
       ) : pdf ? (
         <PdfReader
+          inlineStatusRef={setInlineStatus}
           inlineErrorAt={
             waitForContent && !showViewer ? selection.button : undefined
           }
@@ -1160,12 +1158,14 @@ function AttachmentButton({
 export function ChannelFileCard({
   file,
   index,
+  beforeOpen,
   language,
   read,
   showMessage,
 }: {
   file: PublishedFile;
   index: number;
+  beforeOpen?: () => void;
   language: EntryLanguage;
   read: (
     signal: AbortSignal,
@@ -1182,7 +1182,10 @@ export function ChannelFileCard({
         item={file}
         index={index}
         language={language}
-        open={(button) => window.open(row, file.id, button)}
+        open={(button) => {
+          beforeOpen?.();
+          window.open(row, file.id, button);
+        }}
       />
       <ChannelFilePreview
         row={row}

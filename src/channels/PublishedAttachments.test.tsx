@@ -647,6 +647,7 @@ function FilesPanel({
     "files",
     "# General",
   );
+  useWorkspaceBack(files.backOwner ?? false, null);
   return (
     <AttachmentWindow value={files}>
       <ChannelFileCard
@@ -786,10 +787,47 @@ test("a failed document read offers retry at the file and only opens after the r
   expect(readMessageDocument).toHaveBeenCalledTimes(2);
 });
 
-test("a damaged PDF stays at the file row with its native save action", async () => {
+test.each(["Escape", "Close"])(
+  "a damaged PDF keeps its native save action and restores focus after %s",
+  async (action) => {
+    const file = { id: a, name: "guide.pdf", extension: "pdf" };
+    const r = readerFixture(async () => true);
+    r.connection.openCachedPdf.mockRejectedValue(new CachedPdfError("invalid"));
+    render(
+      <FilesPanel
+        online
+        read={async () => ({ file, postId: b })}
+        connection={{ ...r.connection, readPostFiles: vi.fn() }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Open attachment/ });
+    fireEvent.click(trigger);
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("The file is damaged");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(within(status).getByRole("button", { name: "Save file…" }));
+    expect(r.connection.saveCachedAttachment).toHaveBeenCalledOnce();
+    const close = within(status).getByRole("button", { name: "Close" });
+    close.focus();
+    if (action === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+    else fireEvent.click(close);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  },
+);
+
+test("Back cancels the last reader's pending PDF download from a file list", async () => {
+  const r = readerFixture(async () => false);
+  r.acquire.mockImplementationOnce(
+    (_id, { signal }) =>
+      new Promise((resolve) => {
+        signal?.addEventListener(
+          "abort",
+          () => resolve({ status: "cancelled" }),
+          { once: true },
+        );
+      }),
+  );
   const file = { id: a, name: "guide.pdf", extension: "pdf" };
-  const r = readerFixture(async () => true);
-  r.connection.openCachedPdf.mockRejectedValue(new CachedPdfError("invalid"));
   render(
     <FilesPanel
       online
@@ -797,15 +835,43 @@ test("a damaged PDF stays at the file row with its native save action", async ()
       connection={{ ...r.connection, readPostFiles: vi.fn() }}
     />,
   );
-  const trigger = screen.getByRole("button", { name: /Open attachment/ });
-  fireEvent.click(trigger);
-  const status = await screen.findByRole("status");
-  expect(status.textContent).toContain("The file is damaged");
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(r.acquire).toHaveBeenCalledOnce());
   expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(within(status).getByRole("button", { name: "Save file…" }));
-  expect(r.connection.saveCachedAttachment).toHaveBeenCalledOnce();
-  fireEvent.click(within(status).getByRole("button", { name: "Close" }));
-  expect(document.activeElement).toBe(trigger);
+  const signal = r.acquire.mock.calls[0][1].signal;
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+});
+
+test("a compact image tile shows its icon until decoded and after an image failure", async () => {
+  const r = readerFixture(async () => false);
+  const address = {
+    url: "ummka-image://localhost/tile",
+    result: async () => null,
+  };
+  render(
+    <FilesPanel
+      online
+      read={vi.fn()}
+      connection={{
+        ...r.connection,
+        readPostFiles: vi.fn(),
+        imageSources: { peek: () => address, acquire: async () => address },
+      }}
+    />,
+  );
+  const button = screen.getByRole("button", { name: /Open attachment/ });
+  const thumbnail = button.querySelector("[data-tile]");
+  expect(thumbnail?.querySelector("svg")).toBeTruthy();
+  const img = await waitFor(() => {
+    const image = thumbnail?.querySelector("img");
+    if (!image) throw Error("Image has not mounted");
+    return image;
+  });
+  fireEvent.load(img);
+  expect(thumbnail?.querySelector("svg")).toBeNull();
+  fireEvent.error(img);
+  expect(thumbnail?.querySelector("svg")).toBeTruthy();
 });
 
 test("an open Files preview stays cache-only on reconnect until its access is confirmed", async () => {

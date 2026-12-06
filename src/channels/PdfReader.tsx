@@ -14,7 +14,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
 import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { MediaHeader } from "./MediaViewer.tsx";
+import { MediaHeader, MediaMark } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
@@ -29,6 +29,7 @@ export type ReaderConnection = Pick<
 >;
 type Props = {
   inlineErrorAt?: HTMLButtonElement;
+  inlineStatusRef?: Ref<HTMLDivElement>;
   onPresent?: () => void;
   connection: ReaderConnection;
   download?: (signal: AbortSignal) => Promise<unknown>;
@@ -79,6 +80,7 @@ function disabled(error: unknown) {
 }
 export function PdfReader({
   inlineErrorAt,
+  inlineStatusRef,
   onPresent,
   connection,
   download,
@@ -124,6 +126,7 @@ export function PdfReader({
   useEffect(() => {
     currentlyOnline.current = online;
   }, [online]);
+  const transferLifetime = onPresent ? "whileObserved" : "account";
   useEffect(() => {
     if (workspace !== undefined) {
       setState({ status: "ready" });
@@ -144,7 +147,7 @@ export function PdfReader({
         currentlyOnline.current
       )
         queueMicrotask(() => {
-          if (live && currentlyOnline.current) handle.start();
+          if (live && currentlyOnline.current) handle.start(transferLifetime);
         });
       initial = false;
     };
@@ -165,7 +168,7 @@ export function PdfReader({
       controller.current?.abort();
       subscriber.current = null;
     };
-  }, [connection, fileId, workspace]);
+  }, [connection, fileId, workspace, transferLifetime]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry opens a new native document for the same ready file.
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -233,7 +236,7 @@ export function PdfReader({
   function obtain() {
     setFailure(null);
     setNotice(null);
-    subscriber.current?.start();
+    subscriber.current?.start(transferLifetime);
   }
   const action = save ? text.save : text.external;
   const systemButton = (inState: boolean) =>
@@ -366,7 +369,12 @@ export function PdfReader({
     (unreadable || canRetry || (canObtain && (!online || failure)))
   ) {
     return createPortal(
-      <div role="status" className="attachment-status" data-file-open-error>
+      <div
+        ref={inlineStatusRef}
+        role="status"
+        className="attachment-status"
+        data-file-open-error
+      >
         <div>
           <strong id={stateTitle}>{title}</strong>
           {detail && <p id={stateDetail}>{detail}</p>}
@@ -374,12 +382,13 @@ export function PdfReader({
         {recoveryActions}
         <button
           type="button"
+          aria-label={text.close}
           onClick={() => {
             inlineErrorAt.focus({ preventScroll: true });
             close();
           }}
         >
-          {text.close}
+          <MediaMark icon="close" />
         </button>
         {notice && <p>{text[notice]}</p>}
       </div>,

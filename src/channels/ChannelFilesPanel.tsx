@@ -74,6 +74,7 @@ type Props = {
   close: () => void;
   channelDenied: () => void;
   sessionIssue: (reason: "session" | "unauthorized") => void;
+  cancelNavigation?: () => void;
   showMessage: (postId: string, button: HTMLButtonElement) => void;
 };
 const fileId = (row: ChannelFile) => row.id;
@@ -192,6 +193,7 @@ export function ChannelFilesPanel(props: Props) {
               {visible.map((file, i) => (
                 <li key={file.id} data-channel-list-row={file.id}>
                   <ChannelFileCard
+                    beforeOpen={props.cancelNavigation}
                     file={file}
                     index={i}
                     language={language}

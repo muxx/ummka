@@ -5548,6 +5548,11 @@ export function ChannelsWorkspace({
               direct={Boolean(infoChannel.direct)}
               close={closeInfo}
               sessionIssue={sessionIssue}
+              cancelNavigation={() => {
+                fileNavigation.current?.abort();
+                if (infoChannel.fileOrigin)
+                  setInfoChannel({ ...infoChannel, fileOrigin: undefined });
+              }}
               showMessage={openFileMessage}
             />
           ) : infoOpen && channel && infoChannel.stage === "members" ? (

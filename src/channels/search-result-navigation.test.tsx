@@ -4423,6 +4423,44 @@ test("the source action in channel files cancels a preview before starting the m
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("opening a different channel file cancels a pending source jump", async () => {
+  const { account } = fixture();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { level: 1, name: "Design" });
+  fireEvent.click(screen.getByRole("button", { name: "Channel info" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Channel files" }));
+  const open = await screen.findByRole("button", {
+    name: "Open attachment first.pdf",
+  });
+  const row = open.closest("li");
+  if (!row) throw Error("Missing file row");
+  const readAnchor = account.readPostAnchor.getMockImplementation();
+  if (!readAnchor) throw Error("Missing destination fixture");
+  let release!: () => void;
+  account.readPostAnchor.mockImplementationOnce(async (...args) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return readAnchor(...args);
+  });
+  fireEvent.click(within(row).getByRole("button", { name: "Go to message" }));
+  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalled());
+  const signal = account.readPostAnchor.mock.lastCall?.[1];
+  expect(signal?.aborted).toBe(false);
+  account.readChannelFile.mockImplementationOnce(() => new Promise(() => {}));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open attachment bookmark.pdf" }),
+  );
+  expect(signal?.aborted).toBe(true);
+  await act(async () => release());
+  expect(
+    screen.getByRole("complementary", { name: "Channel files" }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Back to channel files" }),
+  ).toBeNull();
+});
+
 test("opens scoped files from channel info and returns from the message to the same file and list", async () => {
   const { account } = fixture();
   provideCachedPdf(account);
