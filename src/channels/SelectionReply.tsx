@@ -23,9 +23,17 @@ function position(button: HTMLElement, item: Candidate, feed: HTMLElement) {
     item.body
       .closest(".post-body-disclosure-viewport")
       ?.getBoundingClientRect() ?? pane;
+  const boundary = item.backwards
+    ? item.range.startContainer
+    : item.range.endContainer;
+  const scrollport =
+    elementAt(boundary)?.closest("pre, .post-table")?.getBoundingClientRect() ??
+    pane;
   if (
-    end.bottom <= Math.max(pane.top, clip.top) ||
-    end.top >= Math.min(pane.bottom, clip.bottom)
+    end.right <= Math.max(pane.left, clip.left, scrollport.left) ||
+    end.left >= Math.min(pane.right, clip.right, scrollport.right) ||
+    end.bottom <= Math.max(pane.top, clip.top, scrollport.top) ||
+    end.top >= Math.min(pane.bottom, clip.bottom, scrollport.bottom)
   )
     return false;
   const { offsetWidth: width, offsetHeight: height } = button;
@@ -54,7 +62,8 @@ function position(button: HTMLElement, item: Candidate, feed: HTMLElement) {
         ? bounds.top - height - 8
         : bounds.bottom + 8;
   }
-  button.style.left = left + "px";
+  button.style.left =
+    Math.max(pane.left, Math.min(left, pane.right - width)) + "px";
   button.style.top =
     Math.max(pane.top, Math.min(top, pane.bottom - height)) + "px";
   return true;
@@ -89,7 +98,7 @@ export function SelectionReply({
     let dragging = false;
     let cursor = false;
     let keyboardSelection = false;
-    let link: { start: Range; x: number; y: number } | undefined;
+    let link: { x: number; y: number; start?: Range } | undefined;
     let draggedLink = false;
     const hide = () => {
       current?.body.closest("article")?.removeAttribute("data-quoting");
@@ -178,6 +187,7 @@ export function SelectionReply({
           "[data-quote-version] a",
         );
         if (
+          cursor &&
           anchor &&
           sourceFeed(anchor) &&
           event.pointerType === "mouse" &&
@@ -187,14 +197,7 @@ export function SelectionReply({
           !event.metaKey &&
           !event.shiftKey
         ) {
-          const start = document.caretRangeFromPoint(
-            event.clientX,
-            event.clientY,
-          );
-          if (start) {
-            link = { start, x: event.clientX, y: event.clientY };
-            event.preventDefault();
-          }
+          link = { x: event.clientX, y: event.clientY };
         }
       },
       options,
@@ -208,6 +211,10 @@ export function SelectionReply({
           Math.hypot(event.clientX - link.x, event.clientY - link.y) < 3
         )
           return;
+        link.start ??=
+          document.caretRangeFromPoint?.(link.x, link.y) ?? undefined;
+        if (!link.start) return;
+        event.preventDefault();
         const end = document.caretRangeFromPoint(event.clientX, event.clientY);
         if (!end) return;
         document

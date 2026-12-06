@@ -73,3 +73,27 @@ test("ignores whitespace, controls and ranges across messages", () => {
   range.selectNodeContents(document.body);
   expect(quoteSelection(range, document.createElement("div"))).toBe("");
 });
+test.each([true, false])(
+  "retains a task item's checkbox when only its formatted label was selected (%s)",
+  (checked) => {
+    const markdown = fragment(
+      '<ul><li class="post-task"><label><input type="checkbox" ' +
+        (checked ? "checked" : "") +
+        ">Ship <strong>beta</strong></label></li></ul>",
+      ["strong", 0],
+      ["strong", 4],
+    );
+    expect(markdown.replace(/- +/u, "- ")).toBe(
+      "> - [" + (checked ? "x" : " ") + "] **beta**\n\n",
+    );
+  },
+);
+test("keeps the original columns when a range crosses from a later header into the next row", () => {
+  expect(
+    fragment(
+      '<table><thead><tr><th>Name</th><th style="text-align:right">Status</th></tr></thead><tbody><tr><td>Alice</td><td>Ready</td></tr></tbody></table>',
+      ["th:last-child", 0],
+      ["td", 5],
+    ),
+  ).toBe("> |  | Status |\n> | --- | ---: |\n> | Alice |  |\n\n");
+});

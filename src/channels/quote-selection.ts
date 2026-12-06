@@ -32,6 +32,37 @@ export function elementAt(node: Node | null) {
   return node instanceof Element ? node : node?.parentElement;
 }
 
+const taskCheckbox =
+  ":scope > label > input, :scope > p:first-child > label > input";
+
+// Keep structural cells and task markers even when the selection starts inside
+// later text. Empty cells carry their source column and alignment, never its text.
+function clippedNode(node: Node, range: Range): Node {
+  if (node instanceof Text) {
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    return document.createTextNode(node.data.slice(start, end));
+  }
+  const copy = node.cloneNode(false);
+  for (const child of node.childNodes) {
+    if (range.intersectsNode(child))
+      copy.appendChild(clippedNode(child, range));
+    else if (
+      node instanceof HTMLTableRowElement &&
+      child instanceof HTMLTableCellElement
+    )
+      copy.appendChild(child.cloneNode(false));
+  }
+  if (node instanceof HTMLLIElement && copy instanceof HTMLLIElement) {
+    const marker = node.querySelector<HTMLInputElement>(taskCheckbox);
+    if (marker && !copy.querySelector(taskCheckbox)) {
+      const first = copy.firstElementChild;
+      (first?.matches("p, label") ? first : copy).prepend(marker.cloneNode());
+    }
+  }
+  return copy;
+}
+
 export function quoteSelection(range: Range, body: HTMLElement) {
   if (
     !body.contains(range.commonAncestorContainer) ||
@@ -41,17 +72,7 @@ export function quoteSelection(range: Range, body: HTMLElement) {
   )
     return "";
   const root = document.createElement("div");
-  let fragment: Node = range.cloneContents();
-  for (
-    let node = elementAt(range.commonAncestorContainer);
-    node && node !== body;
-    node = node.parentElement
-  ) {
-    const shell = node.cloneNode(false);
-    shell.appendChild(fragment);
-    fragment = shell;
-  }
-  root.appendChild(fragment);
+  root.appendChild(clippedNode(body, range));
   for (const control of root.querySelectorAll(controls)) control.remove();
   for (const list of root.querySelectorAll("ol")) {
     const value = list.firstElementChild?.getAttribute("value");

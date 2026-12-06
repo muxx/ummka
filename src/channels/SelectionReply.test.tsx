@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { SelectionReply } from "./SelectionReply.tsx";
@@ -20,6 +26,9 @@ function Pane({
         <article>
           <div data-quote-version="1">
             <strong>{thread ? "thread text" : "channel text"}</strong>
+            <pre>
+              <code>short</code>
+            </pre>
           </div>
         </article>
       </div>
@@ -37,11 +46,12 @@ function Pane({
   );
 }
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   Reflect.deleteProperty(Range.prototype, "getClientRects");
   Reflect.deleteProperty(Range.prototype, "getBoundingClientRect");
 });
-test("keyboard and pointer selections target their own writable pane and reject an edited source", async () => {
+function mockLayout(selectionRect?: () => DOMRect) {
   const rect = new DOMRect(10, 10, 250, 32);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(rect);
   vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([
@@ -49,9 +59,15 @@ test("keyboard and pointer selections target their own writable pane and reject 
   ] as unknown as DOMRectList);
   // jsdom provides DOM ranges without layout.
   Object.defineProperties(Range.prototype, {
-    getClientRects: { configurable: true, value: () => [rect] },
+    getClientRects: {
+      configurable: true,
+      value: () => [selectionRect?.() ?? rect],
+    },
     getBoundingClientRect: { configurable: true, value: () => rect },
   });
+}
+test("keyboard and pointer selections target their own writable pane and reject an edited source", async () => {
+  mockLayout();
   const channel = vi.fn(),
     thread = vi.fn();
   render(
@@ -112,4 +128,29 @@ test("keyboard and pointer selections target their own writable pane and reject 
     button: 0,
   });
   expect(reply.hidden).toBe(true);
+});
+
+test("hides Reply when horizontal code scrolling moves the selection out of its scrollport", () => {
+  let left = 120;
+  mockLayout(() => new DOMRect(left, 15, 20, 10));
+  render(<Pane insert={vi.fn()} />);
+  const code = screen.getByText("short");
+  const pre = code.closest("pre");
+  if (!pre) throw Error("Missing code scrollport");
+  vi.spyOn(pre, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 10, 100, 30),
+  );
+  const range = document.createRange();
+  range.selectNodeContents(code);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  fireEvent.keyDown(code, { key: "ArrowRight", shiftKey: true });
+  document.dispatchEvent(new Event("selectionchange"));
+  const button = screen.getByRole("button", {
+    name: "Reply with selection in channel",
+  });
+  left = 50;
+  fireEvent.scroll(pre);
+  expect(button.hidden).toBe(true);
 });
