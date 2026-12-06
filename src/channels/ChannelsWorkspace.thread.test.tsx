@@ -15774,6 +15774,57 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
   );
 });
 
+test("deleting the root locks a cold inbox thread while its opening mark is pending", async () => {
+  const { account, deliver } = liveWorkspace();
+  const post = inboxRow(account);
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  const row = () => screen.findByRole("button", { name: /Review this build/ });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await row();
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  account.readFollowedThreads.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>().promise,
+  );
+  const point =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+  account.readFollowedThreadState.mockReturnValue(point.promise);
+  fireEvent.click(threads());
+  fireEvent.click(await row());
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const field = await pane.findByRole("textbox", { name: "Reply in thread…" });
+  fireEvent.change(field, { target: { value: "A draft before deletion" } });
+  expect(account.readThreadPage).not.toHaveBeenCalled();
+  account.applyChannelPostEvents.mockResolvedValue({
+    result: { kind: "applied" },
+    changes: [{ kind: "remove", id: post.id, channelId: post.channelId }],
+  });
+  await deliver({
+    kind: "deleted",
+    channelId: post.channelId,
+    postId: post.id,
+    rootId: null,
+  });
+  const locked = await pane.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Reply in thread…",
+    description: "Message deleted",
+  });
+  expect(locked.readOnly).toBe(true);
+  expect(locked.value).toBe("A draft before deletion");
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastViewedAt: 200,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  expect(pane.queryByText("Review", { exact: false })).toBeNull();
+});
+
 test("retrying a failed opening page confirms the visible thread once", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true);

@@ -290,10 +290,11 @@ export function ThreadPane(props: Props) {
         !removedRoot,
     );
     // A cold root and its draft can render before the first reply page is chosen.
+    const waitingForMark = needsMark && (!props.online || read.pending);
     setOpening({
       retained,
-      lastViewedAt: read.lastViewedAt,
-      waitingForMark: needsMark && (!props.online || read.pending),
+      lastViewedAt: waitingForMark ? undefined : read.lastViewedAt,
+      waitingForMark,
     });
   }, [
     opening,
@@ -339,7 +340,7 @@ export function ThreadPane(props: Props) {
         : undefined;
     let following = follow(reader);
     setSession({ reader, following, retained, waitingForMark });
-    if (!waitingForMark) eventReader.current = reader;
+    eventReader.current = reader;
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
       (_source, changes, _order, _dispatch, reaction, access) => {
@@ -360,7 +361,7 @@ export function ThreadPane(props: Props) {
             restored,
           );
           following = follow(reader);
-          if (!waitingForMark) eventReader.current = reader;
+          eventReader.current = reader;
           setSession({
             reader,
             following,
