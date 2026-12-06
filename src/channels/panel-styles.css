@@ -115,9 +115,9 @@
   color: var(--text);
 }
 .reading-pane-loading {
-  display: grid;
+  display: flex;
   justify-content: center;
-  padding-block: 8px;
+  padding: 8px 0;
 }
 .panel-state {
   display: grid;
@@ -135,7 +135,15 @@
 .panel-state__title {
   color: var(--text);
 }
-.panel-state--pending,
+.panel-state--pending {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.panel-state--pending::before {
+  flex: none;
+  margin-right: 12px;
+}
 .panel-state--refresh {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
