@@ -1668,6 +1668,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     closeRoute.current = {
       chosen,
+      draftSection,
       page,
       thread: thread?.id,
       position: requestedPosition?.request.requestId,
@@ -1678,6 +1679,7 @@ export function ChannelsWorkspace({
     };
   }, [
     chosen,
+    draftSection,
     page,
     thread?.id,
     requestedPosition?.request.requestId,
@@ -2120,12 +2122,7 @@ export function ChannelsWorkspace({
       active.current === owner &&
       closeRoute.current === marker &&
       choice.current === userChoice;
-    if (openedDraft?.address.channelId === id && wasSelected) {
-      return async () => {
-        if (current()) returnToDrafts();
-        return true;
-      };
-    }
+    const fromDrafts = openedDraft?.address.channelId === id && wasSelected;
     const stored =
       wasSelected && owner
         ? await workspace.messages
@@ -2134,7 +2131,7 @@ export function ChannelsWorkspace({
         : null;
     const prior = stored?.selection;
     if (wasSelected && current() && !prior) return null;
-    return async () => {
+    const commitSelection = async () => {
       const focus = document.activeElement;
       if (
         focus instanceof HTMLButtonElement &&
@@ -2144,6 +2141,7 @@ export function ChannelsWorkspace({
       if (
         !current() ||
         !prior ||
+        (fromDrafts && prior.kind === "initial") ||
         prior.kind === "list" ||
         (prior.kind === "channel" && prior.channelId !== id)
       )
@@ -2207,6 +2205,11 @@ export function ChannelsWorkspace({
             destination,
           );
           if (!applied || !current()) return true;
+          if (fromDrafts) {
+            setSelected(target ? { id: target, focus: "heading" } : null);
+            setExplicitList(target ? null : directoryScope);
+            return true;
+          }
           choice.current++;
           rememberChannelReading();
           closeThread();
@@ -2227,6 +2230,11 @@ export function ChannelsWorkspace({
           return true;
         })
         .catch(() => !current());
+    };
+    return async () => {
+      const kept = await commitSelection();
+      if (fromDrafts && current()) returnToDrafts();
+      return kept;
     };
   }
   function postingAccess(room: typeof channel | undefined) {

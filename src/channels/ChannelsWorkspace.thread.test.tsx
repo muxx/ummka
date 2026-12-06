@@ -18101,9 +18101,14 @@ test("a reconnect during sidebar preparation does not dispatch /leave in a direc
     "/leave",
   );
 });
-test.skipIf(!isAndroid && !usesMacOSOverlay).each(["D", "G"] as const)(
-  "/leave from Drafts closes a cross-team %s in its signed catalog",
-  async (kind) => {
+test.skipIf(!isAndroid && !usesMacOSOverlay).each([
+  { kind: "D", selected: true },
+  { kind: "G", selected: true },
+  { kind: "D", selected: false },
+  { kind: "G", selected: false },
+] as const)(
+  "/leave from Drafts closes a cross-team $kind in its signed catalog (saved selection matches: $selected)",
+  async ({ kind, selected }) => {
     const catalogTeamId = "x".repeat(26);
     const channel = projectTeamSidebar({
       teamId: catalogTeamId,
@@ -18156,6 +18161,16 @@ test.skipIf(!isAndroid && !usesMacOSOverlay).each(["D", "G"] as const)(
         adoptWorkingServerDraft: vi.fn(),
       },
     });
+    const read = account.readTeamSidebar.getMockImplementation();
+    expect.assert(read);
+    account.readTeamSidebar.mockImplementation(async (...args) => ({
+      ...(await read(...args)),
+      selection: {
+        kind: "channel",
+        channelId: selected ? design : general,
+        version: "2".repeat(32),
+      },
+    }));
     account.closeKnownConversation.mockImplementation(
       async (_team, _id, _signal, check) => {
         expect.assert(check);
@@ -18186,6 +18201,16 @@ test.skipIf(!isAndroid && !usesMacOSOverlay).each(["D", "G"] as const)(
       ),
     );
     await waitFor(() => expect(field.isConnected).toBe(false));
+    if (selected) {
+      expect(account.replaceSidebarSelection).toHaveBeenCalledExactlyOnceWith(
+        team.id,
+        "2".repeat(32),
+        { kind: "list" },
+      );
+    } else expect(account.replaceSidebarSelection).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("button", { name: /Private draft/ }),
+    ).toBeTruthy();
     expect((await account.readDraft(address)).message).toBe("");
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
