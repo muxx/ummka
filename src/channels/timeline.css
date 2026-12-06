@@ -428,6 +428,19 @@
   font-size: 0.72rem;
   overflow-wrap: anywhere;
 }
+.post-actions-byline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.28em;
+  align-items: baseline;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.post-actions-byline > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
 .post-actions-dialog button {
   border: 0;
   border-radius: 6px;
