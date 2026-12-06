@@ -577,7 +577,29 @@ test.each(["search", "channel"])(
       within(next).getByRole("button", { name: "Previous file" }),
     );
     const previous = await screen.findByRole("dialog", { name: "notes.md" });
+    const opener = screen.getByRole("button", { name: filename, hidden: true });
+    const reveal = vi.fn();
+    Object.defineProperty(opener, "scrollIntoView", {
+      value: reveal,
+      configurable: true,
+    });
+    // jsdom has no layout. The opener is above the simulated scroll viewport.
+    vi.spyOn(opener, "getClientRects").mockReturnValue([
+      new DOMRect(0, -180, 160, 40),
+    ] as unknown as DOMRectList);
+    expect(
+      within(previous)
+        .getByRole("button", { name: "Next file" })
+        .getAttribute("data-tooltip"),
+    ).toBe("Next file");
     fireEvent.click(within(previous).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(reveal).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest",
+      }),
+    );
+    expect(document.activeElement).toBe(opener);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(account.readChannelFile.mock.calls.map(([, id]) => id)).toEqual([
       bookmark,

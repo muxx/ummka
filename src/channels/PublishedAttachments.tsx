@@ -697,8 +697,11 @@ export function AttachmentPreview({
             ) ?? row);
         if (target && target === row && !target.hasAttribute("tabindex"))
           target.tabIndex = -1;
-        if (target?.getClientRects().length)
+        if (target?.getClientRects().length) {
           target.focus({ preventScroll: true });
+          if (selection.previewOnly)
+            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       });
     };
   }, [selection, postId, activeScope, showViewer, inlineStatus]);
@@ -1362,7 +1365,7 @@ export function ChannelFilePreview({
           className="media-action"
           type="button"
           aria-label={label}
-          title={label}
+          data-tooltip={label}
           onClick={() => {
             const button = document.getElementById(list.id + neighbor.id);
             if (button instanceof HTMLButtonElement)
