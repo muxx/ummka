@@ -580,7 +580,7 @@ function ThreadContent({
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
-      (!retained || post.rootId || position?.kind !== "pending") &&
+      (post.rootId || position?.kind !== "pending") &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
@@ -834,9 +834,7 @@ function ThreadContent({
             ? text.viewCheckedUnread
             : text.viewCheckedRead;
   }
-  const waitingForEarlierUnread = Boolean(
-    retained && position?.kind === "pending",
-  );
+  const waitingForEarlierUnread = position?.kind === "pending";
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"
@@ -1090,24 +1088,22 @@ function ThreadContent({
                 {formatReplyCount(replyCount, locale)}
               </p>
             )}
-          {waitingForReplies &&
-            (waitingForMark && retryObservation ? (
-              <PanelState
-                variant="error"
-                role="alert"
-                message={workspace.network}
-                action={
-                  <PanelRetry
-                    ref={restoreRetryFocus}
-                    onClick={retryObservation}
-                  >
-                    {workspace.retry}
-                  </PanelRetry>
-                }
-              />
-            ) : (
+          {!deletedRoot && online && waitingForMark && retryObservation ? (
+            <PanelState
+              variant="error"
+              role="alert"
+              message={workspace.network}
+              action={
+                <PanelRetry ref={restoreRetryFocus} onClick={retryObservation}>
+                  {workspace.retry}
+                </PanelRetry>
+              }
+            />
+          ) : (
+            waitingForReplies && (
               <ReadingPaneLoading message={workspace.loadingHistory} />
-            ))}
+            )
+          )}
           {!waitingForReplies && (
             <ThreadEdge
               reader={reader}

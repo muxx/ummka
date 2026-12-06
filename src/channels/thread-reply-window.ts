@@ -218,6 +218,7 @@ export function openThreadReplyWindow(
   const listeners = new Set<() => void>();
   let opened: Promise<void> | undefined;
   let readReplies = false;
+  let readForwardPage = false;
   const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
@@ -527,8 +528,8 @@ export function openThreadReplyWindow(
           ? received.find(({ id }) => !seen.has(id))
           : undefined;
       let replies: LocalPost[];
-      if (received.some((row) => seen.has(row.id))) {
-        // An imported post's timestamp can change between two page reads.
+      if (restored || received.some((row) => seen.has(row.id))) {
+        // Restored bodies can fall beyond either page. Imported timestamps can also change.
         const latest = new Map(state.replies.map((row) => [row.id, row]));
         for (const row of received) {
           latest.set(row.id, merge(latest.get(row.id), row, "keep", stamp));
@@ -545,6 +546,7 @@ export function openThreadReplyWindow(
         observeForwardPage?.(state.replies, received, true, []);
       for (const row of received) seen.add(row.id);
       readReplies = true;
+      if (direction === "down") readForwardPage = true;
       cursors[direction] = visible.page.next ?? undefined;
       finish(direction, {
         ...state,
@@ -1041,6 +1043,14 @@ export function openThreadReplyWindow(
           row.createAt > boundary.lastViewedAt &&
           row.userId !== boundary.userId,
       );
+      // Restored replies can be visible beyond the contiguous signed page.
+      if (
+        restored &&
+        boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
+        (!readForwardPage ||
+          (first && cursors.down && compareReplies(first, cursors.down) > 0))
+      )
+        return { kind: "pending" as const };
       if (first) return { kind: "found" as const, postId: first.id };
       return state.down.status === "end"
         ? { kind: "none" as const }

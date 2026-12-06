@@ -15528,7 +15528,7 @@ test.each([
       items: [{ ...inboxItem(post), unreadReplies: 0 }],
       nextBefore: null,
     });
-    const point =
+    let point =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     const transient = entry.endsWith("after error");
     if (transient)
@@ -15652,13 +15652,26 @@ test.each([
       account.readThreadPage.mockClear();
       await act(async () =>
         account.notifyChannelHistoryChanged(post.channelId, undefined, [
+          ...(parked
+            ? [{ ...replies[60], kind: "save" as const, messageSource: null }]
+            : []),
           { ...post, kind: "save", rootId: null, messageSource: null },
         ]),
       );
       await pane.findByRole("textbox", { name: "Reply in thread…" });
+      if (parked) await pane.findByText("Reply number 61");
     }
     if (parked) await pane.findByText("Reply number 61");
-    if (entry === "parked recovery before mark") await restoreHistory();
+    if (entry === "parked recovery before mark") {
+      await restoreHistory();
+      await act(async () => point.reject(new TypeError("Connection lost")));
+      const retry = await pane.findByRole("button", { name: "Try again" });
+      expect(pane.getByText("Reply number 61")).toBeTruthy();
+      point =
+        deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+      account.readFollowedThreadState.mockReturnValue(point.promise);
+      fireEvent.click(retry);
+    }
     if (!parked || entry === "parked recovery before mark")
       expect(account.readThreadPage).not.toHaveBeenCalled();
     await act(async () =>
@@ -15688,6 +15701,14 @@ test.each([
     await pane.findByText("Reply number 1");
     if (entry === "retry after error")
       expect(document.activeElement).toBe(pane.getByLabelText("Replies"));
+    if (parked) {
+      const first = pane.getByText("Reply number 1"),
+        restored = pane.getByText("Reply number 61");
+      expect(
+        first.compareDocumentPosition(restored) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
     const divider = await pane.findByRole("separator", {
       name: "Unread replies",
     });
