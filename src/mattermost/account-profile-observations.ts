@@ -192,7 +192,7 @@ export function createWarmAuthorProfiles() {
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
   }>();
-  const peopleReads = new Set<object>();
+  const peopleReads = new Set<Set<string>>();
   // A signed list result can resolve before its first row subscribes.
   const listedPeople = new Set<string>();
   const profileObservers = new Set<ProfileObserver>();
@@ -464,13 +464,14 @@ export function createWarmAuthorProfiles() {
       };
     },
     beginPeopleRead() {
-      const reader = {};
+      const reader = new Set<string>();
       if (!closed) peopleReads.add(reader);
       return {
         confirm(people: Iterable<StatusPerson>) {
           if (!peopleReads.has(reader)) return;
           let updated = false;
           for (const { id, customStatus } of people) {
+            if (reader.has(id) || rows.get(id)?.profile === null) continue;
             if (customStatus)
               updated = recordStatus(id, customStatus, false) || updated;
             listedPeople.delete(id);
@@ -487,6 +488,14 @@ export function createWarmAuthorProfiles() {
             for (const id of statusChanges.keys()) forgetUnusedStatus(id);
         },
       };
+    },
+    hasStatusObservation(id: string) {
+      const entry = rows.get(id);
+      return (
+        listedPeople.has(id) ||
+        statusChanges.has(id) ||
+        Boolean(entry?.profile && entry.source !== "saved")
+      );
     },
     statusFor(person: StatusPerson) {
       const entry = rows.get(person.id);
@@ -517,6 +526,7 @@ export function createWarmAuthorProfiles() {
       const profile = rows.get(id)?.profile;
       if (
         closed ||
+        profile === null ||
         (!profile &&
           !statusViews.has(id) &&
           !listedPeople.has(id) &&
@@ -860,6 +870,11 @@ export function createWarmAuthorProfiles() {
             const order = BigInt(observation.deniedThrough);
             if (!order) continue;
             const entry = rows.get(id);
+            if (order > (entry?.deniedThrough ?? 0n)) {
+              for (const reader of peopleReads) reader.add(id);
+              listedPeople.delete(id);
+              if (statusChanges.delete(id)) changed();
+            }
             if (
               entry?.profile &&
               entry.grantedThrough > order &&

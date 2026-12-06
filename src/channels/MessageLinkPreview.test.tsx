@@ -8,10 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 afterEach(cleanup);
@@ -79,6 +81,7 @@ function renderQuote(
   connection: NonNullable<
     React.ContextType<typeof PermalinkAccount>
   >["connection"],
+  statusProfiles?: ReturnType<typeof createWarmAuthorProfiles>,
 ) {
   const open = vi.fn();
   render(
@@ -91,17 +94,70 @@ function renderQuote(
           team: "sever",
         }}
       >
-        <MessageLinkPreview
-          card={{ fields: [], linkPreview: reference }}
-          images={null}
-          language="en"
-          post={post}
-        />
+        <ProfileCardSettings value={{ statusProfiles }}>
+          <MessageLinkPreview
+            card={{ fields: [], linkPreview: reference }}
+            images={null}
+            language="en"
+            post={post}
+          />
+        </ProfileCardSettings>
       </PermalinkAccount>
     </PublishedLinkNavigation>,
   );
   return open;
 }
+
+test("a permalink keeps its saved author visible while it reads that author's status", async () => {
+  const statusProfiles = createWarmAuthorProfiles();
+  const saved = channelProfile({
+    id: source.userId,
+    username: "vera",
+    updateAt: 1,
+  });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const readVisibleProfiles = vi.fn(async () => {
+    const read = statusProfiles.beginPeopleRead();
+    await hold;
+    read.confirm([
+      {
+        id: saved.id,
+        customStatus: {
+          updateAt: 2,
+          status: { emoji: "eye", text: "On duty", expiresAt: null },
+        },
+      },
+    ]);
+    read.stop();
+    return [saved];
+  });
+  renderQuote(
+    {
+      readPermalinkPost: vi.fn().mockResolvedValue(source),
+      readSavedProfiles: vi
+        .fn()
+        .mockResolvedValue({ profiles: { [saved.id]: saved } }),
+      readVisibleProfiles,
+      subscribeToChannelHistory: vi.fn(() => () => {}),
+    },
+    statusProfiles,
+  );
+  const quote = await screen.findByRole("link", { name: /^vera\b/u });
+  expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
+  await waitFor(() => expect(readVisibleProfiles).toHaveBeenCalledOnce());
+  release();
+  await waitFor(() =>
+    expect(
+      quote
+        .querySelector(".custom-user-status-mark")
+        ?.getAttribute("data-tooltip"),
+    ).toBe("On duty"),
+  );
+  expect(screen.getByText("Private release")).toBeTruthy();
+});
 
 test.each([
   { title: "Integration release", text: "Secondary text" },

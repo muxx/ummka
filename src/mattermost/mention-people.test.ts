@@ -580,7 +580,7 @@ test("a signed autocomplete clear wins against a warm status, while an omitted f
     expect(profiles.statusFor(omitted)?.text).toBe("On duty");
     fields = { customStatus: "" };
     const cleared = (await load()).users[0];
-    expect(cleared.customStatus).toEqual({ updateAt: 11, status: null });
+    expect(cleared.customStatus).toBeUndefined();
     expect(profiles.statusFor(cleared)).toBeNull();
     expect(profiles.statusFor(previous)).toBeNull();
     fields = {};
@@ -631,7 +631,7 @@ test("keeps a clear delivered before the first signed autocomplete response moun
     profiles.observeStatus(inside, 11, null);
     deliver();
     const person = (await request).users[0];
-    expect(person.customStatus?.status?.text).toBe("On duty");
+    expect(person.customStatus).toBeUndefined();
     expect(profiles.statusFor(person)).toBeNull();
     profiles.observeStatus(inside, 12, {
       emoji: "house",
@@ -640,6 +640,83 @@ test("keeps a clear delivered before the first signed autocomplete response moun
     });
     expect(profiles.statusFor(person)?.text).toBe("Remote");
   } finally {
+    await account.close();
+  }
+});
+
+test("a people read held across a denial cannot republish its status after a grant", async () => {
+  let arrived!: () => void;
+  let release!: () => void;
+  const bodyReady = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fixture(() => ({
+    body: {
+      users: [
+        {
+          id: inside,
+          username: "vera",
+          update_at: 11,
+          props: {
+            customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+          },
+        },
+      ],
+      out_of_channel: [],
+    },
+  }));
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed autocomplete fixture");
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_rest_body") {
+      arrived();
+      await hold;
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  const restored = {
+    ...channelProfile({ id: inside, username: "vera", updateAt: 10 }),
+    nameObservation: "13",
+  };
+  try {
+    const request = account.readMentionPeople(team, channel, "ve");
+    await bodyReady;
+    const refusal = profiles.begin([inside]);
+    refusal.observeVisibility({
+      [inside]: { grantedThrough: "0", deniedThrough: "12" },
+    });
+    refusal.publish([inside], () => undefined, "exact");
+    refusal.stop();
+    profiles.observeStatus(inside, 12, {
+      emoji: "eye",
+      text: "During refusal",
+      expiresAt: null,
+    });
+    const grant = profiles.begin([inside]);
+    grant.observeVisibility({
+      [inside]: { grantedThrough: "13", deniedThrough: "12" },
+    });
+    grant.publish([inside], () => restored, "exact");
+    grant.stop();
+    expect(profiles.statusFor(restored)).toBeNull();
+
+    release();
+    const {
+      users: [person],
+    } = await request;
+    expect(person.customStatus).toBeUndefined();
+    expect(profiles.statusFor(person)).toBeNull();
+    expect(profiles.statusFor(restored)).toBeNull();
+
+    const next = await account.readMentionPeople(team, channel, "ve");
+    expect(profiles.statusFor(next.users[0])?.text).toBe("On duty");
+  } finally {
+    release();
     await account.close();
   }
 });

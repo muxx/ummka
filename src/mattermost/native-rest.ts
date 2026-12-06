@@ -1332,17 +1332,20 @@ export async function openAccountRestConnection(
   }
 
   async function readStatusPeople<T>(
-    read: (confirm: (people: Iterable<StatusPerson>) => void) => Promise<T>,
-    people: (result: T) => Iterable<StatusPerson>,
+    read: (confirm: (people: readonly StatusPerson[]) => void) => Promise<T>,
+    people: (result: T) => readonly StatusPerson[],
     signal?: AbortSignal,
   ) {
     const observation = accountProfilesFor(
       accountLifetime.signal,
     ).beginPeopleRead();
-    const confirm = (rows: Iterable<StatusPerson>) => {
+    const confirm = (rows: readonly StatusPerson[]) => {
       signal?.throwIfAborted();
       accountLifetime.signal.throwIfAborted();
       observation.confirm(rows);
+      // These decoded rows can stay mounted after a visibility change.
+      // The account observation remains the authority for their status.
+      for (const row of rows) delete row.customStatus;
     };
     try {
       const result = await read(confirm);

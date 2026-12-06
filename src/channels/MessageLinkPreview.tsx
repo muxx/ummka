@@ -28,6 +28,7 @@ import {
   PublishedPostLink,
 } from "./PublishedPostLink.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
@@ -57,6 +58,7 @@ function Permalink({
   language: EntryLanguage;
 }) {
   const hourCycle = useAccountHourCycle();
+  const { statusProfiles } = useContext(ProfileCardSettings);
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const [quoted, setQuoted] = useState<{
@@ -103,11 +105,13 @@ function Permalink({
         profile: author,
         author: author ? teammateName(author, nameFormat) : "",
       });
-      if (!author && remote) {
-        const profiles = await connection.readVisibleProfiles(
-          query,
-          owner.signal,
-        );
+      if (
+        remote &&
+        (!author ||
+          (statusProfiles && !statusProfiles.hasStatusObservation(author.id)))
+      ) {
+        const request = connection.readVisibleProfiles(query, owner.signal);
+        const profiles = await (author ? request.catch(() => []) : request);
         const found = profiles.find((row) => row.id === post.userId);
         if (found && current())
           setQuoted({
@@ -210,7 +214,7 @@ function Permalink({
       unsubscribe();
       owner.abort();
     };
-  }, [account, channelId, postId, channelType, team]);
+  }, [account, channelId, postId, channelType, team, statusProfiles]);
   if (!quoted || !navigation) return null;
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
