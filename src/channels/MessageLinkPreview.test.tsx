@@ -113,8 +113,8 @@ test("a permalink keeps its saved author visible and refreshes the status after 
   const statusProfiles = createWarmAuthorProfiles();
   const saved = channelProfile({
     id: source.userId,
-    username: "vera",
-    updateAt: 1,
+    username: "current-name",
+    updateAt: 12,
   });
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
@@ -131,7 +131,7 @@ test("a permalink keeps its saved author visible and refreshes the status after 
       {
         id: saved.id,
         customStatus: {
-          updateAt: clear ? 3 : 2,
+          updateAt: clear ? 13 : 11,
           status: clear
             ? null
             : { emoji: "eye", text: "On duty", expiresAt: null },
@@ -139,7 +139,7 @@ test("a permalink keeps its saved author visible and refreshes the status after 
       },
     ]);
     read.stop();
-    return [saved];
+    return [{ ...saved, username: "earlier-name", updateAt: 11 }];
   });
   renderQuote(
     {
@@ -160,7 +160,7 @@ test("a permalink keeps its saved author visible and refreshes the status after 
     },
     statusProfiles,
   );
-  const quote = await screen.findByRole("link", { name: /^vera\b/u });
+  const quote = await screen.findByRole("link", { name: /^current-name\b/u });
   expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
   await waitFor(() => expect(readVisibleProfiles).toHaveBeenCalledOnce());
   release();
@@ -171,10 +171,12 @@ test("a permalink keeps its saved author visible and refreshes the status after 
         ?.getAttribute("data-tooltip"),
     ).toBe("On duty"),
   );
+  expect(quote.getAttribute("data-published-link-label")).toBe("current-name");
   expect(screen.getByText("Private release")).toBeTruthy();
   clear = true;
   await act(async () => sourceChanged?.({ kind: "reconcile" }));
   expect(readVisibleProfiles).toHaveBeenCalledTimes(2);
+  expect(quote.getAttribute("data-published-link-label")).toBe("current-name");
   expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
   expect(screen.getByText("Private release")).toBeTruthy();
 });

@@ -113,8 +113,9 @@ function Permalink({
           query,
           owner.signal,
         );
+        if (author || !current()) return;
         const found = profiles.find((row) => row.id === post.userId);
-        if (found && current())
+        if (found)
           setQuoted({
             post,
             profile: found,
