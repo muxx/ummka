@@ -7,6 +7,7 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
   ChannelFilePreview,
+  type FilePreviewList,
 } from "./PublishedAttachments.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import {
@@ -197,7 +198,9 @@ export function SearchFileResult({
   open,
   cancelOpening,
   readFile,
+  list,
 }: ResultContext & {
+  list: FilePreviewList;
   cancelOpening: () => void;
   readFile: SearchAccount["readChannelFile"];
   row: Omit<FileInfo, "postId"> & { id: string; postId: string | null };
@@ -207,6 +210,7 @@ export function SearchFileResult({
   open: Open;
 }) {
   const id = useId();
+  const previewRow = list.id + row.id;
   const viewer = useContext(AttachmentWindow);
   const text = searchCopy[language];
   const name =
@@ -221,6 +225,7 @@ export function SearchFileResult({
       <button
         type="button"
         className="search-result-card search-file-open"
+        id={previewRow}
         data-search-place={row.id + ":name"}
         aria-label={name}
         aria-describedby={
@@ -230,7 +235,7 @@ export function SearchFileResult({
         onClick={(event) => {
           if (!viewer) return;
           cancelOpening();
-          viewer.open(id, row.id, event.currentTarget);
+          viewer.open(previewRow, row.id, event.currentTarget);
         }}
       >
         <ResultIcon
@@ -283,7 +288,8 @@ export function SearchFileResult({
       {viewer && (
         <ChannelFilePreview
           previewContext={where}
-          row={id}
+          row={previewRow}
+          list={list}
           file={{ id: row.id, name, hasPreviewImage: row.hasPreviewImage }}
           language={language}
           read={(signal) => readFile(row.channelId ?? null, row.id, signal)}

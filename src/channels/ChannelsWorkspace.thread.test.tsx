@@ -14901,7 +14901,7 @@ test.skipIf(!isAndroid && !usesMacOSOverlay)(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
     await pane.findByText(signed.message);
-    expect(account.readThreadPage).toHaveBeenCalledOnce();
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledOnce());
     await act(async () =>
       account.notifyChannelHistoryChanged(
         general,

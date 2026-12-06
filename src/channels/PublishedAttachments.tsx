@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -69,7 +70,10 @@ type Owner = Pick<TeamWorkspace, "online" | "sessionIssue"> & {
       >
     >;
 };
+export type FilePreviewList = { id: string; files: readonly PublishedFile[] };
+
 type Selection = {
+  previewOnly?: boolean;
   draftWorkspace?: number;
   row: string;
   fileId: string;
@@ -86,7 +90,11 @@ export function useAttachmentWindow(
 ) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reading places belong to the signed workspace connection.
   const places = useMemo(() => new Map<string, PdfPlace>(), [connection]);
-  const [selected, setSelected] = useState<Selection | null>(null);
+  const [view, setView] = useState<{
+    selected: Selection;
+    previous?: Selection;
+  } | null>(null);
+  const selected = view?.selected ?? null;
   const activeScope = useRef<
     | (Pick<Selection, "scope" | "owner"> & {
         signal: AbortSignal;
@@ -108,12 +116,30 @@ export function useAttachmentWindow(
     };
   }, [scope, connection]);
   if (selected && (selected.scope !== scope || selected.owner !== connection))
-    setSelected(null);
+    setView(null);
   const close = useCallback(
     (row: string) =>
-      setSelected((current) => (current?.row === row ? null : current)),
+      setView((current) =>
+        current?.selected.row === row || current?.previous?.row === row
+          ? null
+          : current,
+      ),
     [],
   );
+  const removeRow = useCallback((row: string) => {
+    setView((current) => {
+      if (!current || current.previous?.row === row) return null;
+      if (current.selected.row !== row) return current;
+      return current.previous ? { selected: current.previous } : null;
+    });
+  }, []);
+  const finishStep = useCallback((row: string) => {
+    setView((current) =>
+      current?.previous && current.selected.row === row
+        ? { selected: current.selected }
+        : current,
+    );
+  }, []);
   return useMemo(
     () => ({
       connection,
@@ -123,6 +149,28 @@ export function useAttachmentWindow(
       online,
       sessionIssue,
       selected,
+      previous: view?.previous,
+      removeRow,
+      finishStep,
+      stepTo(from: Selection, button: HTMLButtonElement, fileId: string) {
+        setView((current) =>
+          current &&
+          current.selected.row !== button.id &&
+          (current.selected === from || current.previous === from)
+            ? {
+                previous: from,
+                selected: {
+                  owner: connection,
+                  scope,
+                  row: button.id,
+                  button,
+                  fileId,
+                  previewOnly: true,
+                },
+              }
+            : current,
+        );
+      },
       backOwner: selected && {
         opener: selected.button,
         close: () => close(selected.row),
@@ -168,13 +216,15 @@ export function useAttachmentWindow(
         button: HTMLButtonElement,
         draftWorkspace?: number,
       ) {
-        setSelected({
-          row,
-          fileId,
-          button,
-          scope,
-          owner: connection,
-          draftWorkspace,
+        setView({
+          selected: {
+            row,
+            fileId,
+            button,
+            scope,
+            owner: connection,
+            draftWorkspace,
+          },
         });
       },
     }),
@@ -186,6 +236,9 @@ export function useAttachmentWindow(
       online,
       sessionIssue,
       selected,
+      view?.previous,
+      removeRow,
+      finishStep,
       close,
       scope,
     ],
@@ -362,6 +415,7 @@ export function AttachmentPreview({
   language,
   selection,
   step,
+  fileNavigation,
   window,
 }: {
   postId?: string | null;
@@ -378,6 +432,7 @@ export function AttachmentPreview({
   language: EntryLanguage;
   selection: Selection;
   step?: GalleryStep;
+  fileNavigation?: ReactNode;
   window: ReturnType<typeof useAttachmentWindow>;
 }) {
   const text = attachmentCopy[language];
@@ -502,6 +557,20 @@ export function AttachmentPreview({
   }, []);
   const onPresent = waitForContent ? markPresentable : undefined;
   const showViewer = preview && (!waitForContent || opening === "ready");
+  const previousRow = window.previous?.row;
+  const finishStep = window.finishStep;
+  useLayoutEffect(() => {
+    if (
+      previousRow &&
+      previousRow !== selection.row &&
+      (showViewer || inlineStatus)
+    )
+      finishStep(selection.row);
+  }, [previousRow, selection.row, showViewer, inlineStatus, finishStep]);
+  useLayoutEffect(() => {
+    if (selection.previewOnly && !previousRow)
+      inlineStatus?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+  }, [selection.previewOnly, previousRow, inlineStatus]);
   const closeSelection = window.close;
   useLayoutEffect(() => {
     if (!waitForContent || showViewer) return;
@@ -513,6 +582,10 @@ export function AttachmentPreview({
       if (
         owner &&
         owner !== dialog.current &&
+        !(
+          previousRow &&
+          owner.getAttribute("data-file-preview-row") === previousRow
+        ) &&
         !owner.contains(selection.button)
       ) {
         closeSelection(selection.row);
@@ -520,7 +593,7 @@ export function AttachmentPreview({
     }
     document.addEventListener("focusin", focused);
     return () => document.removeEventListener("focusin", focused);
-  }, [waitForContent, showViewer, selection, closeSelection]);
+  }, [waitForContent, showViewer, selection, closeSelection, previousRow]);
   const canSave = useContext(MediaDownloads);
   const [downloadError, setDownloadError] = useState(false);
   const [downloadAttempt, retryDownload] = useState<number | null>(
@@ -540,7 +613,11 @@ export function AttachmentPreview({
     }
   });
   const downloadOnly = Boolean(
-    !preview && displayed && !displayed.archived && save,
+    !selection.previewOnly &&
+      !preview &&
+      displayed &&
+      !displayed.archived &&
+      save,
   );
   useEffect(() => {
     // A retry starts a new native save after the previous attempt failed.
@@ -629,8 +706,11 @@ export function AttachmentPreview({
             ) ?? row);
         if (target && target === row && !target.hasAttribute("tabindex"))
           target.tabIndex = -1;
-        if (target?.getClientRects().length)
+        if (target?.getClientRects().length) {
           target.focus({ preventScroll: true });
+          if (selection.previewOnly)
+            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       });
     };
   }, [selection, postId, activeScope, showViewer, inlineStatus]);
@@ -660,6 +740,12 @@ export function AttachmentPreview({
         </button>
       </span>
     ) : null;
+  const headerActions = (
+    <>
+      {fileNavigation}
+      {picture ? jump : (refreshFailure ?? jump)}
+    </>
+  );
   if (silentPending) return null;
   if (!preview || opening === "failed") {
     const message =
@@ -792,6 +878,7 @@ export function AttachmentPreview({
             : "media-viewer"
       }
       aria-labelledby={heading}
+      data-file-preview-row={selection.row}
       onCancel={(e) => {
         e.preventDefault();
         window.close(selection.row);
@@ -800,7 +887,7 @@ export function AttachmentPreview({
       {picture ? (
         <>
           <MediaHeader
-            actions={jump}
+            actions={headerActions}
             name={name}
             heading={heading}
             language={language}
@@ -835,7 +922,7 @@ export function AttachmentPreview({
       ) : format && readDocument ? (
         <>
           <MediaHeader
-            actions={refreshFailure ?? jump}
+            actions={headerActions}
             hasModes
             heading={heading}
             name={name}
@@ -888,7 +975,7 @@ export function AttachmentPreview({
           }
           onPresent={onPresent}
           workspace={workspace}
-          headerAction={refreshFailure ?? jump}
+          headerAction={headerActions}
           checkingAccess={checkingAccess}
           download={save}
           connection={window.connection}
@@ -1081,6 +1168,7 @@ export function PublishedAttachments({
 }
 
 function AttachmentButton({
+  buttonId,
   item,
   index,
   language,
@@ -1091,6 +1179,7 @@ function AttachmentButton({
   disabled,
   open,
 }: {
+  buttonId?: string;
   item: PublishedFile;
   index: number;
   language: EntryLanguage;
@@ -1122,6 +1211,7 @@ function AttachmentButton({
   return (
     <button
       type="button"
+      id={buttonId}
       disabled={disabled}
       className="post-file"
       data-tooltip={compact ? name : undefined}
@@ -1191,6 +1281,7 @@ function AttachmentButton({
 
 export function ChannelFileCard({
   file,
+  list,
   index,
   beforeOpen,
   language,
@@ -1198,6 +1289,7 @@ export function ChannelFileCard({
   showMessage,
 }: {
   file: PublishedFile;
+  list?: FilePreviewList;
   index: number;
   beforeOpen?: () => void;
   language: EntryLanguage;
@@ -1207,11 +1299,13 @@ export function ChannelFileCard({
   showMessage?: (postId: string, button: HTMLButtonElement) => void;
 }) {
   const window = useContext(AttachmentWindow);
-  const row = useId();
+  const localRow = useId();
+  const row = list ? list.id + file.id : localRow;
   if (!window) return null;
   return (
     <>
       <AttachmentButton
+        buttonId={row}
         compact
         item={file}
         index={index}
@@ -1222,6 +1316,7 @@ export function ChannelFileCard({
         }}
       />
       <ChannelFilePreview
+        list={list}
         row={row}
         file={file}
         read={read}
@@ -1234,6 +1329,7 @@ export function ChannelFileCard({
 
 export function ChannelFilePreview({
   row,
+  list,
   file,
   previewContext,
   read,
@@ -1241,6 +1337,7 @@ export function ChannelFilePreview({
   language,
 }: {
   row: string;
+  list?: FilePreviewList;
   previewContext?: string;
   file: PublishedFile;
   read: (
@@ -1250,13 +1347,47 @@ export function ChannelFilePreview({
   language: EntryLanguage;
 }) {
   const window = useContext(AttachmentWindow);
-  const close = window?.close;
-  useLayoutEffect(() => () => close?.(row), [close, row]);
-  const selected = window?.selected;
+  const removeRow = window?.removeRow;
+  useLayoutEffect(() => () => removeRow?.(row), [removeRow, row]);
+  const selected =
+    window?.previous?.row === row ? window.previous : window?.selected;
   if (!window || selected?.row !== row || selected.fileId !== file.id)
     return null;
+  const index = list?.files.findIndex((item) => item.id === file.id) ?? -1;
+  const navigation =
+    list &&
+    index >= 0 &&
+    (["previous", "next"] as const).map((direction) => {
+      const neighbor = list.files[index + (direction === "previous" ? -1 : 1)];
+      if (!neighbor || !hasFilePreview(neighbor)) return null;
+      const label =
+        direction === "previous"
+          ? language === "ru"
+            ? "Предыдущий файл"
+            : "Previous file"
+          : language === "ru"
+            ? "Следующий файл"
+            : "Next file";
+      return (
+        <button
+          key={direction}
+          className="media-action"
+          type="button"
+          aria-label={label}
+          data-tooltip={label}
+          onClick={() => {
+            const button = document.getElementById(list.id + neighbor.id);
+            if (button instanceof HTMLButtonElement)
+              window.stepTo(selected, button, neighbor.id);
+          }}
+        >
+          <MediaMark icon={direction} />
+        </button>
+      );
+    });
   return (
     <AttachmentPreview
+      fileNavigation={navigation}
       waitForContent
       key={file.id}
       previewContext={previewContext}

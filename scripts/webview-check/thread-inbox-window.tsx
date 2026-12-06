@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
@@ -27,7 +28,11 @@ import {
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
-import { waitForNativeMinimize } from "./visible-window.ts";
+import { openThreadFromMessageMenu } from "./published-post-actions.ts";
+import {
+  waitForNativeMinimize,
+  withVisibleTestWindow,
+} from "./visible-window.ts";
 
 // DOM emulators do not implement scroll clamping. Compare against the
 // native viewport at the subpixel sizes used by channels and threads.
@@ -82,6 +87,120 @@ function checkTimelineScrollRange() {
   }
 }
 
+async function checkThreadScrollViewport(
+  pane: HTMLElement,
+  overflowing: boolean,
+) {
+  const viewport = getComputedStyle(document.documentElement);
+  const feed = pane.querySelector<HTMLElement>(".thread-feed");
+  const workspace = pane.closest(".channels-frame");
+  if (!workspace || !feed || feed.clientHeight <= 0)
+    throw Error("Missing the thread scroll viewport");
+  if (
+    viewport.overflowY !== "hidden" ||
+    (CSS.supports("overscroll-behavior-y", "none") &&
+      viewport.overscrollBehaviorY !== "none")
+  )
+    throw Error("Scrolling a thread must not move the workspace viewport");
+
+  const workspaceTop = workspace.getBoundingClientRect().top;
+  let moved = false;
+  const observeWorkspace = () => {
+    moved ||=
+      window.scrollY !== 0 ||
+      workspace.getBoundingClientRect().top !== workspaceTop;
+  };
+  const top = feed.scrollTop;
+  let wheeled = false;
+  const observeWheel = (event: WheelEvent) => {
+    wheeled ||= event.isTrusted && event.deltaY !== 0;
+  };
+  const paint = () =>
+    new Promise<void>((ready) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => ready()));
+    });
+  const sendWheel = async (delta: number, phase = 0, momentum = 0) => {
+    const box = feed.getBoundingClientRect();
+    // Keep the pointer clear of the pane separator and scrollable message bodies.
+    const x = box.left + 12;
+    const y = box.top + Math.min(box.height / 2, 20);
+    const target = document.elementFromPoint(x, y);
+    if (!feed.contains(target))
+      throw Error(
+        `The wheel position hit ${target?.className} outside the thread`,
+      );
+    await invoke("check_thread_wheel", { x, y, delta, phase, momentum });
+  };
+  const wheel = async () => {
+    wheeled = false;
+    await sendWheel(180);
+    await waitFor(
+      () => {
+        if (!wheeled)
+          throw Error(
+            `The native wheel did not reach the ${overflowing ? "overflowing" : "short"} thread`,
+          );
+      },
+      { onTimeout: (error) => error },
+    );
+    // Let WKWebView settle native scrolling, including in the hidden fixture window.
+    await new Promise<void>((settled) => setTimeout(settled, 100));
+    observeWorkspace();
+    if (moved) throw Error("The workspace moved during the wheel input");
+  };
+  feed.addEventListener("wheel", observeWheel, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener("scroll", observeWorkspace);
+  try {
+    feed.scrollTop = 0;
+    if (overflowing) {
+      await paint();
+      await wheel();
+      await waitFor(
+        () => {
+          if (feed.scrollTop <= 0)
+            throw Error(
+              `The native wheel did not scroll the thread (${feed.clientHeight}/${feed.scrollHeight}px)`,
+            );
+        },
+        {
+          onTimeout: (error) => error,
+        },
+      );
+      feed.scrollTop = feed.scrollHeight;
+      await paint();
+    }
+    const edge = feed.scrollTop;
+    await wheel();
+    if (feed.scrollTop !== edge || moved)
+      throw Error("The wheel moved the workspace or thread at the scroll edge");
+    wheeled = false;
+    const scrollPhase = { began: 1, changed: 2, ended: 4 };
+    const momentumPhase = { began: 1, changed: 2, ended: 3 };
+    for (const [delta, phase, momentum] of [
+      [20, scrollPhase.began, 0],
+      [100, scrollPhase.changed, 0],
+      [0, scrollPhase.ended, 0],
+      [60, 0, momentumPhase.began],
+      [30, 0, momentumPhase.changed],
+      [0, 0, momentumPhase.ended],
+    ]) {
+      await sendWheel(delta, phase, momentum);
+      await new Promise<void>((sampled) => setTimeout(sampled, 25));
+      observeWorkspace();
+    }
+    if (!wheeled)
+      throw Error("The native trackpad gesture did not reach the thread");
+    if (moved) throw Error("The workspace moved during trackpad overscroll");
+  } finally {
+    feed.removeEventListener("wheel", observeWheel, true);
+    window.removeEventListener("scroll", observeWorkspace);
+    feed.scrollTop = top;
+  }
+}
+
 async function controlStep(
   url: string,
   name:
@@ -131,11 +250,23 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
   const pane = row.closest<HTMLElement>(".thread-inbox");
   const avatar = row.querySelector(".inbox-author");
   const date = row.querySelector("time");
-  if (!pane || !avatar || !date || badge.textContent !== "99")
+  const slot = badge.closest(".inbox-row-indicator");
+  const menu = row.parentElement?.querySelector(".inbox-actions-trigger");
+  const count = badge.firstChild;
+  if (
+    !pane ||
+    !avatar ||
+    !date ||
+    !slot ||
+    !menu ||
+    !(count instanceof Text) ||
+    count.data !== "99"
+  )
     throw Error("Missing the two-digit mention row in Threads");
   const html = document.documentElement;
   const previousWidth = pane.style.inlineSize;
   const previousFont = html.style.fontSize;
+  const regularTextSize = parseFloat(getComputedStyle(badge).fontSize);
   try {
     pane.style.inlineSize = "min(320px, 100%)";
     html.style.fontSize = "250%";
@@ -146,24 +277,46 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
       );
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
-    const marker = badge.getBoundingClientRect();
+    const indicator = slot.getBoundingClientRect();
+    const action = menu.getBoundingClientRect();
+    const entry = row.getBoundingClientRect();
     const text = document.createRange();
-    text.selectNodeContents(badge);
-    const ink = text.getBoundingClientRect();
     if (
       author.scrollWidth <= author.clientWidth ||
-      ink.width <= 24 ||
-      marker.left < name.right ||
-      marker.right > time.left ||
-      ink.left < marker.left + 1.99 ||
-      ink.right > marker.right - 1.99 ||
-      ink.top < marker.top ||
-      ink.bottom > marker.bottom
+      Math.abs(
+        parseFloat(getComputedStyle(badge).fontSize) - regularTextSize * 2.5,
+      ) > 0.1 ||
+      name.right > time.left ||
+      time.right > indicator.left ||
+      indicator.right > entry.right ||
+      indicator.bottom > entry.bottom ||
+      Math.abs(indicator.top - action.bottom - 8) > 0.1
     )
       throw Error(
-        `Enlarged mention count must fit inside the badge and between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
+        `Mention count at 250% must fit beside the time and below the menu: ${JSON.stringify({ name: name.toJSON(), time: time.toJSON(), action: action.toJSON(), indicator: indicator.toJSON(), entry: entry.toJSON() })}`,
       );
+    // The React test covers count formatting. Compare both labels in this WebView.
+    for (const label of ["99", "99+"]) {
+      count.data = label;
+      const marker = badge.getBoundingClientRect();
+      text.selectNodeContents(badge);
+      const ink = text.getBoundingClientRect();
+      if (
+        marker.left < indicator.left ||
+        marker.right > indicator.right ||
+        Math.abs(marker.left + marker.right - action.left - action.right) >
+          0.1 ||
+        ink.left < marker.left + 3.99 ||
+        ink.right > marker.right - 3.99 ||
+        ink.top < marker.top ||
+        ink.bottom > marker.bottom
+      )
+        throw Error(
+          `Mention label ${label} must fit in the enlarged badge: ${JSON.stringify({ marker: marker.toJSON(), ink: ink.toJSON() })}`,
+        );
+    }
   } finally {
+    count.data = "99";
     pane.style.inlineSize = previousWidth;
     html.style.fontSize = previousFont;
   }
@@ -237,6 +390,7 @@ export async function checkThreadInboxWindow(url: string) {
       { timeout: 10000 },
     );
     await thread.findByText("A new answer from a teammate");
+    if (!android) await checkThreadScrollViewport(pane, false);
     const field = await thread.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
@@ -378,6 +532,27 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
+  }
+
+  async function checkChannelThreadScroll() {
+    const message = (await ui.findByText("Town fixture message")).closest(
+      "article",
+    );
+    if (!message) throw Error("Missing the channel message");
+    openThreadFromMessageMenu(
+      within(message).getByRole("button", { name: /^Message actions/ }),
+    );
+    const pane = await ui.findByRole("complementary", { name: "Thread" });
+    const thread = within(pane);
+    await thread.findByText("Reply visible only inside Town’s thread");
+    // Keep the discussion overflowing after WebKit measures its attachments.
+    host.style.setProperty("--feedback-viewport-height", "380px");
+    try {
+      await checkThreadScrollViewport(pane, true);
+    } finally {
+      host.style.removeProperty("--feedback-viewport-height");
+    }
+    click(thread.getByRole("button", { name: "Close thread" }));
   }
 
   async function checkBulkRead() {
@@ -541,6 +716,10 @@ export async function checkThreadInboxWindow(url: string) {
   try {
     // The channel checks reuse this signed window, each with its own deadline.
     await fixtureStep("thread-inbox-window", checkInbox);
+    if (!android)
+      await fixtureStep("channel-thread-scroll", () =>
+        withVisibleTestWindow(checkChannelThreadScroll),
+      );
     await checkBulkRead();
     await fixtureStep("channel-create-window", checkCreation);
     await fixtureStep("channel-edit-window", checkEditing);

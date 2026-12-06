@@ -193,6 +193,7 @@ export function ChannelFilesPanel(props: Props) {
               {visible.map((file, i) => (
                 <li key={file.id} data-channel-list-row={file.id}>
                   <ChannelFileCard
+                    list={{ id, files: visible }}
                     beforeOpen={props.cancelNavigation}
                     file={file}
                     index={i}

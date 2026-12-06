@@ -583,6 +583,7 @@ export function SearchResultsPanel({
                 ))
               : state?.files.items.map((row) => (
                   <SearchFileResult
+                    list={{ id, files: state.files.items }}
                     readFile={readFile}
                     cancelOpening={cancelOpening}
                     key={row.id}

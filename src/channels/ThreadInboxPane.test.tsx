@@ -737,7 +737,7 @@ test.each(["neighbor", "empty", "external focus"] as const)(
   },
 );
 
-test("the header uses the full accessible mention count, an unread dot, or no marker", async () => {
+test("the row keeps one status marker even when discussion actions are unavailable", async () => {
   const { model, read } = setup();
   read.mockResolvedValueOnce({
     items: [
@@ -764,16 +764,20 @@ test("the header uses the full accessible mention count, an unread dot, or no ma
     const row = screen.getByRole("button", { name: new RegExp(message) });
     const marker = within(row).getByRole("img", { name: `Mentions: ${count}` });
     expect(marker.textContent).toBe(printed);
-    expect(marker.closest(".inbox-row-heading")).not.toBeNull();
+    expect(marker.parentElement?.parentElement).toBe(row);
     expect(row.querySelector(".inbox-unread-dot")).toBeNull();
   }
   const unread = screen.getByRole("button", {
     name: /Unread without mentions/,
   });
   expect(
-    unread.querySelector(".inbox-row-heading .inbox-unread-dot"),
+    unread.querySelector(".inbox-row-indicator > .inbox-unread-dot"),
   ).not.toBeNull();
+  expect(unread.getAttribute("aria-description")).toBe("Unread");
   expect(unread.querySelector(".inbox-mention-count")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Discussion actions" }),
+  ).toBeNull();
   expect(
     screen
       .getByRole("button", { name: /Already read/ })
