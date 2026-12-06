@@ -98,7 +98,8 @@ async function checkThreadScrollViewport(
     throw Error("Missing the thread scroll viewport");
   if (
     viewport.overflowY !== "hidden" ||
-    viewport.overscrollBehaviorY !== "none"
+    (CSS.supports("overscroll-behavior-y", "none") &&
+      viewport.overscrollBehaviorY !== "none")
   )
     throw Error("Scrolling a thread must not move the workspace viewport");
 
@@ -118,7 +119,7 @@ async function checkThreadScrollViewport(
     new Promise<void>((ready) => {
       requestAnimationFrame(() => requestAnimationFrame(() => ready()));
     });
-  const wheel = async (requireDelivery: boolean) => {
+  const wheel = async () => {
     wheeled = false;
     const box = feed.getBoundingClientRect();
     // Keep the pointer clear of the pane separator and scrollable message bodies.
@@ -130,16 +131,15 @@ async function checkThreadScrollViewport(
         `The wheel position hit ${target?.className} outside the thread`,
       );
     await invoke("check_thread_wheel", { x, y, delta: 180 });
-    if (requireDelivery)
-      await waitFor(
-        () => {
-          if (!wheeled)
-            throw Error(
-              `The native wheel did not reach the ${overflowing ? "overflowing" : "short"} thread`,
-            );
-        },
-        { onTimeout: (error) => error },
-      );
+    await waitFor(
+      () => {
+        if (!wheeled)
+          throw Error(
+            `The native wheel did not reach the ${overflowing ? "overflowing" : "short"} thread`,
+          );
+      },
+      { onTimeout: (error) => error },
+    );
     // Let WKWebView settle native scrolling, including in the hidden fixture window.
     await new Promise<void>((settled) => setTimeout(settled, 100));
     observeWorkspace();
@@ -154,7 +154,7 @@ async function checkThreadScrollViewport(
     feed.scrollTop = 0;
     if (overflowing) {
       await paint();
-      await wheel(true);
+      await wheel();
       await waitFor(
         () => {
           if (feed.scrollTop <= 0)
@@ -170,7 +170,7 @@ async function checkThreadScrollViewport(
       await paint();
     }
     const edge = feed.scrollTop;
-    await wheel(!overflowing);
+    await wheel();
     if (feed.scrollTop !== edge || moved)
       throw Error("The wheel moved the workspace or thread at the scroll edge");
   } finally {

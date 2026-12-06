@@ -37,7 +37,7 @@ fn main() {
                 .file("native/check/Wheel.m")
                 .flag("-fobjc-arc")
                 .warnings_into_errors(true)
-                .compile("ummka_check_finder_drop");
+                .compile("ummka_check_input");
             println!("cargo:rerun-if-changed=native/check/FinderDrop.m");
             println!("cargo:rerun-if-changed=native/check/Wheel.m");
         }
