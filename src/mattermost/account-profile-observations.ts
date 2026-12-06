@@ -81,10 +81,6 @@ type Entry = {
   deniedThrough: bigint;
 };
 type Refusal = { profile: null; deniedThrough: bigint };
-type DeferredStatus = {
-  deniedThrough: bigint;
-  event?: CustomUserStatusObservation;
-};
 
 function withOwnEdits(profile: ChannelProfile, edits: OwnProfileEdits) {
   const edited = { ...profile };
@@ -199,7 +195,7 @@ export function createWarmAuthorProfiles() {
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
-    deferredStatuses: Map<string, DeferredStatus>;
+    signedStatuses: Map<string, CustomUserStatusObservation | undefined>;
   }>();
   const peopleReads = new Set<Set<string>>();
   // A signed list result can resolve before its first row subscribes.
@@ -527,25 +523,23 @@ export function createWarmAuthorProfiles() {
     ) {
       if (closed) return;
       const entry = rows.get(id);
-      if (entry?.profile === null) {
-        for (const { deferredStatuses } of reads) {
-          const deferred = deferredStatuses.get(id);
-          if (
-            deferred?.deniedThrough === entry.deniedThrough &&
-            updateAt >= (deferred.event?.updateAt ?? -1)
-          )
-            deferred.event = { updateAt, status };
-        }
-        return;
+      const event = { updateAt, status };
+      for (const { signedStatuses } of reads) {
+        if (
+          signedStatuses.has(id) &&
+          updateAt >= (signedStatuses.get(id)?.updateAt ?? -1)
+        )
+          signedStatuses.set(id, event);
       }
       if (
-        !entry?.profile &&
-        !statusViews.has(id) &&
-        !listedPeople.has(id) &&
-        !awaitsStatus(id)
+        entry?.profile === null ||
+        (!entry?.profile &&
+          !statusViews.has(id) &&
+          !listedPeople.has(id) &&
+          !awaitsStatus(id))
       )
         return;
-      if (recordStatus(id, { updateAt, status }, true)) changed();
+      if (recordStatus(id, event, true)) changed();
     },
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
@@ -751,12 +745,10 @@ export function createWarmAuthorProfiles() {
     },
     begin(ids: readonly string[] | null, signedIds: readonly string[] = []) {
       const readOrder = ++observationOrder;
-      const deferredStatuses = new Map<string, DeferredStatus>();
-      for (const id of signedIds) {
-        const previous = rows.get(id);
-        if (previous?.profile === null)
-          deferredStatuses.set(id, { deniedThrough: previous.deniedThrough });
-      }
+      const signedStatuses = new Map<
+        string,
+        CustomUserStatusObservation | undefined
+      >(signedIds.map((id) => [id, undefined]));
       const pending = {
         saved: new Map(ids?.map((id) => [id, false])),
         server: eligibleProfiles(ids),
@@ -766,7 +758,7 @@ export function createWarmAuthorProfiles() {
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
-        deferredStatuses,
+        signedStatuses,
       };
       const receipts = new Map<string, ProfileVisibility>();
       let aliasReceipt: Readonly<Record<string, string | null>> | undefined;
@@ -850,12 +842,8 @@ export function createWarmAuthorProfiles() {
             // status independently of which request owns the saved name.
             if (customStatus)
               updated = recordStatus(id, customStatus, false) || updated;
-            const deferred = deferredStatuses.get(id);
-            if (
-              deferred?.deniedThrough === entry.deniedThrough &&
-              deferred.event
-            )
-              updated = recordStatus(id, deferred.event, true) || updated;
+            const event = signedStatuses.get(id);
+            if (event) updated = recordStatus(id, event, true) || updated;
           }
           if (updated) changed();
         },

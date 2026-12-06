@@ -1159,57 +1159,67 @@ test.each([
   },
 );
 
-test("a signed status clear waits for a pending exact profile grant", async () => {
-  const id = "a".repeat(26);
-  const earlier = { id, username: "vera", updateAt: 10 };
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const getUser = vi.spyOn(UsersApi.prototype, "getUserRaw").mockResolvedValue({
-    raw: new Response(),
-    value: async () => {
-      await held;
-      return {
-        ...earlier,
-        props: {
-          customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
-        },
-      };
-    },
-  });
-  ipc.mockResolvedValueOnce(9);
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "u".repeat(26),
-  );
-  const authors = accountProfilesFor(account.lifetime);
-  const refused = authors.begin([id]);
-  refused.observeVisibility({
-    [id]: { grantedThrough: "0", deniedThrough: "12" },
-  });
-  refused.publish([id], () => undefined, "exact");
-  refused.stop();
-  try {
-    ipc.mockResolvedValueOnce(13);
-    const request = account.readConversationRecipient({ kind: "user-id", id });
-    await vi.waitFor(() => expect(getUser).toHaveBeenCalledOnce());
-    authors.observeStatus(id, 11, null);
-    expect(authors.statusFor({ id })).toBeNull();
-    ipc.mockResolvedValueOnce({
-      observation: "13",
-      profiles: [{ ...channelProfile(earlier), nameObservation: "13" }],
-      visibility: { [id]: { grantedThrough: "13", deniedThrough: "12" } },
+test.each([true, false])(
+  "a signed status clear survives an exact profile grant with a prior denial in memory (%s)",
+  async (knownDenial) => {
+    const id = "a".repeat(26);
+    const earlier = { id, username: "vera", updateAt: 10 };
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    release();
-    await expect(request).resolves.toMatchObject({ id });
-    expect(authors.refused(id)).toBe(false);
-    expect(authors.statusFor({ id })).toBeNull();
-  } finally {
-    release();
-    getUser.mockRestore();
-  }
-});
+    const getUser = vi
+      .spyOn(UsersApi.prototype, "getUserRaw")
+      .mockResolvedValue({
+        raw: new Response(),
+        value: async () => {
+          await held;
+          return {
+            ...earlier,
+            props: {
+              customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+            },
+          };
+        },
+      });
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    if (knownDenial) {
+      const refused = authors.begin([id]);
+      refused.observeVisibility({
+        [id]: { grantedThrough: "0", deniedThrough: "12" },
+      });
+      refused.publish([id], () => undefined, "exact");
+      refused.stop();
+    }
+    try {
+      ipc.mockResolvedValueOnce(13);
+      const request = account.readConversationRecipient({
+        kind: "user-id",
+        id,
+      });
+      await vi.waitFor(() => expect(getUser).toHaveBeenCalledOnce());
+      authors.observeStatus(id, 11, null);
+      expect(authors.statusFor({ id })).toBeNull();
+      ipc.mockResolvedValueOnce({
+        observation: "13",
+        profiles: [{ ...channelProfile(earlier), nameObservation: "13" }],
+        visibility: { [id]: { grantedThrough: "13", deniedThrough: "12" } },
+      });
+      release();
+      await expect(request).resolves.toMatchObject({ id });
+      expect(authors.refused(id)).toBe(false);
+      expect(authors.statusFor({ id })).toBeNull();
+    } finally {
+      release();
+      getUser.mockRestore();
+    }
+  },
+);
 
 test("a late peer timezone from a retired account cannot reach another account's profile store", async () => {
   const firstUser = "a".repeat(26);
