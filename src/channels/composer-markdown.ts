@@ -109,6 +109,17 @@ export function markdownTable(
   return lines.join("\n");
 }
 
+export function fencedMarkdown(text: string, language = "") {
+  const tilde = language.includes("`");
+  const marker = tilde ? "~" : "`";
+  const runs = text.match(tilde ? /~+/gu : /`+/gu) ?? [];
+  const fence = marker.repeat(
+    runs.reduce((length, run) => Math.max(length, run.length + 1), 3),
+  );
+  const info = language.startsWith(marker) ? " " + language : language;
+  return fence + info + "\n" + text + "\n" + fence;
+}
+
 export function markdownDestination(url: string) {
   // Backslashes quote Markdown delimiters without changing the address a server receives.
   return url

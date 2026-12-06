@@ -1,11 +1,35 @@
-import { composerMarkdown, markdownTable } from "./composer-markdown.ts";
+import {
+  composerMarkdown,
+  fencedMarkdown,
+  markdownTable,
+} from "./composer-markdown.ts";
 
 const format = composerMarkdown({
   headingStyle: "atx",
-  codeBlockStyle: "fenced",
   bulletListMarker: "-",
   br: "",
-})
+});
+
+format
+  .addRule("published-code-block", {
+    filter: "pre",
+    replacement(_, pre) {
+      if (pre.classList.contains("post-literal")) {
+        const lines = (pre.textContent ?? "").split("\n").map((line) =>
+          format
+            .escape(line)
+            .replaceAll("|", "\\|")
+            .replace(/^[ \t]+|[ \t]+$/gu, (spaces) =>
+              spaces.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;"),
+            ),
+        );
+        return "\n\n" + lines.join("\n") + "\n\n";
+      }
+      const code = pre.querySelector("code");
+      const language = code?.className.replace(/^language-/u, "");
+      return "\n\n" + fencedMarkdown(pre.textContent ?? "", language) + "\n\n";
+    },
+  })
   .addRule("strike", {
     filter: "del",
     replacement: (content) => "~~" + content + "~~",
@@ -74,6 +98,14 @@ export function quoteSelection(range: Range, body: HTMLElement) {
   const root = document.createElement("div");
   root.appendChild(clippedNode(body, range));
   for (const control of root.querySelectorAll(controls)) control.remove();
+  // Preserve the whitespace of pre-wrapped literal HTML through Turndown's
+  // DOM normalization. The rule above escapes it as ordinary Markdown text.
+  for (const literal of root.querySelectorAll(".post-literal")) {
+    const pre = document.createElement("pre");
+    pre.className = "post-literal";
+    pre.textContent = literal.textContent;
+    literal.replaceWith(pre);
+  }
   for (const list of root.querySelectorAll("ol")) {
     const value = list.firstElementChild?.getAttribute("value");
     if (value) list.setAttribute("start", value);

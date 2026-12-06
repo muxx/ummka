@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { publishedPostDocument } from "./published-post-document.ts";
 import { quoteSelection } from "./quote-selection.ts";
 
 function fragment(
@@ -96,4 +97,54 @@ test("keeps the original columns when a range crosses from a later header into t
       ["td", 5],
     ),
   ).toBe("> |  | Status |\n> | --- | ---: |\n> | Alice |  |\n\n");
+});
+test("an indented sequence of backticks stays inside the quoted code block on re-render", () => {
+  const text = "first\n  ```\nlast";
+  const message = fragment(
+    '<pre><code class="language-text">' + text + "</code></pre>",
+  );
+  expect(publishedPostDocument({ message })).toEqual([
+    { kind: "quote", blocks: [{ kind: "codeBlock", language: "text", text }] },
+  ]);
+});
+test("literal blocks keep their visible line breaks and Markdown punctuation on re-render", () => {
+  const html =
+    '<div class="post-literal">&lt;div&gt;First\n**Second**&lt;/div&gt;</div>';
+  const message = fragment(html, [".post-literal", 5], [".post-literal", 21]);
+  expect(message).toBe("> First\n> \\*\\*Second\\*\\*\n\n");
+  expect(publishedPostDocument({ message })).toEqual([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", text: "First" },
+            { kind: "lineBreak" },
+            { kind: "text", text: "**Second**" },
+          ],
+        },
+      ],
+    },
+  ]);
+});
+test("literal indentation and repeated spaces survive the Markdown round trip", () => {
+  const message = fragment(
+    '<div class="post-literal">First\n    Second  item</div>',
+  );
+  expect(publishedPostDocument({ message })).toEqual([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", text: "First" },
+            { kind: "lineBreak" },
+            { kind: "text", text: "    Second  item" },
+          ],
+        },
+      ],
+    },
+  ]);
 });

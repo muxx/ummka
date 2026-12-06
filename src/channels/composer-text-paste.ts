@@ -1,7 +1,11 @@
 import { marked } from "marked";
 import { usesMacOSOverlay } from "../build-platform.ts";
 import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
-import { markdownDestination, markdownTable } from "./composer-markdown.ts";
+import {
+  fencedMarkdown,
+  markdownDestination,
+  markdownTable,
+} from "./composer-markdown.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 /** Plain text and binary paste stay with the native editor. */
@@ -52,17 +56,9 @@ export function composerPasteText(
   const table = tables[0];
   if (/\b(?:js|blob|diff)-./u.test(table.className)) {
     if (!plain) return;
-    const runs = plain.match(/`+/gu) ?? [];
-    const fence = "`".repeat(
-      runs.reduce((length, run) => Math.max(length, run.length + 1), 3),
-    );
     return (
       (start ? "\n" : "") +
-      fence +
-      "\n" +
-      plain +
-      "\n" +
-      fence +
+      fencedMarkdown(plain) +
       (end < message.length ? "\n" : "")
     );
   }
