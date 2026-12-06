@@ -27,10 +27,18 @@ export function useImageAddress(
       setShown(undefined);
     };
     const load = () => {
-      void sources.acquire(source, owner.signal).then(
+      const pending = sources.acquire(source, owner.signal);
+      // A render-time peek can belong to a row that releases its URL during
+      // this commit. Acquire our own reader before exposing even a warm URL.
+      const warm = sources.peek(source);
+      const show = (address: ImageAddress) => {
+        if (!owner.signal.aborted)
+          setShown({ target: source, address, signal: owner.signal });
+      };
+      if (warm) show(warm);
+      void pending.then(
         (address) => {
-          if (!owner.signal.aborted)
-            setShown({ target: source, address, signal: owner.signal });
+          if (address !== warm) show(address);
         },
         () => {
           if (!owner.signal.aborted) setUnavailable(source);
@@ -61,9 +69,11 @@ export function useImageAddress(
     };
   }, [sources, source, lifetime, requested]);
   const address =
-    source && !lifetime?.aborted
-      ? ((source.kind !== "emoji" ? sources?.peek(source) : undefined) ??
-        (shown?.target === source ? shown.address : undefined))
+    shown &&
+    shown.target === source &&
+    !shown.signal.aborted &&
+    !lifetime?.aborted
+      ? shown.address
       : undefined;
   return {
     target,
