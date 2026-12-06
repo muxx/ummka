@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
@@ -56,6 +57,7 @@ import { liveChannelAudience } from "./live-channel-audience.ts";
 import { openVisibleDraft, type VisibleDraft } from "./open-visible-draft.ts";
 import { PendingCommandActions } from "./PendingCommandActions.tsx";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
+import { SelectionReply } from "./SelectionReply.tsx";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 import {
   type ComposerCommandSource,
@@ -749,6 +751,34 @@ function DraftField({
         attachments && editor.location.rootId ? "" : undefined
       }
     >
+      {!toolsDisabled && (
+        <SelectionReply
+          field={fieldRef}
+          language={language}
+          channelId={channelId}
+          inThread={Boolean(editor.location.rootId)}
+          insert={(quote) => {
+            const field = fieldRef.current;
+            if (
+              !field ||
+              field.readOnly ||
+              field.disabled ||
+              editor.getSnapshot().message !== field.value
+            )
+              return;
+            if (tools.preview) flushSync(() => tools.togglePreview());
+            field.focus({ preventScroll: true });
+            field.setSelectionRange(field.value.length, field.value.length);
+            const prefix = field.value ? "\n\n" : "";
+            if (document.execCommand("insertText", false, prefix + quote))
+              setAnnouncement(
+                language === "ru"
+                  ? "Цитата добавлена в черновик."
+                  : "Quote added to draft.",
+              );
+          }}
+        />
+      )}
       {state.conflict && (
         <fieldset className="draft-conflict">
           <legend>{conflictTitle}</legend>

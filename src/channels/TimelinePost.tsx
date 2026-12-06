@@ -650,6 +650,11 @@ export function TimelinePost({
           ) : (
             <PostBodyDisclosure locale={locale}>
               <PublishedPostBody
+                quoteVersion={
+                  !post.outgoing && !system && post.type !== "burn_on_read"
+                    ? post.updateAt
+                    : undefined
+                }
                 message={post.message}
                 source={post}
                 mentionProfiles={mentionProfiles}

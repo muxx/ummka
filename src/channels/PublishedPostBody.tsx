@@ -111,7 +111,11 @@ function DesktopCode({
   return (
     <div className="post-code-desktop">
       <pre {...region}>
-        <code>{bodyText(block.text, clipText)}</code>
+        <code
+          className={block.language ? "language-" + block.language : undefined}
+        >
+          {bodyText(block.text, clipText)}
+        </code>
       </pre>
       <CodeCopy source={block.text} locale={locale} />
     </div>
@@ -354,11 +358,13 @@ type ListBlock = Extract<Block, { kind: "list" }>;
 type BlockOptions = { clipText?: boolean; inlineBlocks?: boolean };
 
 function ListItem({
+  ordinal,
   item,
   loose,
   locale,
   options,
 }: {
+  ordinal?: number;
   item: ListBlock["items"][number];
   loose: boolean;
   locale: Locale;
@@ -366,12 +372,12 @@ function ListItem({
 }) {
   const flow = { ...options, tight: !loose };
   if (item.taskMarker === null)
-    return <li>{blocks(item.blocks, locale, flow)}</li>;
+    return <li value={ordinal}>{blocks(item.blocks, locale, flow)}</li>;
   const first = item.blocks[0];
   const hasLabel = first?.kind === "paragraph" && first.children.length > 0;
   const Paragraph = loose ? "p" : Fragment;
   return (
-    <li className="post-task">
+    <li value={ordinal} className="post-task">
       <Paragraph>
         <label>
           <input
@@ -427,6 +433,7 @@ function blockNode(
         <ListItem
           // biome-ignore lint/suspicious/noArrayIndexKey: The ordered document already owns each item's position.
           key={index}
+          ordinal={block.start === null ? undefined : block.start + index}
           item={item}
           loose={block.loose}
           locale={locale}
@@ -697,7 +704,9 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   authorName,
   inThread,
   inlineBlocks,
+  quoteVersion,
 }: {
+  quoteVersion?: number;
   message: string;
   source?: { message: string };
   mentionProfiles?: MentionProfiles | null;
@@ -753,7 +762,11 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   }, [document, highlight]);
   if (!document.length) return null;
   const contents = (
-    <div className="published-post" ref={body}>
+    <div
+      className="published-post"
+      data-quote-version={quoteVersion}
+      ref={body}
+    >
       {blocks(document, locale, { inlineBlocks })}
     </div>
   );

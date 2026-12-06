@@ -64,7 +64,7 @@ export function PublishedCustomEmoji({
   }, [request]);
 
   return (
-    <span ref={element}>
+    <span ref={element} data-quote-source={literal}>
       {shown?.request === request && !account.lifetime.aborted ? (
         <>
           {decoded !== shown && literal}

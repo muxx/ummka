@@ -1,0 +1,34 @@
+.selection-reply {
+  position: fixed;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding-inline: 9px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 3px 10px #06183926;
+  font: 550 13px / 16px var(--font-ui, system-ui);
+  user-select: none;
+}
+.selection-reply[hidden],
+.timeline-post[data-quoting] .timeline-post-tools {
+  display: none;
+}
+.selection-reply svg {
+  color: var(--muted);
+}
+.selection-reply:hover {
+  background: var(--row-hover);
+}
+.selection-reply:active {
+  background: var(--row-selected);
+}
+[data-quote-version] a {
+  -webkit-user-drag: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
