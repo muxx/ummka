@@ -1,3 +1,8 @@
+:root:has(.channels-frame) {
+  overflow: hidden;
+  overscroll-behavior-y: none;
+}
+
 .channels-frame {
   position: relative;
   container-type: inline-size;

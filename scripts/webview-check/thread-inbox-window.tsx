@@ -27,6 +27,7 @@ import {
 import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
+import { openThreadFromMessageMenu } from "./published-post-actions.ts";
 import { waitForNativeMinimize } from "./visible-window.ts";
 
 // DOM emulators do not implement scroll clamping. Compare against the
@@ -79,6 +80,29 @@ function checkTimelineScrollRange() {
     }
   } finally {
     pane.remove();
+  }
+}
+
+function checkThreadScrollViewport(pane: HTMLElement, overflowing: boolean) {
+  const viewport = getComputedStyle(document.documentElement);
+  const feed = pane.querySelector<HTMLElement>(".thread-feed");
+  if (!feed || feed.clientHeight <= 0)
+    throw Error("Missing the thread scroll viewport");
+  if (
+    viewport.overflowY !== "hidden" ||
+    viewport.overscrollBehaviorY !== "none"
+  )
+    throw Error("Scrolling a thread must not move the workspace viewport");
+
+  const top = feed.scrollTop;
+  try {
+    feed.scrollTop = 0;
+    feed.scrollTop = feed.scrollHeight;
+    const scrolled = feed.scrollTop > 0;
+    if (scrolled !== overflowing || window.scrollY !== 0)
+      throw Error("The thread must scroll within its pane when it overflows");
+  } finally {
+    feed.scrollTop = top;
   }
 }
 
@@ -237,6 +261,7 @@ export async function checkThreadInboxWindow(url: string) {
       { timeout: 10000 },
     );
     await thread.findByText("A new answer from a teammate");
+    if (!android) checkThreadScrollViewport(pane, false);
     const field = await thread.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
@@ -378,6 +403,21 @@ export async function checkThreadInboxWindow(url: string) {
       await account.close();
     }
     await controlStep(url, "inbox-verify");
+  }
+
+  async function checkChannelThreadScroll() {
+    const message = (await ui.findByText("Town fixture message")).closest(
+      "article",
+    );
+    if (!message) throw Error("Missing the channel message");
+    openThreadFromMessageMenu(
+      within(message).getByRole("button", { name: /^Message actions/ }),
+    );
+    const pane = await ui.findByRole("complementary", { name: "Thread" });
+    const thread = within(pane);
+    await thread.findByText("Reply visible only inside Town’s thread");
+    checkThreadScrollViewport(pane, true);
+    click(thread.getByRole("button", { name: "Close thread" }));
   }
 
   async function checkBulkRead() {
@@ -541,6 +581,8 @@ export async function checkThreadInboxWindow(url: string) {
   try {
     // The channel checks reuse this signed window, each with its own deadline.
     await fixtureStep("thread-inbox-window", checkInbox);
+    if (!android)
+      await fixtureStep("channel-thread-scroll", checkChannelThreadScroll);
     await checkBulkRead();
     await fixtureStep("channel-create-window", checkCreation);
     await fixtureStep("channel-edit-window", checkEditing);
