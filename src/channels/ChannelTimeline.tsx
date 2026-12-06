@@ -1169,13 +1169,14 @@ export function ChannelTimeline({
           )}
         </TimelineDays>
         {!ordered.length &&
-          (page || !limited) &&
           (waitingMessage !== undefined ? (
             <ReadingPaneLoading message={waitingMessage} />
           ) : (
-            <p className="timeline-empty">
-              {!page ? text.cold : empty ? text.empty : text.partial}
-            </p>
+            (page || !limited) && (
+              <p className="timeline-empty">
+                {!page ? text.cold : empty ? text.empty : text.partial}
+              </p>
+            )
           ))}
         {boundary("newer")}
       </TimelineScroller>

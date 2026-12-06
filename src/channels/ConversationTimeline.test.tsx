@@ -225,6 +225,17 @@ test("shows one panel loading status until the first page arrives", async () => 
   const status = screen.getByText("Loading messages…");
   expect(status.getAttribute("role")).toBe("status");
   expect(status.closest(".panel-state--pending")).toBeTruthy();
+  rerender(
+    <ConversationTimeline
+      {...props}
+      inaccessibleBefore={123}
+      waitingMessage="Loading messages…"
+    />,
+  );
+  expect(screen.getByText("Loading messages…")).toBe(status);
+  expect(
+    screen.getByText("Earlier messages are unavailable on this server."),
+  ).toBeTruthy();
   rerender(<ConversationTimeline {...props} page={page()} />);
   expect(status.isConnected).toBe(false);
   expect(
