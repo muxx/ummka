@@ -1,4 +1,10 @@
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { draftCopy } from "./draft-copy.ts";
@@ -25,6 +31,7 @@ type Props = {
 };
 
 // An actionable message belongs to the revision that can still perform its actions.
+const emptySubscription = () => () => {};
 export function DraftCommandResponse(props: Props) {
   const personal = useContext(PrivateMessages);
   const {
@@ -39,6 +46,11 @@ export function DraftCommandResponse(props: Props) {
     busy,
     tooLong,
   } = props;
+  const acknowledged = useSyncExternalStore(
+    personal?.subscribe ?? emptySubscription,
+    () => personal?.acknowledgedRevision(place),
+  );
+  const answered = known || (revision !== null && acknowledged === revision);
   const handlers = useRef(props);
   const [row, setRow] = useState<ReturnType<
     ReturnType<typeof privateMessages>["add"]
@@ -71,7 +83,7 @@ export function DraftCommandResponse(props: Props) {
         <PendingCommandActions
           language={language}
           message={message}
-          known={known}
+          known={answered}
           interrupted={interrupted}
           online={online}
           busy={busy}
@@ -101,7 +113,7 @@ export function DraftCommandResponse(props: Props) {
     asking,
     revision,
     pending,
-    known,
+    answered,
     interrupted,
     language,
     message,

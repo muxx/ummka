@@ -17852,56 +17852,74 @@ test("losing the channel history position keeps the pending command actions avai
   }
 });
 
-test("a dispatched command delivers its private reply after the thread closes", async () => {
-  const personal = privateSystem.privateMessages();
-  const account = mount(true, true, { privateReplies: personal });
-  const response =
-    deferred<Awaited<ReturnType<Connection["submitDraftCommand"]>>>();
-  const execute = vi
-    .fn<Connection["submitDraftCommand"]>()
-    .mockReturnValue(response.promise);
-  account.accountConnection.submitDraftCommand = execute;
-  const open = () =>
-    fireEvent.click(
-      screen.getByRole("button", { name: /Open thread, 1 reply/ }),
-    );
-  await screen.findByRole("button", { name: /Open thread, 1 reply/ });
-  open();
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  const field = await thread.findByRole("textbox", {
-    name: "Reply in thread…",
-  });
-  fireEvent.change(field, { target: { value: "/deploy" } });
-  fireEvent.click(thread.getByRole("button", { name: "Run command" }));
-  await waitFor(() => expect(execute).toHaveBeenCalledOnce());
-  fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
-  expect(field.isConnected).toBe(false);
-  await act(async () =>
-    response.resolve({
-      kind: "answered",
-      attemptRevision: "sent",
-      settlement: "saved",
-      draft: { message: "", revision: "cleared" },
-      result: {
-        kind: "executed",
-        response: CommandResponseFromJSON({
-          response_type: "ephemeral",
-          text: "Deployment receipt",
-        }),
-      },
-    }),
-  );
-  expect(personal.read({ channelId: general })).toHaveLength(0);
-  open();
-  expect(
-    await within(
+test.each(["saved", "storageUnavailable"] as const)(
+  "a dispatched command delivers its private reply after the thread closes (%s)",
+  async (settlement) => {
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, { privateReplies: personal });
+    const response =
+      deferred<Awaited<ReturnType<Connection["submitDraftCommand"]>>>();
+    const execute = vi
+      .fn<Connection["submitDraftCommand"]>()
+      .mockReturnValue(response.promise);
+    account.accountConnection.submitDraftCommand = execute;
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ });
+    open();
+    const thread = within(
       await screen.findByRole("complementary", { name: "Thread" }),
-    ).findByText("Deployment receipt"),
-  ).toBeTruthy();
-  expect(execute).toHaveBeenCalledTimes(1);
-});
+    );
+    const field = await thread.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(field, { target: { value: "/deploy" } });
+    fireEvent.click(thread.getByRole("button", { name: "Run command" }));
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+    expect(field.isConnected).toBe(false);
+    if (settlement === "storageUnavailable")
+      account.readDraft.mockResolvedValue({
+        message: "/deploy",
+        revision: "sent",
+        commandPending: true,
+      });
+    await act(async () =>
+      response.resolve({
+        kind: "answered",
+        attemptRevision: "sent",
+        ...(settlement === "saved"
+          ? { settlement, draft: { message: "", revision: "cleared" } }
+          : { settlement }),
+        result: {
+          kind: "executed",
+          response: CommandResponseFromJSON({
+            response_type: "ephemeral",
+            text: "Deployment receipt",
+          }),
+        },
+      }),
+    );
+    expect(personal.read({ channelId: general })).toHaveLength(0);
+    open();
+    expect(
+      await within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      ).findByText("Deployment receipt"),
+    ).toBeTruthy();
+    if (settlement === "storageUnavailable") {
+      await screen.findByText(
+        "The server responded. Your saved draft could not be updated.",
+      );
+      expect(
+        screen.queryByText(/No response was saved before the app closed/),
+      ).toBeNull();
+    }
+    expect(execute).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a refused thread leave keeps its explanation together with a failed readback", async () => {
   const personal = privateSystem.privateMessages();

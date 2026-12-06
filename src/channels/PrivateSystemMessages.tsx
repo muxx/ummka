@@ -31,6 +31,8 @@ const key = (place: DraftLocation) =>
 export function privateMessages() {
   const conversations = new Map<string, PrivateNotice[]>();
   const listeners = new Set<() => void>();
+  const seen = new Map<string, number>();
+  const acknowledged = new Map<string, string>();
   let id = 0;
   return {
     add(
@@ -75,6 +77,21 @@ export function privateMessages() {
         },
       };
     },
+    seenThrough(room: string) {
+      return seen.get(room);
+    },
+    markSeen(room: string, id: number) {
+      seen.set(room, Math.max(id, seen.get(room) ?? 0));
+    },
+    acknowledge(place: DraftLocation, revision: string) {
+      const room = key(place);
+      if (acknowledged.get(room) === revision) return;
+      acknowledged.set(room, revision);
+      for (const listener of listeners) listener();
+    },
+    acknowledgedRevision(place: DraftLocation) {
+      return acknowledged.get(key(place));
+    },
     read(place: DraftLocation) {
       return conversations.get(key(place)) ?? empty;
     },
@@ -104,24 +121,30 @@ export function usePrivateMessageWindow(
   const messages = usePrivateMessages(place);
   const latest = messages.at(-1);
   const room = place && key(place);
-  const seen = useRef({ room, id: latest?.id ?? 0 });
+  const store = useContext(PrivateMessages);
+  const initialSeen =
+    (room ? store?.seenThrough(room) : undefined) ?? latest?.id ?? 0;
+  const seen = useRef({ room, id: initialSeen });
   const [atEnd, setAtEnd] = useState(true);
   useLayoutEffect(() => {
+    if (!room || !store) return;
     if (seen.current.room !== room)
-      seen.current = { room, id: latest?.id ?? 0 };
+      seen.current = { room, id: store.seenThrough(room) ?? latest?.id ?? 0 };
+    store.markSeen(room, seen.current.id);
     if (!latest) return;
     const pane = liveFeed?.current?.getScrollPane();
     const update = () => {
       const end = Boolean(pane && isTimelineAtEnd(pane));
-      if (end) seen.current.id = latest.id;
+      if (end) {
+        seen.current.id = latest.id;
+        store.markSeen(room, latest.id);
+      }
       setAtEnd(end);
     };
     update();
     pane?.addEventListener("scroll", update, { passive: true });
     return () => pane?.removeEventListener("scroll", update);
-  }, [latest, room, liveFeed]);
-  if (!latest || (liveFeed && atEnd))
-    return { feed: liveFeed ? messages : empty, nearby: empty };
+  }, [latest, room, liveFeed, store]);
   const receipt = messages
     .filter((notice) => notice.text !== "" && notice.controls == null)
     .at(-1);
@@ -130,13 +153,23 @@ export function usePrivateMessageWindow(
       ? receipt
       : undefined;
   const active = messages.find((notice) => notice.controls != null);
-  const nearby = messages.filter(
-    (notice) =>
-      notice === fresh ||
-      notice === active ||
-      (notice.group !== undefined &&
-        (notice.group === fresh?.group || notice.group === active?.group)),
-  );
+  const nearby =
+    liveFeed && atEnd
+      ? empty
+      : messages.filter(
+          (notice) =>
+            notice === fresh ||
+            notice === active ||
+            (notice.group !== undefined &&
+              (notice.group === fresh?.group ||
+                notice.group === active?.group)),
+        );
+  const lastNearby = nearby.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (room && lastNearby !== undefined) store?.markSeen(room, lastNearby);
+  }, [store, room, lastNearby]);
+  if (!nearby.length)
+    return { feed: liveFeed ? messages : empty, nearby: empty };
   return {
     feed: liveFeed
       ? messages.filter(

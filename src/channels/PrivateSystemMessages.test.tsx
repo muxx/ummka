@@ -102,6 +102,23 @@ test.each([undefined, "thread"])(
   },
 );
 
+test("an older thread shows the private receipt delivered after its editor closed", () => {
+  const store = privateMessages(),
+    place = { channelId: "room", rootId: "thread" };
+  const show = (opened: boolean) => (
+    <PrivateMessages value={store}>
+      {opened && <History place={place} />}
+    </PrivateMessages>
+  );
+  const view = render(show(true));
+  view.rerender(show(false));
+  store.add(place, "Deployment receipt", true);
+  view.rerender(show(true));
+  expect(within(view.container).getByText("Deployment receipt")).toBeTruthy();
+  view.rerender(show(false));
+  view.rerender(show(true));
+  expect(within(view.container).queryByText("Deployment receipt")).toBeNull();
+});
 test("a private table stays readable without a published post address", () => {
   const account = privateMessages();
   const place = { channelId: "room" };

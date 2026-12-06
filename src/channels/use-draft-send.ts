@@ -216,6 +216,8 @@ export function useDraftSend(
     submission = Symbol(),
   ) {
     const answer = feedback.kind === "command" ? feedback.answer : undefined;
+    if (answer?.kind === "answered" && answer.settlement !== "saved")
+      personal?.acknowledge(editor.location, answer.attemptRevision);
     if (!signal.aborted && answer && answer.kind !== "attemptNotSaved")
       setFeedback(feedback);
     const group =
