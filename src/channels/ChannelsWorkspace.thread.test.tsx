@@ -15512,6 +15512,8 @@ test.each([
   "warm inbox",
   "offline channel",
   "restored history",
+  "parked recovery before mark",
+  "parked recovery after mark",
   "reconnect after error",
   "retry after error",
 ] as const)(
@@ -15519,7 +15521,9 @@ test.each([
   async (entry) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const account = mount(true);
-    const post = entry === "warm inbox" ? inboxRow(account) : localRoot();
+    const parked = entry.startsWith("parked recovery");
+    const fromInbox = entry === "warm inbox" || parked;
+    const post = fromInbox ? inboxRow(account) : localRoot();
     account.readFollowedThreads.mockResolvedValue({
       items: [{ ...inboxItem(post), unreadReplies: 0 }],
       nextBefore: null,
@@ -15544,7 +15548,14 @@ test.each([
       updateAt: 201 + i,
     }));
     account.readThreadPage.mockImplementation(
-      async ({ direction, fromCreateAt }) => {
+      async ({ direction, fromCreateAt, cursor }) => {
+        if (cursor && direction === "down")
+          return {
+            ...page,
+            root: { ...post, rootId: "", messageSource: undefined },
+            replies: [],
+            next: null,
+          };
         const latest = replies.slice(1).reverse();
         if (fromCreateAt === undefined)
           return {
@@ -15576,16 +15587,22 @@ test.each([
     fireEvent.click(threads());
     const row = () =>
       screen.findByRole("button", {
-        name:
-          entry === "warm inbox" ? /Review this build/ : /Original question/,
+        name: fromInbox ? /Review this build/ : /Original question/,
       });
     await row();
+    if (parked) {
+      fireEvent.click(await row());
+      await within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      ).findByText("Reply number 61");
+      handleEscape();
+    }
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     account.readFollowedThreads.mockReturnValue(
       deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>()
         .promise,
     );
-    if (entry === "warm inbox") {
+    if (fromInbox) {
       fireEvent.click(threads());
       fireEvent.click(await row());
     } else {
@@ -15618,20 +15635,7 @@ test.each([
         expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
       );
     }
-    expect(account.readThreadPage).not.toHaveBeenCalled();
-    await act(async () =>
-      point.resolve({
-        id: post.id,
-        following: true,
-        lastViewedAt: 200,
-        unreadReplies: 61,
-        unreadMentions: 0,
-      }),
-    );
-    if (entry === "restored history") {
-      await waitFor(() =>
-        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
-      );
+    async function restoreHistory() {
       await act(async () =>
         account.notifyChannelHistoryChanged(
           post.channelId,
@@ -15642,15 +15646,39 @@ test.each([
           [{ kind: "body", postId: post.id }],
         ),
       );
-      expect(pane.queryByText(post.message)).toBeNull();
+      expect(
+        pane.queryByRole("textbox", { name: "Reply in thread…" }),
+      ).toBeNull();
       account.readThreadPage.mockClear();
       await act(async () =>
         account.notifyChannelHistoryChanged(post.channelId, undefined, [
           { ...post, kind: "save", rootId: null, messageSource: null },
         ]),
       );
-      await pane.findByText(post.message);
-      await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+      await pane.findByRole("textbox", { name: "Reply in thread…" });
+    }
+    if (parked) await pane.findByText("Reply number 61");
+    if (entry === "parked recovery before mark") await restoreHistory();
+    if (!parked || entry === "parked recovery before mark")
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+    await act(async () =>
+      point.resolve({
+        id: post.id,
+        following: true,
+        lastViewedAt: 200,
+        unreadReplies: 61,
+        unreadMentions: 0,
+      }),
+    );
+    if (
+      entry === "restored history" ||
+      entry === "parked recovery after mark"
+    ) {
+      if (!parked)
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+        );
+      await restoreHistory();
     }
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     expect(

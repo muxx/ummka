@@ -263,7 +263,6 @@ export function ThreadPane(props: Props) {
     props.sessionIssue,
   );
   const [opening, setOpening] = useState<{
-    observeBeforeOpen: boolean;
     retained?: ParkedThreadWindow;
     lastViewedAt?: number;
   }>();
@@ -277,22 +276,12 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
-    const observeBeforeOpen = Boolean(
-      props.reading?.inbox &&
-        !retained &&
-        !prepared &&
-        !post.rootId &&
-        !removedRoot,
-    );
-    // A cold root and its draft can render before the first reply page is chosen.
     setOpening({
       retained,
-      lastViewedAt: observeBeforeOpen ? undefined : read.lastViewedAt,
-      observeBeforeOpen,
+      lastViewedAt: retained ? read.lastViewedAt : undefined,
     });
   }, [
     opening,
-    props.reading?.inbox,
     read.lastViewedAt,
     selectedWindow,
     take,
@@ -343,12 +332,10 @@ export function ThreadPane(props: Props) {
         if (restored && !historyByChannel?.get(post.channelId)?.revoked) {
           following?.close();
           if (reader !== prepared) reader.close();
-          const boundary =
-            lastViewedAt === undefined ? undefined : { lastViewedAt, userId };
           reader = openThreadReplyWindow(
             connection,
             scope,
-            boundary,
+            undefined,
             undefined,
             restored,
           );
@@ -424,6 +411,13 @@ export function ThreadPane(props: Props) {
   }, [eventReader, read.manual]);
   if (!session)
     return <ReadingPaneLoading message={copy[props.locale].loading} />;
+  // Recovery creates a new history window even when this visit originally had parked replies.
+  const observeBeforeOpen = Boolean(
+    props.reading?.inbox &&
+      !removedRoot &&
+      (session.restoredRoot ||
+        (!prepared && !session.retained && !post.rootId)),
+  );
   const personalUnread = collapsedThreads
     ? read.visit &&
       props.reading?.messageActions &&
@@ -459,10 +453,8 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
-        waitingForMark={Boolean(opening?.observeBeforeOpen && read.pending)}
-        openingBoundary={
-          opening?.observeBeforeOpen ? read.lastViewedAt : undefined
-        }
+        waitingForMark={observeBeforeOpen && read.pending}
+        openingBoundary={observeBeforeOpen ? read.lastViewedAt : undefined}
         retryObservation={read.retryObservation}
         commandAction={read.action}
         manual={read.manual}
