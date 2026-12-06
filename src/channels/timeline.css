@@ -441,6 +441,29 @@
   max-inline-size: 100%;
   overflow-wrap: anywhere;
 }
+@media (max-width: 740px) and (any-pointer: coarse),
+  (orientation: landscape) and (max-height: 740px) and (any-pointer: coarse) {
+  .post-actions-dialog:not([data-anchored-menu-compact])
+    .post-actions-byline
+    .message-metadata-link {
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    max-inline-size: 100%;
+  }
+}
+.post-actions-dialog[data-anchored-menu-compact] .post-actions-byline {
+  flex-wrap: nowrap;
+}
+.post-actions-dialog[data-anchored-menu-compact] .post-actions-byline > small {
+  flex: 1;
+}
+.post-actions-dialog[data-anchored-menu-compact] .post-actions-byline > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .post-actions-dialog button {
   border: 0;
   border-radius: 6px;
