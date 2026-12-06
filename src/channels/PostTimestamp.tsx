@@ -11,7 +11,7 @@ export function PostTimestamp({
   dateTime,
   label,
   description,
-  className,
+  continuation,
   postId,
   prepareOrigin,
   children,
@@ -19,7 +19,7 @@ export function PostTimestamp({
   dateTime: string;
   label: string;
   description?: string;
-  className?: string;
+  continuation?: boolean;
   postId?: string;
   prepareOrigin?: () => HTMLAnchorElement | null;
   children?: ReactNode;
@@ -34,7 +34,19 @@ export function PostTimestamp({
       : null;
   return (
     <time
-      className={className}
+      className={continuation ? "timeline-continuation-time" : undefined}
+      onFocus={
+        continuation
+          ? (event) =>
+              event.currentTarget.setAttribute("data-timestamp-focused", "")
+          : undefined
+      }
+      onBlur={
+        continuation
+          ? (event) =>
+              event.currentTarget.removeAttribute("data-timestamp-focused")
+          : undefined
+      }
       dateTime={dateTime}
       aria-description={description}
       data-tooltip={description}

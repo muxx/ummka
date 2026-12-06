@@ -361,7 +361,7 @@ export function TimelinePost({
       {...stamp}
       postId={post.outgoing ? undefined : post.id}
       description={stampTitle}
-      className={continuation ? "timeline-continuation-time" : undefined}
+      continuation={continuation}
     >
       {sending}
     </PostTimestamp>

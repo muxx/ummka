@@ -437,9 +437,9 @@
   font-size: 0.72rem;
 }
 .post-actions-byline > * {
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 @media (max-width: 740px) and (any-pointer: coarse),
   (orientation: landscape) and (max-height: 740px) and (any-pointer: coarse) {
@@ -448,9 +448,9 @@
     .message-metadata-link {
     display: inline-flex;
     align-items: center;
-    min-inline-size: 44px;
-    min-block-size: 44px;
-    max-inline-size: 100%;
+    min-width: 44px;
+    min-height: 44px;
+    max-width: 100%;
   }
 }
 .post-actions-compact-timestamp,
@@ -468,7 +468,7 @@
 .post-actions-compact-timestamp .message-metadata-link {
   display: block;
   padding: 4px;
-  min-block-size: 44px;
+  min-height: 44px;
   overflow-wrap: break-word;
 }
 .post-actions-dialog button {

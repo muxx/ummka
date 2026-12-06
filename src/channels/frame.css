@@ -655,7 +655,7 @@
 }
 .thread-heading-context > button {
   --focus-offset: -2px;
-  max-inline-size: 100%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: inherit;
