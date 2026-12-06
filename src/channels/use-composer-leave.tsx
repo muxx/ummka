@@ -168,7 +168,17 @@ export function useComposerLeave(
     };
     const beforeWrite = async () => {
       if (!stillCurrent()) throw new WriteSuperseded();
-      const saved = await connection.readDraft(place);
+      const saved = await connection
+        .readDraft(place)
+        .catch((error: unknown) => {
+          if (stillCurrent()) {
+            const issue = workspaceFailure(error, "storage");
+            if (issue === "session" || issue === "unauthorized")
+              workspace.sessionIssue(issue);
+            else note(draftCopy[language].draftReadFailed);
+          }
+          throw new WriteSuperseded();
+        });
       if (saved.revision !== draft.revision || !stillCurrent())
         throw new WriteSuperseded();
     };
@@ -177,12 +187,8 @@ export function useComposerLeave(
     try {
       await beforeWrite();
     } catch (error) {
-      if (signal.aborted || error instanceof WriteSuperseded) return;
-      const issue = workspaceFailure(error, "storage");
-      if (issue === "session" || issue === "unauthorized")
-        workspace.sessionIssue(issue);
-      else note(draftCopy[language].draftReadFailed);
-      return;
+      if (error instanceof WriteSuperseded) return;
+      throw error;
     }
     const settled = (accepted: boolean, reason?: string | null) => {
       if (!accepted) {

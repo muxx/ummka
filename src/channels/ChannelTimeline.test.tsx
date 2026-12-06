@@ -87,6 +87,39 @@ test("moving a focused retry cancellation to older channel history keeps focus o
   expect(document.activeElement).toBe(moved);
 });
 
+test("a focused Markdown link follows its private receipt to the live channel feed", () => {
+  const personal = privateMessages();
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.org", open: vi.fn() }}
+    >
+      <PrivateMessages value={personal}>
+        <ChannelTimeline {...base} page={page(post("visible", 1))} />
+      </PrivateMessages>
+    </PublishedLinkNavigation>,
+  );
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 600 },
+    clientHeight: { value: 300 },
+  });
+  act(() => {
+    personal.add(
+      { channelId: base.channelId },
+      "[Details](https://example.org/details)",
+      true,
+    );
+  });
+  const link = screen.getByRole("link", { name: "Details" });
+  expect(link.closest(".historical-private-message")).toBeTruthy();
+  link.focus();
+  pane.scrollTop = 300;
+  fireEvent.scroll(pane);
+  expect(document.activeElement).toBe(
+    within(pane).getByRole("link", { name: "Details" }),
+  );
+});
+
 test("a private response stays beside the channel composer until the reader returns to the end", () => {
   const personal = privateMessages();
   render(

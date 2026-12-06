@@ -88,6 +88,7 @@ import {
   type OpenEventTarget,
   useAccountPostObserver,
 } from "./use-account-post-observer.ts";
+import * as channelHistoryReader from "./use-channel-timeline.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
@@ -17783,6 +17784,37 @@ test("the full-screen drawer covers update actions and a running install locks t
   );
 });
 
+test("losing the channel history position keeps the pending command actions available", async () => {
+  const real = channelHistoryReader.useChannelTimeline;
+  const spy = vi
+    .spyOn(channelHistoryReader, "useChannelTimeline")
+    .mockImplementation((...args) => ({
+      ...real(...args),
+      status: "positionLost",
+    }));
+  try {
+    const account = mount(true, true, {
+      privateReplies: privateSystem.privateMessages(),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #General…",
+    });
+    account.readDraft.mockResolvedValue({
+      message: "/deploy",
+      revision: "pending",
+      commandPending: true,
+    });
+    fireEvent(window, new Event("focus"));
+    await screen.findByRole("button", { name: "Clear field" });
+    expect(field.readOnly).toBe(true);
+    expect(
+      screen.queryByRole("region", { name: "Channel messages" }),
+    ).toBeNull();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test("thread leave preserves its local refusal when the saved draft cannot be cleared", async () => {
   const personal = privateSystem.privateMessages();
   const account = mount(true, true, { privateReplies: personal });
@@ -17884,6 +17916,7 @@ test.each([
   "cancel",
   "stale",
   "read failed",
+  "second read failed",
   "switch",
 ] as const)(
   "channel /leave handles %s through the normal editor",
@@ -17928,14 +17961,30 @@ test.each([
         });
       if (mode === "read failed")
         account.readDraft.mockRejectedValueOnce("history_storage_unavailable");
+      const membershipRequest = vi.fn();
+      if (mode === "second read failed") {
+        account.changeOwnMembership.mockImplementationOnce(
+          async (_target, _change, _signal, check) => {
+            account.readDraft.mockRejectedValueOnce(
+              "history_storage_unavailable",
+            );
+            await check?.();
+            membershipRequest();
+            return { kind: "unauthorized" };
+          },
+        );
+      }
       fireEvent.click(buttons.getByRole("button", { name: "Leave channel" }));
-      if (mode === "read failed") {
+      if (mode === "read failed" || mode === "second read failed") {
         await screen.findByRole("article", { name: /Only visible to you/ });
         expect(
           screen.getAllByText("Couldn’t read the saved draft on this device.")
             .length,
         ).toBeGreaterThan(0);
-        expect(account.changeOwnMembership).not.toHaveBeenCalled();
+        expect(membershipRequest).not.toHaveBeenCalled();
+        expect(account.changeOwnMembership).toHaveBeenCalledTimes(
+          mode === "read failed" ? 0 : 1,
+        );
         expect((field as HTMLTextAreaElement).value).toBe("/leave");
         return;
       }

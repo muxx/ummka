@@ -21,7 +21,7 @@ export type PrivateNotice = {
   text: string;
   dismiss?: () => void;
   controls?: ReactNode;
-  focus: { button?: string };
+  focus: { index?: number };
   group?: string | symbol;
 };
 const empty: readonly PrivateNotice[] = [];
@@ -148,6 +148,17 @@ export function usePrivateMessageWindow(
   };
 }
 
+export function PrivateMessagesWithoutHistory({
+  channelId,
+  locale,
+}: {
+  channelId: string;
+  locale: EntryLanguage;
+}) {
+  const personal = usePrivateMessageWindow({ channelId });
+  return <HistoricalPrivateMessage notices={personal.nearby} locale={locale} />;
+}
+
 export function HistoricalPrivateMessage({
   notices,
   locale,
@@ -185,26 +196,28 @@ export function PrivateSystemMessage({
   useLayoutEffect(() => {
     const node = article.current;
     if (!node) return;
-    const label = (button: HTMLElement) =>
-      button.getAttribute("aria-label") ?? button.textContent;
+    const controls = () =>
+      Array.from(
+        node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
+      );
     if (
-      focus.button &&
+      focus.index !== undefined &&
       (document.activeElement === document.body ||
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      Array.from(node.querySelectorAll("button"))
-        .find((button) => label(button) === focus.button)
-        ?.focus({ preventScroll: true });
+      controls()[focus.index]?.focus({ preventScroll: true });
     }
-    delete focus.button;
+    delete focus.index;
     return () => {
-      const button = document.activeElement;
-      if (button instanceof HTMLButtonElement && node.contains(button)) {
-        focus.button = label(button) ?? undefined;
+      const current = document.activeElement;
+      if (!(current instanceof HTMLElement) || !node.contains(current)) return;
+      const index = controls().indexOf(current);
+      if (index >= 0) {
+        focus.index = index;
         // Transfer focus during this commit only, including the channel scroller's fallback.
         queueMicrotask(() => {
-          delete focus.button;
+          delete focus.index;
         });
       }
     };
