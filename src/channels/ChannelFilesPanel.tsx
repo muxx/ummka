@@ -7,7 +7,7 @@ import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFileCard } from "./PublishedAttachments.tsx";
-import { hasFilePreview } from "./post-attachment-cards.ts";
+import { ResultIcon } from "./ResultIcon.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -181,7 +181,7 @@ export function ChannelFilesPanel(props: Props) {
           )}
           {controls.top}
           {visible.length > 0 && (
-            <ul className="post-files channel-files-list">
+            <ul className="post-files media-tiles channel-files-list">
               {visible.map((file, i) => (
                 <li key={file.id} data-channel-list-row={file.id}>
                   <ChannelFileCard
@@ -193,16 +193,22 @@ export function ChannelFilesPanel(props: Props) {
                     }
                     showMessage={showMessage}
                   />
-                  {file.postId && !hasFilePreview(file) && (
+                  {file.postId && (
                     <button
-                      className="media-source-message"
+                      className="search-file-jump"
+                      aria-label={
+                        language === "ru" ? "К сообщению" : "Go to message"
+                      }
+                      data-tooltip={searchCopy[language].filePost(
+                        file.name ?? "",
+                      )}
                       type="button"
                       onClick={(e) => {
                         if (file.postId)
                           showMessage(file.postId, e.currentTarget);
                       }}
                     >
-                      {language === "ru" ? "К сообщению" : "Go to message"}
+                      <ResultIcon name="jump" />
                     </button>
                   )}
                 </li>

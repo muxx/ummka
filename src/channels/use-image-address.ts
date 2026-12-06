@@ -9,6 +9,7 @@ export function useImageAddress(
   sources: ImageSources | undefined,
   source: ImageTarget | undefined,
   lifetime: AbortSignal | undefined,
+  requested = false,
 ) {
   const target = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState<{
@@ -37,7 +38,7 @@ export function useImageAddress(
       );
     };
     let observer: IntersectionObserver | undefined;
-    if (source.kind !== "emoji" && sources.peek(source)) load();
+    if (requested || (source.kind !== "emoji" && sources.peek(source))) load();
     else {
       observer = new IntersectionObserver((entries) => {
         if (
@@ -58,7 +59,7 @@ export function useImageAddress(
       owner.abort();
       lifetime.removeEventListener("abort", retire);
     };
-  }, [sources, source, lifetime]);
+  }, [sources, source, lifetime, requested]);
   const address =
     source && !lifetime?.aborted
       ? ((source.kind !== "emoji" ? sources?.peek(source) : undefined) ??

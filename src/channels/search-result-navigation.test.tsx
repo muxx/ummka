@@ -52,6 +52,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import { pdfViewportFixture } from "./pdf-viewport.test-utils.ts";
 import { searchHighlightName } from "./search-post-highlight.ts";
 import { workspaceCommandModifier } from "./workspace-dom.test-utils.ts";
 
@@ -619,21 +620,37 @@ test.each(["pdf", "png"])(
       file: { id: firstFile, name, extension: ext, size: 512 },
       postId: root.id,
     });
-    const openCachedPdf = vi.fn().mockResolvedValue({
-      pages: 1,
-      readPageSize: vi.fn(),
-      readPage: vi.fn(),
-      renderPageRegion: vi.fn(),
-      close: vi.fn().mockResolvedValue(undefined),
-    });
+    const openCachedPdf = vi
+      .fn()
+      .mockResolvedValue(ext === "pdf" ? pdfViewportFixture() : null);
     Object.assign(account, {
       observeOriginal: createOriginalObservations(async () => true, vi.fn())
         .observe,
+      imageSources: {
+        peek: () => ({
+          url: "ummka-image://localhost/test",
+          result: async () => null,
+        }),
+        acquire: async () => ({
+          url: "ummka-image://localhost/test",
+          result: async () => null,
+        }),
+      },
       openCachedPdf,
     });
     const results = await search();
     fireEvent.click(await results.findByRole("button", { name: "Files" }));
     fireEvent.click(await results.findByRole("button", { name: "first.pdf" }));
+    if (ext === "png") {
+      const image = await waitFor(() => {
+        const node = document.querySelector(
+          "dialog:not([open]) .file-image-preview img",
+        );
+        expect(node).toBeTruthy();
+        return node as HTMLImageElement;
+      });
+      fireEvent.load(image);
+    }
     const modal = await screen.findByRole("dialog", { name });
     if (ext === "pdf") {
       await within(modal).findByRole("document", { name: /Pages of/ });

@@ -27,6 +27,7 @@ export type ReaderConnection = Pick<
   | "openOriginalInViewer"
 >;
 type Props = {
+  onPresent?: () => void;
   connection: ReaderConnection;
   download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
@@ -75,6 +76,7 @@ function disabled(error: unknown) {
   );
 }
 export function PdfReader({
+  onPresent,
   connection,
   download,
   online,
@@ -277,6 +279,10 @@ export function PdfReader({
     workspace === undefined &&
     (canRetry || state.status === "missing" || failure === "missing");
   const unreadable = failure && !canObtain && failure !== "closed";
+  useLayoutEffect(() => {
+    if (unreadable || canRetry || (canObtain && (!online || failure)))
+      onPresent?.();
+  }, [unreadable, canRetry, canObtain, online, failure, onPresent]);
   const stateTitle = useId();
   const stateDetail = useId();
   const stateKey = visible ? "reading" : (failure ?? state.status);
@@ -355,6 +361,7 @@ export function PdfReader({
       >
         {visible ? (
           <PdfPages
+            onPresent={onPresent}
             document={opened}
             fileId={fileId}
             name={name}

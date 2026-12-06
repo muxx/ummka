@@ -143,3 +143,17 @@
   margin-inline: auto;
   object-fit: contain;
 }
+
+.attachment-status[data-file-open-error] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 4px 8px 8px;
+  padding: 8px 12px;
+  color: var(--text);
+  border-inline-start: 2px solid var(--divider);
+}
+.attachment-status[data-file-open-error] > span {
+  flex: 1 1 12rem;
+}

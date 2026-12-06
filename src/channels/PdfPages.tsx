@@ -23,6 +23,7 @@ import {
 
 type Reading = { width: number; height: number; x: number; y: number };
 type Props = {
+  onPresent?: () => void;
   document: PdfDocument;
   language: EntryLanguage;
   places: Map<string, PdfPlace>;
@@ -31,6 +32,7 @@ type Props = {
   fail: (error: unknown) => void;
 };
 export function PdfPages({
+  onPresent,
   document: doc,
   language,
   places,
@@ -419,6 +421,7 @@ export function PdfPages({
           ))}
           {ready && (
             <PdfSurface
+              onPresent={onPresent}
               document={doc}
               layout={layout}
               viewport={viewport}
