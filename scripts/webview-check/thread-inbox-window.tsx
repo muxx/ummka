@@ -131,11 +131,14 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
   const pane = row.closest<HTMLElement>(".thread-inbox");
   const avatar = row.querySelector(".inbox-author");
   const date = row.querySelector("time");
-  if (!pane || !avatar || !date || badge.textContent !== "99")
+  const slot = badge.closest(".inbox-row-indicator");
+  const menu = row.parentElement?.querySelector(".inbox-actions-trigger");
+  if (!pane || !avatar || !date || !slot || !menu || badge.textContent !== "99")
     throw Error("Missing the two-digit mention row in Threads");
   const html = document.documentElement;
   const previousWidth = pane.style.inlineSize;
   const previousFont = html.style.fontSize;
+  const regularTextSize = parseFloat(getComputedStyle(badge).fontSize);
   try {
     pane.style.inlineSize = "min(320px, 100%)";
     html.style.fontSize = "250%";
@@ -147,21 +150,27 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
     const marker = badge.getBoundingClientRect();
+    const indicator = slot.getBoundingClientRect();
+    const action = menu.getBoundingClientRect();
+    const entry = row.getBoundingClientRect();
     const text = document.createRange();
     text.selectNodeContents(badge);
     const ink = text.getBoundingClientRect();
     if (
       author.scrollWidth <= author.clientWidth ||
-      ink.width <= 24 ||
-      marker.left < name.right ||
-      marker.right > time.left ||
-      ink.left < marker.left + 1.99 ||
-      ink.right > marker.right - 1.99 ||
+      parseFloat(getComputedStyle(badge).fontSize) <= regularTextSize ||
+      name.right > time.left ||
+      time.right > indicator.left ||
+      indicator.bottom > entry.bottom ||
+      Math.abs(indicator.top - action.bottom - 8) > 0.1 ||
+      Math.abs(marker.left + marker.right - action.left - action.right) > 0.1 ||
+      ink.left < marker.left + 3.99 ||
+      ink.right > marker.right - 3.99 ||
       ink.top < marker.top ||
       ink.bottom > marker.bottom
     )
       throw Error(
-        `Enlarged mention count must fit inside the badge and between the truncated name and time: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON() })}`,
+        `Enlarged mention count must fit beside the time and below the menu: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON(), action: action.toJSON(), indicator: indicator.toJSON(), entry: entry.toJSON() })}`,
       );
   } finally {
     pane.style.inlineSize = previousWidth;

@@ -745,6 +745,11 @@ export function ThreadInboxPane({
                     className="inbox-entry"
                     data-inbox-id={row.id}
                     aria-current={selected === row.id ? "true" : undefined}
+                    aria-description={
+                      post && unread && !row.unreadMentions
+                        ? text.unread
+                        : undefined
+                    }
                     data-unread={unread || undefined}
                     onClick={() => openRow(row, index)}
                     onKeyDown={(event) => {
@@ -780,31 +785,6 @@ export function ThreadInboxPane({
                         </span>
                         <span className="inbox-row-heading">
                           <strong className="panel-text--author">{name}</strong>
-                          {(row.unreadMentions > 0 || unread) && (
-                            <span className="inbox-row-indicator">
-                              {row.unreadMentions > 0 ? (
-                                <span
-                                  className="inbox-mention-count"
-                                  data-over={
-                                    row.unreadMentions > 99 || undefined
-                                  }
-                                  role="img"
-                                  aria-label={workspace.formatMentions(
-                                    row.unreadMentions,
-                                  )}
-                                >
-                                  {row.unreadMentions > 99
-                                    ? "99+"
-                                    : row.unreadMentions}
-                                </span>
-                              ) : (
-                                <span
-                                  className="inbox-unread-dot"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </span>
-                          )}
                           {row.lastReplyAt > 0 &&
                             Number.isFinite(time.getTime()) && (
                               <time
@@ -855,6 +835,28 @@ export function ThreadInboxPane({
                             </span>
                           )}
                         </span>
+                        {(row.unreadMentions > 0 || unread) && (
+                          <span className="inbox-row-indicator">
+                            {row.unreadMentions > 0 ? (
+                              <span
+                                className="inbox-mention-count"
+                                role="img"
+                                aria-label={workspace.formatMentions(
+                                  row.unreadMentions,
+                                )}
+                              >
+                                {row.unreadMentions > 99
+                                  ? "99+"
+                                  : row.unreadMentions}
+                              </span>
+                            ) : (
+                              <span
+                                className="inbox-unread-dot"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        )}
                       </>
                     ) : (
                       <span
