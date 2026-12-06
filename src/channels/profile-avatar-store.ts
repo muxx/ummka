@@ -6,6 +6,7 @@ import {
   isMattermostTime,
 } from "../mattermost/model-fields.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
+import { visibleProfileBatches } from "../mattermost/visible-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -376,7 +377,7 @@ export async function reconcileMountedProfiles(
   signal: AbortSignal,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
-  const statusIds = [...mountedStatusIdsFor(account.lifetime)];
+  const statusIds = new Set(mountedStatusIdsFor(account.lifetime));
   const ids = [
     ...new Set([
       ...(avatarStores.get(account)?.visibleIds() ?? []),
@@ -393,17 +394,28 @@ export async function reconcileMountedProfiles(
     // Another window may have recorded a refusal while this one was offline.
     await account.readSavedProfiles(query);
     active.throwIfAborted();
-    const refreshed = await account.refreshSavedProfiles(query, active);
-    active.throwIfAborted();
-    const returned = new Set(refreshed.map(({ id }) => id));
-    // Only a signed exact refusal establishes a visibility change.
     await reconcileReadScopes(
       active,
-      statusIds
-        .filter((id) => !returned.has(id))
-        .map((id) =>
-          account.readConversationRecipient({ kind: "user-id", id }, active),
-        ),
+      visibleProfileBatches(ids).map(async (batch) => {
+        const refreshed = await account.refreshSavedProfiles(
+          { ids: batch, usernames: [] },
+          active,
+        );
+        active.throwIfAborted();
+        const returned = new Set(refreshed.map(({ id }) => id));
+        // Only a signed exact refusal establishes a visibility change.
+        await reconcileReadScopes(
+          active,
+          batch
+            .filter((id) => statusIds.has(id) && !returned.has(id))
+            .map((id) =>
+              account.readConversationRecipient(
+                { kind: "user-id", id },
+                active,
+              ),
+            ),
+        );
+      }),
     );
     active.throwIfAborted();
   } catch (error) {

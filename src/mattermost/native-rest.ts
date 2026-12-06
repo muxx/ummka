@@ -1452,7 +1452,10 @@ export async function openAccountRestConnection(
   ) {
     const authors = accountProfilesFor(accountLifetime.signal);
     // Any profile write can also establish a different ID as the surviving owner.
-    const publication = authors.begin(null);
+    const publication = authors.begin(
+      null,
+      "exactId" in scope ? [scope.exactId] : scope.ids,
+    );
     try {
       return await refreshNavigation(
         signal,

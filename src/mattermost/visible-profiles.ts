@@ -38,6 +38,13 @@ export type ObserveProfileAliases = () => {
 // Same batch size as the official client's missing-profile reader.
 const batchSize = 100;
 
+export function visibleProfileBatches(keys: readonly string[]) {
+  const batches: string[][] = [];
+  for (let index = 0; index < keys.length; index += batchSize)
+    batches.push(keys.slice(index, index + batchSize));
+  return batches;
+}
+
 type ReadProfileBatch = (
   ids: readonly string[],
   fetchProfiles: () => Promise<ChannelProfile[]>,
@@ -140,14 +147,14 @@ export async function loadVisibleProfiles(
   async function read(keys: string[], kind: "id" | "username") {
     let failure: Error | "history_storage_unavailable" | undefined;
     const refused: string[] = [];
-    for (let index = 0; index < keys.length; index += batchSize) {
+    const batches = visibleProfileBatches(keys);
+    for (const [index, batch] of batches.entries()) {
       signal?.throwIfAborted();
       try {
         await readChunk(
-          keys.slice(index, index + batchSize),
+          batch,
           kind,
-          index + batchSize < keys.length ||
-            (kind === "id" && usernames.size > 0),
+          index + 1 < batches.length || (kind === "id" && usernames.size > 0),
         );
       } catch (error) {
         signal?.throwIfAborted();

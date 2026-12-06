@@ -81,6 +81,10 @@ type Entry = {
   deniedThrough: bigint;
 };
 type Refusal = { profile: null; deniedThrough: bigint };
+type DeferredStatus = {
+  deniedThrough: bigint;
+  event?: CustomUserStatusObservation;
+};
 
 function withOwnEdits(profile: ChannelProfile, edits: OwnProfileEdits) {
   const edited = { ...profile };
@@ -195,6 +199,7 @@ export function createWarmAuthorProfiles() {
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
+    deferredStatuses: Map<string, DeferredStatus>;
   }>();
   const peopleReads = new Set<Set<string>>();
   // A signed list result can resolve before its first row subscribes.
@@ -520,14 +525,24 @@ export function createWarmAuthorProfiles() {
       updateAt: number,
       status: CustomUserStatus | null,
     ) {
-      const profile = rows.get(id)?.profile;
+      if (closed) return;
+      const entry = rows.get(id);
+      if (entry?.profile === null) {
+        for (const { deferredStatuses } of reads) {
+          const deferred = deferredStatuses.get(id);
+          if (
+            deferred?.deniedThrough === entry.deniedThrough &&
+            updateAt >= (deferred.event?.updateAt ?? -1)
+          )
+            deferred.event = { updateAt, status };
+        }
+        return;
+      }
       if (
-        closed ||
-        profile === null ||
-        (!profile &&
-          !statusViews.has(id) &&
-          !listedPeople.has(id) &&
-          !awaitsStatus(id))
+        !entry?.profile &&
+        !statusViews.has(id) &&
+        !listedPeople.has(id) &&
+        !awaitsStatus(id)
       )
         return;
       if (recordStatus(id, { updateAt, status }, true)) changed();
@@ -734,8 +749,14 @@ export function createWarmAuthorProfiles() {
       const entry = rows.get(id);
       return !!entry?.profile && entry.verifiedBy.has(receipt);
     },
-    begin(ids: readonly string[] | null) {
+    begin(ids: readonly string[] | null, signedIds: readonly string[] = []) {
       const readOrder = ++observationOrder;
+      const deferredStatuses = new Map<string, DeferredStatus>();
+      for (const id of signedIds) {
+        const previous = rows.get(id);
+        if (previous?.profile === null)
+          deferredStatuses.set(id, { deniedThrough: previous.deniedThrough });
+      }
       const pending = {
         saved: new Map(ids?.map((id) => [id, false])),
         server: eligibleProfiles(ids),
@@ -745,6 +766,7 @@ export function createWarmAuthorProfiles() {
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
         ownEdits: undefined as Map<string, OwnProfileEdits> | undefined,
+        deferredStatuses,
       };
       const receipts = new Map<string, ProfileVisibility>();
       let aliasReceipt: Readonly<Record<string, string | null>> | undefined;
@@ -817,7 +839,6 @@ export function createWarmAuthorProfiles() {
           for (const { id, customStatus } of people) {
             const entry = rows.get(id);
             if (
-              !customStatus ||
               !entry?.profile ||
               entry.grantedThrough === 0n ||
               !receipts.has(id) ||
@@ -827,7 +848,14 @@ export function createWarmAuthorProfiles() {
               continue;
             // The grant governs access. Mattermost's revision orders the
             // status independently of which request owns the saved name.
-            updated = recordStatus(id, customStatus, false) || updated;
+            if (customStatus)
+              updated = recordStatus(id, customStatus, false) || updated;
+            const deferred = deferredStatuses.get(id);
+            if (
+              deferred?.deniedThrough === entry.deniedThrough &&
+              deferred.event
+            )
+              updated = recordStatus(id, deferred.event, true) || updated;
           }
           if (updated) changed();
         },

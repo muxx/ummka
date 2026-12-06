@@ -245,17 +245,14 @@ test("signed profile reconciliation reads an offscreen status with the visible a
   });
   const exactProfile = vi
     .spyOn(UsersApi.prototype, "getUserRaw")
-    .mockRejectedValueOnce(
-      new ResponseError(new Response(null, { status: 503 }), "Unavailable"),
-    )
-    .mockRejectedValueOnce(
-      new ResponseError(new Response(null, { status: 403 }), "Forbidden"),
-    );
+    .mockImplementation(async ({ userId }) => {
+      const status = userId === offscreen.id ? 503 : 403;
+      throw new ResponseError(new Response(null, { status }));
+    });
   await send({ kind: "reconcile" });
-  expect(exactProfile.mock.calls.map(([request]) => request)).toEqual([
-    { userId: offscreen.id },
-    { userId: peer.id },
-  ]);
+  expect(
+    new Set(exactProfile.mock.calls.map(([request]) => request.userId)),
+  ).toEqual(new Set([offscreen.id, peer.id]));
   expect(authorsFor(first.account).refused(peer.id)).toBe(true);
   expect(
     [...container.querySelectorAll(".custom-user-status-mark")].map((mark) =>

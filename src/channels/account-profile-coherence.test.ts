@@ -344,6 +344,56 @@ test("after reopening, a partial batch cannot hide the signed refusal of a saved
   }
 });
 
+test("a successful profile batch confirms its omissions when another batch fails", async () => {
+  const { open, exact } = nativeBoundary([]);
+  const account = await open("a");
+  const authors = authorsFor(account);
+  const ids = Array.from({ length: 101 }, (_, index) =>
+    `r${index}`.padEnd(26, "r"),
+  );
+  const omitted = ids[0];
+  const unavailable = ids[100];
+  const unsubscribe = ids.map((id) => authors.subscribeStatus(id, vi.fn()));
+  const onDuty = { emoji: "eye", text: "On duty", expiresAt: null };
+  authors.observeStatus(omitted, 11, onDuty);
+  authors.observeStatus(unavailable, 11, onDuty);
+  const batch = vi
+    .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+    .mockImplementation(async ({ requestBody }) => {
+      if (requestBody.includes(unavailable))
+        throw new ResponseError(new Response(null, { status: 503 }));
+      return wire(
+        requestBody
+          .filter((id) => id !== omitted)
+          .map((id) => ({ id, username: id, updateAt: 12 })),
+      );
+    });
+  exact.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  try {
+    await reconcileMountedProfiles(
+      account,
+      new AbortController().signal,
+      vi.fn(),
+    );
+    expect(batch.mock.calls.map(([request]) => request.requestBody)).toEqual([
+      ids.slice(0, 100),
+      [unavailable],
+    ]);
+    expect(exact).toHaveBeenCalledExactlyOnceWith(
+      { userId: omitted },
+      expect.any(Object),
+    );
+    expect(authors.refused(omitted)).toBe(true);
+    expect(authors.statusFor({ id: omitted })).toBeNull();
+    expect(authors.statusFor({ id: unavailable })).toEqual(onDuty);
+  } finally {
+    for (const stop of unsubscribe) stop();
+    await account.close();
+  }
+});
+
 test("avatar batches keep confirmed profiles and an exact refusal clears only its account", async () => {
   const { open, exact } = nativeBoundary();
   const [first, second, peer] = await Promise.all([
