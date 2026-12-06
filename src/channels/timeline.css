@@ -467,6 +467,7 @@
 }
 .post-actions-compact-timestamp .message-metadata-link {
   display: block;
+  box-sizing: border-box;
   padding: 4px;
   min-height: 44px;
   overflow-wrap: break-word;

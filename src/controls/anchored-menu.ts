@@ -91,7 +91,10 @@ export function observeAnchoredMenu(
         )
         ?.focus({ preventScroll: true });
     const compact = menu.hasAttribute(compactAttribute);
-    if (compact !== wasCompact) onCompactChange?.(compact, previousFocus);
+    if (compact !== wasCompact) {
+      onCompactChange?.(compact, previousFocus);
+      if (scrollport) revealFocusedAction(scrollport);
+    }
   }
   position();
   const observer = new ResizeObserver((entries) => {
