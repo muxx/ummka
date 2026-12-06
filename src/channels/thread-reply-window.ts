@@ -158,10 +158,23 @@ type RestoredThread = {
   awaitingBody: string[];
 };
 
+type ReadBoundary = { lastViewedAt: number; userId: string };
+
+function boundaryEdges(time: number) {
+  return {
+    up: { status: time > 0 ? "ready" : "end" },
+    down: { status: time === Number.MAX_SAFE_INTEGER ? "end" : "ready" },
+  } as const;
+}
+
+function validBoundary(mark: ReadBoundary) {
+  return isMattermostTime(mark.lastViewedAt, 0) && isMattermostId(mark.userId);
+}
+
 export function openThreadReplyWindow(
   account: Account,
   scope: Scope,
-  start?: LocalPost | { lastViewedAt: number; userId: string },
+  start?: LocalPost | ReadBoundary,
   initialRoot?: LocalPost,
   saved?: RetainedThreadReplies | RestoredThread,
   removedRoot?: RemovedThreadRoot,
@@ -169,7 +182,7 @@ export function openThreadReplyWindow(
   const { channelId, rootId, collapsedThreads } = scope;
   const retained = saved && "up" in saved ? saved : undefined;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
-  const unread = start && "lastViewedAt" in start ? { ...start } : undefined;
+  let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
   const focused = start && "id" in start ? start : undefined;
   if (
     !isMattermostId(channelId) ||
@@ -181,9 +194,7 @@ export function openThreadReplyWindow(
         !isMattermostTime(removedRoot.createAt, 1))) ||
     (retained &&
       (retained.root.id !== rootId || retained.root.channelId !== channelId)) ||
-    (unread &&
-      (!isMattermostTime(unread.lastViewedAt, 0) ||
-        !isMattermostId(unread.userId))) ||
+    (unread && !validBoundary(unread)) ||
     (focused &&
       (focused.channelId !== channelId ||
         focused.rootId !== rootId ||
@@ -193,19 +204,9 @@ export function openThreadReplyWindow(
   ) {
     throw new TypeError("Invalid Mattermost thread window.");
   }
-  const opensAtEnd = start === undefined && retained === undefined;
+  let opensAtEnd = start === undefined && retained === undefined;
   const focus = focused && { ...focused };
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
-  const time = unread?.lastViewedAt;
-  // A strict upper query from t + 1 includes every reply at t. Zero is the
-  // server's unbounded-time sentinel; never send an imprecise maximum + 1.
-  const initialTime = {
-    up:
-      time !== undefined && time < Number.MAX_SAFE_INTEGER
-        ? time + 1
-        : undefined,
-    down: time || undefined,
-  };
   const cursors: Record<Direction, ThreadPageRequest["cursor"]> = {
     up: retained?.up.cursor ?? anchor,
     down: retained?.replies.length
@@ -217,20 +218,16 @@ export function openThreadReplyWindow(
   const listeners = new Set<() => void>();
   let opened: Promise<void> | undefined;
   let readReplies = false;
+  const edges = unread && boundaryEdges(unread.lastViewedAt);
   let state: ReplyWindow = {
     root: saved?.root ?? initialRoot ?? null,
     replies: saved?.replies ?? (focus ? [focus] : []),
-    up: {
-      status:
-        retained?.up.status ??
-        (opensAtEnd || focus || (time !== undefined && time > 0)
-          ? "ready"
-          : "end"),
-    },
+    up: { status: retained?.up.status ?? edges?.up.status ?? "ready" },
     down: {
       status:
         retained?.down.status ??
-        (opensAtEnd || time === Number.MAX_SAFE_INTEGER ? "end" : "ready"),
+        edges?.down.status ??
+        (opensAtEnd ? "end" : "ready"),
     },
     ...(retained && { isFollowing: retained.isFollowing }),
     ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
@@ -496,15 +493,23 @@ export function openThreadReplyWindow(
       signal.throwIfAborted();
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
+      const time = unread?.lastViewedAt;
+      // The strict upper query from t + 1 includes replies at t. Zero is unbounded.
+      const fromCreateAt =
+        direction === "down"
+          ? time || undefined
+          : time !== undefined && time < Number.MAX_SAFE_INTEGER
+            ? time + 1
+            : undefined;
       const page = await account.readThreadPage(
         {
           channelId,
           rootId,
           collapsedThreads,
           direction,
-          ...(cursors[direction] || initialTime[direction] === undefined
+          ...(cursors[direction] || fromCreateAt === undefined
             ? { cursor: cursors[direction] }
-            : { fromCreateAt: initialTime[direction] }),
+            : { fromCreateAt }),
         },
         signal,
       );
@@ -800,7 +805,9 @@ export function openThreadReplyWindow(
   return {
     channelId,
     rootId,
-    opensAtEnd,
+    get opensAtEnd() {
+      return opensAtEnd;
+    },
     signal: lifetime.signal,
     refreshEvents,
     applyReactionSnapshot({
@@ -1056,7 +1063,20 @@ export function openThreadReplyWindow(
         if (observeForwardPage === observer) observeForwardPage = undefined;
       };
     },
-    open() {
+    open(boundary?: ReadBoundary) {
+      if (
+        !opened &&
+        boundary &&
+        opensAtEnd &&
+        !readReplies &&
+        !lifetime.signal.aborted
+      ) {
+        if (!validBoundary(boundary))
+          throw new TypeError("Invalid Mattermost thread boundary.");
+        unread = { ...boundary };
+        opensAtEnd = false;
+        state = { ...state, ...boundaryEdges(boundary.lastViewedAt) };
+      }
       opened ??= retained
         ? load("down", state.down.status, "retained")
         : opensAtEnd

@@ -248,7 +248,6 @@ export function ThreadPane(props: Props) {
   const [session, setSession] = useState<{
     reader: Reader;
     following?: Following;
-    waitingForMark: boolean;
     restoredRoot?: LocalPost;
     retained?: ParkedThreadWindow;
   } | null>(null);
@@ -264,16 +263,12 @@ export function ThreadPane(props: Props) {
     props.sessionIssue,
   );
   const [opening, setOpening] = useState<{
-    waitingForMark: boolean;
+    observeBeforeOpen: boolean;
     retained?: ParkedThreadWindow;
     lastViewedAt?: number;
   }>();
   useLayoutEffect(() => {
-    if (opening) {
-      if (opening.waitingForMark && props.online && !read.pending)
-        setOpening({ waitingForMark: false, lastViewedAt: read.lastViewedAt });
-      return;
-    }
+    if (opening) return;
     const window =
       selectedWindow ??
       (!prepared && !removedRoot ? take?.(post.channelId, rootId) : undefined);
@@ -282,7 +277,7 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
-    const needsMark = Boolean(
+    const observeBeforeOpen = Boolean(
       props.reading?.inbox &&
         !retained &&
         !prepared &&
@@ -290,17 +285,14 @@ export function ThreadPane(props: Props) {
         !removedRoot,
     );
     // A cold root and its draft can render before the first reply page is chosen.
-    const waitingForMark = needsMark && (!props.online || read.pending);
     setOpening({
       retained,
-      lastViewedAt: waitingForMark ? undefined : read.lastViewedAt,
-      waitingForMark,
+      lastViewedAt: observeBeforeOpen ? undefined : read.lastViewedAt,
+      observeBeforeOpen,
     });
   }, [
     opening,
-    props.online,
     props.reading?.inbox,
-    read.pending,
     read.lastViewedAt,
     selectedWindow,
     take,
@@ -311,7 +303,7 @@ export function ThreadPane(props: Props) {
   ]);
   useLayoutEffect(() => {
     if (!opening) return;
-    const { retained, lastViewedAt, waitingForMark } = opening;
+    const { retained, lastViewedAt } = opening;
     const scope = { channelId: post.channelId, rootId, collapsedThreads };
     let reader =
       prepared ??
@@ -339,7 +331,7 @@ export function ThreadPane(props: Props) {
           )
         : undefined;
     let following = follow(reader);
-    setSession({ reader, following, retained, waitingForMark });
+    setSession({ reader, following, retained });
     eventReader.current = reader;
     const unsubscribe = connection.subscribeToChannelHistory(
       post.channelId,
@@ -366,7 +358,6 @@ export function ThreadPane(props: Props) {
             reader,
             following,
             restoredRoot: restored.root,
-            waitingForMark,
           });
         }
         if (changes) reader.confirmBodies(changes);
@@ -468,6 +459,12 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
+        waitingForMark={Boolean(opening?.observeBeforeOpen && read.pending)}
+        openingBoundary={
+          opening?.observeBeforeOpen && !session.restoredRoot
+            ? read.lastViewedAt
+            : undefined
+        }
         retryObservation={read.retryObservation}
         commandAction={read.action}
         manual={read.manual}
@@ -514,6 +511,7 @@ function ThreadContent({
   readVisit,
   checkView,
   waitingForMark,
+  openingBoundary,
   retryObservation,
   lastViewedAt,
   manual,
@@ -528,6 +526,7 @@ function ThreadContent({
   composerRef,
 }: Props & {
   waitingForMark: boolean;
+  openingBoundary?: number;
   retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
@@ -542,6 +541,15 @@ function ThreadContent({
   focusRef: { current: ThreadReadingPlace["focus"] };
   composerRef: { current: HTMLDivElement | null };
 }) {
+  const restoreRetryFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button === button.ownerDocument.activeElement)
+        button
+          .closest<HTMLElement>(".thread-feed")
+          ?.focus({ preventScroll: true });
+    };
+  }, []);
   const [unseenReply, setUnseenReply] = useState<{
     reader: Reader;
     id: string;
@@ -717,14 +725,20 @@ function ThreadContent({
     let active = true;
     if (online && mayOpen) {
       if (confirmedRoot) reader.confirmRoot(confirmedRoot);
-      void reader.open().then(() => {
-        if (active) reportOpen();
-      });
+      void reader
+        .open(
+          openingBoundary === undefined
+            ? undefined
+            : { lastViewedAt: openingBoundary, userId },
+        )
+        .then(() => {
+          if (active) reportOpen();
+        });
     }
     return () => {
       active = false;
     };
-  }, [online, reader, confirmedRoot, mayOpen]);
+  }, [online, reader, confirmedRoot, mayOpen, openingBoundary, userId]);
   const published = "deleted" in post ? undefined : post;
   const candidate = state.root ?? (post.rootId ? savedRoot : published);
   const rootCreatedAt = "deleted" in post ? post.createAt : candidate?.createAt;
@@ -1094,14 +1108,8 @@ function ThreadContent({
                 message={workspace.network}
                 action={
                   <PanelRetry
-                    onClick={(event) => {
-                      const button = event.currentTarget;
-                      if (button === button.ownerDocument.activeElement)
-                        button
-                          .closest<HTMLElement>(".thread-feed")
-                          ?.focus({ preventScroll: true });
-                      retryObservation();
-                    }}
+                    ref={restoreRetryFocus}
+                    onClick={retryObservation}
                   >
                     {workspace.retry}
                   </PanelRetry>

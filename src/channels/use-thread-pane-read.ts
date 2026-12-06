@@ -120,6 +120,8 @@ export function useThreadPaneRead(
     [inbox, rootId, sessionIssue],
   );
 
+  const manualObserved =
+    manual?.status === "confirmed" || manual?.status === "checked";
   useEffect(() => {
     if (!online) {
       if (observation === null) setObservation(undefined);
@@ -127,6 +129,7 @@ export function useThreadPaneRead(
     }
     if (
       !visit ||
+      manualObserved ||
       listed ||
       observation !== undefined ||
       denied ||
@@ -153,7 +156,7 @@ export function useThreadPaneRead(
       },
     );
     return () => request.abort();
-  }, [online, visit, listed, observation, denied, handleError]);
+  }, [online, visit, listed, manualObserved, observation, denied, handleError]);
 
   async function confirmView(signal: AbortSignal) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
@@ -278,13 +281,14 @@ export function useThreadPaneRead(
     manual,
     markFromPost,
     retryObservation:
-      observation === null && !denied
+      observation === null && !manualObserved && !denied
         ? () => setObservation(undefined)
         : undefined,
     pending: Boolean(
       inbox &&
         online &&
         !listed &&
+        !manualObserved &&
         observation == null &&
         !visit?.getAutoReview() &&
         !denied,

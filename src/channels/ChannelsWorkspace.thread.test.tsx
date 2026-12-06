@@ -15598,13 +15598,14 @@ test.each([
     if (transient) {
       const retry = await pane.findByRole("button", { name: "Try again" });
       expect(account.readThreadPage).not.toHaveBeenCalled();
+      retry.focus();
       if (entry === "retry after error") {
-        retry.focus();
         fireEvent.click(retry);
         expect(document.activeElement).toBe(pane.getByLabelText("Replies"));
       } else {
         account.setOnline(false);
         account.setOnline(true);
+        expect(document.activeElement).toBe(pane.getByLabelText("Replies"));
       }
       await waitFor(() =>
         expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
@@ -15774,7 +15775,7 @@ test("a retained page stays visible until scrolling reaches an earlier unread re
   );
 });
 
-test("deleting the root locks a cold inbox thread while its opening mark is pending", async () => {
+async function coldInboxVisit() {
   const { account, deliver } = liveWorkspace();
   const post = inboxRow(account);
   const threads = () => screen.getByRole("button", { name: /^Threads/ });
@@ -15794,6 +15795,79 @@ test("deleting the root locks a cold inbox thread while its opening mark is pend
     await screen.findByRole("complementary", { name: "Thread" }),
   );
   const field = await pane.findByRole("textbox", { name: "Reply in thread…" });
+  return { account, deliver, post, point, pane, field };
+}
+
+test("a signed root edit survives the arrival of the opening mark", async () => {
+  const { account, deliver, post, point, pane } = await coldInboxVisit();
+  const updated = {
+    ...post,
+    message: "Edited while opening",
+    updateAt: post.updateAt + 1,
+  };
+  account.applyChannelPostEvents.mockResolvedValue({
+    result: { kind: "applied" },
+    changes: [{ ...updated, kind: "save" as const }],
+  });
+  const held = deferred<Awaited<ReturnType<Connection["readThreadPage"]>>>();
+  account.readThreadPage.mockReturnValue(held.promise);
+  await deliver({
+    kind: "edited",
+    channelId: post.channelId,
+    postId: post.id,
+    rootId: null,
+  });
+  await pane.findByText(updated.message);
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastViewedAt: 200,
+      unreadReplies: 1,
+      unreadMentions: 0,
+    }),
+  );
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalledTimes(2));
+  expect(pane.getByText(updated.message)).toBeTruthy();
+});
+
+test("a confirmed root mark opens replies while the old membership request is pending", async () => {
+  const { account, post, point, pane } = await coldInboxVisit();
+  const lastViewedAt = post.createAt - 1;
+  account.markThreadUnreadFromPost.mockResolvedValue({
+    id: post.id,
+    lastViewedAt,
+    unreadReplies: 1,
+    unreadMentions: 0,
+  });
+  account.readThreadPage.mockResolvedValue({
+    ...page,
+    root: { ...post, rootId: "", messageSource: undefined },
+    replies: [],
+  });
+  fireEvent.click(pane.getByRole("button", { name: "Message actions" }));
+  fireEvent.click(
+    (await savingMenu()).getByRole("button", { name: "Mark as unread" }),
+  );
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  expect(
+    account.readThreadPage.mock.calls.map(([q]) => q.fromCreateAt),
+  ).toEqual([lastViewedAt + 1, lastViewedAt]);
+  await act(async () =>
+    point.resolve({
+      id: post.id,
+      following: true,
+      lastViewedAt: 300,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    }),
+  );
+  expect(pane.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test("deleting the root locks a cold inbox thread while its opening mark is pending", async () => {
+  const { account, deliver, post, point, pane, field } = await coldInboxVisit();
   fireEvent.change(field, { target: { value: "A draft before deletion" } });
   expect(account.readThreadPage).not.toHaveBeenCalled();
   account.applyChannelPostEvents.mockResolvedValue({
