@@ -50,6 +50,15 @@
   overscroll-behavior: contain;
 }
 .inbox-rows {
+  --inbox-action-size: 40px;
+  --inbox-action-inset: 4px;
+  --inbox-indicator-top: calc(
+    var(--inbox-action-inset) +
+    var(--inbox-action-size) +
+    8px
+  );
+  --inbox-indicator-width: max(var(--inbox-action-size), calc(2rem + 4px));
+  --inbox-indicator-height: max(20px, 1.25rem);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -109,18 +118,7 @@
 }
 .inbox-row-heading {
   display: grid;
-  grid-template:
-    "author indicator time" / minmax(0, 1fr)
-    minmax(16px, max-content) max-content;
-}
-.inbox-row-heading::before {
-  /* Reserve the cap's actual text width, including after marking the row read. */
-  content: "99+";
-  grid-area: indicator;
-  visibility: hidden;
-  padding-inline: 2px;
-  line-height: 0;
-  pointer-events: none;
+  grid-template: "author time" / minmax(0, 1fr) max-content;
 }
 .inbox-row-heading strong {
   grid-area: author;
@@ -203,44 +201,33 @@
   grid-column: 1 / -1;
 }
 .inbox-row-indicator {
-  grid-area: indicator;
+  position: absolute;
+  inset-block-start: var(--inbox-indicator-top);
+  inset-inline-end: var(--inbox-action-inset);
+  inline-size: var(--inbox-indicator-width);
+  block-size: var(--inbox-indicator-height);
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-self: center;
   place-items: center;
+  pointer-events: none;
 }
-.inbox-mention-count,
 .inbox-unread-dot {
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--accent);
 }
-.inbox-unread-dot {
-  width: 8px;
-  height: 8px;
-  justify-self: end;
-  margin-inline-end: 4px;
-}
 .inbox-mention-count {
-  justify-self: end;
   box-sizing: border-box;
-  --mention-line: max(16px, 1.25em);
-  min-width: var(--mention-line);
-  width: max-content;
-  padding-inline: 2px;
+  min-width: var(--inbox-indicator-height);
+  padding-inline: 4px;
   border-radius: 999px;
+  background: var(--accent);
   color: var(--canvas);
-  font-size: 0.625rem;
-  line-height: var(--mention-line);
+  font-size: 0.75rem;
+  line-height: var(--inbox-indicator-height);
   text-align: center;
-}
-.inbox-mention-count,
-.inbox-row-heading::before {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-.inbox-mention-count[data-over],
-.inbox-row-heading::before {
-  font-size: 0.5rem;
 }
 .inbox-replies .timeline-participants:empty {
   display: none;
@@ -360,19 +347,30 @@
   }
 }
 
-.inbox-rows li:has(> .inbox-actions-trigger) .inbox-entry {
-  padding-inline-end: 48px;
+.inbox-entry:has(> .inbox-row-heading) {
+  padding-inline-end: max(
+    48px,
+    calc(var(--inbox-indicator-width) + var(--inbox-action-inset))
+  );
+  min-block-size: calc(
+    var(--inbox-indicator-top) +
+    var(--inbox-indicator-height) +
+    12px
+  );
 }
 .inbox-actions-trigger {
   position: absolute;
-  inset-inline-end: 4px;
-  inset-block-start: 4px;
-  width: 40px;
-  height: 40px;
+  inset-inline-end: calc(
+    var(--inbox-action-inset) +
+    (var(--inbox-indicator-width) - var(--inbox-action-size)) /
+    2
+  );
+  inset-block-start: var(--inbox-action-inset);
+  inline-size: var(--inbox-action-size);
+  block-size: var(--inbox-action-size);
 }
 @media (pointer: coarse) {
-  .inbox-actions-trigger {
-    width: 44px;
-    height: 44px;
+  .inbox-rows {
+    --inbox-action-size: 44px;
   }
 }
