@@ -8,6 +8,8 @@ mod channels_links;
 mod check_keyboard;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 mod check_link_window;
+#[cfg(all(feature = "webview-check", target_os = "macos"))]
+mod check_thread_wheel;
 pub mod credentials;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub mod device_document;
@@ -160,6 +162,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             device_document::picker::bridge_check::prepare_draft_picker_fixture,
             #[cfg(all(feature = "webview-check", target_os = "macos"))]
             check_link_window::check_system_post_window,
+            #[cfg(all(feature = "webview-check", target_os = "macos"))]
+            check_thread_wheel::check_thread_wheel,
             rest_ipc::drafts::read_composer_draft,
             rest_ipc::drafts::save_composer_draft,
             rest_ipc::command_catalog::read_stored_command_catalog,
@@ -327,6 +331,9 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             )?;
             #[cfg(all(target_os = "macos", feature = "webview-check"))]
             {
+                app.add_capability(
+                    r#"{"identifier":"fixture-thread-wheel","local":true,"webviews":["main"],"permissions":["allow-check-thread-wheel"]}"#,
+                )?;
                 if std::env::var("UMMKA_CHECK_SCENARIO")
                     .is_ok_and(|scenario| check_link_window::enabled(&scenario))
                 {
