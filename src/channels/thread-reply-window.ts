@@ -784,18 +784,30 @@ export function openThreadReplyWindow(
     // its page touches the range already loaded from the opening boundary.
     const hasGap = hasRestoredBodies && state.down.status !== "end";
     const coveredEnd = hasGap ? cursors.down : last;
+    const coversOpening =
+      reconcile &&
+      (!cursor || (unread && cursor.createAt <= unread.lastViewedAt)) &&
+      (!page.next || !unread || page.next.createAt >= unread.lastViewedAt);
     const startsBeyondGap =
       hasGap &&
       cursor &&
-      (!coveredEnd || compareReplies(cursor, coveredEnd) > 0);
+      (coveredEnd ? compareReplies(cursor, coveredEnd) > 0 : !coversOpening);
     const extendsEnd =
       !reconcile ||
       (!startsBeyondGap &&
         (!coveredEnd ||
           !page.next ||
           compareReplies(page.next, coveredEnd) >= 0));
-    if (extendsEnd)
+    if (extendsEnd) {
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
+      if (coversOpening) {
+        readReplies = true;
+        readForwardPage = true;
+      }
+    }
+    const restoredFromStart =
+      hasRestoredBodies && reconcile && !cursor && !page.next;
+    if (restoredFromStart) cursors.up = undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
     // Every signed forward extension can supply pending posted addresses,
     // including the next partial page while a newer cursor is still open.
@@ -807,8 +819,9 @@ export function openThreadReplyWindow(
       root: newestRoot,
       replies: rows,
       ...(newReply && { newReply: { id: newReply.id, source: "event" } }),
-      up:
-        !reconcile && !prior.length
+      up: restoredFromStart
+        ? { status: "end" }
+        : !reconcile && !prior.length
           ? { status: page.next ? "ready" : "end" }
           : state.up,
       down: extendsEnd

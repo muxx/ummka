@@ -1687,6 +1687,39 @@ test.each(["close", "forbidden", "deleted"] as const)(
   },
 );
 
+test("a full reconciliation recovers the first unread page after an opening failure", async () => {
+  const prior = local("p", 199),
+    unread = local("a", 201),
+    tail = local("z", 322);
+  const mark = { lastViewedAt: 200, userId: "v".repeat(26) };
+  const readThreadPage = vi.fn(async (query: ThreadPageRequest) => {
+    if (query.direction === "up") return page([prior]);
+    if (query.fromCreateAt === 200) throw new TypeError("Connection lost");
+    expect(query.cursor).toBeUndefined();
+    return page([prior, unread, tail]);
+  });
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    undefined,
+    {
+      root: { ...local("r", 120), rootId: null },
+      replies: [tail],
+      awaitingBody: [],
+    },
+  );
+  await reader.open(mark);
+  expect(reader.getSnapshot().down.status).toBe("error");
+  expect(reader.getUnreadPosition(mark)).toEqual({ kind: "pending" });
+  await reader.refreshEvents(true, [], [], new AbortController().signal);
+  expect(reader.getSnapshot().down.status).toBe("end");
+  expect(reader.getUnreadPosition(mark)).toEqual({
+    kind: "found",
+    postId: unread.id,
+  });
+});
+
 test("reconciling visible restored replies preserves the earlier signed paging cursor", async () => {
   const edge = local("a", 260),
     firstUnread = local("b", 262);
