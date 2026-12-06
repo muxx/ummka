@@ -104,3 +104,25 @@ test("refreshes the relative expiry in the tooltip and card at the reader's midn
   expect(tooltip()).toBe("На дежурстве\nДо 09:00");
   expect(screen.getByText("До 09:00", { selector: "time" })).toBeTruthy();
 });
+
+test("the built-in Mattermost emoji appears beside the name and in the profile", () => {
+  const person = {
+    ...profile,
+    customStatus: {
+      updateAt: 5,
+      status: { emoji: "mattermost", text: "On duty", expiresAt: null },
+    },
+  };
+  const { container } = render(
+    <ProfileCardSettings value={{ statusProfiles: createWarmAuthorProfiles() }}>
+      <CustomStatusName person={person} language="en">
+        Vera
+      </CustomStatusName>
+      <CustomStatusDetail person={person} language="en" />
+    </ProfileCardSettings>,
+  );
+  const markImage = container.querySelector(".custom-user-status-mark img");
+  const detailImage = container.querySelector(".custom-user-status-emoji img");
+  expect(markImage?.getAttribute("src")).toBeTruthy();
+  expect(detailImage?.getAttribute("src")).toBe(markImage?.getAttribute("src"));
+});

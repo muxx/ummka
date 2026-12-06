@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { UsersApi } from "../../vendor/mattermost/index.js";
+import { ResponseError, UsersApi } from "../../vendor/mattermost/index.js";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
 import {
   type ChannelProfile,
@@ -72,6 +72,7 @@ function Scene({ account }: { account: WorkspaceConnection }) {
 
 test("signed profile reconciliation reads an offscreen status with the visible avatars", async () => {
   let resource = 0;
+  let offscreenGrant = "0";
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case "open_rest_connection":
@@ -91,6 +92,19 @@ test("signed profile reconciliation reads an offscreen status with the visible a
           profiles: ChannelProfile[];
         };
         const publication = String(load);
+        if (profiles.some(({ id }) => id === offscreen.id))
+          offscreenGrant = publication;
+        if (!profiles.length)
+          return {
+            observation: publication,
+            profiles: [],
+            visibility: {
+              [offscreen.id]: {
+                grantedThrough: offscreenGrant,
+                deniedThrough: publication,
+              },
+            },
+          };
         return {
           observation: publication,
           profiles: profiles.map((profile) => ({
@@ -174,23 +188,21 @@ test("signed profile reconciliation reads an offscreen status with the visible a
     { id: own.id, lastPictureUpdate: 12 },
   ]);
 
+  const visibleProfiles = [
+    { id: own.id, username: own.username, lastPictureUpdate: 12, updateAt: 12 },
+    {
+      id: peer.id,
+      username: peer.username,
+      lastPictureUpdate: -15,
+      updateAt: 15,
+    },
+  ];
   const signedProfiles = vi
     .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
     .mockResolvedValueOnce({
       raw: new Response(),
       value: async () => [
-        {
-          id: own.id,
-          username: own.username,
-          lastPictureUpdate: 12,
-          updateAt: 12,
-        },
-        {
-          id: peer.id,
-          username: peer.username,
-          lastPictureUpdate: -15,
-          updateAt: 15,
-        },
+        ...visibleProfiles,
         {
           id: offscreen.id,
           username: offscreen.username,
@@ -211,6 +223,34 @@ test("signed profile reconciliation reads an offscreen status with the visible a
   expect(signedProfiles).toHaveBeenCalledOnce();
   expect(first.prepareProfileImage).toHaveBeenCalledTimes(2);
   expect(first.prepareProfileImage.mock.calls[0][1]?.aborted).toBe(true);
+  expect(container.querySelector(".custom-user-status-mark")).toBeNull();
+
+  await send({
+    kind: "profileStatus",
+    userId: offscreen.id,
+    updateAt: 17,
+    customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+  });
+  signedProfiles.mockResolvedValue({
+    raw: new Response(),
+    value: async () => visibleProfiles,
+  });
+  const exactProfile = vi
+    .spyOn(UsersApi.prototype, "getUserRaw")
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 }), "Unavailable"),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 }), "Forbidden"),
+    );
+  await send({ kind: "reconcile" });
+  expect(container.querySelector(".custom-user-status-mark")).not.toBeNull();
+  await send({ kind: "reconcile" });
+  expect(exactProfile.mock.calls.map(([request]) => request)).toEqual([
+    { userId: offscreen.id },
+    { userId: offscreen.id },
+  ]);
+  expect(authorsFor(first.account).refused(offscreen.id)).toBe(true);
   expect(container.querySelector(".custom-user-status-mark")).toBeNull();
 
   rerender(<Scene account={second.account} />);

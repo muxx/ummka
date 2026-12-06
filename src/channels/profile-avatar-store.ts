@@ -375,10 +375,11 @@ export async function reconcileMountedProfiles(
   signal: AbortSignal,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
+  const statusIds = [...mountedStatusIdsFor(account.lifetime)];
   const ids = [
     ...new Set([
       ...(avatarStores.get(account)?.visibleIds() ?? []),
-      ...mountedStatusIdsFor(account.lifetime),
+      ...statusIds,
     ]),
   ];
   if (!ids.length) return;
@@ -391,7 +392,14 @@ export async function reconcileMountedProfiles(
     // Another window may have recorded a refusal while this one was offline.
     await account.readSavedProfiles(query);
     active.throwIfAborted();
-    await account.refreshSavedProfiles(query, active);
+    const refreshed = await account.refreshSavedProfiles(query, active);
+    const returned = new Set(refreshed.map(({ id }) => id));
+    for (const id of statusIds) {
+      if (returned.has(id)) continue;
+      active.throwIfAborted();
+      // Only a signed exact refusal establishes a visibility change.
+      await account.readConversationRecipient({ kind: "user-id", id }, active);
+    }
     active.throwIfAborted();
   } catch (error) {
     active.throwIfAborted();

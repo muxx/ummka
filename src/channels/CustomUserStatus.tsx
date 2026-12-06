@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { StatusPerson } from "../mattermost/custom-user-status.ts";
+import mattermostEmoji from "./assets/mattermost.png";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -186,6 +187,19 @@ export function useCustomUserStatus(
 
 type VisibleStatus = ReturnType<typeof useCustomUserStatus>;
 
+function StatusEmoji({ name }: { name: string }) {
+  if (name.toLowerCase() === "mattermost")
+    return (
+      <img
+        className="published-inline-emoji"
+        src={mattermostEmoji}
+        alt=""
+        draggable={false}
+      />
+    );
+  return <PublishedInlineEmoji name={name} literal="" />;
+}
+
 export function CustomStatusMark({ status }: { status: VisibleStatus }) {
   if (!status) return null;
   return (
@@ -194,7 +208,7 @@ export function CustomStatusMark({ status }: { status: VisibleStatus }) {
       aria-hidden="true"
       data-tooltip={status.description}
     >
-      <PublishedInlineEmoji name={status.emoji} literal="" />
+      <StatusEmoji name={status.emoji} />
     </span>
   );
 }
@@ -239,7 +253,7 @@ export function CustomStatusDetail({
   return (
     <div className="custom-user-status-detail">
       <span className="custom-user-status-emoji" aria-hidden="true">
-        <PublishedInlineEmoji name={status.emoji} literal="" />
+        <StatusEmoji name={status.emoji} />
       </span>
       <div>
         <bdi>{status.label}</bdi>

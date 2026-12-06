@@ -3,6 +3,8 @@ ummka standard emoji directory
 ummka adapted the names and Unicode sequences from Mattermost Channels
 10.10.1 and 12.1.0. Mattermost generated these lists from emoji-datasource
 6.1.1. ummka packages the aliases and text glyphs for offline lookup.
+The built-in Mattermost emoji image is from Mattermost Channels 12.1.0.
+https://github.com/mattermost/mattermost/blob/v12.1.0/webapp/channels/src/images/emoji/mattermost.png
 
 Mattermost Channels
 Copyright (c) 2015-present Mattermost, Inc. All Rights Reserved.
