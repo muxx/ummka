@@ -57,10 +57,11 @@
 .page-edge--channel:not([data-failed]) .page-edge__action {
   min-height: 44px;
 }
-.page-edge__action:hover:not(:disabled, [aria-disabled="true"]) {
+.page-edge__action:hover:not(:disabled):not([aria-disabled="true"]) {
   text-decoration: underline;
 }
-.page-edge__action:is(:disabled, [aria-disabled="true"]) {
+.page-edge__action:disabled,
+.page-edge__action[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
 }
