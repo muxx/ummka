@@ -16,6 +16,7 @@ import type {
   AccountEventListener,
   AccountEventSource,
 } from "./account-event-connections.ts";
+import type { DesktopDeliveryReason } from "./desktop-post.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
 import { getCurrentAccountId } from "./native-rest.ts";
@@ -44,6 +45,7 @@ type ClearFilter = {
   post?: string;
   root?: string;
   through?: number;
+  visitedThrough?: number;
   thread?: string;
   threadsOnly?: boolean;
   views?: Record<string, number>;
@@ -108,14 +110,17 @@ function observeAccount(
     return filters.some(
       (f) =>
         (!f.views ||
-          (!card.force && card.createAt <= (f.views[card.channelId] ?? -1))) &&
+          (!card.force &&
+            card.clearOnReadAt <= (f.views[card.channelId] ?? -1))) &&
         (!f.post || f.post === card.postId) &&
         (!f.root || f.root === card.rootId) &&
         (!f.channel || f.channel === card.channelId) &&
         (f.thread === undefined || f.thread === (card.rootId ?? "")) &&
         (!f.threadsOnly || Boolean(card.rootId)) &&
+        (f.visitedThrough === undefined ||
+          (!card.force && card.createAt <= f.visitedThrough)) &&
         (f.through === undefined ||
-          (!card.force && card.createAt <= f.through)),
+          (!card.force && card.clearOnReadAt <= f.through)),
     );
   }
   type Thread = Parameters<
@@ -140,7 +145,7 @@ function observeAccount(
         channelId: card.channelId,
       });
       signal.throwIfAborted();
-      if (collapsed && through >= card.createAt) return true;
+      if (collapsed && through >= card.clearOnReadAt) return true;
     }
     return false;
   }
@@ -250,7 +255,10 @@ function observeAccount(
         console.warn("Could not send the notification receipt");
     }
   }
-  async function deliver(change: Created): Promise<Receipt> {
+  async function deliver(
+    change: Created,
+    reason: DesktopDeliveryReason,
+  ): Promise<Receipt> {
     const post: LivePost = { bulkReads: 0, cleared: [] };
     evaluating.add(post);
     let acceptedByCenter = false;
@@ -263,6 +271,7 @@ function observeAccount(
       const content = await account.connection.prepareDesktopPost(
         change,
         locale,
+        reason,
         signal,
       );
       signal.throwIfAborted();
@@ -301,7 +310,7 @@ function observeAccount(
               checked !== post.bulkReads
             )
               return "verify-read" as const;
-            if (reading(content))
+            if (!content.force && reading(content))
               return {
                 status: "not_sent",
                 reason:
@@ -336,14 +345,14 @@ function observeAccount(
           },
         );
       } while (delivered === "verify-read");
+      // Explicit withdrawals already queued their native removal behind the submission.
       if (
         delivered.status === "success" &&
         !signal.aborted &&
-        (cleared(content, post.cleared) ||
-          (post.bulkReads !== checked &&
-            (await readAfterBulk(content, post, checked))))
+        post.bulkReads !== checked &&
+        (await readAfterBulk(content, post, checked))
       ) {
-        dismiss({ post: change.postId });
+        dismiss({ post: change.postId, through: content.clearOnReadAt });
       }
       return delivered;
     } catch (error) {
@@ -438,17 +447,21 @@ function observeAccount(
       cutoff !== undefined &&
       card.rootId &&
       !card.force &&
-      card.createAt <= cutoff
+      card.clearOnReadAt <= cutoff
     );
   }
   function channelReadScope(): ClearFilter {
     return collapsed ? { thread: "" } : {};
   }
-  function channelViewed(id: string, time: number) {
+  function channelViewed(id: string, time: number, local = false) {
     // A snapshot already in flight can contain an older cutoff.
     if (unconfirmedViews)
       unconfirmedViews.set(id, Math.max(time, unconfirmedViews.get(id) ?? 0));
-    dismiss({ channel: id, through: time, ...channelReadScope() });
+    dismiss({
+      channel: id,
+      ...(local ? { visitedThrough: time } : { through: time }),
+      ...channelReadScope(),
+    });
   }
   function invalidatePolicy() {
     policyRevision++;
@@ -464,9 +477,22 @@ function observeAccount(
       clear(account.serverUrl, account.userId, filter),
     ).catch(() => console.warn("Could not clear Mac notifications"));
   }
+  // Ordinary posts are unique by post ID. Reminders are unique by the server's event position.
+  function remember(id: string) {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    if (seen.size > 256) {
+      const first = seen.values().next();
+      if (!first.done) seen.delete(first.value);
+    }
+    return true;
+  }
   function notice(notice: ChannelEventNotice) {
     if (signal.aborted) return;
     switch (notice.kind) {
+      case "persistentNotification":
+        if (remember(notice.eventId)) void deliver(notice.change, "reminder");
+        return;
       case "posts":
         for (const change of notice.changes) {
           pending.channels.add(change.channelId);
@@ -477,14 +503,11 @@ function observeAccount(
             if (now - lastPost >= 100) burst = 0;
             lastPost = now;
             burst++;
-            if (!seen.has(change.postId)) {
-              seen.add(change.postId);
-              if (seen.size > 256) {
-                const first = seen.values().next();
-                if (!first.done) seen.delete(first.value);
-              }
+            if (remember(change.postId)) {
               if (burst <= 5)
-                void deliver(change).then((outcome) => report(change, outcome));
+                void deliver(change, "post").then((outcome) =>
+                  report(change, outcome),
+                );
               else
                 void report(change, {
                   status: "not_sent",
@@ -563,7 +586,7 @@ function observeAccount(
       if (collapsed && threads) confirmThreadReads();
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
-          channelViewed(id, time);
+          channelViewed(id, time, true);
       schedule();
     },
   );

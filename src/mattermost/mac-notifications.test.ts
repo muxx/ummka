@@ -172,6 +172,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     expect(north.connection.prepareDesktopPost).toHaveBeenCalledWith(
       expect.objectContaining({ postId: "next" }),
       "ru",
+      "post",
       expect.anything(),
     ),
   );
@@ -270,7 +271,7 @@ test.each(["thread", "team", "root deletion", "archive"] as const)(
       ...thread,
       thread: scope === "root deletion" ? "" : "r",
       postId: "p",
-      createAt: 190,
+      clearOnReadAt: 190,
       deliveryTeamId: "t",
       force: false,
       title: "reply",
@@ -557,7 +558,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
             channelId: "c",
             thread: "",
             deliveryTeamId: "t",
-            createAt: 20,
+            clearOnReadAt: 20,
             title: "Winter",
             force: false,
           },
@@ -595,6 +596,192 @@ test("a server policy change refreshes the Dock and the delivery context before 
   a.listener.closed(login.serverUrl, login.userId, false);
 });
 
+test("the system bot test can notify an open conversation and each distinct server reminder reapplies the current sound", async () => {
+  const show = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return [] as never;
+    if (name === "mac_has_other_login") return false as never;
+    if (name === "post_mac_notification") show(args);
+    return true as never;
+  });
+  const lifetime = new AbortController().signal;
+  let sound: string | undefined = "crackle";
+  const prepareDesktopPost = vi.fn(async ({ postId }: { postId: string }) => ({
+    postId,
+    channelId: "c",
+    rootId: null,
+    clearOnReadAt: 100,
+    force: postId === "system-test",
+    title: "DM",
+    sound,
+  }));
+  const login = {
+    serverUrl: "https://north.test",
+    userId: "u",
+    connection: {
+      rid: 1,
+      lifetime,
+      subscribeDesktopReads: () => () => {},
+      prepareDesktopPost,
+      readDesktopUnread: async () => ({
+        mentions: 0,
+        unread: false,
+        collapsed: true,
+      }),
+    },
+  } as unknown as AccountEventSource;
+  const app = macNotifications("en");
+  app.listener.opened(login);
+  const reading = vi.fn(() => true);
+  app.registerReading(login.serverUrl, login.userId, reading);
+  const change = (postId: string) =>
+    ({
+      kind: "created",
+      postId,
+      channelId: "c",
+      rootId: null,
+      audience: { mentioned: true, following: false },
+      notification: {},
+    }) as const;
+  const notify = (event: Parameters<typeof app.listener.notice>[1]) =>
+    app.listener.notice(login, event, lifetime);
+  notify({
+    kind: "posts",
+    changes: [change("ordinary"), change("system-test")],
+  });
+  await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+  expect(show.mock.calls[0][0].notice).toMatchObject({
+    postId: "system-test",
+    sound: "crackle",
+  });
+  expect(reading).toHaveBeenCalledOnce();
+  reading.mockReturnValue(false);
+  const repeat = (eventId: string) =>
+    notify({
+      kind: "persistentNotification",
+      eventId,
+      change: change("ordinary"),
+    });
+  repeat("socket:4");
+  repeat("socket:4");
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+  sound = undefined;
+  repeat("socket:8");
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+  expect(
+    show.mock.calls.slice(1).map(([packet]) => packet.notice.sound),
+  ).toEqual(["crackle", undefined]);
+  expect(prepareDesktopPost).toHaveBeenLastCalledWith(
+    change("ordinary"),
+    "en",
+    "reminder",
+    expect.anything(),
+  );
+  expect(prepareDesktopPost).toHaveBeenCalledTimes(4);
+  app.listener.closed(login.serverUrl, login.userId, false);
+});
+
+test("a read during native submission clears the old card, then a confirmed visit clears the later reminder", async () => {
+  const submitted = vi.fn();
+  const cleared = vi.fn();
+  let release!: () => void;
+  const holding = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return [] as never;
+    if (name === "mac_has_other_login") return false as never;
+    if (name === "clear_mac_notifications") cleared(args);
+    if (name === "post_mac_notification") {
+      submitted(args);
+      if (submitted.mock.calls.length === 1) await holding;
+    }
+    return true as never;
+  });
+  const lifetime = new AbortController().signal;
+  type Reads = Parameters<
+    AccountEventSource["connection"]["subscribeDesktopReads"]
+  >[0];
+  let notifyRead!: Reads;
+  const post = {
+    kind: "created",
+    channelId: "c",
+    postId: "p",
+    rootId: null,
+    audience: { mentioned: true, following: false },
+    notification: {},
+  } as const;
+  const prepareDesktopPost = vi.fn(async (_post, _locale, reason) => ({
+    ...post,
+    title: "Urgent",
+    force: false,
+    createAt: 100,
+    clearOnReadAt: reason === "reminder" ? 201 : 100,
+  }));
+  const login = {
+    serverUrl: "https://north.test",
+    userId: "u",
+    connection: {
+      lifetime,
+      rid: 1,
+      subscribeDesktopReads: (listener: Reads) => {
+        notifyRead = listener;
+        return () => {};
+      },
+      prepareDesktopPost,
+      readDesktopUnread: async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      }),
+    },
+  } as unknown as AccountEventSource;
+  const { listener } = macNotifications("en");
+  listener.opened(login);
+  listener.notice(login, { kind: "posts", changes: [post] }, lifetime);
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+  listener.notice(
+    login,
+    { kind: "ownReadChange", scope: "channelViews", channelTimes: { c: 200 } },
+    lifetime,
+  );
+  listener.notice(
+    login,
+    { kind: "persistentNotification", eventId: "socket:4", change: post },
+    lifetime,
+  );
+  await vi.waitFor(() => expect(prepareDesktopPost).toHaveBeenCalledTimes(2));
+  release();
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(2));
+  expect(submitted.mock.calls[1][0].notice).toMatchObject({
+    postId: "p",
+    createAt: 100,
+    clearOnReadAt: 201,
+  });
+  expect(cleared).toHaveBeenCalledWith({
+    filter: {
+      server: login.serverUrl,
+      user: "u",
+      channel: "c",
+      thread: "",
+      through: 200,
+    },
+  });
+  notifyRead(["c"], false, { c: 200 });
+  await vi.waitFor(() =>
+    expect(cleared).toHaveBeenCalledWith({
+      filter: {
+        server: login.serverUrl,
+        user: "u",
+        channel: "c",
+        thread: "",
+        visitedThrough: 200,
+      },
+    }),
+  );
+  listener.closed(login.serverUrl, login.userId, false);
+});
+
 test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
   vi.useFakeTimers();
   try {
@@ -628,7 +815,7 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
           channelId: "c",
           thread: "",
           force: false,
-          createAt: 100,
+          clearOnReadAt: 100,
           title: postId,
         };
       }),
@@ -817,7 +1004,7 @@ test.each([false, true])(
           deliveryTeamId: "t",
           title: "Test",
           force: false,
-          createAt: 190,
+          clearOnReadAt: 190,
         })),
       };
       const login = {
@@ -957,7 +1144,7 @@ test("the sixth post in a burst skips individual notification even if the first 
               postId,
               channelId: "c",
               title: "Mention",
-              createAt: 1,
+              clearOnReadAt: 1,
               thread: "",
               force: false,
             }
@@ -1059,7 +1246,7 @@ test("flat history clears previously threaded replies through the channel read t
           postId,
           channelId,
           rootId: "r",
-          createAt: postId === "newer" ? 210 : 190,
+          clearOnReadAt: postId === "newer" ? 210 : 190,
           force: postId === "forced",
           title: postId,
         };

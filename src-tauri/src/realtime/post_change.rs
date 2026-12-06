@@ -110,7 +110,7 @@ impl ServerEvent {
         account_user: &str,
     ) -> Result<Option<ChannelPostChange>, EventConnectionError> {
         let kind = match self.name.as_str() {
-            "posted" => PostChangeKind::Created,
+            "posted" | "persistent_notification_triggered" => PostChangeKind::Created,
             "post_edited" => PostChangeKind::Edited,
             "post_deleted" => PostChangeKind::Deleted,
             _ => return Ok(None),
@@ -121,6 +121,9 @@ impl ServerEvent {
             || (!recipient.is_empty() && !is_mattermost_id(recipient))
         {
             return Err(malformed());
+        }
+        if self.name == "persistent_notification_triggered" && recipient != account_user {
+            return Ok(None);
         }
         if !recipient.is_empty() && recipient != account_user {
             return Ok(None);

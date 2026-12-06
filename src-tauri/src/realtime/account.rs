@@ -147,6 +147,7 @@ pub(crate) trait EventConsumer {
         &self,
         event: ServerEvent,
         continuity: Continuity,
+        cursor: &EventCursor,
     ) -> Result<Option<Self::Item>, EventConnectionError>;
     async fn apply(&self, items: Vec<Self::Item>) -> Result<(), EventConnectionError>;
 }
@@ -168,6 +169,7 @@ impl<A: AsyncFnMut(ServerEvent, Continuity) -> Result<(), EventConnectionError>>
         &self,
         event: ServerEvent,
         continuity: Continuity,
+        _: &EventCursor,
     ) -> Result<Option<Self::Item>, EventConnectionError> {
         Ok(Some((event, continuity)))
     }
@@ -344,7 +346,7 @@ pub(super) async fn consume_groups<C: EventConsumer>(
                             consumer.connection_id(Some(after.connection_id()));
                             active.has_identity = true;
                         }
-                        let item = consumer.project(event, continuity)?;
+                        let item = consumer.project(event, continuity, &after)?;
                         position = Some(after.clone());
                         slot.send((item, after, hello));
                     }

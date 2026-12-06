@@ -59,6 +59,11 @@ type OwnReadChange =
   | { scope: "teamThreads"; teamId: string; timestamp: number | null };
 
 export type ChannelEventNotice =
+  | {
+      kind: "persistentNotification";
+      eventId: string;
+      change: Extract<ChannelPostChange, { kind: "created" }>;
+    }
   | ({ kind: "ownReadChange" } & OwnReadChange)
   | ChannelHistoryNotice
   | ChannelReactionNotice

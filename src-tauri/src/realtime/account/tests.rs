@@ -336,6 +336,7 @@ fn a_fresh_queue_is_reported_before_its_first_writer_and_resume_does_not_repeat_
             &self,
             _: ServerEvent,
             _: Continuity,
+            _: &EventCursor,
         ) -> Result<Option<Self::Item>, EventConnectionError> {
             Ok(None)
         }

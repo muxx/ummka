@@ -263,7 +263,8 @@ function shareAccountEvents(
         async (notice, delivery) => {
           if (signal.aborted || delivery.aborted) return;
           listener.notice(account, notice, delivery);
-          deliveryToView?.receive(notice);
+          if (notice.kind !== "persistentNotification")
+            deliveryToView?.receive(notice);
         },
         signal,
         (value) => {

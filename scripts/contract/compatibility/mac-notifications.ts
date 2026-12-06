@@ -93,6 +93,7 @@ export async function checkMacNotifications(
       change,
       "en",
       await unread.context(channelId, signal),
+      "post",
       signal,
     );
     assert.ok(card && typeof card !== "string");
@@ -117,17 +118,31 @@ export async function checkMacNotifications(
     assert.equal(member.mentionCountRoot, 0);
     assert.ok(final.mentions < after.mentions);
     assert.equal(final.mentions, (await unread.read(null, signal)).mentions);
+    const readContext = await unread.context(channelId, signal);
     assert.equal(
       await prepareDesktopPost(
         reader,
         userId,
         change,
         "en",
-        await unread.context(channelId, signal),
+        readContext,
+        "post",
         signal,
       ),
       "already_read",
     );
+    const reminder = await prepareDesktopPost(
+      reader,
+      userId,
+      change,
+      "en",
+      readContext,
+      "reminder",
+      signal,
+    );
+    assert.ok(typeof reminder !== "string");
+    assert.equal(reminder.postId, post.id);
+    assert.ok(reminder.clearOnReadAt > (member.lastViewedAt ?? 0));
     const newer = await new PostsApi(writer).createPost({
       createPostRequest: { channelId, message },
     });

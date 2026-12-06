@@ -8,6 +8,14 @@ int main(void) {
         NSDictionary *newCard = @{@"server":@"south", @"user":@"new", @"channel":@"c", @"at":@90, @"thread":@""};
         assert(ummka_matches_card(oldCard, oldRead));
         assert(!ummka_matches_card(newCard, oldRead));
+        NSMutableDictionary *reminder = oldCard.mutableCopy;
+        reminder[@"readThreshold"] = @151;
+        assert(!ummka_matches_card(reminder, oldRead));
+        NSDictionary *visit = @{@"server":@"south", @"user":@"old", @"channel":@"c", @"visitedThrough":@150};
+        assert(ummka_matches_card(reminder, visit));
+        assert(ummka_matches_card(oldCard, visit));
+        reminder[@"at"] = @160;
+        assert(!ummka_matches_card(reminder, visit));
         NSMutableDictionary *joined = oldCard.mutableCopy;
         joined[@"channel"] = @"joined-after-snapshot";
         assert(!ummka_matches_card(joined, oldRead));
