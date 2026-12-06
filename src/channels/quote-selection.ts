@@ -52,9 +52,11 @@ format
   })
   .addRule("published-break", {
     filter: "br",
-    // The backslash keeps consecutive breaks in one paragraph during conversion.
-    replacement: (_, node) =>
-      node.previousSibling?.nodeName === "BR" ? "\\\n" : "\n",
+    replacement: (_, node) => {
+      // These Markdown structures must stay on a single physical line.
+      if (node.closest("h1,h2,h3,h4,h5,h6,td,th")) return "&#10;";
+      return node.previousSibling?.nodeName === "BR" ? "\\\n" : "\n";
+    },
   })
   .addRule("published-heading", {
     filter: ["h1", "h2", "h3", "h4", "h5", "h6"],
@@ -123,21 +125,29 @@ function clippedNode(node: Node, range: Range): Node {
     (!copy.hasChildNodes() || copy.textContent !== node.textContent)
   )
     copy.removeAttribute("data-quote-source");
-  if (node instanceof HTMLLIElement && copy instanceof HTMLLIElement) {
-    const marker = node.querySelector<HTMLInputElement>(taskCheckbox);
-    // A range ending at the next label's first character can include its checkbox alone.
-    if (
-      marker &&
-      (node.contains(range.endContainer) ||
-        node.contains(range.startContainer)) &&
-      !copy.textContent?.trim() &&
-      !copy.querySelector('img[alt]:not([alt=""]), pre, hr, table')
+  const marker =
+    node instanceof HTMLLIElement
+      ? node.querySelector<HTMLInputElement>(taskCheckbox)
+      : null;
+  // At offset zero a range can touch a row or task without selecting its content.
+  if (
+    copy instanceof HTMLElement &&
+    (node instanceof HTMLTableRowElement || marker) &&
+    (node.contains(range.endContainer) ||
+      node.contains(range.startContainer)) &&
+    !copy.textContent?.trim() &&
+    !copy.querySelector(
+      'img[alt]:not([alt=""]), pre, hr, table, br, code:not(:empty)',
     )
-      return document.createDocumentFragment();
-    if (marker && !copy.querySelector(taskCheckbox)) {
-      const first = copy.firstElementChild;
-      (first?.matches("p, label") ? first : copy).prepend(marker.cloneNode());
-    }
+  )
+    return document.createDocumentFragment();
+  if (
+    marker &&
+    copy instanceof HTMLLIElement &&
+    !copy.querySelector(taskCheckbox)
+  ) {
+    const first = copy.firstElementChild;
+    (first?.matches("p, label") ? first : copy).prepend(marker.cloneNode());
   }
   return copy;
 }

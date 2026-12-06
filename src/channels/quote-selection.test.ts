@@ -356,3 +356,24 @@ test.each([2, 3, 5])(
     ]);
   },
 );
+
+test.each([
+  ["## First&#10;Second", "<h2>First<br>Second</h2>"],
+  [
+    "| Label |\n| --- |\n| A&#10;B |",
+    "<table><thead><tr><th>Label</th></tr></thead><tbody><tr><td>A<br>B</td></tr></tbody></table>",
+  ],
+])(
+  "keeps a visible break inside the same Markdown structure: %s",
+  (source, html) => {
+    expect(publishedPostDocument({ message: fragment(html) })).toEqual([
+      { kind: "quote", blocks: publishedPostDocument({ message: source }) },
+    ]);
+  },
+);
+test("omits a touched endpoint row with no selected cell content", () => {
+  const html =
+    '<table><thead><tr><th>Label</th></tr></thead><tbody><tr><td id="first">First row</td></tr><tr><td id="second">Second row</td></tr></tbody></table>';
+  const message = fragment(html, ["#first", 2], ["#second", 0]);
+  expect(message).toBe("> |  |\n> | --- |\n> | rst row |\n\n");
+});
