@@ -502,6 +502,25 @@ export function AttachmentPreview({
   }, []);
   const onPresent = waitForContent ? markPresentable : undefined;
   const showViewer = preview && (!waitForContent || opening === "ready");
+  const closeSelection = window.close;
+  useLayoutEffect(() => {
+    if (!waitForContent || showViewer) return;
+    function focused(event: FocusEvent) {
+      const owner =
+        event.target instanceof Element
+          ? event.target.closest("dialog[open]")
+          : null;
+      if (
+        owner &&
+        owner !== dialog.current &&
+        !owner.contains(selection.button)
+      ) {
+        closeSelection(selection.row);
+      }
+    }
+    document.addEventListener("focusin", focused);
+    return () => document.removeEventListener("focusin", focused);
+  }, [waitForContent, showViewer, selection, closeSelection]);
   const canSave = useContext(MediaDownloads);
   const [downloadError, setDownloadError] = useState(false);
   const [downloadAttempt, retryDownload] = useState<number | null>(

@@ -514,6 +514,35 @@ test("opens a standalone file from search and returns to its name without fetchi
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
 });
 
+test("opening the channel picker cancels a late search file preview and leaves focus in the picker", async () => {
+  const { account } = fixture();
+  const read = account.readChannelFile.getMockImplementation();
+  if (!read) throw Error("Missing file metadata fixture");
+  let release!: () => void;
+  let signal: AbortSignal | undefined;
+  account.readChannelFile.mockImplementationOnce(
+    async (channel, id, request) => {
+      signal = request;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return read(channel, id, request);
+    },
+  );
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  fireEvent.click(await results.findByRole("button", { name: "first.pdf" }));
+  await waitFor(() => expect(signal).toBeDefined());
+  fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+  const picker = await screen.findByRole("dialog", { name: "Find a channel" });
+  const query = within(picker).getByRole("combobox");
+  expect(document.activeElement).toBe(query);
+  expect(signal?.aborted).toBe(true);
+  await act(async () => release());
+  expect(screen.getAllByRole("dialog")).toEqual([picker]);
+  expect(document.activeElement).toBe(query);
+});
+
 test.each(["first.pdf", "second.pdf"])(
   "requesting the message for %s supersedes a pending file preview",
   async (name) => {
