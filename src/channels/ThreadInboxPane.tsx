@@ -18,6 +18,7 @@ import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { useAccountHourCycle } from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
@@ -924,16 +925,23 @@ export function ThreadInboxPane({
         ) : (
           !refreshing &&
           (error || page.status === "loading" || page.nextBefore) && (
-            <div ref={edge} className="inbox-status" tabIndex={-1}>
-              <span role={error ? "alert" : "status"}>
-                {error
+            <PageEdge
+              surface="list"
+              ref={edge}
+              className="page-edge--inbox"
+              loading={page.status === "loading"}
+              failed={error}
+              description={
+                error
                   ? `${page.refreshing ? text.refreshError : text.moreError} ${reason}`
                   : page.status === "ready"
                     ? text.earlier
-                    : text.loading}
-              </span>
+                    : text.loading
+              }
+            >
               {(error || (page.status === "ready" && page.nextBefore)) && (
                 <button
+                  className="page-edge__action"
                   type="button"
                   onFocus={(event) => rememberPageControl(event.currentTarget)}
                   onClick={readPage}
@@ -941,7 +949,7 @@ export function ThreadInboxPane({
                   {error ? workspace.retry : text.more}
                 </button>
               )}
-            </div>
+            </PageEdge>
           )
         )}
         {showRefresh && (

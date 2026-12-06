@@ -141,6 +141,7 @@ import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
 import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
+import { ReadingPaneLoading } from "./PanelState.tsx";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
@@ -6194,28 +6195,22 @@ export function ChannelsWorkspace({
                     liveUnread={threadUnread}
                     renderComposer={composer}
                   />
-                ) : (
-                  <div
-                    className="inbox-status"
-                    role={selection?.issue ? "alert" : "status"}
-                  >
-                    {selection?.issue === "limited"
+                ) : selection?.issue ? (
+                  <div className="inbox-status" role="alert">
+                    {selection.issue === "limited"
                       ? inboxText.limited
-                      : selection?.retainedAccessRevoked &&
+                      : selection.retainedAccessRevoked &&
                           selection.issue === "forbidden"
                         ? inboxText.accessRevoked
-                        : selection?.issue &&
-                            selection.issue !== "network" &&
+                        : selection.issue !== "network" &&
                             selection.issue !== "storage"
                           ? inboxText.unavailable
-                          : selection?.issue === "storage"
+                          : selection.issue === "storage"
                             ? text.storage
-                            : selection?.issue
-                              ? text.network
-                              : inboxText.opening}
+                            : text.network}
                     {selectionRow &&
-                      (selection?.issue === "network" ||
-                        selection?.issue === "storage") && (
+                      (selection.issue === "network" ||
+                        selection.issue === "storage") && (
                         <button
                           type="button"
                           onClick={() => void inbox.choose(selectionRow)}
@@ -6224,6 +6219,8 @@ export function ChannelsWorkspace({
                         </button>
                       )}
                   </div>
+                ) : (
+                  <ReadingPaneLoading message={inboxText.opening} />
                 ),
               }
             : undefined

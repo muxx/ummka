@@ -1,0 +1,108 @@
+.page-edge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 16px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: 6px;
+  --focus-offset: 2px;
+}
+.page-edge--history::before,
+.page-edge--history::after {
+  content: "";
+  flex: 1 1 24px;
+  border-block-start: 1px dashed var(--strong-divider);
+}
+.page-edge__caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  text-wrap: balance;
+}
+.page-edge__caption:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.page-edge[data-loading] .page-edge__caption::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.page-edge[data-failed] {
+  color: var(--text);
+}
+.page-edge__action {
+  flex: 0 1 auto;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.page-edge__action:hover:not(:disabled, [aria-disabled="true"]) {
+  text-decoration: underline;
+}
+.page-edge__action:is(:disabled, [aria-disabled="true"]) {
+  color: var(--muted);
+  cursor: default;
+}
+.page-edge[data-failed] .page-edge__action {
+  flex: none;
+}
+.page-edge--channel,
+.page-edge--channel:not([data-failed]) .page-edge__action {
+  min-block-size: 44px;
+}
+@media (max-width: 740px), (pointer: coarse) {
+  .page-edge__action {
+    min-block-size: 44px;
+    padding-inline: 10px;
+  }
+  .page-edge[data-thread-edge="down"] {
+    min-block-size: 44px;
+  }
+}
+
+.page-edge--list {
+  flex-wrap: wrap;
+  justify-content: center;
+  min-block-size: 26px;
+  margin: 14px 10px 8px;
+}
+.page-edge--inbox {
+  margin: 14px 24px 18px;
+  scroll-margin-block-end: 12px;
+}
+.page-edge--manual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  gap: 4px 8px;
+}
+.page-edge--manual .page-edge__caption {
+  min-block-size: 2.8em;
+  text-align: start;
+}
+.page-edge__action[data-waiting] {
+  visibility: hidden;
+}
+@media (width <= 740px), (pointer: coarse) {
+  .page-edge--list {
+    min-block-size: 44px;
+  }
+  .page-edge--inbox {
+    margin-inline: 20px;
+  }
+}

@@ -22,6 +22,7 @@ import {
 } from "./CollectionScroll.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import type { openMentionList } from "./mention-list.ts";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
@@ -186,6 +187,7 @@ export function MentionsPane({
     () => new Intl.DateTimeFormat(language, { day: "numeric", month: "long" }),
     [language],
   );
+  const canPage = online && state.nextPage !== null && state.status === "ready";
   const edgeFailed = state.edge === "network" || state.edge === "storage";
   return (
     <aside
@@ -310,30 +312,36 @@ export function MentionsPane({
           heading={heading}
           load={() => void model.load()}
         />
-        {!state.manualPage && state.edge === "loading" && (
-          <p role="status">{common.next}</p>
-        )}
-        {!state.manualPage && edgeFailed && (
-          <p role="alert">
-            {state.edge === "storage" ? common.storage : common.network}
-          </p>
-        )}
         {state.firstInaccessiblePostTime > 0 && (
           <p role="status">{common.unavailableHistory}</p>
         )}
         {!state.manualPage &&
-          online &&
-          state.nextPage !== null &&
-          state.status === "ready" &&
-          state.edge !== "loading" && (
-            <button
-              ref={edge}
-              className="collection-page-action"
-              type="button"
-              onClick={readNext}
+          (state.edge === "loading" || edgeFailed || canPage) && (
+            <PageEdge
+              surface="list"
+              loading={state.edge === "loading"}
+              failed={edgeFailed}
+              description={
+                edgeFailed
+                  ? state.edge === "storage"
+                    ? common.storage
+                    : common.network
+                  : state.edge === "loading"
+                    ? common.next
+                    : undefined
+              }
             >
-              {edgeFailed ? common.retry : text.more}
-            </button>
+              {canPage && state.edge !== "loading" && (
+                <button
+                  ref={edge}
+                  className="page-edge__action"
+                  type="button"
+                  onClick={readNext}
+                >
+                  {edgeFailed ? common.retry : text.more}
+                </button>
+              )}
+            </PageEdge>
           )}
       </CollectionScroll>
     </aside>

@@ -216,23 +216,20 @@ const view = {
   sessionIssue: vi.fn(),
 };
 
-test("uses the secondary role only while the first page is pending", async () => {
+test("shows one panel loading status until the first page arrives", async () => {
   const { connection } = account([]);
   const props = { ...view, connection, offline: false };
   const { rerender } = render(
     <ConversationTimeline {...props} waitingMessage="Loading messages…" />,
   );
-  expect(
-    screen
-      .getByText("Loading messages…")
-      .classList.contains("panel-text--secondary"),
-  ).toBe(true);
+  const status = screen.getByText("Loading messages…");
+  expect(status.getAttribute("role")).toBe("status");
+  expect(status.closest(".panel-state--pending")).toBeTruthy();
   rerender(<ConversationTimeline {...props} page={page()} />);
+  expect(status.isConnected).toBe(false);
   expect(
-    screen
-      .getByText("There are no messages in this channel yet.")
-      .classList.contains("panel-text--secondary"),
-  ).toBe(false);
+    screen.getByText("There are no messages in this channel yet."),
+  ).toBeTruthy();
   await act(async () => {});
 });
 

@@ -40,7 +40,6 @@
   --focus-offset: -2px;
 }
 .timeline-status,
-.timeline-gap,
 .timeline-limit,
 .timeline-empty,
 .timeline-boundary {
@@ -50,7 +49,6 @@
   text-align: center;
 }
 .timeline-status,
-.timeline-gap,
 .timeline-limit,
 .timeline-empty:where(:not(.panel-text--secondary)),
 .timeline-boundary {

@@ -28,6 +28,7 @@ import {
   openChannelDirectoryList,
 } from "./open-channel-directory.ts";
 import { openDirectorySearch } from "./open-directory-search.ts";
+import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { DirectoryProps } from "./TeamChannelDirectory.tsx";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -344,60 +345,27 @@ export function AvailableChannels({
             </ul>
           )}
           {online &&
-            (status === "loading" || (status === "idle" && !hasResponse)) &&
-            (hasResponse ? (
-              <p role="status">{text.loading}</p>
-            ) : (
+            !hasResponse &&
+            (status === "loading" || status === "idle") && (
               <PanelState
                 variant="pending"
                 role="status"
-                message={search?.query ? text.search : text.loading}
+                message={searching ? text.search : text.loading}
               />
-            ))}
-          {online &&
-            failed &&
-            !refreshFailed &&
-            (hasResponse ? (
-              <p role="alert">
-                {status === "storage" ? common.storage : common.network}{" "}
-                <button
-                  type="button"
-                  disabled={!online}
-                  ref={edge}
-                  onClick={retryDirectory}
-                >
+            )}
+          {online && !hasResponse && failed && (
+            <PanelState
+              variant="error"
+              role="alert"
+              title={searching ? text.searchFailed : text.loadFailed}
+              message={status === "storage" ? common.storage : common.network}
+              action={
+                <PanelRetry ref={edge} onClick={retryDirectory}>
                   {common.retry}
-                </button>
-              </p>
-            ) : (
-              <PanelState
-                variant={online ? "error" : "offline"}
-                role="alert"
-                title={
-                  online
-                    ? search?.query
-                      ? text.searchFailed
-                      : text.loadFailed
-                    : common.offlineEmpty
-                }
-                message={
-                  status === "storage"
-                    ? common.storage
-                    : online
-                      ? common.network
-                      : text.offline
-                }
-                action={
-                  <PanelRetry
-                    disabled={!online}
-                    ref={edge}
-                    onClick={retryDirectory}
-                  >
-                    {common.retry}
-                  </PanelRetry>
-                }
-              />
-            ))}
+                </PanelRetry>
+              }
+            />
+          )}
           {hasResponse && !rows.length && !tail && (
             <PanelState
               variant="empty"
@@ -416,16 +384,38 @@ export function AvailableChannels({
           {rows.length > 0 && !tail && !searching && (
             <p role="status">{text.end}</p>
           )}
-          {tail && status === "ready" && (
-            <button
-              className="directory-more"
-              type="button"
-              ref={edge}
-              disabled={!online}
-              onClick={() => void model?.list.more()}
+          {((tail && status === "ready") ||
+            (online &&
+              hasResponse &&
+              (status === "loading" || (failed && !refreshFailed)))) && (
+            <PageEdge
+              surface="list"
+              loading={status === "loading"}
+              failed={failed}
+              description={
+                failed
+                  ? status === "storage"
+                    ? common.storage
+                    : common.network
+                  : status === "loading"
+                    ? text.loading
+                    : undefined
+              }
             >
-              {text.more}
-            </button>
+              {status !== "loading" && (
+                <button
+                  className="page-edge__action"
+                  type="button"
+                  ref={edge}
+                  disabled={!online}
+                  onClick={
+                    failed ? retryDirectory : () => void model?.list.more()
+                  }
+                >
+                  {failed ? common.retry : text.more}
+                </button>
+              )}
+            </PageEdge>
           )}
           {active && selected && (
             <DirectoryJoinDialog

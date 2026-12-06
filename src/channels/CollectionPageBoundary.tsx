@@ -6,6 +6,7 @@ import {
   restoreCollectionReadingPlace,
 } from "./CollectionScroll.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { PageEdge } from "./PageEdge.tsx";
 
 export function CollectionPageBoundary({
   kind,
@@ -65,13 +66,14 @@ export function CollectionPageBoundary({
   });
   if (!status || status === "none") return null;
   return (
-    <div
-      className="collection-edge collection-edge--action"
+    <PageEdge
+      surface="list"
+      className="collection-edge collection-edge--action page-edge--manual"
       ref={block}
-      tabIndex={-1}
-    >
-      <span role={failed ? "alert" : "status"}>
-        {pending
+      failed={failed}
+      loading={pending}
+      description={
+        pending
           ? kind === "all"
             ? t.loadingSaved
             : t.loadingMentions
@@ -80,13 +82,14 @@ export function CollectionPageBoundary({
                 name,
                 status === "storage" ? t.readStorage : t.readNetwork,
               )
-            : t.pageUnloaded(name)}
-      </span>
+            : t.pageUnloaded(name)
+      }
+    >
       <button
         data-collection-page={direction}
         ref={button}
         type="button"
-        className="collection-page-action collection-edge__action"
+        className="page-edge__action"
         aria-label={failed ? t.retryPage(actionName) : t.loadPage(actionName)}
         disabled={!usable || pending}
         data-waiting={pending || undefined}
@@ -99,6 +102,6 @@ export function CollectionPageBoundary({
       >
         {failed ? t.retry : t.load}
       </button>
-    </div>
+    </PageEdge>
   );
 }

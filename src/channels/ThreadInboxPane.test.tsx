@@ -271,6 +271,11 @@ test.each(["followed", "unread"] as const)(
     button.focus();
     fireEvent.click(button);
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(
+      screen
+        .getByText("Loading discussions…")
+        .closest(".page-edge--list[data-loading]"),
+    ).toBeTruthy();
     try {
       await act(() => model.refreshReadState());
       expect(read.mock.calls.map(([query]) => query.before)).toEqual([

@@ -114,6 +114,11 @@
   border-block-end-color: var(--accent);
   color: var(--text);
 }
+.reading-pane-loading {
+  display: grid;
+  justify-content: center;
+  padding-block: 8px;
+}
 .panel-state {
   display: grid;
   align-items: start;

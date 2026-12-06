@@ -1415,6 +1415,9 @@ test.each([
     expect(document.activeElement?.getAttribute("data-channel-edge")).toBe(
       direction,
     );
+    expect(
+      screen.getByRole("status").closest(".page-edge--history[data-loading]"),
+    ).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("Loading messages…");
 
     view.rerender(
