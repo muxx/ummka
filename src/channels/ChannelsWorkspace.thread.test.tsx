@@ -15439,6 +15439,59 @@ test.each(["notification", "inbox"] as const)(
   },
 );
 
+test.each(["network", "missing", "read"] as const)(
+  "a warm inbox row displays replies during a slow membership check and respects its %s result offline",
+  async (result) => {
+    const account = mount(true);
+    const post = unreadInbox(account);
+    const threads = () => screen.getByRole("button", { name: /^Threads/ });
+    const row = () =>
+      screen.findByRole("button", { name: /Review this build/ });
+    await screen.findByRole("button", { name: /^Threads/ });
+    fireEvent.click(threads());
+    await row();
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+
+    const refresh =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+    account.readFollowedThreads.mockReturnValue(refresh.promise);
+    const point =
+      deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+    account.readFollowedThreadState.mockReturnValue(point.promise);
+    fireEvent.click(threads());
+    fireEvent.click(await row());
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await pane.findByText("Unread proof");
+    const divider = { name: "Unread replies" };
+    expect(pane.queryByRole("separator", divider)).toBeNull();
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+
+    await act(async () => {
+      if (result === "network") point.reject(new TypeError("Connection lost"));
+      else if (result === "missing")
+        point.reject(new ResponseError(new Response(null, { status: 404 })));
+      else
+        point.resolve({
+          id: post.id,
+          following: true,
+          lastViewedAt: 202,
+          unreadReplies: 0,
+          unreadMentions: 0,
+        });
+    });
+    account.setOnline(false);
+    expect(pane.getByText("Unread proof")).toBeTruthy();
+    if (result === "network") await pane.findByRole("separator", divider);
+    else expect(pane.queryByRole("separator", divider)).toBeNull();
+    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  },
+);
+
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({

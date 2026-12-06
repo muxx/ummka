@@ -276,12 +276,13 @@ export function ThreadPane(props: Props) {
       window?.replies.replies.some((reply) => reply.id === post.id)
         ? window
         : undefined;
-    if (read.pending && !retained && !prepared && !post.rootId) return;
-    setOpening({ retained, lastViewedAt: read.lastViewedAt });
+    if (read.waitingForOpeningMark && !retained && !prepared && !post.rootId)
+      return;
+    setOpening({ retained, lastViewedAt: read.openingLastViewedAt });
   }, [
     opening,
-    read.pending,
-    read.lastViewedAt,
+    read.waitingForOpeningMark,
+    read.openingLastViewedAt,
     selectedWindow,
     take,
     prepared,
@@ -795,13 +796,11 @@ function ThreadContent({
   const observed = review?.mark;
   const boundary = observed?.lastViewedAt ?? lastViewedAt;
   const position =
-    missingMembership || (manual?.mark ?? observed)?.unreadReplies === 0
+    missingMembership ||
+    boundary === undefined ||
+    (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
-      : reader.getUnreadPosition(
-          boundary !== undefined
-            ? { lastViewedAt: boundary, userId }
-            : undefined,
-        );
+      : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"

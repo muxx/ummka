@@ -16,7 +16,7 @@ import type {
   ThreadInboxModel,
   ThreadInboxRow,
 } from "./use-workspace-thread-inbox.ts";
-import { workspaceFailure } from "./workspace-data.ts";
+import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
 
 type Mark = Pick<ThreadInboxRow, "unreadReplies" | "lastViewedAt">;
 
@@ -58,7 +58,9 @@ export function useThreadPaneRead(
     };
   });
   const listed = opening.confirmed;
-  const [observation, setObservation] = useState<Mark | "missing" | null>();
+  const [observation, setObservation] = useState<
+    Mark | "missing" | "unavailable" | null
+  >();
   const [manual, setManual] = useState<{
     status:
       | "writing"
@@ -141,7 +143,9 @@ export function useThreadPaneRead(
         setObservation(
           error instanceof ResponseError && error.response.status === 404
             ? "missing"
-            : null,
+            : mayKeepCache(workspaceFailure(error, "network"))
+              ? null
+              : "unavailable",
         );
       },
     );
@@ -248,12 +252,14 @@ export function useThreadPaneRead(
     }
   }
   const missing = manual?.status === "checked" && !manual.mark;
+  const cached = observation == null && !denied ? opening.cached : undefined;
   const mark = missing
     ? undefined
     : (manual?.mark ??
       listed ??
-      (observation === undefined && !online ? opening.cached : undefined) ??
-      (typeof observation === "object" ? observation : undefined));
+      (typeof observation === "object" ? observation : undefined) ??
+      (!online ? cached : undefined));
+  const openingMark = mark ?? (observation === undefined ? cached : undefined);
   const known = commandMark ?? mark;
   const action = known
     ? known.unreadReplies > 0
@@ -269,10 +275,14 @@ export function useThreadPaneRead(
     denied,
     manual,
     markFromPost,
-    pending: Boolean(
+    openingLastViewedAt:
+      openingMark && openingMark.unreadReplies > 0
+        ? openingMark.lastViewedAt
+        : undefined,
+    waitingForOpeningMark: Boolean(
       inbox &&
         online &&
-        !listed &&
+        !openingMark &&
         observation === undefined &&
         !visit?.getAutoReview() &&
         !denied,
