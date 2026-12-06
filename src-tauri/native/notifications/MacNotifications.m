@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <Intents/Intents.h>
+#import <Security/SecTask.h>
 #import "NotificationFilter.h"
 #import <UserNotifications/UserNotifications.h>
 
@@ -45,10 +47,58 @@ void ummka_install_notifications(OpenPost openPost) {
     UNUserNotificationCenter.currentNotificationCenter.delegate = delegate;
 }
 
+static BOOL hasFocusEntitlement(void) {
+    static BOOL entitled;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SecTaskRef task = SecTaskCreateFromSelf(NULL);
+        if (!task) return;
+        id value = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.usernotifications.communication"), NULL));
+        entitled = [@YES isEqual:value];
+        CFRelease(task);
+    });
+    return entitled;
+}
+
+// A silent banner may be paired with app audio only when both OS permissions are explicit.
+BOOL ummka_allows_app_audio(UNNotificationSettings *settings, INFocusStatusAuthorizationStatus access, NSNumber *focused) API_AVAILABLE(macos(12.0));
+BOOL ummka_allows_app_audio(UNNotificationSettings *settings, INFocusStatusAuthorizationStatus access, NSNumber *focused) {
+    return settings.authorizationStatus == UNAuthorizationStatusAuthorized &&
+           settings.soundSetting == UNNotificationSettingEnabled &&
+           settings.scheduledDeliverySetting != UNNotificationSettingEnabled &&
+           access == INFocusStatusAuthorizationStatusAuthorized && [@NO isEqual:focused];
+}
+
+void ummka_can_play_notification_audio(void *context, Reply reply) {
+    if (@available(macOS 12.0, *)) {
+        if (hasFocusEntitlement()) {
+            [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+                INFocusStatusCenter *focus = INFocusStatusCenter.defaultCenter;
+                INFocusStatusAuthorizationStatus access = focus.authorizationStatus;
+                NSNumber *focused = access == INFocusStatusAuthorizationStatusAuthorized ? focus.focusStatus.isFocused : nil;
+                reply(context, ummka_allows_app_audio(settings, access, focused));
+            }];
+            return;
+        }
+    }
+    reply(context, false);
+}
+
 void ummka_authorize_notifications(void *context, Reply reply) {
     [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:
         UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound
-        completionHandler:^(BOOL granted, NSError *error) { reply(context, granted && !error); }];
+        completionHandler:^(BOOL granted, NSError *error) {
+            if (granted && !error && hasFocusEntitlement()) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (@available(macOS 12.0, *)) {
+                        INFocusStatusCenter *focus = INFocusStatusCenter.defaultCenter;
+                        if (focus.authorizationStatus == INFocusStatusAuthorizationStatusNotDetermined)
+                            [focus requestAuthorizationWithCompletionHandler:nil];
+                    }
+                });
+            }
+            reply(context, granted && !error);
+        }];
 }
 
 void ummka_post_notification(const char *json, void *context, Reply reply) {

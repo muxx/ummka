@@ -33,7 +33,7 @@ check-macos-fullscreen-pointer:
 
 .check-tools/macos-notification-presentation: scripts/webview-check/macos-notification-presentation.m src-tauri/native/notifications/MacNotifications.m src-tauri/native/notifications/NotificationFilter.h
 	@mkdir -p .check-tools
-	xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework UserNotifications $(filter %.m,$^) -o $@
+	xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework UserNotifications -framework Intents -framework Security $(filter %.m,$^) -o $@
 
 check-macos: .check-tools/installed check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
 	.check-tools/macos-notification-presentation

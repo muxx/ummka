@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn ummka_install_notifications(
         open: extern "C" fn(*const c_char, *const c_char, *const c_char),
     );
+    fn ummka_can_play_notification_audio(context: *mut c_void, reply: Reply);
     fn ummka_mac_badges_enabled(context: *mut c_void, reply: Reply);
     fn ummka_authorize_notifications(context: *mut c_void, reply: Reply);
     fn ummka_post_notification(json: *const c_char, context: *mut c_void, reply: Reply);
@@ -106,6 +107,13 @@ pub(crate) async fn mac_has_other_login<R: Runtime>(
     .map_err(|_| "credential_storage_unavailable")
 }
 
+#[tauri::command]
+pub(crate) async fn mac_can_play_notification_audio() -> Result<bool, &'static str> {
+    if APP.get().is_none() {
+        return Ok(false);
+    }
+    result(|ctx, reply| unsafe { ummka_can_play_notification_audio(ctx, reply) }).await
+}
 #[tauri::command]
 pub(crate) async fn mac_badges_enabled() -> Result<bool, &'static str> {
     if APP.get().is_none() {

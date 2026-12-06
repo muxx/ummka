@@ -153,6 +153,7 @@ export function verifyAndroidAppLinks(
 export function macosAppLinkEntitlements(
   sites: ReturnType<typeof appLinkSites>,
   appId: string,
+  communicationNotifications = false,
 ) {
   assert.match(
     appId,
@@ -160,16 +161,24 @@ export function macosAppLinkEntitlements(
     "Expected the profile's macOS App ID for muxx.ummka",
   );
   const hosts = [...new Set(sites.map(({ host }) => host))];
+  const domains = hosts.length
+    ? `
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+${hosts.map((host) => `        <string>applinks:${host}</string>`).join("\n")}
+    </array>`
+    : "";
+  const communication = communicationNotifications
+    ? `
+    <key>com.apple.developer.usernotifications.communication</key>
+    <true/>`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>com.apple.application-identifier</key>
-    <string>${appId}</string>
-    <key>com.apple.developer.associated-domains</key>
-    <array>
-${hosts.map((host) => `        <string>applinks:${host}</string>`).join("\n")}
-    </array>
+    <string>${appId}</string>${domains}${communication}
 </dict>
 </plist>
 `;
@@ -188,13 +197,16 @@ if (import.meta.main) {
       break;
     }
     case "macos": {
-      const [, , , scratch, appId] = process.argv;
+      const [, , , scratch, appId, focus] = process.argv;
       assert(
-        scratch && appId && sites.length,
-        "Expected a profile App ID and at least one App Link host",
+        scratch && appId && (sites.length || focus === "true"),
+        "Expected a profile App ID and a requested macOS capability",
       );
       const entitlements = join(scratch, "app-links.plist");
-      writeFileSync(entitlements, macosAppLinkEntitlements(sites, appId));
+      writeFileSync(
+        entitlements,
+        macosAppLinkEntitlements(sites, appId, focus === "true"),
+      );
       writeFileSync(
         join(scratch, "app-links.json"),
         JSON.stringify({

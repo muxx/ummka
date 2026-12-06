@@ -47,6 +47,8 @@ fn main() {
         println!("cargo:rerun-if-changed=native/notifications/MacNotifications.m");
         println!("cargo:rerun-if-changed=native/notifications/NotificationFilter.h");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
+        println!("cargo:rustc-link-lib=framework=Intents");
+        println!("cargo:rustc-link-lib=framework=Security");
         println!("cargo:rerun-if-changed=native/pdf/macos/Client.m");
         println!("cargo:rerun-if-changed=native/pdf/macos/Reader.h");
         println!("cargo:rustc-link-lib=framework=Foundation");
@@ -84,6 +86,7 @@ fn main() {
         "save_attachment",
         "cancel_file_export",
         "mac_badges_enabled",
+        "mac_can_play_notification_audio",
         "mac_has_other_login",
         "authorize_mac_notifications",
         "post_mac_notification",
