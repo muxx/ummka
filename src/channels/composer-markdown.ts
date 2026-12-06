@@ -1,0 +1,118 @@
+import TurndownService from "turndown";
+import { publishedLinkTarget } from "./published-link-target.ts";
+
+export function composerMarkdown(options: TurndownService.Options = {}) {
+  // Use the same inline Markdown converter as Mattermost Web inside the expanded table grid.
+  const format = new TurndownService({
+    ...options,
+    emDelimiter: "*",
+    preformattedCode: true,
+  }).addRule("published-link", {
+    filter: "a",
+    replacement(content, element) {
+      const href = element.getAttribute("href")?.trim();
+      if (!href || !publishedLinkTarget(href.replaceAll("&", "&amp;")))
+        return content;
+      const title = element.getAttribute("title");
+      const suffix = title
+        ? ' "' + title.replace(/([\\"])/gu, "\\$1") + '"'
+        : "";
+      return `[${content}](${markdownDestination(href)}${suffix})`;
+    },
+  });
+
+  // Turndown targets CommonMark. Published posts also interpret GFM strike delimiters.
+  const escapeText = format.escape.bind(format);
+  format.escape = (value) =>
+    escapeText(
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;"),
+    ).replaceAll("~", "\\~");
+
+  return format;
+}
+const cellFormat = composerMarkdown();
+// The table grammar consumes one backslash before a literal pipe. Inside code,
+// an odd run of backslashes cannot be represented directly before that pipe.
+function separateCodePipes(cell: HTMLTableCellElement) {
+  for (const code of cell.querySelectorAll("code")) {
+    const parts = (code.textContent ?? "").split(/(?<=\\)\|/u);
+    if (parts.length === 1) continue;
+    const nodes: Node[] = [];
+    for (const [index, part] of parts.entries()) {
+      if (index) nodes.push(document.createTextNode("|"));
+      if (part) {
+        const span = document.createElement("code");
+        span.textContent = part;
+        nodes.push(span);
+      }
+    }
+    code.replaceWith(...nodes);
+  }
+}
+
+export function markdownTable(
+  table: HTMLTableElement,
+  format = cellFormat,
+  preserveAlignment = false,
+) {
+  const rows: string[][] = Array.from(table.rows, () => []);
+  // HTML spans reserve slots on subsequent rows. Markdown has one cell per slot.
+  for (const [y, row] of Array.from(table.rows).entries()) {
+    let x = 0;
+    for (const cell of row.cells) {
+      while (rows[y][x] !== undefined) x++;
+      const leftInGroup =
+        (row.parentElement as HTMLTableSectionElement).rows.length -
+        row.sectionRowIndex;
+      const height = Math.min(cell.rowSpan || leftInGroup, leftInGroup);
+      for (let dy = 0; dy < height && y + dy < rows.length; dy++) {
+        for (let dx = 0; dx < cell.colSpan; dx++) rows[y + dy][x + dx] = "";
+      }
+      separateCodePipes(cell);
+      rows[y][x] = format
+        .turndown(cell)
+        .replace(/\s*\n\s*/gu, " ")
+        .replaceAll("|", "\\|");
+      x += cell.colSpan;
+    }
+  }
+  if (!rows.length) return;
+  const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  if (!columns) return;
+  if (!table.rows[0].querySelector("th")) rows.unshift([]);
+  const align: Record<string, string> = {
+    left: ":---",
+    right: "---:",
+    center: ":---:",
+  };
+  rows.splice(
+    1,
+    0,
+    Array.from(
+      { length: columns },
+      (_, i) =>
+        (preserveAlignment &&
+          align[table.rows[0].cells[i]?.style.textAlign ?? ""]) ||
+        "---",
+    ),
+  );
+  const lines = rows.map((row) => {
+    const cells = Array.from(
+      { length: columns },
+      (_, index) => row[index] ?? "",
+    );
+    return `| ${cells.join(" | ")} |`;
+  });
+  return lines.join("\n");
+}
+
+export function markdownDestination(url: string) {
+  // Backslashes quote Markdown delimiters without changing the address a server receives.
+  return url
+    .replaceAll("&", "&amp;")
+    .replace(/[()\\<>]/gu, "\\$&")
+    .replace(/\s/gu, encodeURIComponent);
+}

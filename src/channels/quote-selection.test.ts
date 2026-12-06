@@ -1,0 +1,75 @@
+import { expect, test } from "vitest";
+import { quoteSelection } from "./quote-selection.ts";
+
+function fragment(
+  html: string,
+  start?: [string, number],
+  end?: [string, number],
+) {
+  const body = document.createElement("div");
+  body.innerHTML = html;
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  function text(selector: string) {
+    const node = body.querySelector(selector)?.firstChild;
+    if (!node) throw Error("Missing range endpoint " + selector);
+    return node;
+  }
+  if (start) range.setStart(text(start[0]), start[1]);
+  if (end) range.setEnd(text(end[0]), end[1]);
+  return quoteSelection(range, body);
+}
+
+test("clips a bold linked label without losing its destination or including neighbouring words", () => {
+  expect(
+    fragment(
+      '<p>Before <a href="https://example.org/a(b)"><strong>release plan</strong></a> after</p>',
+      ["strong", 8],
+      ["strong", 12],
+    ),
+  ).toBe("> [**plan**](https://example.org/a\\(b\\))\n\n");
+});
+test("quotes logical lines, paragraphs, strikethrough, emphasis and inline code", () => {
+  expect(
+    fragment("<p><del>one</del><br><em>two</em></p><p><code>a_b</code></p>"),
+  ).toBe("> ~~one~~\n> *two*\n>\n> `a_b`\n\n");
+});
+test("keeps the language and indentation of a fenced code block without its toolbar", () => {
+  expect(
+    fragment(
+      '<div><pre><code class="language-ts">const id = 1;\n  log(id);</code></pre><button class="post-code-copy">Copy</button></div>',
+    ),
+  ).toBe("> ```ts\n> const id = 1;\n>   log(id);\n> ```\n\n");
+});
+test("keeps the original ordinal for a partial selection and nested quote depth", () => {
+  expect(
+    fragment(
+      '<ol start="4"><li value="4">four</li><li value="5">five</li></ol>',
+      ["li:last-child", 1],
+      ["li:last-child", 4],
+    ),
+  ).toMatch(/^> 5\. +ive\n\n$/u);
+  expect(
+    fragment("<blockquote><p><strong>nested</strong></p></blockquote>"),
+  ).toBe("> > **nested**\n\n");
+});
+test("keeps column alignment and formats cell contents", () => {
+  expect(
+    fragment(
+      '<table><thead><tr><th style="text-align:right">Status</th></tr></thead><tbody><tr><td><strong>Ready</strong></td></tr></tbody></table>',
+    ),
+  ).toBe("> | Status |\n> | ---: |\n> | **Ready** |\n\n");
+});
+test("ignores whitespace, controls and ranges across messages", () => {
+  expect(fragment("<p>   </p>")).toBe("");
+  expect(
+    fragment(
+      '<button class="post-code-copy">Copy</button>',
+      ["button", 0],
+      ["button", 4],
+    ),
+  ).toBe("");
+  const range = document.createRange();
+  range.selectNodeContents(document.body);
+  expect(quoteSelection(range, document.createElement("div"))).toBe("");
+});
