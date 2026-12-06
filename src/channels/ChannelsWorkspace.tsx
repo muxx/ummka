@@ -221,6 +221,7 @@ import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
+import { useComposerLeave } from "./use-composer-leave.tsx";
 import {
   categoryNameKey,
   useCustomSidebarCategories,
@@ -2685,6 +2686,19 @@ export function ChannelsWorkspace({
     limit: visibleConversationLimit(settings, compact),
     report: reportFeedback,
   };
+  const leaveCommand = useComposerLeave(
+    workspace,
+    language,
+    snapshot?.data.channels,
+    Boolean(
+      roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
+        team.roles?.split(" ").includes("team_guest"),
+    ),
+    online && !directoryDenied,
+    sidebarActions,
+    closing,
+    reportFeedback,
+  );
   const nav = (
     <>
       {quickSwitch.trigger}
@@ -4485,6 +4499,7 @@ export function ChannelsWorkspace({
     if (confirmClose && !closePrompt) setConfirmClose(null);
   }, [confirmClose, closePrompt]);
   const overlayOpen =
+    Boolean(leaveCommand.dialog) ||
     Boolean(closePrompt) ||
     accountOverlay !== null ||
     sidebarMenuOpen ||
@@ -5061,6 +5076,7 @@ export function ChannelsWorkspace({
           permission,
           settings?.collapsedThreads ?? null,
           search.fromCommand,
+          leaveCommand.submit,
           reader,
           acceptedReply,
         )}
@@ -6666,6 +6682,7 @@ export function ChannelsWorkspace({
           ? presenceAnnouncement.value
           : undefined}
       </span>
+      {leaveCommand.dialog}
       <WorkspaceFeedback
         hidden={Boolean(revocationActive || resultRevocation)}
         notice={feedback}

@@ -11,6 +11,7 @@ import {
   type OpenCommandSearch,
   submitVisibleCommand,
 } from "./submit-visible-command.ts";
+import type { LeaveCommand } from "./use-composer-leave.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 
 export function channelDraftActions(
@@ -19,6 +20,7 @@ export function channelDraftActions(
   permission: ReturnType<typeof savedChannelPermissions>,
   collapsedThreads: boolean | null,
   openSearch: OpenCommandSearch,
+  leave: LeaveCommand,
   thread?: ReactionThread & { signal?: AbortSignal },
   acceptedReply?: DraftSendContext["acceptedReply"],
 ): DraftSendContext {
@@ -75,6 +77,7 @@ export function channelDraftActions(
         signal,
         () => sessionIssue("unauthorized"),
         openSearch,
+        leave,
       );
     },
   };

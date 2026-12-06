@@ -13,6 +13,7 @@ type Commit = () => Promise<boolean>;
 type Operation = {
   step: "writing" | "checking" | "unknown" | "busy";
   commit?: Commit;
+  settled?: (closed: boolean) => void;
 };
 type Connection = Pick<
   TeamWorkspace["connection"],
@@ -28,7 +29,7 @@ export type CloseConversationControl = {
   label: string;
   pending: boolean;
   confirm: boolean;
-  activate: () => void;
+  activate: (settled?: (closed: boolean) => void) => void;
 };
 
 export function useCloseConversations({
@@ -94,12 +95,14 @@ export function useCloseConversations({
     if (signal.aborted) return;
     const { reloadVisibility, text, selectionError } = latest.current;
     reloadVisibility();
+    operation.settled?.(true);
     owner.work.delete(id);
     repaint();
     if (kept === false) notify(`${text.closed}. ${selectionError}`);
     else notify(text.closed, true);
   }
   function reportOpen(id: string) {
+    owner.work.get(id)?.settled?.(false);
     latest.current.reloadVisibility();
     owner.work.delete(id);
     repaint();
@@ -176,6 +179,7 @@ export function useCloseConversations({
       ) {
         owner.work.delete(id);
         repaint();
+        op.settled?.(false);
         notify(latest.current.text.refused);
         return;
       }
@@ -215,12 +219,13 @@ export function useCloseConversations({
       label,
       pending,
       confirm: phone && (!step || step === "busy") && online,
-      activate() {
+      activate(settled) {
         const signal = owner.signal;
         if (!signal || signal.aborted) return;
         const previous = owner.work.get(id);
         if (previous && previous.step !== "busy") {
           if (previous.step !== "unknown") return;
+          if (settled) previous.settled = settled;
           previous.step = "checking";
           repaint();
           void verify(id, previous, signal);
@@ -230,7 +235,7 @@ export function useCloseConversations({
           notify(latest.current.text.offline);
           return;
         }
-        const op: Operation = { step: "writing" };
+        const op: Operation = { step: "writing", settled };
         owner.work.set(id, op);
         repaint();
         void write(id, op, signal);

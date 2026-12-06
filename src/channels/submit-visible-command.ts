@@ -1,12 +1,8 @@
 import type { DraftLocation } from "../mattermost/native-rest.ts";
+import type { LeaveCommand } from "./use-composer-leave.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
-const localCommands = new Set([
-  "/shortcuts",
-  "/leave",
-  "/settings",
-  "/marketplace",
-]);
+const localCommands = new Set(["/shortcuts", "/settings", "/marketplace"]);
 
 export type OpenCommandSearch = (
   terms: string,
@@ -27,6 +23,7 @@ export async function submitVisibleCommand(
   signal: AbortSignal,
   unauthorized: () => void,
   openSearch: OpenCommandSearch,
+  leave: LeaveCommand,
 ) {
   signal.throwIfAborted();
   // The WebApp recognizes its local command up to the first ASCII space.
@@ -51,6 +48,14 @@ export async function submitVisibleCommand(
     );
     await cleared;
     return { kind: "search" } as const;
+  }
+  if (trigger === "/leave") {
+    await leave(
+      { channelId: location.channelId, rootId: location.rootId },
+      draft,
+      signal,
+    );
+    return { kind: "leave" } as const;
   }
   if (localCommands.has(trigger))
     return { kind: "localCommand", trigger } as const;

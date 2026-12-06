@@ -14,7 +14,12 @@ import { useTimelinePostFormat } from "./TimelinePost.tsx";
 
 import { isTimelineAtEnd } from "./timeline-viewport.ts";
 
-export type PrivateNotice = { id: number; at: number; text: string };
+export type PrivateNotice = {
+  id: number;
+  at: number;
+  text: string;
+  dismiss?: () => void;
+};
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
   JSON.stringify([place.channelId, place.rootId ?? null]);
@@ -24,11 +29,29 @@ export function privateMessages() {
   const listeners = new Set<() => void>();
   let id = 0;
   return {
-    add(place: DraftLocation, text: string) {
+    add(place: DraftLocation, text: string, opener?: HTMLElement | null) {
       const room = key(place);
+      const noticeId = ++id;
+      const field = opener ? new WeakRef(opener) : undefined;
+      const dismiss = () => {
+        conversations.set(
+          room,
+          (conversations.get(room) ?? []).filter(
+            (notice) => notice.id !== noticeId,
+          ),
+        );
+        for (const notify of listeners) notify();
+        const target = field?.deref();
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      };
       conversations.set(room, [
         ...(conversations.get(room) ?? []),
-        { id: ++id, at: Date.now(), text },
+        {
+          id: noticeId,
+          at: Date.now(),
+          text,
+          ...(opener !== undefined && { dismiss }),
+        },
       ]);
       for (const notify of listeners) notify();
     },
@@ -131,6 +154,20 @@ export function PrivateSystemMessage({
           <strong>{system}</strong>
           <time dateTime={new Date(notice.at).toISOString()}>{time}</time>
           <small>{visibility}</small>
+          {notice.dismiss && (
+            <button
+              type="button"
+              className="private-notice-dismiss"
+              aria-label={
+                locale === "ru"
+                  ? "Убрать ответ /leave"
+                  : "Dismiss /leave response"
+              }
+              onClick={notice.dismiss}
+            >
+              ×
+            </button>
+          )}
         </header>
         <PublishedPostBody
           message={notice.text}

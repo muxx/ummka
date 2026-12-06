@@ -10,13 +10,14 @@ const draft = {
 };
 test("local WebApp commands keep their arguments in the client", async () => {
   const account = { submitDraftCommand: vi.fn(), saveDraft: vi.fn() };
-  for (const name of ["shortcuts", "leave", "settings", "marketplace"]) {
+  for (const name of ["shortcuts", "settings", "marketplace"]) {
     expect(
       await submitVisibleCommand(
         account,
         location,
         { ...draft, message: `/${name} private arguments` },
         new AbortController().signal,
+        vi.fn(),
         vi.fn(),
         vi.fn(),
       ),
@@ -43,6 +44,7 @@ test("routes only the complete search trigger and keeps case and spacing in its 
       new AbortController().signal,
       vi.fn(),
       open,
+      vi.fn(),
     );
   await expect(run("/SeArCh  from:Ada отчёт")).resolves.toEqual({
     kind: "search",
@@ -84,6 +86,7 @@ test.each(["changed", "aborted", "not opened"] as const)(
         if (reason !== "not opened") opened();
         return reason !== "not opened";
       },
+      vi.fn(),
     );
     expect(account.saveDraft).not.toHaveBeenCalled();
     expect(account.submitDraftCommand).not.toHaveBeenCalled();
@@ -113,6 +116,7 @@ test.each([location, { ...location, rootId: "r".repeat(26) }])(
         controller.signal,
         unauthorized,
         vi.fn(),
+        vi.fn(),
       ),
     ).toEqual({ kind: "command", answer });
     expect(account.submitDraftCommand).toHaveBeenCalledExactlyOnceWith(
@@ -126,6 +130,7 @@ test.each([location, { ...location, rootId: "r".repeat(26) }])(
       controller.signal,
       unauthorized,
       vi.fn(),
+      vi.fn(),
     );
     expect(unauthorized).toHaveBeenCalledOnce();
     await expect(
@@ -136,8 +141,47 @@ test.each([location, { ...location, rootId: "r".repeat(26) }])(
         controller.signal,
         unauthorized,
         vi.fn(),
+        vi.fn(),
       ),
     ).rejects.toThrow();
     expect(account.submitDraftCommand).toHaveBeenCalledTimes(2);
   },
 );
+
+test("the complete /leave trigger runs locally for this draft and never posts its arguments", async () => {
+  const account = {
+    submitDraftCommand: vi.fn().mockResolvedValue({ kind: "superseded" }),
+    saveDraft: vi.fn(),
+  };
+  const leave = vi.fn();
+  const scope = { ...location, rootId: "r".repeat(26) };
+  const controller = new AbortController();
+  const input = { ...draft, message: "/LeAvE ignored" };
+  expect(
+    await submitVisibleCommand(
+      account,
+      scope,
+      input,
+      controller.signal,
+      vi.fn(),
+      vi.fn(),
+      leave,
+    ),
+  ).toEqual({ kind: "leave" });
+  expect(leave).toHaveBeenCalledExactlyOnceWith(
+    { channelId: scope.channelId, rootId: scope.rootId },
+    input,
+    controller.signal,
+  );
+  expect(account.submitDraftCommand).not.toHaveBeenCalled();
+  await submitVisibleCommand(
+    account,
+    scope,
+    { ...draft, message: "/leave-all" },
+    controller.signal,
+    vi.fn(),
+    vi.fn(),
+    leave,
+  );
+  expect(account.submitDraftCommand).toHaveBeenCalledOnce();
+});

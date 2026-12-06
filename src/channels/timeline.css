@@ -582,13 +582,28 @@
 }
 
 .private-system-message {
+  background: var(--thread-root-wash);
   color: var(--muted);
+}
+.private-system-message > svg {
+  grid-area: 1 / 1;
+  color: var(--accent);
 }
 .private-system-message header {
   flex-wrap: wrap;
 }
 .private-system-message header small {
   white-space: nowrap;
+}
+.private-notice-dismiss {
+  margin-inline-start: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 24px;
+  min-height: 24px;
 }
 .private-system-message .published-post {
   color: var(--text);

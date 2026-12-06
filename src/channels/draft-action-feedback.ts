@@ -5,7 +5,7 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 type Command = Awaited<ReturnType<WorkspaceConnection["submitDraftCommand"]>>;
 type Reaction = Awaited<ReturnType<typeof submitChannelReaction>>;
 export type ActionFeedback =
-  | { kind: "search" }
+  | { kind: "search" | "leave" }
   | { kind: "command"; answer: Command; delivered?: true }
   | { kind: "changedPendingCommand"; action: "edit" | "clear" }
   | { kind: "reaction"; answer: Reaction; emoji: string }
@@ -34,6 +34,7 @@ export function draftActionFeedback(
 ): string {
   const ru = lang === "ru";
   switch (action.kind) {
+    case "leave":
     case "search":
       return "";
     case "changedPendingCommand":

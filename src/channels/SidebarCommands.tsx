@@ -8,12 +8,7 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import { PromptDialog } from "../controls/WindowDialog.tsx";
 import { threadBulkWaitMs } from "../mattermost/account-followed-threads.ts";
-import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
-import {
-  type ChannelMembership,
-  ChannelMembershipChanged,
-} from "../mattermost/own-channel-membership.ts";
 import { conversationLimits } from "../mattermost/sidebar-display-settings.ts";
 import {
   channelUnreadCounts,
@@ -21,7 +16,9 @@ import {
 } from "../mattermost/sidebar-rows.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { bulkReadCopy } from "./BulkReadConfirmation.tsx";
+import { channelLeaveAction } from "./channel-leave-action.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
+import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { copyToClipboard } from "./post-action-scope.ts";
 import {
   SidebarActionIcon,
@@ -93,7 +90,7 @@ export function SidebarCommands({
   const [name, setName] = useState(category?.displayName ?? "");
   if (!online && page === "readAll") setPage(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
-  const confirming = page === "leave" || page === "readAll";
+  const confirming = page === "readAll";
   const safeAction = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!confirming) return;
@@ -148,97 +145,6 @@ export function SidebarCommands({
       },
       write: (signal) =>
         connection.updateSidebarCategory(team.id, category.id, change, signal),
-    });
-  }
-  function leaveChannel() {
-    if (!channel) return;
-    const id = channel.id;
-    let local: LocalPending | undefined;
-    let departed = false;
-    let confirmedAbsent = false;
-    save({
-      target: "team",
-      keys: ["leave:" + id],
-      departure: { channelId: id, confirmed: () => confirmedAbsent },
-      preview: (data) => ({
-        ...data,
-        channels: data.channels.filter((row) => row.id !== id),
-      }),
-      async write(signal) {
-        const result = await connection.changeOwnMembership(
-          { kind: "channel", id, teamId: team.id },
-          "leave",
-          signal,
-        );
-        if (result.kind === "unauthorized")
-          context.sessionIssue("unauthorized");
-        if (result.kind === "refused" || result.kind === "unauthorized")
-          return false;
-        confirmedAbsent =
-          result.kind === "applied" || result.kind === "localPending";
-        departed = result.kind === "applied" && !("local" in result);
-        if (result.kind === "localPending") local = result;
-        return true;
-      },
-      async verify(signal, { catalog, report, language }, publish) {
-        const membership = await connection.readOwnChannelMembership(
-          team.id,
-          id,
-          signal,
-        );
-        signal.throwIfAborted();
-        async function publishMembership(observed: ChannelMembership) {
-          if (observed === "absent" && !confirmedAbsent) {
-            confirmedAbsent = true;
-            publish();
-          }
-          if (local) {
-            const receipt = local;
-            if (observed === "absent") {
-              try {
-                const result = await receipt.retryLocal();
-                if (result.kind === "localPending") return false;
-                departed = result.kind === "applied";
-              } catch (error) {
-                local = undefined; // retryLocal releases terminal receipts.
-                throw error;
-              }
-            }
-            await receipt.release();
-            local = undefined;
-          }
-          if (observed === "member" || !departed) {
-            if (
-              !(await connection.reconcileChannelMembership(
-                team.id,
-                id,
-                observed,
-                signal,
-              ))
-            )
-              return false;
-            departed = observed === "absent";
-          }
-          if (
-            !(await catalog.refresh(signal, undefined, {
-              channelId: id,
-              state: observed,
-            }))
-          )
-            return false;
-          return observed === "member"
-            ? () => report(sidebarCategoryCopy[language].membershipActive)
-            : true;
-        }
-        try {
-          return await publishMembership(membership);
-        } catch (error) {
-          if (!(error instanceof ChannelMembershipChanged)) throw error;
-          // The signed catalog saw a change since the preceding membership read.
-          // Reconcile it before issuing a new sidebar ticket.
-          return publishMembership(error.observed);
-        }
-      },
     });
   }
   const direct = category?.kind === "direct_messages";
@@ -381,25 +287,41 @@ export function SidebarCommands({
       />
     );
   }
+  if (page === "leave" && channel) {
+    return (
+      <LeaveChannelPrompt
+        language={menu.language}
+        privateChannel={channel.kind === "P"}
+        pending={pendingLeave}
+        offline={blocked}
+        cancel={returnToMenu}
+        confirm={() =>
+          pendingLeave
+            ? check(pendingLeave)
+            : save(
+                channelLeaveAction(
+                  connection,
+                  team.id,
+                  channel.id,
+                  context.sessionIssue,
+                ),
+              )
+        }
+      />
+    );
+  }
   if (confirming) {
-    const leaving = page === "leave";
-    const privateChannel = channel?.kind === "P";
-    const title = leaving
-      ? privateChannel
-        ? text.privateLeaveTitle
-        : text.leaveTitle
-      : text.readAllTitle;
-    const pending = leaving ? pendingLeave : pendingRead;
+    const pending = pendingRead;
     return (
       <PromptDialog
         ref={dialog}
-        presentation={leaving ? "alert" : "task"}
+        presentation={"task"}
         className="directory-join-dialog archive-channel-dialog"
         aria-labelledby={menu.id + "-title"}
         aria-describedby={menu.id + "-detail"}
         heading={
           <>
-            {isAndroid && !leaving && (
+            {isAndroid && (
               <button
                 type="button"
                 className="directory-join-close"
@@ -409,12 +331,11 @@ export function SidebarCommands({
                 <SidebarActionIcon name="back" />
               </button>
             )}
-            <h2 id={menu.id + "-title"}>{title}</h2>
+            <h2 id={menu.id + "-title"}>{text.readAllTitle}</h2>
           </>
         }
         close={
-          isAndroid &&
-          !leaving && (
+          isAndroid && (
             <button
               type="button"
               className="directory-join-close"
@@ -437,26 +358,19 @@ export function SidebarCommands({
         action={
           <button
             type="button"
-            className={leaving && !pending ? "archive-action" : undefined}
             disabled={
               blocked ||
-              (!leaving && !pending && readBlocked) ||
+              (!pending && readBlocked) ||
               Boolean(pending && pending.phase !== "retry")
             }
-            onClick={() =>
-              pending ? check(pending) : leaving ? leaveChannel() : markRead()
-            }
+            onClick={() => (pending ? check(pending) : markRead())}
           >
-            {pending ? text.check : leaving ? text.leave : text.confirmRead}
+            {pending ? text.check : text.confirmRead}
           </button>
         }
       >
         <p id={menu.id + "-detail"} className="archive-channel-note">
-          {leaving
-            ? privateChannel
-              ? text.privateLeave
-              : text.publicLeave
-            : menu.title}
+          {menu.title}
         </p>
       </PromptDialog>
     );

@@ -227,6 +227,7 @@ function mount(
     writable?: boolean;
     directDesign?: boolean;
     privateChannel?: boolean;
+    leaveRule?: "town-square" | "guest" | "group";
     privateReplies?: ReturnType<typeof privateSystem.privateMessages>;
     type?: string;
     second?: boolean;
@@ -268,12 +269,15 @@ function mount(
       channel: {
         id,
         name:
-          options.directDesign && id === design
-            ? [userId, foreign].sort().join("__")
-            : options.direct && id === general
-              ? [userId, "v".repeat(26)].join("__")
-              : name,
+          options.leaveRule === "town-square" && id === general
+            ? "town-square"
+            : options.directDesign && id === design
+              ? [userId, foreign].sort().join("__")
+              : options.direct && id === general
+                ? [userId, "v".repeat(26)].join("__")
+                : name,
         displayName: name,
+        groupConstrained: options.leaveRule === "group",
         totalMsgCountRoot: options.unreadCategory ? 3 : undefined,
         type:
           options.directDesign && id === design
@@ -490,7 +494,12 @@ function mount(
       previous: { kind: "initial" },
     }),
     readSavedTeamRoles: vi.fn().mockResolvedValue({
-      systemRoles: options.directoryPermissions ? "writer" : "",
+      systemRoles:
+        options.leaveRule === "guest"
+          ? "system_guest"
+          : options.directoryPermissions
+            ? "writer"
+            : "",
       definitions: [
         {
           name: "writer",
@@ -511,6 +520,13 @@ function mount(
     needsChannelJoinCheck: () => false,
     watchChannelLeave: createChannelMembershipChanges().watchLeave,
     changeOwnMembership: vi.fn<Connection["changeOwnMembership"]>(),
+    readOwnChannelMembership: vi.fn<Connection["readOwnChannelMembership"]>(),
+    reconcileChannelMembership: vi
+      .fn<Connection["reconcileChannelMembership"]>()
+      .mockResolvedValue(true),
+    closeKnownConversation: vi
+      .fn<Connection["closeKnownConversation"]>()
+      .mockResolvedValue("confirmed"),
     lifetime: lifetime.signal,
     readSavedProfiles: vi.fn().mockResolvedValue({
       profiles: Object.fromEntries(
@@ -17756,4 +17772,192 @@ test("the full-screen drawer covers update actions and a running install locks t
   await act(async () =>
     handoff.resolve(isAndroid ? "installer" : "restarting"),
   );
+});
+
+test("the thread /leave response is personal, dismissible, and returns focus to its editor", async () => {
+  const personal = privateSystem.privateMessages();
+  const account = mount(true, true, { privateReplies: personal });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const reply = await thread.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(reply, { target: { value: "/leave " } });
+  fireEvent.click(thread.getByRole("button", { name: "Run command" }));
+  const dismiss = await thread.findByRole("button", {
+    name: "Dismiss /leave response",
+  });
+  await waitFor(() => expect((reply as HTMLTextAreaElement).value).toBe(""));
+  expect(personal.read({ channelId: general })).toHaveLength(0);
+  fireEvent.click(dismiss);
+  expect(thread.queryByText("Only visible to you")).toBeNull();
+  expect(document.activeElement).toBe(reply);
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+test.each(["town-square", "guest", "group"] as const)(
+  "the %s restriction consumes /leave in this channel without changing membership",
+  async (leaveRule) => {
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, { privateReplies: personal, leaveRule });
+    const field = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    fireEvent.change(field, { target: { value: "/leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await screen.findByRole("button", { name: "Dismiss /leave response" });
+    expect(personal.read({ channelId: general })[0]?.text).toContain(
+      leaveRule === "town-square" ? "Town Square" : "permission",
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+test.each(["open", "confirm", "cancel", "stale", "switch"] as const)(
+  "channel /leave handles %s through the normal editor",
+  async (mode) => {
+    const account = mount(true, true, { privateChannel: mode !== "open" });
+    account.changeOwnMembership.mockResolvedValue({
+      kind: "refused",
+      refusal: { message: "denied", status: 403, code: "denied" },
+    });
+    const field = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    fireEvent.change(field, { target: { value: "/leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    if (mode !== "open") {
+      const dialog = await screen.findByRole("dialog", {
+        name: "Leave private channel?",
+      });
+      const buttons = within(dialog);
+      expect(document.activeElement).toBe(
+        buttons.getByRole("button", { name: "Cancel" }),
+      );
+      expect(account.changeOwnMembership).not.toHaveBeenCalled();
+      if (mode === "switch") {
+        account.unmount();
+        expect(dialog.isConnected).toBe(false);
+        return;
+      }
+      if (mode === "cancel") {
+        fireEvent.click(buttons.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(dialog.isConnected).toBe(false));
+        expect((field as HTMLTextAreaElement).value).toBe("/leave");
+        return;
+      }
+      if (mode === "stale")
+        account.readDraft.mockResolvedValue({
+          message: "replacement",
+          revision: "new",
+        });
+      fireEvent.click(buttons.getByRole("button", { name: "Leave channel" }));
+      if (mode === "stale") {
+        await waitFor(() =>
+          expect((field as HTMLTextAreaElement).value).toBe("replacement"),
+        );
+        expect(account.changeOwnMembership).not.toHaveBeenCalled();
+        return;
+      }
+    }
+    await waitFor(() =>
+      expect(account.changeOwnMembership).toHaveBeenCalledExactlyOnceWith(
+        { kind: "channel", id: general, teamId: team.id },
+        "leave",
+        expect.any(AbortSignal),
+      ),
+    );
+  },
+);
+
+test.each(["D", "G"] as const)(
+  "/leave hides a %s conversation using its preference and retains the reply draft",
+  async (direct) => {
+    const account = mount(true, true, {
+      direct,
+      directProfile: channelProfile({ id: "v".repeat(26), username: "vera" }),
+    });
+    const read = account.readTeamSidebar.getMockImplementation();
+    expect.assert(read);
+    account.readTeamSidebar.mockImplementation(async (...args) => ({
+      ...(await read(...args)),
+      selection: {
+        kind: "channel",
+        channelId: general,
+        version: "2".repeat(32),
+      },
+    }));
+    await account.saveDraft({
+      channelId: general,
+      rootId: root.id,
+      expectedRevision: null,
+      message: "keep reply",
+    });
+    const field = await screen.findByRole("textbox");
+    fireEvent.change(field, { target: { value: "/leave " } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() =>
+      expect(account.closeKnownConversation).toHaveBeenCalledExactlyOnceWith(
+        team.id,
+        general,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        account.saveDraft.mock.calls.some(
+          ([request]) =>
+            request.channelId === general &&
+            !request.rootId &&
+            request.message === "",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      (await account.readDraft({ channelId: general, rootId: root.id }))
+        .message,
+    ).toBe("keep reply");
+  },
+);
+
+test.each([{ kind: "applied" }, { kind: "unconfirmed" }] as const)(
+  "/leave checks $kind membership without submitting the command a second time",
+  async (receipt) => {
+    const account = mount(true);
+    account.changeOwnMembership.mockResolvedValue(receipt);
+    account.readOwnChannelMembership.mockResolvedValue("absent");
+    const field = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    fireEvent.change(field, { target: { value: "/leave " } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() =>
+      expect(account.readOwnChannelMembership).toHaveBeenCalledWith(
+        team.id,
+        general,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+test("going offline while confirming /leave cancels the prompt and reconnecting does not retry", async () => {
+  const account = mount(true, true, { privateChannel: true });
+  const field = await screen.findByRole("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(field, { target: { value: "/leave" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+  await screen.findByRole("dialog", { name: "Leave private channel?" });
+  await act(async () => account.setOnline(false));
+  expect(
+    screen.queryByRole("dialog", { name: "Leave private channel?" }),
+  ).toBeNull();
+  await act(async () => account.setOnline(true));
+  expect(screen.getByDisplayValue("/leave")).toBeTruthy();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
