@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { mountedStatusIdsFor } from "../mattermost/account-profile-observations.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   isMattermostId,
@@ -369,13 +370,18 @@ export function publishAvatarRevision(
   avatarStores.get(account)?.pictureChanged(identity);
 }
 
-export async function reconcileVisibleAvatars(
+export async function reconcileMountedProfiles(
   account: WorkspaceConnection,
   signal: AbortSignal,
   sessionIssue: (issue: "session" | "unauthorized") => void,
 ) {
-  const ids = avatarStores.get(account)?.visibleIds();
-  if (!ids?.length) return;
+  const ids = [
+    ...new Set([
+      ...(avatarStores.get(account)?.visibleIds() ?? []),
+      ...mountedStatusIdsFor(account.lifetime),
+    ]),
+  ];
+  if (!ids.length) return;
   const authors = authorsFor(account);
   if (authors.isClosed()) return;
   const active = AbortSignal.any([account.lifetime, signal]);

@@ -13,7 +13,10 @@ import {
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { directConversationNavigation } from "./direct-conversation-navigation.ts";
-import { avatarsFor, reconcileVisibleAvatars } from "./profile-avatar-store.ts";
+import {
+  avatarsFor,
+  reconcileMountedProfiles,
+} from "./profile-avatar-store.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { observeVisiblePerson } from "./visible-person-observation.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -388,8 +391,8 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
         new ResponseError(new Response(null, { status: 403 })),
       );
     const source = new AbortController().signal;
-    await reconcileVisibleAvatars(first, source, vi.fn());
-    await reconcileVisibleAvatars(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
     expect(batch).toHaveBeenCalledTimes(2);
     expect(firstView.getSnapshot().value).toEqual(signed(known));
     expect(left.snapshot(known)).toBe("ummka-image://localhost/profile-1");
@@ -398,7 +401,7 @@ test("avatar batches keep confirmed profiles and an exact refusal clears only it
     );
     await peer.refreshVisiblePerson(bot.id);
     batch.mockResolvedValueOnce(wire([]));
-    await reconcileVisibleAvatars(first, source, vi.fn());
+    await reconcileMountedProfiles(first, source, vi.fn());
     expect(firstView.getSnapshot()).toEqual({
       status: "forbidden",
       value: null,

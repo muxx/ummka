@@ -8,7 +8,9 @@ import {
   channelProfile,
 } from "../mattermost/channel-profiles.ts";
 import { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { ProfileAvatar, ProfileAvatars } from "./ProfileAvatar.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { useAccountPostObserver } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
@@ -59,11 +61,16 @@ function Scene({ account }: { account: WorkspaceConnection }) {
       <ProfileAvatar profile={peer}>Channel</ProfileAvatar>
       <ProfileAvatar profile={peer}>Thread</ProfileAvatar>
       <ProfileAvatar profile={offscreen}>Offscreen</ProfileAvatar>
+      <ProfileCardSettings value={{ statusProfiles: authorsFor(account) }}>
+        <CustomStatusName language="en" person={offscreen}>
+          Offscreen author
+        </CustomStatusName>
+      </ProfileCardSettings>
     </ProfileAvatars>
   );
 }
 
-test("signed picture delivery follows the open account and reconciles one batch of visible owners", async () => {
+test("signed profile reconciliation reads an offscreen status with the visible avatars", async () => {
   let resource = 0;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
@@ -135,7 +142,7 @@ test("signed picture delivery follows the open account and reconciles one batch 
     fixture(own.id),
     fixture("s".repeat(26)),
   ]);
-  const { rerender } = render(<Scene account={first.account} />);
+  const { rerender, container } = render(<Scene account={first.account} />);
   expose();
 
   const signal = new AbortController().signal;
@@ -149,6 +156,17 @@ test("signed picture delivery follows the open account and reconciles one batch 
   await send(picture(own.id, 12));
   await send(picture(offscreen.id, 13));
   await send(picture("x".repeat(26), 14));
+  await send({
+    kind: "profileStatus",
+    userId: offscreen.id,
+    updateAt: 10,
+    customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+  });
+  expect(
+    container
+      .querySelector(".custom-user-status-mark")
+      ?.getAttribute("data-tooltip"),
+  ).toBe("On duty");
   expect(first.refreshSavedProfiles).not.toHaveBeenCalled();
   expect(authorsFor(first.account).knows(peer.id)).toBe(false);
   expect(first.prepareProfileImage.mock.calls.map(([key]) => key)).toEqual([
@@ -173,17 +191,27 @@ test("signed picture delivery follows the open account and reconciles one batch 
           lastPictureUpdate: -15,
           updateAt: 15,
         },
+        {
+          id: offscreen.id,
+          username: offscreen.username,
+          updateAt: 16,
+          props: { customStatus: "" },
+        },
       ],
     });
   await send({ kind: "reconcile" });
   expect(first.refreshSavedProfiles).toHaveBeenCalledExactlyOnceWith(
-    { ids: expect.arrayContaining([own.id, peer.id]), usernames: [] },
+    {
+      ids: expect.arrayContaining([own.id, peer.id, offscreen.id]),
+      usernames: [],
+    },
     expect.any(AbortSignal),
   );
-  expect(first.refreshSavedProfiles.mock.calls[0][0].ids).toHaveLength(2);
+  expect(first.refreshSavedProfiles.mock.calls[0][0].ids).toHaveLength(3);
   expect(signedProfiles).toHaveBeenCalledOnce();
   expect(first.prepareProfileImage).toHaveBeenCalledTimes(2);
   expect(first.prepareProfileImage.mock.calls[0][1]?.aborted).toBe(true);
+  expect(container.querySelector(".custom-user-status-mark")).toBeNull();
 
   rerender(<Scene account={second.account} />);
   expose();

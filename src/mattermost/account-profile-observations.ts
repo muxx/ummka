@@ -12,6 +12,10 @@ const accounts = new WeakMap<
   ReturnType<typeof createWarmAuthorProfiles>
 >();
 
+export function mountedStatusIdsFor(lifetime: AbortSignal) {
+  return accounts.get(lifetime)?.mountedStatusIds() ?? [];
+}
+
 export function accountProfilesFor(lifetime: AbortSignal) {
   let authors = accounts.get(lifetime);
   if (!authors) {
@@ -463,6 +467,7 @@ export function createWarmAuthorProfiles() {
         }
       };
     },
+    mountedStatusIds: () => statusViews.keys(),
     beginPeopleRead() {
       const reader = new Set<string>();
       if (!closed) peopleReads.add(reader);

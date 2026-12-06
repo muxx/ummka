@@ -25,7 +25,7 @@ import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   publishAvatarRevision,
-  reconcileVisibleAvatars,
+  reconcileMountedProfiles,
 } from "./profile-avatar-store.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -208,7 +208,7 @@ export function useAccountPostObserver(
           applyWorkspace(notice, delivery),
           ids
             ? readCatalogs(ids, signal)
-            : reconcileVisibleAvatars(current, signal, sessionIssue),
+            : reconcileMountedProfiles(current, signal, sessionIssue),
         ]);
         signal.throwIfAborted();
       });
