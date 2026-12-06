@@ -55,19 +55,15 @@
   white-space: nowrap;
 }
 
-.timeline-post-body header[data-custom-status] {
-  flex-wrap: nowrap;
-}
-
-.timeline-post-body header[data-custom-status] time,
-.timeline-post-body header[data-custom-status] small {
-  flex: none;
+.timeline-post-body header[data-custom-status] .timeline-pin,
+.timeline-post-body header[data-custom-status] .timeline-edited {
+  white-space: nowrap;
 }
 
 .timeline-post-body strong[data-custom-status] {
   display: inline-flex;
   align-items: center;
-  min-width: 0;
+  min-width: calc(2ch + 1.125rem + 4px);
 }
 
 .timeline-post-body strong[data-custom-status] > button {

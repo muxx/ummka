@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { releaseErrorBody } from "../mattermost/account-directory-error.ts";
 import {
   type NameFormat,
   teammateName,
@@ -105,13 +107,12 @@ function Permalink({
         profile: author,
         author: author ? teammateName(author, nameFormat) : "",
       });
-      if (
-        remote &&
-        (!author ||
-          (statusProfiles && !statusProfiles.hasStatusObservation(author.id)))
-      ) {
-        const request = connection.readVisibleProfiles(query, owner.signal);
-        const profiles = await (author ? request.catch(() => []) : request);
+      if (!remote || (author && !statusProfiles)) return;
+      try {
+        const profiles = await connection.readVisibleProfiles(
+          query,
+          owner.signal,
+        );
         const found = profiles.find((row) => row.id === post.userId);
         if (found && current())
           setQuoted({
@@ -119,6 +120,9 @@ function Permalink({
             profile: found,
             author: teammateName(found, nameFormat),
           });
+      } catch (error) {
+        if (error instanceof ResponseError) await releaseErrorBody(error);
+        if (!author) throw error;
       }
     }
     async function read(remote: boolean, warm = false) {

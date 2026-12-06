@@ -489,14 +489,6 @@ export function createWarmAuthorProfiles() {
         },
       };
     },
-    hasStatusObservation(id: string) {
-      const entry = rows.get(id);
-      return (
-        listedPeople.has(id) ||
-        statusChanges.has(id) ||
-        Boolean(entry?.profile && entry.source !== "saved")
-      );
-    },
     statusFor(person: StatusPerson) {
       const entry = rows.get(person.id);
       const confirmed = entry?.profile;

@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -108,7 +109,7 @@ function renderQuote(
   return open;
 }
 
-test("a permalink keeps its saved author visible while it reads that author's status", async () => {
+test("a permalink keeps its saved author visible and refreshes the status after reconciliation", async () => {
   const statusProfiles = createWarmAuthorProfiles();
   const saved = channelProfile({
     id: source.userId,
@@ -119,6 +120,10 @@ test("a permalink keeps its saved author visible while it reads that author's st
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let clear = false;
+  let sourceChanged: Parameters<
+    WorkspaceConnection["subscribeToChannelHistory"]
+  >[3];
   const readVisibleProfiles = vi.fn(async () => {
     const read = statusProfiles.beginPeopleRead();
     await hold;
@@ -126,8 +131,10 @@ test("a permalink keeps its saved author visible while it reads that author's st
       {
         id: saved.id,
         customStatus: {
-          updateAt: 2,
-          status: { emoji: "eye", text: "On duty", expiresAt: null },
+          updateAt: clear ? 3 : 2,
+          status: clear
+            ? null
+            : { emoji: "eye", text: "On duty", expiresAt: null },
         },
       },
     ]);
@@ -141,7 +148,15 @@ test("a permalink keeps its saved author visible while it reads that author's st
         .fn()
         .mockResolvedValue({ profiles: { [saved.id]: saved } }),
       readVisibleProfiles,
-      subscribeToChannelHistory: vi.fn(() => () => {}),
+      subscribeToChannelHistory: (
+        _channel,
+        _change,
+        _previews,
+        onSourceChanged,
+      ) => {
+        sourceChanged = onSourceChanged;
+        return () => {};
+      },
     },
     statusProfiles,
   );
@@ -157,7 +172,42 @@ test("a permalink keeps its saved author visible while it reads that author's st
     ).toBe("On duty"),
   );
   expect(screen.getByText("Private release")).toBeTruthy();
+  clear = true;
+  await act(async () => sourceChanged?.({ kind: "reconcile" }));
+  expect(readVisibleProfiles).toHaveBeenCalledTimes(2);
+  expect(quote.querySelector(".custom-user-status-mark")).toBeNull();
+  expect(screen.getByText("Private release")).toBeTruthy();
 });
+
+test.each([true, false])(
+  "a permalink releases a failed profile response with saved author %s",
+  async (hasSavedAuthor) => {
+    const saved = channelProfile({
+      id: source.userId,
+      username: "vera",
+      updateAt: 1,
+    });
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ cancel }), {
+      status: 503,
+    });
+    renderQuote(
+      {
+        readPermalinkPost: vi.fn().mockResolvedValue(source),
+        readSavedProfiles: vi.fn().mockResolvedValue({
+          profiles: hasSavedAuthor ? { [saved.id]: saved } : {},
+        }),
+        readVisibleProfiles: vi
+          .fn()
+          .mockRejectedValue(new ResponseError(response, "Unavailable")),
+        subscribeToChannelHistory: vi.fn(() => () => {}),
+      },
+      createWarmAuthorProfiles(),
+    );
+    await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    expect(Boolean(screen.queryByText("Private release"))).toBe(hasSavedAuthor);
+  },
+);
 
 test.each([
   { title: "Integration release", text: "Secondary text" },

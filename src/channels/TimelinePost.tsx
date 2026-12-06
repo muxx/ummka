@@ -428,6 +428,44 @@ export function TimelinePost({
         />
       )
     );
+  const headerIdentity = (
+    <>
+      {!system && (
+        <strong
+          ref={retainSource && !continuation ? rememberAuthor : undefined}
+          tabIndex={retainSource && !continuation ? -1 : undefined}
+          className={continuation ? "timeline-continuation-author" : undefined}
+          data-custom-status={customStatus ? "" : undefined}
+          aria-description={
+            !openProfile ? customStatus?.description : undefined
+          }
+        >
+          {openProfile ? (
+            <button
+              type="button"
+              className="timeline-author-profile"
+              aria-haspopup="dialog"
+              aria-description={customStatus?.description}
+              ref={rememberAuthor}
+              onClick={(event) => openProfile(event.currentTarget)}
+            >
+              {customStatus ? <bdi>{name}</bdi> : name}
+            </button>
+          ) : customStatus ? (
+            <bdi>{name}</bdi>
+          ) : (
+            name
+          )}
+          <CustomStatusMark status={customStatus} />
+        </strong>
+      )}
+      {authorCard}
+      {!system && person?.isBot && !continuation && (
+        <span className="timeline-bot">{text.bot}</span>
+      )}
+      {!eventPost && timestamp}
+    </>
+  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
@@ -497,42 +535,11 @@ export function TimelinePost({
       )}
       <div className="timeline-post-body">
         <header data-custom-status={customStatus ? "" : undefined}>
-          {!system && (
-            <strong
-              ref={retainSource && !continuation ? rememberAuthor : undefined}
-              tabIndex={retainSource && !continuation ? -1 : undefined}
-              className={
-                continuation ? "timeline-continuation-author" : undefined
-              }
-              data-custom-status={customStatus ? "" : undefined}
-              aria-description={
-                !openProfile ? customStatus?.description : undefined
-              }
-            >
-              {openProfile ? (
-                <button
-                  type="button"
-                  className="timeline-author-profile"
-                  aria-haspopup="dialog"
-                  aria-description={customStatus?.description}
-                  ref={rememberAuthor}
-                  onClick={(event) => openProfile(event.currentTarget)}
-                >
-                  {customStatus ? <bdi>{name}</bdi> : name}
-                </button>
-              ) : customStatus ? (
-                <bdi>{name}</bdi>
-              ) : (
-                name
-              )}
-              <CustomStatusMark status={customStatus} />
-            </strong>
+          {!system && !continuation && !post.outgoing ? (
+            <span className="timeline-author-line">{headerIdentity}</span>
+          ) : (
+            headerIdentity
           )}
-          {authorCard}
-          {!system && person?.isBot && !continuation && (
-            <span className="timeline-bot">{text.bot}</span>
-          )}
-          {!eventPost && timestamp}
           {post.editAt > 0 && (
             <small className="timeline-edited">
               {showHistory && own && !post.outgoing ? (
