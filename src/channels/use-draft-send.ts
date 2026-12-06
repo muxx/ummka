@@ -214,7 +214,7 @@ export function useDraftSend(
   function present(feedback: ActionFeedback) {
     if (feedback.kind === "command") {
       const answer = feedback.answer;
-      setFeedback(feedback);
+      if (answer.kind !== "attemptNotSaved") setFeedback(feedback);
       if (
         answer.kind === "unconfirmed" ||
         (answer.kind === "conflict" && answer.draft.commandPending)
@@ -233,10 +233,13 @@ export function useDraftSend(
     }
     const text = draftActionFeedback(feedback, language);
     if (text) {
+      const answer = feedback.kind === "command" ? feedback.answer : undefined;
       const attempt =
-        feedback.kind === "command" && feedback.answer.kind === "answered"
-          ? feedback.answer.attemptRevision
-          : undefined;
+        answer?.kind === "answered"
+          ? answer.attemptRevision
+          : answer?.kind === "attemptNotSaved"
+            ? answer.revision
+            : undefined;
       personal?.add(editor.location, text, true, attempt);
       announce?.(text);
     }

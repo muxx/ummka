@@ -20,10 +20,16 @@ export async function executeSavedCommand(
   if (!isMattermostId(location.teamId))
     throw new TypeError("Invalid Mattermost team.");
   if (navigator.onLine === false) return { kind: "offline" } as const;
-  const claim = await transition(
-    { ...location, revision },
-    intent === "repeatAfterConfirmation" ? "restart" : "start",
-  );
+  let claim: DraftSave;
+  try {
+    claim = await transition(
+      { ...location, revision },
+      intent === "repeatAfterConfirmation" ? "restart" : "start",
+    );
+  } catch (error) {
+    if (error !== "history_storage_unavailable") throw error;
+    return { kind: "attemptNotSaved", revision } as const;
+  }
   if (claim.kind === "conflict")
     return { kind: "conflict", draft: claim.draft } as const;
   if (!claim.draft.revision || !claim.draft.commandPending)

@@ -2570,3 +2570,27 @@ test.each(["Edit text", "Clear field"])(
     expect(props.sendContext.performOther).not.toHaveBeenCalled();
   },
 );
+
+test("pending retry confirmation survives moving between the latest and historical timelines", async () => {
+  const { connection, rows } = storage();
+  rows.set("A/", {
+    message: "/me test",
+    revision: "pending",
+    commandPending: true,
+  });
+  const props = {
+    ...inputs(connection),
+    online: true,
+    language: "en" as const,
+  };
+  const view = render(<DraftComposer {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
+  for (const historical of [true, false]) {
+    view.rerender(<DraftComposer {...props} historical={historical} />);
+    expect(document.activeElement).toBe(
+      await screen.findByRole("button", { name: "Run anyway" }),
+    );
+    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+  }
+  expect(props.sendContext.resolveAttempt).not.toHaveBeenCalled();
+});

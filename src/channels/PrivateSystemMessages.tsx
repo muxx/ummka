@@ -124,14 +124,17 @@ export function HistoricalPrivateMessage({
   if (atEnd || !latest) return null;
   const fresh = latest.id > seen.current ? latest : undefined;
   const active = messages.find((notice) => notice.controls != null);
-  const visible = messages.filter(
-    (notice) =>
+  const visible = messages.filter((notice) => {
+    // The live feed already owns these controls, including while scrolled up.
+    if (liveFeed && notice.controls != null) return false;
+    return (
       notice === fresh ||
-      notice === active ||
+      (!liveFeed && notice === active) ||
       (notice.attemptRevision !== undefined &&
         (notice.attemptRevision === fresh?.attemptRevision ||
-          notice.attemptRevision === active?.attemptRevision)),
-  );
+          (!liveFeed && notice.attemptRevision === active?.attemptRevision)))
+    );
+  });
   return visible.length ? (
     <div className="historical-private-message">
       {visible.map((notice) => (

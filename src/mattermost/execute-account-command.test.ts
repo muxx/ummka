@@ -314,3 +314,17 @@ test("offline submission and malformed team IDs never reserve the text", async (
   expect(change).not.toHaveBeenCalled();
   expect(visits).toHaveLength(0);
 });
+
+test.each(["firstAttempt", "repeatAfterConfirmation"] as const)(
+  "a failed draft claim prevents dispatch of %s",
+  async (intent) => {
+    const { client, visits } = fixture(() => Response.json(response));
+    const change = vi
+      .fn<Parameters<typeof executeSavedCommand>[1]>()
+      .mockRejectedValue("history_storage_unavailable");
+    await expect(
+      executeSavedCommand(client, change, target, "saved", intent),
+    ).resolves.toEqual({ kind: "attemptNotSaved", revision: "saved" });
+    expect(visits).toHaveLength(0);
+  },
+);

@@ -130,6 +130,8 @@ function commandText(answer: Command, lang: EntryLanguage): string {
     ? "Сервер мог выполнить команду. Проверьте результат перед повтором."
     : "The command may have run. Check its result before trying again.";
   switch (answer.kind) {
+    case "attemptNotSaved":
+      return draftCopy[lang].saveFailed;
     case "offline":
       return ru
         ? "Для выполнения команды нужна связь."

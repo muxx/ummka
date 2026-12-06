@@ -90,3 +90,37 @@ test("a private table stays readable without a published post address", () => {
   const table = within(view.container).getByRole("table");
   expect(within(table).getByRole("cell", { name: "Quiet" })).toBeTruthy();
 });
+
+test("scrolling within the live timeline leaves a single copy of each action", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  const pane = document.createElement("div");
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 300 },
+    clientHeight: { value: 100 },
+  });
+  pane.scrollTop = 200;
+  const liveFeed = { current: { getScrollPane: () => pane } };
+  const view = render(
+    <PrivateMessages value={account}>
+      <Days place={place} />
+      <HistoricalPrivateMessage place={place} locale="en" liveFeed={liveFeed} />
+    </PrivateMessages>,
+  );
+  const result = within(view.container);
+  act(() => {
+    account
+      .add(place, "", false, "pending")
+      .update("Pending action", <button type="button">Confirm retry</button>);
+  });
+  const confirm = result.getByRole("button", { name: "Confirm retry" });
+  confirm.focus();
+  for (const top of [0, 200]) {
+    act(() => {
+      pane.scrollTop = top;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(result.getByRole("button", { name: "Confirm retry" })).toBe(confirm);
+    expect(document.activeElement).toBe(confirm);
+  }
+});

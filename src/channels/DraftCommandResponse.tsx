@@ -43,6 +43,8 @@ export function DraftCommandResponse(props: Props) {
   const [row, setRow] = useState<ReturnType<
     ReturnType<typeof privateMessages>["add"]
   > | null>(null);
+  const [confirming, setConfirming] = useState<typeof row>(null);
+  const asking = row !== null && confirming === row;
   useLayoutEffect(() => {
     handlers.current = props;
   });
@@ -58,6 +60,7 @@ export function DraftCommandResponse(props: Props) {
     return () => {
       notice.remove();
       setRow(null);
+      setConfirming(null);
     };
   }, [personal, place, revision, pending]);
   useLayoutEffect(() => {
@@ -72,7 +75,12 @@ export function DraftCommandResponse(props: Props) {
           interrupted={interrupted}
           online={online}
           busy={busy}
-          act={(action) => handlers.current.resolve(action, revision)}
+          asking={asking}
+          setAsking={(next) => setConfirming(next ? row : null)}
+          act={(action) => {
+            setConfirming(null);
+            handlers.current.resolve(action, revision);
+          }}
         />,
       );
     } else {
@@ -90,6 +98,7 @@ export function DraftCommandResponse(props: Props) {
     }
   }, [
     row,
+    asking,
     revision,
     pending,
     known,
