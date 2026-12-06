@@ -403,7 +403,7 @@ export function SelectionReply({
         strokeLinejoin="round"
         aria-hidden="true"
       >
-        <path d="M4 6h6v6a5 5 0 0 1-5 5m-1-5h6M14 6h6v6a5 5 0 0 1-5 5m-1-5h6" />
+        <path d="m9 5-6 6 6 6M3 11h10a7 7 0 0 1 7 7v1" />
       </svg>
       Reply
     </button>,
