@@ -15511,6 +15511,7 @@ test.each(["network", "missing", "read"] as const)(
 test.each([
   "warm inbox",
   "offline channel",
+  "restored history",
   "reconnect after error",
   "retry after error",
 ] as const)(
@@ -15627,6 +15628,30 @@ test.each([
         unreadMentions: 0,
       }),
     );
+    if (entry === "restored history") {
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      );
+      await act(async () =>
+        account.notifyChannelHistoryChanged(
+          post.channelId,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          [{ kind: "body", postId: post.id }],
+        ),
+      );
+      expect(pane.queryByText(post.message)).toBeNull();
+      account.readThreadPage.mockClear();
+      await act(async () =>
+        account.notifyChannelHistoryChanged(post.channelId, undefined, [
+          { ...post, kind: "save", rootId: null, messageSource: null },
+        ]),
+      );
+      await pane.findByText(post.message);
+      await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    }
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     expect(
       pane.queryByRole("separator", { name: "Unread replies" }),

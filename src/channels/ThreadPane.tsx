@@ -461,9 +461,7 @@ export function ThreadPane(props: Props) {
         }
         waitingForMark={Boolean(opening?.observeBeforeOpen && read.pending)}
         openingBoundary={
-          opening?.observeBeforeOpen && !session.restoredRoot
-            ? read.lastViewedAt
-            : undefined
+          opening?.observeBeforeOpen ? read.lastViewedAt : undefined
         }
         retryObservation={read.retryObservation}
         commandAction={read.action}
