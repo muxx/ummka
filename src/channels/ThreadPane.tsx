@@ -278,7 +278,10 @@ export function ThreadPane(props: Props) {
         : undefined;
     setOpening({
       retained,
-      lastViewedAt: retained ? read.lastViewedAt : undefined,
+      lastViewedAt:
+        retained && !retained.replies.resumeFromMark
+          ? read.lastViewedAt
+          : undefined,
     });
   }, [
     opening,
@@ -416,7 +419,9 @@ export function ThreadPane(props: Props) {
     props.reading?.inbox &&
       !removedRoot &&
       (session.restoredRoot ||
-        (!prepared && !session.retained && !post.rootId)),
+        (!prepared &&
+          !post.rootId &&
+          (!session.retained || session.retained.replies.resumeFromMark))),
   );
   const personalUnread = collapsedThreads
     ? read.visit &&

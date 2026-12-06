@@ -15564,6 +15564,20 @@ test.each([
             replies: latest,
             next: { id: replies[1].id, createAt: replies[1].createAt },
           };
+        if (entry === "parked recovery before mark" && direction === "up")
+          return {
+            ...page,
+            root: { ...post, rootId: "", messageSource: undefined },
+            replies: [
+              {
+                ...replies[0],
+                id: "z".repeat(26),
+                createAt: 199,
+                message: "Already read reply",
+              },
+            ],
+            next: null,
+          };
         await unreadPage.promise;
         return {
           ...page,
@@ -15613,7 +15627,7 @@ test.each([
       await screen.findByRole("complementary", { name: "Thread" });
       account.setOnline(true);
     }
-    const pane = within(
+    let pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
     await waitFor(() =>
@@ -15692,6 +15706,32 @@ test.each([
           expect(account.readThreadPage).toHaveBeenCalledTimes(2),
         );
       await restoreHistory();
+    }
+    if (entry === "parked recovery before mark") {
+      await pane.findByText("Already read reply");
+      handleEscape();
+      fireEvent.click(screen.getByRole("button", { name: "General" }));
+      const nextMark =
+        deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
+      account.readFollowedThreadState.mockReturnValue(nextMark.promise);
+      account.readThreadPage.mockClear();
+      fireEvent.click(threads());
+      fireEvent.click(await row());
+      pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await pane.findByText("Reply number 61");
+      expect(pane.getByText("Already read reply")).toBeTruthy();
+      expect(account.readThreadPage).not.toHaveBeenCalled();
+      await act(async () =>
+        nextMark.resolve({
+          id: post.id,
+          following: true,
+          lastViewedAt: 200,
+          unreadReplies: 61,
+          unreadMentions: 0,
+        }),
+      );
     }
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     expect(

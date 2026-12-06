@@ -87,6 +87,7 @@ type RetainedEdge = {
   cursor?: Cursor;
 };
 export type RetainedThreadReplies = {
+  resumeFromMark?: true;
   root: LocalPost;
   replies: readonly LocalPost[];
   isFollowing?: boolean;
@@ -180,8 +181,10 @@ export function openThreadReplyWindow(
   removedRoot?: RemovedThreadRoot,
 ) {
   const { channelId, rootId, collapsedThreads } = scope;
-  const retained = saved && "up" in saved ? saved : undefined;
+  const parked = saved && "up" in saved ? saved : undefined;
+  const retained = parked?.resumeFromMark ? undefined : parked;
   const restored = saved && "awaitingBody" in saved ? saved : undefined;
+  const hasRestoredBodies = Boolean(restored || parked?.resumeFromMark);
   let unread = start && "lastViewedAt" in start ? { ...start } : undefined;
   const focused = start && "id" in start ? start : undefined;
   if (
@@ -192,8 +195,8 @@ export function openThreadReplyWindow(
       (removedRoot.id !== rootId ||
         removedRoot.channelId !== channelId ||
         !isMattermostTime(removedRoot.createAt, 1))) ||
-    (retained &&
-      (retained.root.id !== rootId || retained.root.channelId !== channelId)) ||
+    (saved &&
+      (saved.root.id !== rootId || saved.root.channelId !== channelId)) ||
     (unread && !validBoundary(unread)) ||
     (focused &&
       (focused.channelId !== channelId ||
@@ -230,8 +233,8 @@ export function openThreadReplyWindow(
         edges?.down.status ??
         (opensAtEnd ? "end" : "ready"),
     },
-    ...(retained && { isFollowing: retained.isFollowing }),
-    ...(retained?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
+    ...(parked && { isFollowing: parked.isFollowing }),
+    ...(parked?.savedAuthorsPrepared && { savedAuthorsPrepared: true }),
   };
   const seen = new Set(state.replies.map(({ id }) => id));
   const awaitingBody = new Set(restored?.awaitingBody);
@@ -251,7 +254,7 @@ export function openThreadReplyWindow(
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
       storedReactions.set(row.id, BigInt(row.reactionObservation));
-  const cardsByPost = new Map(retained?.cardRevisions);
+  const cardsByPost = new Map(parked?.cardRevisions);
   const deleted = new Set<string>();
   const withheld = new Set<string>();
   const confirmedBelowCutoff = new Set<string>();
@@ -528,7 +531,7 @@ export function openThreadReplyWindow(
           ? received.find(({ id }) => !seen.has(id))
           : undefined;
       let replies: LocalPost[];
-      if (restored || received.some((row) => seen.has(row.id))) {
+      if (hasRestoredBodies || received.some((row) => seen.has(row.id))) {
         // Restored bodies can fall beyond either page. Imported timestamps can also change.
         const latest = new Map(state.replies.map((row) => [row.id, row]));
         for (const row of received) {
@@ -985,7 +988,7 @@ export function openThreadReplyWindow(
         lifetime.signal.aborted ||
         state.unavailable ||
         !state.root ||
-        (!retained && !readReplies)
+        (!parked && !readReplies && !(restored && state.replies.length))
       )
         return null;
       const { root, replies, isFollowing } = state;
@@ -1001,6 +1004,19 @@ export function openThreadReplyWindow(
       );
       const end = start + retainedReplyLimit;
       const kept = replies.slice(start, end);
+      const oldest = kept[0];
+      const newest = kept.at(-1);
+      // A restored body may lie beyond a page still in flight. Preserve the
+      // visible slice, but only resume its cursors when both edges cover it.
+      const resumeFromMark =
+        hasRestoredBodies &&
+        (!readReplies ||
+          (state.up.status !== "end" &&
+            (!cursors.up ||
+              (oldest && compareReplies(oldest, cursors.up) < 0))) ||
+          (state.down.status !== "end" &&
+            (!cursors.down ||
+              (newest && compareReplies(newest, cursors.down) > 0))));
       const cardRevisions = new Map<string, CardRevision>();
       for (const { id } of [root, ...kept]) {
         const revision = cardsByPost.get(id);
@@ -1009,6 +1025,7 @@ export function openThreadReplyWindow(
       return {
         root,
         replies: kept,
+        ...(resumeFromMark && { resumeFromMark: true }),
         isFollowing,
         savedAuthorsPrepared: state.savedAuthorsPrepared,
         up:
@@ -1045,7 +1062,7 @@ export function openThreadReplyWindow(
       );
       // Restored replies can be visible beyond the contiguous signed page.
       if (
-        restored &&
+        hasRestoredBodies &&
         boundary.lastViewedAt < Number.MAX_SAFE_INTEGER &&
         (!readForwardPage ||
           (first && cursors.down && compareReplies(first, cursors.down) > 0))
