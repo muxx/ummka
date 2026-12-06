@@ -17878,10 +17878,20 @@ test.each(["town-square", "guest", "group"] as const)(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
-test.each(["open", "confirm", "cancel", "stale", "switch"] as const)(
+test.each([
+  "open",
+  "confirm",
+  "cancel",
+  "stale",
+  "read failed",
+  "switch",
+] as const)(
   "channel /leave handles %s through the normal editor",
   async (mode) => {
-    const account = mount(true, true, { privateChannel: mode !== "open" });
+    const account = mount(true, true, {
+      privateChannel: mode !== "open",
+      privateReplies: privateSystem.privateMessages(),
+    });
     account.changeOwnMembership.mockResolvedValue({
       kind: "refused",
       refusal: { message: "denied", status: 403, code: "denied" },
@@ -17916,7 +17926,19 @@ test.each(["open", "confirm", "cancel", "stale", "switch"] as const)(
           message: "replacement",
           revision: "new",
         });
+      if (mode === "read failed")
+        account.readDraft.mockRejectedValueOnce("history_storage_unavailable");
       fireEvent.click(buttons.getByRole("button", { name: "Leave channel" }));
+      if (mode === "read failed") {
+        await screen.findByRole("article", { name: /Only visible to you/ });
+        expect(
+          screen.getAllByText("Couldn’t read the saved draft on this device.")
+            .length,
+        ).toBeGreaterThan(0);
+        expect(account.changeOwnMembership).not.toHaveBeenCalled();
+        expect((field as HTMLTextAreaElement).value).toBe("/leave");
+        return;
+      }
       if (mode === "stale") {
         await waitFor(() =>
           expect((field as HTMLTextAreaElement).value).toBe("replacement"),

@@ -57,6 +57,36 @@ function page(...posts: LocalChannelWindow["posts"]): LocalChannelWindow {
   return { posts, older: end, newer: end, firstInaccessiblePostTime: 0 };
 }
 
+test("moving a focused retry cancellation to older channel history keeps focus on cancel", () => {
+  const personal = privateMessages();
+  const live = page(post("visible", 1));
+  const show = (history: LocalChannelWindow) => (
+    <PrivateMessages value={personal}>
+      <ChannelTimeline {...base} page={history} />
+    </PrivateMessages>
+  );
+  const view = render(show(live));
+  const pane = screen.getByRole("region", { name: "Channel messages" });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 300 },
+    clientHeight: { value: 300 },
+  });
+  act(() => {
+    personal.add({ channelId: base.channelId }, "", false, "attempt").update(
+      "Retry?",
+      <>
+        <button type="button">Run anyway</button>
+        <button type="button">Cancel</button>
+      </>,
+    );
+  });
+  within(pane).getByRole("button", { name: "Cancel" }).focus();
+  view.rerender(show({ ...live, newer: { kind: "more", postId: "newer" } }));
+  const moved = screen.getByRole("button", { name: "Cancel" });
+  expect(moved.closest(".historical-private-message")).toBeTruthy();
+  expect(document.activeElement).toBe(moved);
+});
+
 test("a private response stays beside the channel composer until the reader returns to the end", () => {
   const personal = privateMessages();
   render(

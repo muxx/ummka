@@ -187,7 +187,12 @@ export function PrivateSystemMessage({
     if (!node) return;
     const label = (button: HTMLElement) =>
       button.getAttribute("aria-label") ?? button.textContent;
-    if (focus.button && document.activeElement === document.body) {
+    if (
+      focus.button &&
+      (document.activeElement === document.body ||
+        document.activeElement ===
+          node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
+    ) {
       Array.from(node.querySelectorAll("button"))
         .find((button) => label(button) === focus.button)
         ?.focus({ preventScroll: true });
@@ -195,8 +200,13 @@ export function PrivateSystemMessage({
     delete focus.button;
     return () => {
       const button = document.activeElement;
-      if (button instanceof HTMLButtonElement && node.contains(button))
+      if (button instanceof HTMLButtonElement && node.contains(button)) {
         focus.button = label(button) ?? undefined;
+        // Transfer focus during this commit only, including the channel scroller's fallback.
+        queueMicrotask(() => {
+          delete focus.button;
+        });
+      }
     };
   }, [focus]);
   const system = locale === "ru" ? "Система" : "System";

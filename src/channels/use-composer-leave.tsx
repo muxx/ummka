@@ -6,6 +6,7 @@ import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelLeaveAction } from "./channel-leave-action.ts";
+import { draftCopy } from "./draft-copy.ts";
 import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import type { useCloseConversations } from "./use-close-conversations.ts";
@@ -176,8 +177,12 @@ export function useComposerLeave(
     try {
       await beforeWrite();
     } catch (error) {
-      if (error instanceof WriteSuperseded) return;
-      throw error;
+      if (signal.aborted || error instanceof WriteSuperseded) return;
+      const issue = workspaceFailure(error, "storage");
+      if (issue === "session" || issue === "unauthorized")
+        workspace.sessionIssue(issue);
+      else note(draftCopy[language].draftReadFailed);
+      return;
     }
     const settled = (accepted: boolean, reason?: string | null) => {
       if (!accepted) {
