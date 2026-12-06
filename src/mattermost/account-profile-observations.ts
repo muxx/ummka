@@ -474,10 +474,15 @@ export function createWarmAuthorProfiles() {
       if (!closed) peopleReads.add(reader);
       return {
         confirm(people: Iterable<StatusPerson>) {
-          if (!peopleReads.has(reader)) return;
+          if (!peopleReads.has(reader)) return [];
+          const requiresGrant: string[] = [];
           let updated = false;
           for (const { id, customStatus } of people) {
-            if (reader.has(id) || rows.get(id)?.profile === null) continue;
+            if (reader.has(id)) continue;
+            if (rows.get(id)?.profile === null) {
+              if (customStatus) requiresGrant.push(id);
+              continue;
+            }
             if (customStatus)
               updated = recordStatus(id, customStatus, false) || updated;
             listedPeople.delete(id);
@@ -488,6 +493,7 @@ export function createWarmAuthorProfiles() {
             listedPeople.delete(first);
           }
           if (updated) changed();
+          return requiresGrant;
         },
         stop() {
           if (peopleReads.delete(reader))

@@ -36,6 +36,7 @@ import {
 } from "./account-delivery.ts";
 import {
   atDirectoryStep,
+  directoryProblem,
   releaseErrorBody,
 } from "./account-directory-error.ts";
 import {
@@ -1339,10 +1340,11 @@ export async function openAccountRestConnection(
     const observation = accountProfilesFor(
       accountLifetime.signal,
     ).beginPeopleRead();
+    const requiresGrant = new Set<string>();
     const confirm = (rows: readonly StatusPerson[]) => {
       signal?.throwIfAborted();
       accountLifetime.signal.throwIfAborted();
-      observation.confirm(rows);
+      for (const id of observation.confirm(rows)) requiresGrant.add(id);
       // These decoded rows can stay mounted after a visibility change.
       // The account observation remains the authority for their status.
       for (const row of rows) delete row.customStatus;
@@ -1350,6 +1352,21 @@ export async function openAccountRestConnection(
     try {
       const result = await read(confirm);
       confirm(people(result));
+      if (requiresGrant.size) {
+        const active = accountSignal(signal);
+        try {
+          await reconcileReadScopes(
+            active,
+            [...requiresGrant].map((id) =>
+              readAccountRecipient({ kind: "user-id", id }, active),
+            ),
+          );
+          active.throwIfAborted();
+        } catch (error) {
+          active.throwIfAborted();
+          if (typeof directoryProblem(error) === "string") throw error;
+        }
+      }
       return result;
     } finally {
       observation.stop();

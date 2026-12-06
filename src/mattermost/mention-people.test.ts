@@ -720,3 +720,64 @@ test("a people read held across a denial cannot republish its status after a gra
     await account.close();
   }
 });
+
+test("a fresh autocomplete result rechecks status visibility after a refusal", async () => {
+  const person = {
+    id: inside,
+    username: "vera",
+    update_at: 11,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  };
+  let visible = false;
+  const exact = vi.fn();
+  fixture(({ pathname }) => {
+    if (pathname.endsWith(`/users/${inside}`)) {
+      exact();
+      return visible ? { body: person } : { status: 403 };
+    }
+    return { body: { users: [person], out_of_channel: [] } };
+  });
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed profile fixture");
+  let order = 11;
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "begin_channel_profile_load") return ++order;
+    if (op === "store_channel_profiles") {
+      const { load, profiles } = args as {
+        load: number;
+        profiles: ReturnType<typeof channelProfile>[];
+      };
+      return {
+        observation: String(load),
+        profiles: profiles.map((profile) => ({
+          ...profile,
+          nameObservation: String(load),
+        })),
+        visibility: {
+          [inside]: {
+            grantedThrough: profiles.length ? String(load) : "0",
+            deniedThrough: "12",
+          },
+        },
+      };
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  try {
+    await expect(
+      account.readConversationRecipient({ kind: "user-id", id: inside }),
+    ).resolves.toBeNull();
+    expect(profiles.refused(inside)).toBe(true);
+
+    visible = true;
+    const result = await account.readMentionPeople(team, channel, "ve");
+    expect(exact).toHaveBeenCalledTimes(2);
+    expect(result.users[0].customStatus).toBeUndefined();
+    expect(profiles.refused(inside)).toBe(false);
+    expect(profiles.statusFor(result.users[0])?.text).toBe("On duty");
+  } finally {
+    await account.close();
+  }
+});
