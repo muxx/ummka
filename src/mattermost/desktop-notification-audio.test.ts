@@ -6,7 +6,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("plays one selected MP3 for accepted silent banners across accounts every three seconds", async () => {
+test("plays one selected MP3 across accounts every three seconds", async () => {
   const play = vi.fn(async () => {});
   const urls: string[] = [];
   vi.stubGlobal(
@@ -23,19 +23,11 @@ test("plays one selected MP3 for accepted silent banners across accounts every t
   );
   const now = vi.spyOn(performance, "now").mockReturnValue(0);
   const audio = desktopNotificationAudio();
-  const post = vi.fn(async (_sound?: string) => true);
-  const allowed = async () => true;
-  await audio("bing", true, post, allowed);
+  audio.play("bing");
   now.mockReturnValue(2999);
-  await audio("hello", true, post, allowed);
+  audio.play("hello");
   now.mockReturnValue(3000);
-  await audio("crackle", true, post, allowed);
-  expect(post.mock.calls.map(([sound]) => sound)).toEqual([
-    undefined,
-    undefined,
-    undefined,
-  ]);
-  expect(post).toHaveBeenCalledTimes(3);
+  audio.play("crackle");
   expect(urls).toEqual([
     "/sounds/notifications/bing.mp3",
     "/sounds/notifications/crackle.mp3",
@@ -43,46 +35,24 @@ test("plays one selected MP3 for accepted silent banners across accounts every t
   expect(play).toHaveBeenCalledTimes(2);
 });
 
-test("delegates to the OS without Focus access and respects silent, rejected and withdrawn banners", async () => {
+test("system sound shares the interval and a rejected submission releases it", async () => {
   const audio = desktopNotificationAudio();
   const post = vi.fn(async (_sound?: string) => true);
-  const allowed = vi.fn(async () => false);
-  await audio(undefined, true, post, allowed);
-  await audio("starling", true, post, allowed);
+  await audio.submit(undefined, post);
+  await audio.submit("starling", post);
   post.mockResolvedValueOnce(false);
-  expect(await audio("bing", true, post, allowed)).toBe(false);
-  expect(await audio("bing", true, post, allowed)).toBe(true);
-  await audio("ripple", false, post, allowed);
-  await audio("hello", true, post, allowed);
+  expect(await audio.submit("bing", post)).toBe(false);
+  expect(await audio.submit("ripple", post)).toBe(true);
+  await audio.submit("hello", post);
+  const player = vi.fn();
+  vi.stubGlobal("Audio", player);
+  audio.play("hello");
+  expect(player).not.toHaveBeenCalled();
   expect(post.mock.calls.map(([sound]) => sound)).toEqual([
     undefined,
     undefined,
-    undefined,
-    undefined,
+    "bing",
     "ripple",
     undefined,
   ]);
-  expect(allowed).toHaveBeenCalledOnce();
-});
-
-test("an unconfirmed banner does not prevent another account's accepted banner from sounding", async () => {
-  const play = vi.fn(async () => {});
-  vi.stubGlobal(
-    "Audio",
-    class {
-      play = play;
-    },
-  );
-  const audio = desktopNotificationAudio();
-  let accept!: (accepted: boolean) => void;
-  const first = new Promise<boolean>((resolve) => {
-    accept = resolve;
-  });
-  const allowed = async () => true;
-  const pending = audio("bing", true, () => first, allowed);
-  await audio("hello", true, async () => true, allowed);
-  expect(play).toHaveBeenCalledOnce();
-  accept(true);
-  await pending;
-  expect(play).toHaveBeenCalledOnce();
 });

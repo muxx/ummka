@@ -11,37 +11,33 @@ export function desktopNotificationAudio() {
   const available = () =>
     !submittingSystemSound && performance.now() >= nextSoundAt;
 
-  return async (
-    sound: string | undefined,
-    playInApp: boolean,
-    submit: (systemSound?: string) => Promise<boolean>,
-    mayStillPlay: () => Promise<boolean>,
-  ): Promise<boolean> => {
-    const melody = notificationSounds.find(
-      (name) => name.toLowerCase() === sound,
-    );
-    if (!melody || !available()) return submit();
+  const melodyFor = (sound: string | undefined) =>
+    notificationSounds.find((name) => name.toLowerCase() === sound);
 
-    if (playInApp) {
-      const accepted = await submit();
-      if (accepted && available() && (await mayStillPlay()) && available()) {
-        // Another account may have played while we were checking permission.
-        nextSoundAt = performance.now() + 3000;
-        void player
-          .play(melody)
-          .catch(() => console.warn("Could not play the notification sound"));
-      }
-      return accepted;
-    }
+  function play(sound: string | undefined) {
+    const melody = melodyFor(sound);
+    if (!melody || !available()) return;
+    nextSoundAt = performance.now() + 3000;
+    void player
+      .play(melody)
+      .catch(() => console.warn("Could not play the notification sound"));
+  }
 
+  async function submit(
+    systemSound: string | undefined,
+    post: (sound?: string) => Promise<boolean>,
+  ) {
+    if (!melodyFor(systemSound) || !available()) return post();
     // The OS plays during submission. Reserve the interval across accounts.
     submittingSystemSound = true;
     try {
-      const accepted = await submit(sound);
+      const accepted = await post(systemSound);
       if (accepted) nextSoundAt = performance.now() + 3000;
       return accepted;
     } finally {
       submittingSystemSound = false;
     }
-  };
+  }
+
+  return { play, submit };
 }

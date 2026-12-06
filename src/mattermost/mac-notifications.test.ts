@@ -812,6 +812,108 @@ test("a read during native submission clears the old card, then a confirmed visi
   listener.closed(login.serverUrl, login.userId, false);
 });
 
+test.each(["submission", "second Focus check"])(
+  "a bulk read during %s withdraws the accepted reply before its sound",
+  async (pauseAt) => {
+    let release!: () => void;
+    const holding = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocked = vi.fn();
+    const clear = vi.fn();
+    const play = vi.fn();
+    vi.stubGlobal(
+      "Audio",
+      class {
+        play = play;
+      },
+    );
+    let focusChecks = 0;
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_posts") return [] as never;
+      if (name === "mac_has_other_login") return false as never;
+      if (name === "clear_mac_notifications") clear(args);
+      if (
+        (name === "mac_can_play_notification_audio" &&
+          ++focusChecks === 2 &&
+          pauseAt === "second Focus check") ||
+        (name === "post_mac_notification" && pauseAt === "submission")
+      ) {
+        blocked();
+        await holding;
+      }
+      return true as never;
+    });
+    const post = {
+      kind: "created",
+      channelId: "c",
+      rootId: "root",
+      postId: "reply",
+      audience: { mentioned: true, following: false },
+      notification: {},
+    } as const;
+    const lifetime = new AbortController().signal;
+    let lastViewedAt = 0;
+    const connection = {
+      rid: 1,
+      lifetime,
+      subscribeDesktopReads: () => () => {},
+      prepareDesktopPost: async () => ({
+        ...post,
+        deliveryTeamId: "t",
+        title: "Reply",
+        clearOnReadAt: 100,
+        sound: "bing",
+      }),
+      readDesktopThreadMode: async () => true,
+      readDesktopUnread: async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      }),
+      readFollowedThreadState: async () => ({ lastViewedAt }),
+    };
+    const login = {
+      serverUrl: "https://read.test",
+      userId: "u",
+      connection,
+    } as unknown as AccountEventSource;
+    const { listener } = macNotifications("en");
+    listener.opened(login);
+    try {
+      listener.notice(login, { kind: "posts", changes: [post] }, lifetime);
+      await vi.waitFor(() => expect(blocked).toHaveBeenCalledOnce());
+      lastViewedAt = 200;
+      listener.notice(
+        login,
+        {
+          kind: "ownReadChange",
+          scope: "teamThreads",
+          teamId: "t",
+          timestamp: 200,
+        },
+        lifetime,
+      );
+      release();
+      await vi.waitFor(() =>
+        expect(clear).toHaveBeenCalledWith({
+          filter: {
+            server: login.serverUrl,
+            user: "u",
+            post: "reply",
+            through: 100,
+          },
+        }),
+      );
+      expect(play).not.toHaveBeenCalled();
+    } finally {
+      release();
+      listener.closed(login.serverUrl, login.userId, false);
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
   vi.useFakeTimers();
   try {

@@ -288,6 +288,7 @@ function observeAccount(
           reason: content,
         };
       let checked = 0;
+      let playInApp = false;
       let delivered: Receipt | "verify-read";
       do {
         if (needsReadMode(content)) {
@@ -304,7 +305,6 @@ function observeAccount(
         }
         signal.throwIfAborted();
         let title: string;
-        let playInApp = false;
         delivered = await updateCenter<Receipt | "verify-read">(
           async () => {
             if (signal.aborted || cleared(content, post.cleared))
@@ -326,19 +326,13 @@ function observeAccount(
                     ? "thread_is_open"
                     : "channel_is_open",
               };
-            const accepted = await audio(
-              content.sound,
-              playInApp,
+            const accepted = await audio.submit(
+              playInApp ? undefined : content.sound,
               (sound) =>
                 invoke<boolean>("post_mac_notification", {
                   rid: account.connection.rid,
                   notice: { ...content, title, sound },
                 }),
-              async () =>
-                (await macCanPlayAudio()) &&
-                !signal.aborted &&
-                !cleared(content, post.cleared) &&
-                (content.force || !reading(content)),
             );
             acceptedByCenter = accepted;
             if (accepted && signal.aborted) {
@@ -361,14 +355,27 @@ function observeAccount(
           },
         );
       } while (delivered === "verify-read");
-      // Explicit withdrawals already queued their native removal behind the submission.
-      if (
-        delivered.status === "success" &&
-        !signal.aborted &&
-        post.bulkReads !== checked &&
-        (await readAfterBulk(content, post, checked))
-      ) {
-        dismiss({ post: change.postId, through: content.clearOnReadAt });
+      // Check server reads outside the recipient's native write queue.
+      while (delivered.status === "success" && !signal.aborted) {
+        const revision = post.bulkReads;
+        if (
+          checked !== revision &&
+          (await readAfterBulk(content, post, checked))
+        ) {
+          dismiss({ post: change.postId, through: content.clearOnReadAt });
+          break;
+        }
+        checked = revision;
+        const allowed = playInApp && (await macCanPlayAudio());
+        if (checked !== post.bulkReads) continue;
+        if (
+          allowed &&
+          !signal.aborted &&
+          !cleared(content, post.cleared) &&
+          (content.force || !reading(content))
+        )
+          audio.play(content.sound);
+        break;
       }
       return delivered;
     } catch (error) {
