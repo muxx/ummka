@@ -514,6 +514,128 @@ test("opens a standalone file from search and returns to its name without fetchi
   expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
 });
 
+test.each(["search", "channel"])(
+  "%s file previews step in list order and keep the open file visible until its neighbor is ready",
+  async (source) => {
+    const { account } = fixture();
+    provideCachedPdf(account);
+    const files = [
+      { id: bookmark, name: "notes.md" },
+      { id: firstFile, name: "first.pdf" },
+      { id: secondFile, name: "bundle.zip" },
+      { id: "x".repeat(26), name: "last.pdf" },
+    ].map((file) => ({ ...file, channelId: design, postId: root.id }));
+    account.readFileSearchPage.mockResolvedValue({
+      items: files,
+      isEnd: true,
+      firstInaccessibleFileTime: 0,
+    });
+    let ready!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    Object.assign(account, { readMessageDocument: async () => "# Notes" });
+    account.readChannelFile.mockImplementation(async (_, id) => {
+      if (id === firstFile) await pending;
+      const file = files.find((item) => item.id === id);
+      if (!file) throw Error("Unexpected preview request");
+      return { file, postId: root.id };
+    });
+    if (source === "search") {
+      const results = await search();
+      fireEvent.click(await results.findByRole("button", { name: "Files" }));
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Channel menu, Design" }),
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "Channel files" }));
+    }
+    const filename =
+      source === "search" ? "notes.md" : "Open attachment notes.md";
+    fireEvent.click(await screen.findByRole("button", { name: filename }));
+    const first = await screen.findByRole("dialog", { name: "notes.md" });
+    expect(
+      within(first).queryByRole("button", { name: "Previous file" }),
+    ).toBeNull();
+    fireEvent.click(within(first).getByRole("button", { name: "Next file" }));
+    await waitFor(() =>
+      expect(account.readChannelFile).toHaveBeenCalledWith(
+        design,
+        firstFile,
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(screen.getAllByRole("dialog")).toEqual([first]);
+    await act(async () => ready());
+    const next = await screen.findByRole("dialog", { name: "first.pdf" });
+    expect(screen.getAllByRole("dialog")).toEqual([next]);
+    expect(
+      within(next).queryByRole("button", { name: "Next file" }),
+    ).toBeNull();
+    fireEvent.click(
+      within(next).getByRole("button", { name: "Previous file" }),
+    );
+    const previous = await screen.findByRole("dialog", { name: "notes.md" });
+    fireEvent.click(within(previous).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(account.readChannelFile.mock.calls.map(([, id]) => id)).toEqual([
+      bookmark,
+      firstFile,
+      bookmark,
+    ]);
+    expect(account.readFileSearchPage).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("a stale search result cannot trigger a download when stepping to its preview", async () => {
+  const { account } = fixture();
+  provideCachedPdf(account);
+  const save = vi.fn();
+  Object.assign(account, { saveMessageFile: save });
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  fireEvent.click(await results.findByRole("button", { name: "bookmark.pdf" }));
+  const current = await screen.findByRole("dialog", { name: "bookmark.pdf" });
+  account.readChannelFile.mockResolvedValueOnce({
+    file: { id: firstFile, name: "bundle.zip" },
+    postId: root.id,
+  });
+  fireEvent.click(within(current).getByRole("button", { name: "Next file" }));
+  await results.findByRole("alert");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+  expect(
+    results
+      .getByRole("button", { name: "first.pdf" })
+      .closest("li")
+      ?.contains(document.activeElement),
+  ).toBe(true);
+});
+
+test("closing the visible file cancels the pending step and a late reply cannot reopen it", async () => {
+  const { account } = fixture();
+  provideCachedPdf(account);
+  const results = await search();
+  fireEvent.click(await results.findByRole("button", { name: "Files" }));
+  fireEvent.click(await results.findByRole("button", { name: "bookmark.pdf" }));
+  const current = await screen.findByRole("dialog", { name: "bookmark.pdf" });
+  let ready!: () => void;
+  account.readChannelFile.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    return { file: { id: firstFile, name: "first.pdf" }, postId: root.id };
+  });
+  fireEvent.click(within(current).getByRole("button", { name: "Next file" }));
+  await waitFor(() => expect(account.readChannelFile).toHaveBeenCalledTimes(2));
+  const signal = account.readChannelFile.mock.lastCall?.[2];
+  fireEvent.click(within(current).getByRole("button", { name: "Close" }));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => ready());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("opening the channel picker cancels a late search file preview and leaves focus in the picker", async () => {
   const { account } = fixture();
   const read = account.readChannelFile.getMockImplementation();
