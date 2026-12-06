@@ -77,3 +77,16 @@ test.each([undefined, "thread"])(
     expect(result.queryByText("Images expanded")).toBeNull();
   },
 );
+
+test("a private table stays readable without a published post address", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  account.add(place, "| Option | Value |\n| --- | --- |\n| Output | Quiet |");
+  const view = render(
+    <PrivateMessages value={account}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  const table = within(view.container).getByRole("table");
+  expect(within(table).getByRole("cell", { name: "Quiet" })).toBeTruthy();
+});

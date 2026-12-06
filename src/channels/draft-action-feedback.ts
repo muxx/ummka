@@ -1,4 +1,5 @@
 import type { EntryLanguage } from "../entry/language.ts";
+import { draftCopy } from "./draft-copy.ts";
 import type { submitChannelReaction } from "./submit-channel-reaction.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -6,7 +7,7 @@ type Command = Awaited<ReturnType<WorkspaceConnection["submitDraftCommand"]>>;
 type Reaction = Awaited<ReturnType<typeof submitChannelReaction>>;
 export type ActionFeedback =
   | { kind: "search" | "leave" }
-  | { kind: "command"; answer: Command; delivered?: true }
+  | { kind: "command"; answer: Command }
   | { kind: "changedPendingCommand"; action: "edit" | "clear" }
   | { kind: "reaction"; answer: Reaction; emoji: string }
   | { kind: "localCommand"; trigger: string }
@@ -38,8 +39,7 @@ export function draftActionFeedback(
     case "search":
       return "";
     case "changedPendingCommand":
-      if (action.action === "clear")
-        return ru ? "Поле очищено." : "Draft cleared.";
+      if (action.action === "clear") return "";
       return ru
         ? "Текст можно править. Следующая отправка выполнит команду заново."
         : "You can edit the text. Sending it will run the command again.";
@@ -146,15 +146,11 @@ function commandText(answer: Command, lang: EntryLanguage): string {
       switch (answer.result.kind) {
         case "executed":
           return answer.result.response.responseType === "ephemeral" &&
-            answer.result.response.text
+            answer.result.response.text?.trim()
             ? answer.result.response.text
-            : ru
-              ? "Команда выполнена."
-              : "Command completed.";
+            : "";
         case "unknownCommand":
-          return ru
-            ? "На сервере нет такой команды."
-            : "The server doesn’t recognize this command.";
+          return draftCopy[lang].unknownCommand;
         case "unauthorized":
           return ru
             ? "Войдите снова, чтобы выполнить команду."

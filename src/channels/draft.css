@@ -9,9 +9,7 @@
 .draft-wrap:has(> .composer-typing:first-child) {
   padding-block-start: var(--drawer-typing-padding, 0px);
 }
-.draft-wrap:has(> .composer-typing:not(.composer-typing--above)):not(
-  :has(> .draft-pending)
-) {
+.draft-wrap:has(> .composer-typing:not(.composer-typing--above)) {
   padding-block-end: 4px;
 }
 .draft-box,
@@ -241,7 +239,7 @@
 }
 .draft-pending {
   margin: 0;
-  padding: 4px 12px 8px;
+  padding: 0;
   min-width: 0;
   border: 0;
   color: var(--text);
@@ -278,37 +276,19 @@
     min-height: 44px;
   }
 }
-.draft-feedback {
-  min-width: 0;
-  padding: 6px 12px;
-  color: var(--text);
-  background: var(--surface);
-  overflow-wrap: anywhere;
-}
-.draft-feedback p {
-  margin: 4px 0;
-  white-space: pre-wrap;
-}
-.draft-feedback small {
-  color: var(--muted);
-}
-.draft-feedback button {
-  min-height: 36px;
-  padding: 4px 10px;
-  border: 1px solid var(--divider);
-  border-radius: 7px;
-  background: var(--canvas);
-  color: var(--text);
+.private-response-action {
+  min-height: 44px;
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
-.draft-feedback button + button {
-  margin-inline-start: 6px;
-}
-@media (max-width: 400px), (pointer: coarse) {
-  .draft-feedback button {
-    min-height: 44px;
-  }
+.private-response-action:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 .channel-composer > .workspace-notice[role="status"] {

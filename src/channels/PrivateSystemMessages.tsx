@@ -1,5 +1,6 @@
 import {
   createContext,
+  type ReactNode,
   type RefObject,
   useContext,
   useLayoutEffect,
@@ -19,6 +20,7 @@ export type PrivateNotice = {
   at: number;
   text: string;
   dismiss?: () => void;
+  controls?: ReactNode;
 };
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
@@ -32,25 +34,37 @@ export function privateMessages() {
     add(place: DraftLocation, text: string, dismissible = false) {
       const room = key(place);
       const noticeId = ++id;
-      const dismiss = () => {
-        conversations.set(
-          room,
-          (conversations.get(room) ?? []).filter(
-            (notice) => notice.id !== noticeId,
-          ),
-        );
+      const publish = (next: PrivateNotice[]) => {
+        if (next.length) conversations.set(room, next);
+        else conversations.delete(room);
         for (const notify of listeners) notify();
       };
-      conversations.set(room, [
+      const remove = () => {
+        const rows = conversations.get(room);
+        if (rows?.some((notice) => notice.id === noticeId))
+          publish(rows.filter((notice) => notice.id !== noticeId));
+      };
+      publish([
         ...(conversations.get(room) ?? []),
         {
           id: noticeId,
           at: Date.now(),
           text,
-          ...(dismissible && { dismiss }),
+          ...(dismissible && { dismiss: remove }),
         },
       ]);
-      for (const notify of listeners) notify();
+      return {
+        remove,
+        update(text: string, controls: ReactNode) {
+          const rows = conversations.get(room);
+          if (rows?.some((notice) => notice.id === noticeId))
+            publish(
+              rows.map((notice) =>
+                notice.id === noticeId ? { ...notice, text, controls } : notice,
+              ),
+            );
+        },
+      };
     },
     read(place: DraftLocation) {
       return conversations.get(key(place)) ?? empty;
@@ -157,8 +171,8 @@ export function PrivateSystemMessage({
               className="private-notice-dismiss"
               aria-label={
                 locale === "ru"
-                  ? "Убрать ответ /leave"
-                  : "Dismiss /leave response"
+                  ? "Убрать личный ответ"
+                  : "Dismiss private response"
               }
               onClick={(event) => {
                 const pane = event.currentTarget.closest(
@@ -179,11 +193,15 @@ export function PrivateSystemMessage({
             </button>
           )}
         </header>
-        <PublishedPostBody
-          message={notice.text}
-          locale={locale}
-          authorName={system}
-        />
+        {notice.text && (
+          <PublishedPostBody
+            message={notice.text}
+            locale={locale}
+            authorName={system}
+            inlineBlocks
+          />
+        )}
+        {notice.controls}
       </div>
     </article>
   );

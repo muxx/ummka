@@ -1,10 +1,9 @@
 export const draftCopy = {
   en: {
     runningCommand: "Running command…",
+    commandFailed: "Couldn’t confirm the result. Check before trying again.",
     asText: "Send as a message",
-    dismiss: "Dismiss",
-    onlyYou: "Only visible to you",
-    settlementFailed: "Couldn’t update the saved draft on this device.",
+    unknownCommand: "The server doesn’t recognize this command.",
     deletedRoot: "Message deleted",
     send: "Send message",
     command: "Run command",
@@ -36,10 +35,10 @@ export const draftCopy = {
   },
   ru: {
     runningCommand: "Команда выполняется…",
+    commandFailed:
+      "Не удалось подтвердить результат. Проверьте его перед повтором.",
     asText: "Отправить текстом",
-    dismiss: "Убрать ответ",
-    onlyYou: "Видно только вам",
-    settlementFailed: "Не удалось обновить сохранённый черновик на устройстве.",
+    unknownCommand: "На сервере нет такой команды.",
     deletedRoot: "Сообщение удалено",
     send: "Отправить сообщение",
     command: "Выполнить команду",

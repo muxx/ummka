@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { createRef } from "react";
+import { type ComponentProps, createRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
@@ -24,13 +24,45 @@ import {
   ComposerFormattingPreferences,
   observeComposerFormatting,
 } from "./composer-formatting-preferences.ts";
-import { DraftComposer } from "./DraftComposer.tsx";
+import { DraftComposer as ComposerField } from "./DraftComposer.tsx";
+import {
+  PrivateMessages,
+  PrivateSystemMessage,
+  privateMessages,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
 import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
+function DraftComposer(props: ComponentProps<typeof ComposerField>) {
+  const [personal] = useState(privateMessages);
+  return (
+    <PrivateMessages value={personal}>
+      <TestResponses {...props} />
+      <ComposerField {...props} />
+    </PrivateMessages>
+  );
+}
+function TestResponses({
+  channelId,
+  rootId,
+  language,
+}: ComponentProps<typeof ComposerField>) {
+  return (
+    <section aria-label="Conversation messages">
+      {usePrivateMessages({ channelId, rootId }).map((notice) => (
+        <PrivateSystemMessage
+          key={notice.id}
+          notice={notice}
+          locale={language}
+        />
+      ))}
+    </section>
+  );
+}
 function storage(rid = 1) {
   const rows = new Map<string, ComposerDraft>();
   const key = (place: DraftLocation) =>
@@ -910,7 +942,9 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
     expect(input.value).toBe(message);
     expect(rows.get(channelKey + root.id)).toEqual(unchanged);
     await act(async () => accept());
-    await screen.findByText("Added :eyes:.");
+    await within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    ).findByText("Added 👀.");
     await waitFor(() => expect(input.value).toBe(""));
     expect(connection.readPostReactions).toHaveBeenCalledExactlyOnceWith(
       reply.id,
@@ -1904,7 +1938,10 @@ test.each(["saved", "storageUnavailable"] as const)(
     const input = await field();
     expect(input.value).toBe(message);
     fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
-    await screen.findByText("Response from the first attempt");
+    const timeline = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await timeline.findByText("Response from the first attempt");
     rows.set(place, {
       message,
       revision: "second-attempt",
@@ -1912,7 +1949,7 @@ test.each(["saved", "storageUnavailable"] as const)(
     });
     fireEvent(window, new Event("focus"));
     await waitFor(() =>
-      expect(screen.queryByText("Response from the first attempt")).toBeNull(),
+      expect(screen.queryByText(/server answered/i)).toBeNull(),
     );
     expect(input.value).toBe(message);
     expect(input.readOnly).toBe(true);
@@ -2355,5 +2392,81 @@ test("quick reactions get classified before the post limit", async () => {
   fireEvent.click(send);
   await screen.findByText(/Сообщение слишком длинное/);
   expect(send.disabled).toBe(true);
+  expect(connection.submitDraft).not.toHaveBeenCalled();
+});
+
+test.each([
+  { responseType: "", text: "" },
+  { responseType: "ephemeral", text: "  " },
+  { responseType: "in_channel", text: "Done 👍" },
+])(
+  "successful $responseType command leaves the conversation free of synthetic acknowledgements",
+  async (response) => {
+    const { connection, rows } = storage();
+    const props = { ...inputs(connection), online: true };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      const draft = { message: "", revision: "finished" };
+      rows.set("A/", draft);
+      return {
+        kind: "command",
+        answer: {
+          kind: "answered",
+          attemptRevision: "sent",
+          settlement: "saved",
+          draft,
+          result: { kind: "executed", response },
+        },
+      };
+    });
+    render(<DraftComposer {...props} />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deployer example --help" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Выполнить команду" }),
+    );
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(screen.queryAllByRole("article")).toHaveLength(0);
+    expect(
+      screen.queryByText(/Команда выполнена|Command completed/),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /Dismiss|Убрать/ })).toBeNull();
+  },
+);
+
+test("an unknown command in a thread offers plain text only for its rejected revision", async () => {
+  const { connection } = storage();
+  const props = {
+    ...inputs(connection),
+    language: "en" as const,
+    rootId: "thread",
+    online: true,
+  };
+  props.sendContext.route.mockResolvedValue({ kind: "command" });
+  props.sendContext.performOther.mockImplementationOnce(async () => ({
+    kind: "command",
+    answer: {
+      kind: "answered",
+      attemptRevision: "sent",
+      settlement: "saved",
+      draft: await connection.readDraft({ channelId: "A", rootId: "thread" }),
+      result: { kind: "unknownCommand" },
+    },
+  }));
+  render(<DraftComposer {...props} />);
+  const input = await field();
+  fireEvent.change(input, { target: { value: "/missing" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+  const card = await screen.findByRole("article", {
+    name: /Only visible to you/,
+  });
+  const asText = within(card).getByRole("button", {
+    name: "Send as a message",
+  });
+  expect(
+    within(card).getByText("The server doesn’t recognize this command."),
+  ).toBeTruthy();
+  fireEvent.change(input, { target: { value: "/replacement" } });
+  await waitFor(() => expect(asText.isConnected).toBe(false));
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });

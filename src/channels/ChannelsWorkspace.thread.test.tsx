@@ -17798,7 +17798,7 @@ test("the thread /leave response is personal, dismissible, and returns focus to 
   fireEvent.change(reply, { target: { value: "/leave " } });
   fireEvent.click(thread.getByRole("button", { name: "Run command" }));
   await thread.findByRole("button", {
-    name: "Dismiss /leave response",
+    name: "Dismiss private response",
   });
   await waitFor(() => expect((reply as HTMLTextAreaElement).value).toBe(""));
   expect(personal.read({ channelId: general })).toHaveLength(0);
@@ -17821,7 +17821,7 @@ test("the thread /leave response is personal, dismissible, and returns focus to 
     name: "Reply in thread…",
   });
   const dismiss = reopened.getByRole("button", {
-    name: "Dismiss /leave response",
+    name: "Dismiss private response",
   });
   dismiss.focus();
   fireEvent.click(dismiss);
@@ -17839,7 +17839,7 @@ test.each(["town-square", "guest", "group"] as const)(
     });
     fireEvent.change(field, { target: { value: "/leave" } });
     fireEvent.click(screen.getByRole("button", { name: "Run command" }));
-    await screen.findByRole("button", { name: "Dismiss /leave response" });
+    await screen.findByRole("button", { name: "Dismiss private response" });
     expect(personal.read({ channelId: general })[0]?.text).toContain(
       leaveRule === "town-square" ? "Town Square" : "permission",
     );
@@ -17987,7 +17987,7 @@ test.each(["refused", "open after readback"] as const)(
     const field = await screen.findByRole("textbox");
     fireEvent.change(field, { target: { value: "/leave" } });
     fireEvent.click(screen.getByRole("button", { name: "Run command" }));
-    await screen.findByRole("button", { name: "Dismiss /leave response" });
+    await screen.findByRole("button", { name: "Dismiss private response" });
     expect(account.closeKnownConversation).toHaveBeenCalledTimes(1);
     expect(account.readKnownConversationVisibility).toHaveBeenCalledTimes(
       outcome === "refused" ? 0 : 1,

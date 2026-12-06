@@ -6,9 +6,13 @@ import {
   useRef,
   useState,
 } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
 import type { resolveComposerSubmission } from "./composer-submission.ts";
 import type { MentionConfirmation } from "./DraftPostConfirmation.tsx";
-import type { ActionFeedback } from "./draft-action-feedback.ts";
+import {
+  type ActionFeedback,
+  draftActionFeedback,
+} from "./draft-action-feedback.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
@@ -60,9 +64,10 @@ export function useDraftSend(
   online: boolean,
   field: RefObject<HTMLTextAreaElement | null>,
   sessionIssue: (issue: "unauthorized") => void,
-  report: (error: unknown) => void,
+  report: (error: unknown, command?: boolean) => void,
   announce?: (message: string) => void,
   maxPostSize?: number,
+  language: EntryLanguage = "en",
 ) {
   const personal = useContext(PrivateMessages);
   const active = useRef<ActiveSend | null>(null);
@@ -149,6 +154,7 @@ export function useDraftSend(
     const signal = ownedSignal(controller);
     const action: ActiveSend = { controller };
     active.current = action;
+    let command = false;
     setBusy(true);
     try {
       const prepared = await editor.prepareSubmission(signal, submitFiles);
@@ -166,6 +172,7 @@ export function useDraftSend(
       if (!prepared.isCurrent() || signal.aborted) return;
       if (route.kind !== "post") {
         if (prepared.revision === null) return;
+        command = true;
         action.awaitingDraftWrite = route.kind === "command";
         setRunningCommand(route.kind === "command");
         const answer = await context.performOther(
@@ -198,28 +205,36 @@ export function useDraftSend(
         setConfirmation(decision.confirmation);
       } else await post(prepared);
     } catch (error) {
-      if (!signal.aborted) report(error);
+      if (!signal.aborted) report(error, command);
     } finally {
       if (!action.confirmPost) finish(controller);
     }
   }
   function present(feedback: ActionFeedback) {
-    if (
-      personal &&
-      feedback.kind === "command" &&
-      feedback.answer.kind === "answered" &&
-      feedback.answer.result.kind === "executed"
-    ) {
-      const response = feedback.answer.result.response;
-      if (response.responseType === "ephemeral" && response.text) {
-        personal.add(editor.location, response.text);
-        announce?.(response.text);
-        if (feedback.answer.settlement === "storageUnavailable")
-          setFeedback({ ...feedback, delivered: true });
+    if (feedback.kind === "command") {
+      const answer = feedback.answer;
+      setFeedback(feedback);
+      if (
+        answer.kind === "unconfirmed" ||
+        (answer.kind === "conflict" && answer.draft.commandPending)
+      ) {
+        announce?.(draftActionFeedback(feedback, language));
+        return;
+      }
+      if (
+        answer.kind === "answered" &&
+        answer.result.kind === "unknownCommand" &&
+        answer.settlement === "saved"
+      ) {
+        announce?.(draftActionFeedback(feedback, language));
         return;
       }
     }
-    setFeedback(feedback);
+    const text = draftActionFeedback(feedback, language);
+    if (text) {
+      personal?.add(editor.location, text, true);
+      announce?.(text);
+    }
   }
   async function resolveAttempt(
     action: PendingCommandAction,
@@ -265,7 +280,7 @@ export function useDraftSend(
       await editor.refresh();
       if (!signal.aborted) focus();
     } catch (error) {
-      if (!signal.aborted) report(error);
+      if (!signal.aborted) report(error, true);
     } finally {
       finish(controller);
     }
