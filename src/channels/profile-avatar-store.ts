@@ -5,6 +5,7 @@ import {
   isMattermostId,
   isMattermostTime,
 } from "../mattermost/model-fields.ts";
+import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -393,13 +394,17 @@ export async function reconcileMountedProfiles(
     await account.readSavedProfiles(query);
     active.throwIfAborted();
     const refreshed = await account.refreshSavedProfiles(query, active);
+    active.throwIfAborted();
     const returned = new Set(refreshed.map(({ id }) => id));
-    for (const id of statusIds) {
-      if (returned.has(id)) continue;
-      active.throwIfAborted();
-      // Only a signed exact refusal establishes a visibility change.
-      await account.readConversationRecipient({ kind: "user-id", id }, active);
-    }
+    // Only a signed exact refusal establishes a visibility change.
+    await reconcileReadScopes(
+      active,
+      statusIds
+        .filter((id) => !returned.has(id))
+        .map((id) =>
+          account.readConversationRecipient({ kind: "user-id", id }, active),
+        ),
+    );
     active.throwIfAborted();
   } catch (error) {
     active.throwIfAborted();

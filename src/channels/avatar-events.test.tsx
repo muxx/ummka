@@ -65,6 +65,9 @@ function Scene({ account }: { account: WorkspaceConnection }) {
         <CustomStatusName language="en" person={offscreen}>
           Offscreen author
         </CustomStatusName>
+        <CustomStatusName language="en" person={peer}>
+          Peer author
+        </CustomStatusName>
       </ProfileCardSettings>
     </ProfileAvatars>
   );
@@ -72,7 +75,7 @@ function Scene({ account }: { account: WorkspaceConnection }) {
 
 test("signed profile reconciliation reads an offscreen status with the visible avatars", async () => {
   let resource = 0;
-  let offscreenGrant = "0";
+  let peerGrant = "0";
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     switch (command) {
       case "open_rest_connection":
@@ -92,15 +95,14 @@ test("signed profile reconciliation reads an offscreen status with the visible a
           profiles: ChannelProfile[];
         };
         const publication = String(load);
-        if (profiles.some(({ id }) => id === offscreen.id))
-          offscreenGrant = publication;
+        if (profiles.some(({ id }) => id === peer.id)) peerGrant = publication;
         if (!profiles.length)
           return {
             observation: publication,
             profiles: [],
             visibility: {
-              [offscreen.id]: {
-                grantedThrough: offscreenGrant,
+              [peer.id]: {
+                grantedThrough: peerGrant,
                 deniedThrough: publication,
               },
             },
@@ -231,9 +233,15 @@ test("signed profile reconciliation reads an offscreen status with the visible a
     updateAt: 17,
     customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
   });
+  await send({
+    kind: "profileStatus",
+    userId: peer.id,
+    updateAt: 17,
+    customStatus: JSON.stringify({ emoji: "house", text: "Away" }),
+  });
   signedProfiles.mockResolvedValue({
     raw: new Response(),
-    value: async () => visibleProfiles,
+    value: async () => visibleProfiles.filter(({ id }) => id !== peer.id),
   });
   const exactProfile = vi
     .spyOn(UsersApi.prototype, "getUserRaw")
@@ -244,14 +252,16 @@ test("signed profile reconciliation reads an offscreen status with the visible a
       new ResponseError(new Response(null, { status: 403 }), "Forbidden"),
     );
   await send({ kind: "reconcile" });
-  expect(container.querySelector(".custom-user-status-mark")).not.toBeNull();
-  await send({ kind: "reconcile" });
   expect(exactProfile.mock.calls.map(([request]) => request)).toEqual([
     { userId: offscreen.id },
-    { userId: offscreen.id },
+    { userId: peer.id },
   ]);
-  expect(authorsFor(first.account).refused(offscreen.id)).toBe(true);
-  expect(container.querySelector(".custom-user-status-mark")).toBeNull();
+  expect(authorsFor(first.account).refused(peer.id)).toBe(true);
+  expect(
+    [...container.querySelectorAll(".custom-user-status-mark")].map((mark) =>
+      mark.getAttribute("data-tooltip"),
+    ),
+  ).toEqual(["On duty"]);
 
   rerender(<Scene account={second.account} />);
   expose();
