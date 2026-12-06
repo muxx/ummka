@@ -154,3 +154,38 @@ test("hides Reply when horizontal code scrolling moves the selection out of its 
   fireEvent.scroll(pre);
   expect(button.hidden).toBe(true);
 });
+test.each(["Escape", "Tab"])(
+  "an open dialog receives %s immediately after a selection",
+  (key) => {
+    mockLayout();
+    render(
+      <>
+        <Pane insert={vi.fn()} />
+        <dialog>
+          <button type="button">Save</button>
+        </dialog>
+      </>,
+    );
+    const body = screen.getByText("channel text");
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent.keyDown(body, { key: "ArrowRight", shiftKey: true });
+    document.dispatchEvent(new Event("selectionchange"));
+    const reply = screen.getByRole("button", {
+      name: "Reply with selection in channel",
+    });
+    const dialog = document.querySelector("dialog");
+    if (!dialog) throw Error("Missing dialog");
+    dialog.open = true;
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    const handler = vi.fn();
+    dialog.addEventListener("keydown", handler);
+    expect(fireEvent.keyDown(save, { key })).toBe(true);
+    expect(handler).toHaveBeenCalledOnce();
+    expect(reply.hidden).toBe(true);
+  },
+);

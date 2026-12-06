@@ -8,28 +8,36 @@ const format = composerMarkdown({
   headingStyle: "atx",
   bulletListMarker: "-",
   br: "",
+  // Turndown considers a whitespace-only pre and its containing elements blank.
+  blankReplacement(content, node) {
+    if (node.tagName === "PRE") return preMarkdown(node);
+    if (content.trim()) return content;
+    return "isBlock" in node && node.isBlock ? "\n\n" : "";
+  },
 });
+
+function preMarkdown(pre: HTMLElement): string {
+  if (pre.classList.contains("post-literal")) {
+    const lines = (pre.textContent ?? "")
+      .split("\n")
+      .map((line) =>
+        format
+          .escape(line)
+          .replace(/^[ \t]+|[ \t]+$/gu, (spaces) =>
+            spaces.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;"),
+          ),
+      );
+    return "\n\n" + lines.join("\n") + "\n\n";
+  }
+  const code = pre.querySelector("code");
+  const language = code?.className.replace(/^language-/u, "");
+  return "\n\n" + fencedMarkdown(pre.textContent ?? "", language) + "\n\n";
+}
 
 format
   .addRule("published-code-block", {
     filter: "pre",
-    replacement(_, pre) {
-      if (pre.classList.contains("post-literal")) {
-        const lines = (pre.textContent ?? "")
-          .split("\n")
-          .map((line) =>
-            format
-              .escape(line)
-              .replace(/^[ \t]+|[ \t]+$/gu, (spaces) =>
-                spaces.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;"),
-              ),
-          );
-        return "\n\n" + lines.join("\n") + "\n\n";
-      }
-      const code = pre.querySelector("code");
-      const language = code?.className.replace(/^language-/u, "");
-      return "\n\n" + fencedMarkdown(pre.textContent ?? "", language) + "\n\n";
-    },
+    replacement: (_, pre) => preMarkdown(pre),
   })
   .addRule("strike", {
     filter: "del",

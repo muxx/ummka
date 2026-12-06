@@ -159,11 +159,11 @@ export function SelectionReply({
         return;
       }
       current = item;
-      observer.observe(pane, {
+      observer.observe(document.body, {
         subtree: true,
         childList: true,
         attributes: true,
-        attributeFilter: ["data-quote-version", "hidden", "inert"],
+        attributeFilter: ["data-quote-version", "hidden", "inert", "open"],
       });
       body.closest("article")?.setAttribute("data-quoting", "");
     }
@@ -283,6 +283,10 @@ export function SelectionReply({
           event.shiftKey && /^(Arrow|Home|End)/u.test(event.key);
         if (keyboardSelection) cursor = true;
         if (!current) return;
+        if (!eligible(current)) {
+          hide();
+          return;
+        }
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopImmediatePropagation();

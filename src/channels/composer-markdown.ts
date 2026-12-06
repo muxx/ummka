@@ -44,8 +44,17 @@ const cellFormat = composerMarkdown();
 // an odd run of backslashes cannot be represented directly before that pipe.
 function separateCodePipes(cell: HTMLTableCellElement) {
   for (const code of cell.querySelectorAll("code")) {
-    const parts = (code.textContent ?? "").split(/(?<=\\)\|/u);
-    if (parts.length === 1) continue;
+    const text = code.textContent ?? "";
+    const parts: string[] = [];
+    let start = 0;
+    for (const match of text.matchAll(/(\\+)\|/gu)) {
+      if (match[1].length % 2 === 0) continue;
+      const pipe = match.index + match[1].length;
+      parts.push(text.slice(start, pipe));
+      start = pipe + 1;
+    }
+    if (!parts.length) continue;
+    parts.push(text.slice(start));
     const nodes: Node[] = [];
     for (const [index, part] of parts.entries()) {
       if (index) nodes.push(document.createTextNode("|"));

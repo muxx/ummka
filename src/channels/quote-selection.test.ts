@@ -205,3 +205,36 @@ test("text and code pipes in actual quoted table cells retain their column", () 
     },
   ]);
 });
+test("an otherwise blank fenced block keeps its language and spaces inside a larger quote", () => {
+  const block =
+    '<div class="post-code-desktop"><pre><code class="language-text">  </code></pre></div>';
+  expect(fragment(block)).toBe("");
+  const message = fragment("<p>Before</p>" + block + "<p>After</p>");
+  expect(publishedPostDocument({ message })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        { kind: "paragraph" },
+        { kind: "codeBlock", language: "text", text: "  " },
+        { kind: "paragraph" },
+      ],
+    },
+  ]);
+});
+test.each([0, 2, 4])(
+  "an inline code pipe after %i backslashes stays inside one table code span",
+  (count) => {
+    const text = "a" + "\\".repeat(count) + "|b";
+    const message = fragment(
+      "<table><thead><tr><th>Label</th></tr></thead><tbody><tr><td><code>" +
+        text +
+        "</code></td></tr></tbody></table>",
+    );
+    expect(publishedPostDocument({ message })).toMatchObject([
+      {
+        kind: "quote",
+        blocks: [{ kind: "table", rows: [[[{ kind: "code", text }]]] }],
+      },
+    ]);
+  },
+);
