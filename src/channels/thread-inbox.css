@@ -57,6 +57,8 @@
     var(--inbox-action-size) +
     8px
   );
+  --inbox-indicator-width: max(var(--inbox-action-size), calc(2rem + 4px));
+  --inbox-indicator-height: max(20px, 1.25rem);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -202,8 +204,8 @@
   position: absolute;
   inset-block-start: var(--inbox-indicator-top);
   inset-inline-end: var(--inbox-action-inset);
-  inline-size: var(--inbox-action-size);
-  block-size: 20px;
+  inline-size: var(--inbox-indicator-width);
+  block-size: var(--inbox-indicator-height);
   display: grid;
   place-items: center;
   pointer-events: none;
@@ -216,13 +218,13 @@
 }
 .inbox-mention-count {
   box-sizing: border-box;
-  min-width: 20px;
+  min-width: var(--inbox-indicator-height);
   padding-inline: 4px;
   border-radius: 999px;
   background: var(--accent);
   color: var(--canvas);
-  font-size: min(0.75rem, 15px);
-  line-height: 20px;
+  font-size: 0.75rem;
+  line-height: var(--inbox-indicator-height);
   text-align: center;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -346,12 +348,23 @@
 }
 
 .inbox-entry:has(> .inbox-row-heading) {
-  padding-inline-end: 48px;
-  min-block-size: calc(var(--inbox-indicator-top) + 32px);
+  padding-inline-end: max(
+    48px,
+    calc(var(--inbox-indicator-width) + var(--inbox-action-inset))
+  );
+  min-block-size: calc(
+    var(--inbox-indicator-top) +
+    var(--inbox-indicator-height) +
+    12px
+  );
 }
 .inbox-actions-trigger {
   position: absolute;
-  inset-inline-end: var(--inbox-action-inset);
+  inset-inline-end: calc(
+    var(--inbox-action-inset) +
+    (var(--inbox-indicator-width) - var(--inbox-action-size)) /
+    2
+  );
   inset-block-start: var(--inbox-action-inset);
   inline-size: var(--inbox-action-size);
   block-size: var(--inbox-action-size);

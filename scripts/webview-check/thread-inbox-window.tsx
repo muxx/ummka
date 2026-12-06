@@ -133,7 +133,16 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
   const date = row.querySelector("time");
   const slot = badge.closest(".inbox-row-indicator");
   const menu = row.parentElement?.querySelector(".inbox-actions-trigger");
-  if (!pane || !avatar || !date || !slot || !menu || badge.textContent !== "99")
+  const count = badge.firstChild;
+  if (
+    !pane ||
+    !avatar ||
+    !date ||
+    !slot ||
+    !menu ||
+    !(count instanceof Text) ||
+    count.data !== "99"
+  )
     throw Error("Missing the two-digit mention row in Threads");
   const html = document.documentElement;
   const previousWidth = pane.style.inlineSize;
@@ -149,30 +158,46 @@ async function checkEnlargedMentionCount(row: HTMLElement) {
       );
     const name = author.getBoundingClientRect();
     const time = date.getBoundingClientRect();
-    const marker = badge.getBoundingClientRect();
     const indicator = slot.getBoundingClientRect();
     const action = menu.getBoundingClientRect();
     const entry = row.getBoundingClientRect();
     const text = document.createRange();
-    text.selectNodeContents(badge);
-    const ink = text.getBoundingClientRect();
     if (
       author.scrollWidth <= author.clientWidth ||
-      parseFloat(getComputedStyle(badge).fontSize) <= regularTextSize ||
+      Math.abs(
+        parseFloat(getComputedStyle(badge).fontSize) - regularTextSize * 2.5,
+      ) > 0.1 ||
       name.right > time.left ||
       time.right > indicator.left ||
+      indicator.right > entry.right ||
       indicator.bottom > entry.bottom ||
-      Math.abs(indicator.top - action.bottom - 8) > 0.1 ||
-      Math.abs(marker.left + marker.right - action.left - action.right) > 0.1 ||
-      ink.left < marker.left + 3.99 ||
-      ink.right > marker.right - 3.99 ||
-      ink.top < marker.top ||
-      ink.bottom > marker.bottom
+      Math.abs(indicator.top - action.bottom - 8) > 0.1
     )
       throw Error(
-        `Enlarged mention count must fit beside the time and below the menu: ${JSON.stringify({ name: name.toJSON(), marker: marker.toJSON(), ink: ink.toJSON(), time: time.toJSON(), action: action.toJSON(), indicator: indicator.toJSON(), entry: entry.toJSON() })}`,
+        `Mention count at 250% must fit beside the time and below the menu: ${JSON.stringify({ name: name.toJSON(), time: time.toJSON(), action: action.toJSON(), indicator: indicator.toJSON(), entry: entry.toJSON() })}`,
       );
+    // The React test covers count formatting. Compare both labels in this WebView.
+    for (const label of ["99", "99+"]) {
+      count.data = label;
+      const marker = badge.getBoundingClientRect();
+      text.selectNodeContents(badge);
+      const ink = text.getBoundingClientRect();
+      if (
+        marker.left < indicator.left ||
+        marker.right > indicator.right ||
+        Math.abs(marker.left + marker.right - action.left - action.right) >
+          0.1 ||
+        ink.left < marker.left + 3.99 ||
+        ink.right > marker.right - 3.99 ||
+        ink.top < marker.top ||
+        ink.bottom > marker.bottom
+      )
+        throw Error(
+          `Mention label ${label} must fit in the enlarged badge: ${JSON.stringify({ marker: marker.toJSON(), ink: ink.toJSON() })}`,
+        );
+    }
   } finally {
+    count.data = "99";
     pane.style.inlineSize = previousWidth;
     html.style.fontSize = previousFont;
   }
