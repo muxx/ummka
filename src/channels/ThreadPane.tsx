@@ -39,7 +39,7 @@ import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
-  usePrivateMessages,
+  usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
@@ -710,10 +710,11 @@ function ThreadContent({
       : undefined) ??
     (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
-  const notices = usePrivateMessages(
-    !inaccessible && state.down.status === "end"
-      ? { channelId: post.channelId, rootId: reader.rootId }
-      : undefined,
+  const personal = usePrivateMessageWindow(
+    inaccessible
+      ? undefined
+      : { channelId: post.channelId, rootId: reader.rootId },
+    state.down.status === "end" ? feedRef : undefined,
   );
   useEffect(() => {
     if (inaccessible === "session" || inaccessible === "unauthorized")
@@ -1067,7 +1068,7 @@ function ThreadContent({
           )}
           {outgoing.localNotice}
           <TimelineDays
-            notices={notices}
+            notices={personal.feed}
             surface="thread"
             messages={messages}
             locale={locale}
@@ -1104,12 +1105,7 @@ function ThreadContent({
             )}
         </ThreadFeed>
         {!inaccessible && !deletedRoot && (
-          <HistoricalPrivateMessage
-            liveFeed={state.down.status === "end" ? feedRef : undefined}
-            key={reader.rootId}
-            place={{ channelId: post.channelId, rootId: reader.rootId }}
-            locale={locale}
-          />
+          <HistoricalPrivateMessage notices={personal.nearby} locale={locale} />
         )}
         {!deletedRoot && (
           <LiveUnreadStatus language={locale} count={live.count} thread />

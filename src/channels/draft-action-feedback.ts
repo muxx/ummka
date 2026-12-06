@@ -107,6 +107,14 @@ export function draftActionFeedback(
           return ru
             ? "На сообщении уже максимум разных реакций."
             : "This message has reached its limit for distinct reactions.";
+        case "lookupFailed":
+          return ru
+            ? "Не удалось проверить сообщение и его реакции. Попробуйте ещё раз."
+            : "Couldn’t check the message and its reactions. Try again.";
+        case "changeUnconfirmed":
+          return ru
+            ? "Не удалось подтвердить изменение реакции. Проверьте реакции на сообщении перед повтором."
+            : "Couldn’t confirm the reaction change. Check the message before trying again.";
         case "appliedWithDraftError":
           return ru
             ? "Реакция изменена. Не удалось очистить черновик."

@@ -31,7 +31,7 @@ import { PageEdge } from "./PageEdge.tsx";
 import { ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
-  usePrivateMessages,
+  usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { showPostArrival } from "./post-arrival.ts";
 import {
@@ -924,10 +924,11 @@ export function ChannelTimeline({
   unread,
   onOpenUnread,
 }: TimelineProps) {
-  const notices = usePrivateMessages(
-    page?.newer.kind === "end" ? { channelId } : undefined,
-  );
   const scroller = useRef<TimelineScroller>(null);
+  const personal = usePrivateMessageWindow(
+    { channelId },
+    page?.newer.kind === "end" ? scroller : undefined,
+  );
   const positioned = useRef<number | null>(null);
   const [unreadLanding, setUnreadLanding] = useState<{
     unread: LiveUnread;
@@ -1132,7 +1133,7 @@ export function ChannelTimeline({
         {boundary("older")}
         {localNotice}
         <TimelineDays
-          notices={notices}
+          notices={personal.feed}
           messages={ordered}
           separateEvents={new Set([address?.anchorId, openThreadPostId])}
           groupStarts={new Set([marker, ...(page?.gapsBefore ?? [])])}
@@ -1181,9 +1182,7 @@ export function ChannelTimeline({
         {boundary("newer")}
       </TimelineScroller>
       <HistoricalPrivateMessage
-        liveFeed={page?.newer.kind === "end" ? scroller : undefined}
-        key={channelId}
-        place={{ channelId }}
+        notices={personal.nearby}
         locale={locale}
         timeZone={timeZone}
       />

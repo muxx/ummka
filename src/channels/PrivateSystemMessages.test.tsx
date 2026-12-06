@@ -3,16 +3,40 @@ import { expect, test } from "vitest";
 import {
   HistoricalPrivateMessage,
   PrivateMessages,
+  type PrivateNotice,
   privateMessages,
   usePrivateMessages,
+  usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { TimelineDays } from "./TimelineDays.tsx";
 import "./workspace-dom.test-utils.ts";
 
-function Days({ place }: { place: { channelId: string; rootId?: string } }) {
+function History({
+  place,
+  liveFeed,
+}: {
+  place: { channelId: string; rootId?: string };
+  liveFeed?: Parameters<typeof usePrivateMessageWindow>[1];
+}) {
+  const personal = usePrivateMessageWindow(place, liveFeed);
+  return (
+    <>
+      {liveFeed && <Days place={place} notices={personal.feed} />}
+      <HistoricalPrivateMessage notices={personal.nearby} locale="en" />
+    </>
+  );
+}
+function Days({
+  place,
+  notices,
+}: {
+  place: { channelId: string; rootId?: string };
+  notices?: readonly PrivateNotice[];
+}) {
+  const all = usePrivateMessages(place);
   return (
     <TimelineDays
-      notices={usePrivateMessages(place)}
+      notices={notices ?? all}
       locale="en"
       timeZone="UTC"
       author={() => undefined}
@@ -59,7 +83,7 @@ test.each([undefined, "thread"])(
     account.add(place, "Previous answer");
     const view = render(
       <PrivateMessages value={account}>
-        <HistoricalPrivateMessage place={place} locale="en" />
+        <History place={place} />
       </PrivateMessages>,
     );
     const result = within(view.container);
@@ -103,8 +127,7 @@ test("scrolling within the live timeline leaves a single copy of each action", (
   const liveFeed = { current: { getScrollPane: () => pane } };
   const view = render(
     <PrivateMessages value={account}>
-      <Days place={place} />
-      <HistoricalPrivateMessage place={place} locale="en" liveFeed={liveFeed} />
+      <History place={place} liveFeed={liveFeed} />
     </PrivateMessages>,
   );
   const result = within(view.container);
@@ -120,7 +143,11 @@ test("scrolling within the live timeline leaves a single copy of each action", (
       pane.scrollTop = top;
       pane.dispatchEvent(new Event("scroll"));
     });
-    expect(result.getByRole("button", { name: "Confirm retry" })).toBe(confirm);
-    expect(document.activeElement).toBe(confirm);
+    expect(result.getByRole("button", { name: "Confirm retry" })).toBe(
+      document.activeElement,
+    );
+    expect(
+      !!document.activeElement?.closest(".historical-private-message"),
+    ).toBe(top === 0);
   }
 });

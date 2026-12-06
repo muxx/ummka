@@ -113,12 +113,12 @@ test("edits while reading cancel the mutation, and an edit after acceptance keep
   });
   expect(account.saveDraft).not.toHaveBeenCalled();
 });
-test("a server rejection preserves the draft and a local write failure preserves the confirmed answer", async () => {
+test("an unconfirmed mutation preserves the draft and a local write failure preserves the confirmed answer", async () => {
   const { account, context, draft, signal } = make();
   account.addOwnReaction.mockRejectedValueOnce(new Error("refused"));
   await expect(
     submitChannelReaction(context, request, draft, signal),
-  ).rejects.toThrow("refused");
+  ).resolves.toEqual({ kind: "changeUnconfirmed" });
   expect(account.saveDraft).not.toHaveBeenCalled();
   account.saveDraft.mockRejectedValueOnce("history_storage_unavailable");
   expect(await submitChannelReaction(context, request, draft, signal)).toEqual({
@@ -286,6 +286,19 @@ test.each(["before", "after"] as const)(
     expect(account.addOwnReaction).toHaveBeenCalledTimes(
       phase === "before" ? 0 : 1,
     );
+    expect(account.saveDraft).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["readChannelWindow", "readPostReactions"] as const)(
+  "a failed %s lookup preserves the shortcut without sending a reaction",
+  async (lookup) => {
+    const { account, context, draft, signal } = make();
+    account[lookup].mockRejectedValueOnce("history_storage_unavailable");
+    await expect(
+      submitChannelReaction(context, request, draft, signal),
+    ).resolves.toEqual({ kind: "lookupFailed" });
+    expect(account.addOwnReaction).not.toHaveBeenCalled();
     expect(account.saveDraft).not.toHaveBeenCalled();
   },
 );

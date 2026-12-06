@@ -623,6 +623,9 @@
   .private-system-message {
     --private-dismiss-size: 44px;
   }
+  .private-system-message[data-dismissible] {
+    padding-top: 8px;
+  }
 }
 .private-system-message .published-post {
   color: var(--text);

@@ -60,7 +60,7 @@ export function PendingCommandActions({
   const text = copy[language];
   const first = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
-  const moveFocus = useRef(asking);
+  const moveFocus = useRef(false);
   const title = useId();
   const warning = useId();
   function ask(value: boolean) {

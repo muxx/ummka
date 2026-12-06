@@ -21,6 +21,7 @@ export type PrivateNotice = {
   text: string;
   dismiss?: () => void;
   controls?: ReactNode;
+  focus: { button?: string };
   attemptRevision?: string;
 };
 const empty: readonly PrivateNotice[] = [];
@@ -55,6 +56,7 @@ export function privateMessages() {
         {
           id: noticeId,
           at: Date.now(),
+          focus: {},
           text,
           attemptRevision,
           ...(dismissible && { dismiss: remove }),
@@ -95,49 +97,67 @@ export function usePrivateMessages(place?: DraftLocation) {
     store && place ? store.read(place) : empty,
   );
 }
-export function HistoricalPrivateMessage({
-  place,
-  locale,
-  timeZone,
-  liveFeed,
-}: {
-  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>;
-  place: DraftLocation;
-  locale: EntryLanguage;
-  timeZone?: string;
-}) {
+export function usePrivateMessageWindow(
+  place: DraftLocation | undefined,
+  liveFeed?: RefObject<{ getScrollPane(): HTMLElement | null } | null>,
+) {
   const messages = usePrivateMessages(place);
   const latest = messages.at(-1);
-  const seen = useRef(latest?.id ?? 0);
-  const [atEnd, setAtEnd] = useState(false);
+  const room = place && key(place);
+  const seen = useRef({ room, id: latest?.id ?? 0 });
+  const [atEnd, setAtEnd] = useState(true);
   useLayoutEffect(() => {
+    if (seen.current.room !== room)
+      seen.current = { room, id: latest?.id ?? 0 };
+    if (!latest) return;
     const pane = liveFeed?.current?.getScrollPane();
     const update = () => {
       const end = Boolean(pane && isTimelineAtEnd(pane));
-      if (end && latest) seen.current = latest.id;
+      if (end) seen.current.id = latest.id;
       setAtEnd(end);
     };
     update();
     pane?.addEventListener("scroll", update, { passive: true });
     return () => pane?.removeEventListener("scroll", update);
-  }, [latest, liveFeed]);
-  if (atEnd || !latest) return null;
-  const fresh = latest.id > seen.current ? latest : undefined;
+  }, [latest, room, liveFeed]);
+  if (!latest || (liveFeed && atEnd))
+    return { feed: liveFeed ? messages : empty, nearby: empty };
+  const fresh =
+    seen.current.room === room && latest.id > seen.current.id
+      ? latest
+      : undefined;
   const active = messages.find((notice) => notice.controls != null);
-  const visible = messages.filter((notice) => {
-    // The live feed already owns these controls, including while scrolled up.
-    if (liveFeed && notice.controls != null) return false;
-    return (
+  const nearby = messages.filter(
+    (notice) =>
       notice === fresh ||
-      (!liveFeed && notice === active) ||
+      notice === active ||
       (notice.attemptRevision !== undefined &&
         (notice.attemptRevision === fresh?.attemptRevision ||
-          (!liveFeed && notice.attemptRevision === active?.attemptRevision)))
-    );
-  });
-  return visible.length ? (
+          notice.attemptRevision === active?.attemptRevision)),
+  );
+  return {
+    feed: liveFeed
+      ? messages.filter(
+          (notice) =>
+            (!notice.controls && !notice.dismiss) || !nearby.includes(notice),
+        )
+      : empty,
+    nearby,
+  };
+}
+
+export function HistoricalPrivateMessage({
+  notices,
+  locale,
+  timeZone,
+}: {
+  notices: readonly PrivateNotice[];
+  locale: EntryLanguage;
+  timeZone?: string;
+}) {
+  return notices.length ? (
     <div className="historical-private-message">
-      {visible.map((notice) => (
+      {notices.map((notice) => (
         <PrivateSystemMessage
           key={notice.id}
           notice={notice}
@@ -158,12 +178,32 @@ export function PrivateSystemMessage({
   locale: EntryLanguage;
   timeZone?: string;
 }) {
+  const article = useRef<HTMLElement>(null);
+  const focus = notice.focus;
+  useLayoutEffect(() => {
+    const node = article.current;
+    if (!node) return;
+    const label = (button: HTMLElement) =>
+      button.getAttribute("aria-label") ?? button.textContent;
+    if (focus.button && document.activeElement === document.body) {
+      Array.from(node.querySelectorAll("button"))
+        .find((button) => label(button) === focus.button)
+        ?.focus({ preventScroll: true });
+    }
+    delete focus.button;
+    return () => {
+      const button = document.activeElement;
+      if (button instanceof HTMLButtonElement && node.contains(button))
+        focus.button = label(button) ?? undefined;
+    };
+  }, [focus]);
   const system = locale === "ru" ? "Система" : "System";
   const visibility =
     locale === "ru" ? "Видно только вам" : "Only visible to you";
   const time = useTimelinePostFormat(locale, timeZone).clock.format(notice.at);
   return (
     <article
+      ref={article}
       className="timeline-post private-system-message"
       data-dismissible={notice.dismiss ? true : undefined}
       aria-label={`${system}, ${time}, ${visibility}`}

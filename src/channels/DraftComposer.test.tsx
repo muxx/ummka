@@ -31,6 +31,7 @@ import {
   PrivateSystemMessage,
   privateMessages,
   usePrivateMessages,
+  usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import * as fileDrop from "./use-composer-file-drop.ts";
@@ -47,16 +48,23 @@ function DraftComposer({
     <PrivateMessages value={personal}>
       {historical ? (
         <section aria-label="Conversation messages">
-          <HistoricalPrivateMessage
-            place={{ channelId: props.channelId, rootId: props.rootId }}
-            locale={props.language}
-          />
+          <TestHistory {...props} />
         </section>
       ) : (
         <TestResponses {...props} />
       )}
       <ComposerField {...props} />
     </PrivateMessages>
+  );
+}
+function TestHistory({
+  channelId,
+  rootId,
+  language,
+}: ComponentProps<typeof ComposerField>) {
+  const personal = usePrivateMessageWindow({ channelId, rootId });
+  return (
+    <HistoricalPrivateMessage notices={personal.nearby} locale={language} />
   );
 }
 function TestResponses({
@@ -2571,26 +2579,30 @@ test.each(["Edit text", "Clear field"])(
   },
 );
 
-test("pending retry confirmation survives moving between the latest and historical timelines", async () => {
-  const { connection, rows } = storage();
-  rows.set("A/", {
-    message: "/me test",
-    revision: "pending",
-    commandPending: true,
-  });
-  const props = {
-    ...inputs(connection),
-    online: true,
-    language: "en" as const,
-  };
-  const view = render(<DraftComposer {...props} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
-  for (const historical of [true, false]) {
-    view.rerender(<DraftComposer {...props} historical={historical} />);
-    expect(document.activeElement).toBe(
-      await screen.findByRole("button", { name: "Run anyway" }),
-    );
-    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
-  }
-  expect(props.sendContext.resolveAttempt).not.toHaveBeenCalled();
-});
+test.each(["Run anyway", "Cancel"])(
+  "pending retry confirmation keeps focus on %s across timelines",
+  async (label) => {
+    const { connection, rows } = storage();
+    rows.set("A/", {
+      message: "/me test",
+      revision: "pending",
+      commandPending: true,
+    });
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    const view = render(<DraftComposer {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Run again" }));
+    screen.getByRole("button", { name: label }).focus();
+    for (const historical of [true, false]) {
+      view.rerender(<DraftComposer {...props} historical={historical} />);
+      expect(document.activeElement).toBe(
+        await screen.findByRole("button", { name: label }),
+      );
+      expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+    }
+    expect(props.sendContext.resolveAttempt).not.toHaveBeenCalled();
+  },
+);
