@@ -1458,9 +1458,6 @@ export async function openAccountRestConnection(
         async (load, profiles) => {
           const card =
             "exactId" in scope ? profiles[0]?.cardDetails : undefined;
-          const statuses = new Map(
-            profiles.map(({ id, customStatus }) => [id, customStatus]),
-          );
           const {
             profiles: stored,
             nameClaims,
@@ -1487,16 +1484,7 @@ export async function openAccountRestConnection(
           )
             throw "invalid_directory";
           const accepted = new Map(
-            stored.map((profile) => {
-              const customStatus = statuses.get(profile.id);
-              return [
-                profile.id,
-                profile.nameObservation === observation &&
-                customStatus !== undefined
-                  ? { ...profile, customStatus }
-                  : profile,
-              ];
-            }),
+            stored.map((profile) => [profile.id, profile]),
           );
           // A view can close while SQLite commits. The account still owns the
           // result until it retires and closes the common observation store.
@@ -1518,6 +1506,7 @@ export async function openAccountRestConnection(
             (id) => accepted.get(id),
             "exactId" in scope ? "exact" : "server",
           );
+          publication.publishStatuses(profiles, BigInt(observation));
           if (card && "exactId" in scope && accepted.has(scope.exactId))
             publication.publishCard(scope.exactId, card, BigInt(observation));
           return stored.flatMap(({ id }) => {

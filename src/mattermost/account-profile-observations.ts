@@ -804,6 +804,26 @@ export function createWarmAuthorProfiles() {
           }
           updateCard(id, entry, details, order);
         },
+        publishStatuses(people: Iterable<StatusPerson>, order: bigint) {
+          if (!reads.has(pending)) return;
+          let updated = false;
+          for (const { id, customStatus } of people) {
+            const entry = rows.get(id);
+            if (
+              !customStatus ||
+              !entry?.profile ||
+              entry.grantedThrough === 0n ||
+              !receipts.has(id) ||
+              order <= entry.deniedThrough ||
+              order <= (pending.deniedThrough.get(id) ?? 0n)
+            )
+              continue;
+            // The grant governs access. Mattermost's revision orders the
+            // status independently of which request owns the saved name.
+            updated = recordStatus(id, customStatus, false) || updated;
+          }
+          if (updated) changed();
+        },
         laterEditValues(id: string) {
           const entry = rows.get(id);
           const values: PatchUserRequest = {};

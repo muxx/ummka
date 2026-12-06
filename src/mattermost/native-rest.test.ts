@@ -1104,6 +1104,61 @@ test.each(["failure", "abort", "close"] as const)(
   },
 );
 
+test.each([
+  { revision: 11, deniedThrough: "0", expected: null },
+  { revision: 9, deniedThrough: "0", expected: "On duty" },
+  { revision: 11, deniedThrough: "12", expected: "On duty" },
+])(
+  "orders signed status revision $revision across overlapping reads (denial $deniedThrough)",
+  async ({ revision, deniedThrough, expected }) => {
+    const id = "a".repeat(26);
+    const query = { ids: [id], usernames: [] };
+    const onDuty = JSON.stringify({ emoji: "eye", text: "On duty" });
+    const firstBody = { id, username: "earlier", updateAt: revision };
+    const secondBody = { id, username: "confirmed", updateAt: 10 };
+    const stored = { ...channelProfile(secondBody), nameObservation: "13" };
+    const committed = {
+      profiles: [stored],
+      visibility: { [id]: { grantedThrough: "13", deniedThrough } },
+    };
+    let finishFirst!: (users: User[]) => void;
+    const held = new Promise<User[]>((resolve) => {
+      finishFirst = resolve;
+    });
+    const getUsers = vi
+      .spyOn(UsersApi.prototype, "getUsersByIdsRaw")
+      .mockResolvedValueOnce({ raw: new Response(), value: () => held })
+      .mockResolvedValueOnce({
+        raw: new Response(),
+        value: async () => [{ ...secondBody, props: { customStatus: onDuty } }],
+      });
+    ipc.mockResolvedValueOnce(9).mockResolvedValueOnce(11);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const authors = accountProfilesFor(account.lifetime);
+    try {
+      const earlier = account.refreshSavedProfiles(query);
+      await vi.waitFor(() => expect(getUsers).toHaveBeenCalledOnce());
+      ipc.mockResolvedValueOnce(13).mockResolvedValueOnce({
+        observation: "13",
+        ...committed,
+      });
+      await account.refreshSavedProfiles(query);
+      expect(authors.statusFor({ id })?.text).toBe("On duty");
+
+      ipc.mockResolvedValueOnce({ observation: "11", ...committed });
+      finishFirst([{ ...firstBody, props: { customStatus: "" } }]);
+      await earlier;
+      expect(authors.confirmed(id)?.username).toBe("confirmed");
+      expect(authors.statusFor({ id })?.text ?? null).toBe(expected);
+    } finally {
+      getUsers.mockRestore();
+    }
+  },
+);
+
 test("a late peer timezone from a retired account cannot reach another account's profile store", async () => {
   const firstUser = "a".repeat(26);
   const secondUser = "b".repeat(26);
