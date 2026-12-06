@@ -6,17 +6,15 @@ import {
 import { profileNames, profilePictureVersion } from "./channel-profiles.ts";
 
 import {
-  type CustomUserStatus,
+  type CustomUserStatusObservation,
   profileCustomStatus,
 } from "./custom-user-status.ts";
-import { isMattermostTime } from "./model-fields.ts";
 
 const limit = 25;
 
 export type MentionPerson = ReturnType<typeof profileNames> & {
   lastPictureUpdate?: number;
-  customStatus?: CustomUserStatus | null;
-  updateAt?: number;
+  customStatus?: CustomUserStatusObservation;
 };
 
 function mentionPerson(user: User): MentionPerson {
@@ -27,11 +25,12 @@ function mentionPerson(user: User): MentionPerson {
   // The picture version lets the shared avatar cache reuse a permitted image.
   const lastPictureUpdate = profilePictureVersion(user);
   const customStatus =
-    user.isBot || user.deleteAt ? null : profileCustomStatus(user.props);
+    user.isBot || user.deleteAt
+      ? undefined
+      : profileCustomStatus(user.props, user.updateAt);
   return {
     ...person,
     ...(lastPictureUpdate !== null && { lastPictureUpdate }),
-    ...(isMattermostTime(user.updateAt, 0) && { updateAt: user.updateAt }),
     ...(customStatus !== undefined && { customStatus }),
   };
 }

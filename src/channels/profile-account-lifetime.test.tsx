@@ -452,7 +452,10 @@ test("shows one live custom status in the message, DM header and sidebar", async
   profileReads.mockResolvedValue([
     {
       ...cached,
-      customStatus: { emoji: "eye", text: "On duty", expiresAt: null },
+      customStatus: {
+        updateAt: 10,
+        status: { emoji: "eye", text: "On duty", expiresAt: null },
+      },
     },
   ]);
   const marks = () => [
@@ -465,6 +468,9 @@ test("shows one live custom status in the message, DM header and sidebar", async
   );
   expect(author?.nextElementSibling).toBe(postStatus);
   expect(postStatus?.closest("button")).toBeNull();
+  expect(
+    postStatus?.closest("header")?.hasAttribute("data-custom-status"),
+  ).toBe(true);
   expect(
     marks().every((mark) => mark.getAttribute("data-tooltip") === "On duty"),
   ).toBe(true);

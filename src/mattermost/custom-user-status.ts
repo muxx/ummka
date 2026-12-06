@@ -1,4 +1,4 @@
-import { isMattermostEmojiName } from "./model-fields.ts";
+import { isMattermostEmojiName, isMattermostTime } from "./model-fields.ts";
 
 export type CustomUserStatus = Readonly<{
   emoji: string;
@@ -6,12 +6,16 @@ export type CustomUserStatus = Readonly<{
   expiresAt: number | null;
 }>;
 
+export type CustomUserStatusObservation = Readonly<{
+  updateAt: number;
+  status: CustomUserStatus | null;
+}>;
+
 export type StatusPerson = {
   id: string;
-  updateAt?: number | null;
   isBot?: boolean;
   deleteAt?: number | null;
-  customStatus?: CustomUserStatus | null;
+  customStatus?: CustomUserStatusObservation;
 };
 
 export function customUserStatus(value: unknown): CustomUserStatus | null {
@@ -44,7 +48,14 @@ export function customUserStatus(value: unknown): CustomUserStatus | null {
   return { emoji: name || "speech_balloon", text: label, expiresAt };
 }
 
-export function profileCustomStatus(props: object | undefined) {
-  if (props && typeof props === "object" && "customStatus" in props)
-    return customUserStatus(props.customStatus);
+export function profileCustomStatus(
+  props: object | undefined,
+  updateAt: number | undefined,
+): CustomUserStatusObservation | undefined {
+  if (props && typeof props === "object" && "customStatus" in props) {
+    return {
+      updateAt: isMattermostTime(updateAt, 0) ? updateAt : 0,
+      status: customUserStatus(props.customStatus),
+    };
+  }
 }

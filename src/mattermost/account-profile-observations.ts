@@ -1,6 +1,10 @@
 import type { PatchUserRequest } from "../../vendor/mattermost/index.js";
 import type { ChannelProfile } from "./channel-profiles.ts";
-import type { CustomUserStatus, StatusPerson } from "./custom-user-status.ts";
+import type {
+  CustomUserStatus,
+  CustomUserStatusObservation,
+  StatusPerson,
+} from "./custom-user-status.ts";
 import { isMattermostTime } from "./model-fields.ts";
 
 const accounts = new WeakMap<
@@ -137,15 +141,12 @@ function eligibleProfiles(ids: readonly string[] | null) {
 }
 
 function statusRevision(person: StatusPerson | null | undefined) {
-  return person?.customStatus === undefined ? -1 : (person.updateAt ?? 0);
+  return person?.customStatus?.updateAt ?? -1;
 }
 
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
-  const statusChanges = new Map<
-    string,
-    { updateAt: number; status: CustomUserStatus | null }
-  >();
+  const statusChanges = new Map<string, CustomUserStatusObservation>();
   const statusViews = new Map<string, number>();
   // An ID without a profile retains an exact claim across an ID refusal.
   // A refused username has neither, and only a newer signed match may restore it.
@@ -213,6 +214,30 @@ export function createWarmAuthorProfiles() {
       !awaitsStatus(id)
     )
       statusChanges.delete(id);
+  }
+
+  function recordStatus(
+    id: string,
+    value: CustomUserStatusObservation,
+    fromEvent: boolean,
+  ) {
+    const previous = statusChanges.get(id);
+    const { updateAt, status } = value;
+    if (
+      updateAt <
+      Math.max(previous?.updateAt ?? -1, statusRevision(rows.get(id)?.profile))
+    )
+      return false;
+    if (
+      previous?.updateAt === updateAt &&
+      (!fromEvent ||
+        (previous.status?.emoji === status?.emoji &&
+          previous.status?.text === status?.text &&
+          previous.status?.expiresAt === status?.expiresAt))
+    )
+      return false;
+    statusChanges.set(id, value);
+    return true;
   }
 
   function changed() {
@@ -442,9 +467,12 @@ export function createWarmAuthorProfiles() {
       const reader = {};
       if (!closed) peopleReads.add(reader);
       return {
-        confirm(people: Iterable<{ id: string }>) {
+        confirm(people: Iterable<StatusPerson>) {
           if (!peopleReads.has(reader)) return;
-          for (const { id } of people) {
+          let updated = false;
+          for (const { id, customStatus } of people) {
+            if (customStatus)
+              updated = recordStatus(id, customStatus, false) || updated;
             listedPeople.delete(id);
             listedPeople.add(id);
             if (listedPeople.size <= retainedProfiles) continue;
@@ -452,6 +480,7 @@ export function createWarmAuthorProfiles() {
             if (first === undefined) continue;
             listedPeople.delete(first);
           }
+          if (updated) changed();
         },
         stop() {
           if (peopleReads.delete(reader))
@@ -478,7 +507,7 @@ export function createWarmAuthorProfiles() {
       const change = statusChanges.get(person.id);
       return change && change.updateAt >= statusRevision(latest)
         ? change.status
-        : (latest?.customStatus ?? null);
+        : (latest?.customStatus?.status ?? null);
     },
     observeStatus(
       id: string,
@@ -494,18 +523,7 @@ export function createWarmAuthorProfiles() {
           !awaitsStatus(id))
       )
         return;
-      const previous = statusChanges.get(id);
-      if (updateAt < Math.max(previous?.updateAt ?? 0, statusRevision(profile)))
-        return;
-      if (
-        previous?.updateAt === updateAt &&
-        previous.status?.emoji === status?.emoji &&
-        previous.status?.text === status?.text &&
-        previous.status?.expiresAt === status?.expiresAt
-      )
-        return;
-      statusChanges.set(id, { updateAt, status });
-      changed();
+      if (recordStatus(id, { updateAt, status }, true)) changed();
     },
     observeConfirmedProfiles(observer: ProfileObserver) {
       if (closed) observer.close();
@@ -978,7 +996,6 @@ export function createWarmAuthorProfiles() {
               if (
                 observedSource === "saved" &&
                 candidate.customStatus === undefined &&
-                candidate.updateAt === prior?.profile.updateAt &&
                 prior?.profile.customStatus !== undefined
               )
                 profile = {

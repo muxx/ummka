@@ -57,7 +57,9 @@ export function channelProfile(user: User) {
   const timeZone = visibleProfileTimezone(user);
   const isBot = user.isBot === true;
   const customStatus =
-    isBot || user.deleteAt ? undefined : profileCustomStatus(user.props);
+    isBot || user.deleteAt
+      ? undefined
+      : profileCustomStatus(user.props, user.updateAt);
   const botDescription = isBot ? textField(user.botDescription) : undefined;
   return {
     ...names,

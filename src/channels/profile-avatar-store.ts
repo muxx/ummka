@@ -12,9 +12,7 @@ export type ProfileAvatarIdentity = Pick<
   ChannelProfile,
   "id" | "lastPictureUpdate" | "nameObservation"
 > &
-  Partial<
-    Pick<ChannelProfile, "customStatus" | "updateAt" | "isBot" | "deleteAt">
-  >;
+  Partial<Pick<ChannelProfile, "customStatus" | "isBot" | "deleteAt">>;
 export type ProfileAvatarAccount = Pick<
   WorkspaceConnection,
   "lifetime" | "prepareProfileImage"

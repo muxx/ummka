@@ -6,10 +6,7 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import {
-  accountProfilesFor,
-  createWarmAuthorProfiles,
-} from "./account-profile-observations.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import { channelProfile, teammateName } from "./channel-profiles.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -558,16 +555,12 @@ test("checks empty, malformed and refused channel search responses through the s
 });
 
 test("a signed autocomplete clear wins against a warm status, while an omitted field leaves it known", async () => {
-  const profiles = createWarmAuthorProfiles();
   const previous = channelProfile({
     id: inside,
     username: "vera",
     updateAt: 10,
     props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
   });
-  const read = profiles.begin([inside]);
-  read.publish([inside], () => previous, "server");
-  read.stop();
   let fields: Record<string, string> = {};
   fixture(() => ({
     body: {
@@ -576,17 +569,22 @@ test("a signed autocomplete clear wins against a warm status, while an omitted f
     },
   }));
   const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  const read = profiles.begin([inside]);
+  read.publish([inside], () => previous, "server");
+  read.stop();
   const load = () => account.readMentionPeople(team, channel, "ve");
   try {
     const omitted = (await load()).users[0];
-    expect(omitted.updateAt).toBe(11);
     expect(omitted.customStatus).toBeUndefined();
     expect(profiles.statusFor(omitted)?.text).toBe("On duty");
     fields = { customStatus: "" };
     const cleared = (await load()).users[0];
-    expect(cleared.updateAt).toBe(11);
-    expect(cleared.customStatus).toBeNull();
+    expect(cleared.customStatus).toEqual({ updateAt: 11, status: null });
     expect(profiles.statusFor(cleared)).toBeNull();
+    expect(profiles.statusFor(previous)).toBeNull();
+    fields = {};
+    expect(profiles.statusFor((await load()).users[0])).toBeNull();
   } finally {
     await account.close();
   }
@@ -633,7 +631,7 @@ test("keeps a clear delivered before the first signed autocomplete response moun
     profiles.observeStatus(inside, 11, null);
     deliver();
     const person = (await request).users[0];
-    expect(person.customStatus?.text).toBe("On duty");
+    expect(person.customStatus?.status?.text).toBe("On duty");
     expect(profiles.statusFor(person)).toBeNull();
     profiles.observeStatus(inside, 12, {
       emoji: "house",

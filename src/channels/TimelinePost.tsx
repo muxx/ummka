@@ -496,7 +496,7 @@ export function TimelinePost({
         </div>
       )}
       <div className="timeline-post-body">
-        <header>
+        <header data-custom-status={customStatus ? "" : undefined}>
           {!system && (
             <strong
               ref={retainSource && !continuation ? rememberAuthor : undefined}

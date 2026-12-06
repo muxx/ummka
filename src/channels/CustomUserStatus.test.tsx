@@ -74,9 +74,12 @@ test("refreshes the relative expiry in the tooltip and card at the reader's midn
   const person = {
     ...profile,
     customStatus: {
-      emoji: "eye",
-      text: "На дежурстве",
-      expiresAt: Date.parse("2026-12-07T06:00:00Z"),
+      updateAt: 5,
+      status: {
+        emoji: "eye",
+        text: "На дежурстве",
+        expiresAt: Date.parse("2026-12-07T06:00:00Z"),
+      },
     },
   };
   const { container } = render(

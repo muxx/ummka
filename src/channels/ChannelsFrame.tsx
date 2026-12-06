@@ -666,6 +666,7 @@ export function ChannelsFrame({
             ref={accountRef}
             aria-haspopup={accountRef ? "dialog" : undefined}
             className="channels-account"
+            data-custom-status={customStatus ? "" : undefined}
             data-update-focus-target
             data-profile={accountReady ? "ready" : "pending"}
             type="button"

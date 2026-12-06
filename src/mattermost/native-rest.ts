@@ -151,6 +151,7 @@ import {
   readConversationRecipients,
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
+import type { StatusPerson } from "./custom-user-status.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
 import {
   type DesktopDeliveryReason,
@@ -1331,14 +1332,14 @@ export async function openAccountRestConnection(
   }
 
   async function readStatusPeople<T>(
-    read: (confirm: (people: Iterable<{ id: string }>) => void) => Promise<T>,
-    people: (result: T) => Iterable<{ id: string }>,
+    read: (confirm: (people: Iterable<StatusPerson>) => void) => Promise<T>,
+    people: (result: T) => Iterable<StatusPerson>,
     signal?: AbortSignal,
   ) {
     const observation = accountProfilesFor(
       accountLifetime.signal,
     ).beginPeopleRead();
-    const confirm = (rows: Iterable<{ id: string }>) => {
+    const confirm = (rows: Iterable<StatusPerson>) => {
       signal?.throwIfAborted();
       accountLifetime.signal.throwIfAborted();
       observation.confirm(rows);

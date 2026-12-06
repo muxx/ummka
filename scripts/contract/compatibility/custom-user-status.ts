@@ -38,7 +38,7 @@ export async function checkCustomUserStatus(
     loadVisibleProfiles(reader, { ids: [author.id], usernames: [] });
   try {
     const [profile] = await read();
-    assert.deepEqual(profile.customStatus, {
+    assert.deepEqual(profile.customStatus?.status, {
       emoji: "eye",
       text: "On duty",
       expiresAt: expiresAt.getTime(),
@@ -49,5 +49,5 @@ export async function checkCustomUserStatus(
     await cleared.body?.cancel();
   }
   const [profile] = await read();
-  assert.equal(profile.customStatus, null);
+  assert.equal(profile.customStatus?.status, null);
 }

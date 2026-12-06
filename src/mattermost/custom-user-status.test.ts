@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
-import { createWarmAuthorProfiles } from "./account-profile-observations.ts";
+import {
+  accountProfilesFor,
+  beginOwnProfileEdit,
+  createWarmAuthorProfiles,
+} from "./account-profile-observations.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import { customUserStatus } from "./custom-user-status.ts";
 import { workspaceServerPolicy } from "./workspace-preferences.ts";
@@ -18,7 +22,7 @@ test("reads Mattermost's signed profile prop and respects the server feature swi
     username: "vera",
     props: { customStatus: JSON.stringify(wire) },
   };
-  expect(channelProfile(profile).customStatus).toEqual({
+  expect(channelProfile(profile).customStatus?.status).toEqual({
     emoji: "eye",
     text: "На дежурстве",
     expiresAt: Date.UTC(2026, 11, 7, 6),
@@ -65,7 +69,7 @@ test("supports a lasting emoji and isolates malformed statuses from the profile"
       props: { customStatus: value },
     });
     expect(profile.username).toBe("vera");
-    expect(profile.customStatus).toBeNull();
+    expect(profile.customStatus?.status).toBeNull();
   }
 });
 
@@ -88,4 +92,34 @@ test("keeps a clear that arrives during the first signed profile read", () => {
     expiresAt: null,
   });
   expect(profiles.statusFor(earlier)?.text).toBe("Remote");
+});
+
+test("editing the account holder's name keeps the revision of the last observed status", () => {
+  const lifetime = new AbortController().signal;
+  const profiles = accountProfilesFor(lifetime);
+  const earlier = channelProfile({
+    id,
+    username: "vera",
+    updateAt: 10,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  });
+  const read = profiles.begin([id]);
+  read.publish([id], () => earlier, "server");
+  read.stop();
+  expect(profiles.statusFor(earlier)?.text).toBe("On duty");
+  profiles.observeStatus(id, 11, null);
+  const edit = beginOwnProfileEdit(lifetime, id);
+  edit.confirm({
+    updateAt: 12,
+    values: {
+      firstName: "Вера",
+      lastName: null,
+      nickname: null,
+      position: null,
+    },
+  });
+  const edited = profiles.observed(id);
+  expect(edited?.updateAt).toBe(12);
+  expect(edited?.customStatus?.updateAt).toBe(10);
+  expect(edited && profiles.statusFor(edited)).toBeNull();
 });
