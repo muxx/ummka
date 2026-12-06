@@ -7,17 +7,23 @@ import {
 const format = composerMarkdown({
   bulletListMarker: "-",
   br: "",
-  // Turndown considers a whitespace-only pre and its containing elements blank.
+  // Turndown considers whitespace-only code and its containing elements blank.
   blankReplacement(content, node) {
     if (node.tagName === "PRE") return preMarkdown(node);
+    if (node.tagName === "CODE" && content) return "`" + content + "`";
     if (content.trim()) return content;
     return "isBlock" in node && node.isBlock ? "\n\n" : "";
   },
 });
 
-// Only semantic mention elements may emit an active @handle in a quoted draft.
+// Keep ordinary text literal when its new neighbours could activate inline syntax.
 const escapeText = format.escape.bind(format);
-format.escape = (value) => escapeText(value).replaceAll("@", "&#64;");
+format.escape = (value) =>
+  escapeText(value)
+    .replaceAll("@", "&#64;")
+    .replace(/:(?=[\p{L}\d_%/+\\-])/gu, "&#58;")
+    .replace(/(www\d{0,3})\./giu, "$1&#46;")
+    .replace(/\.(?=\p{L}{2,4}\/)/gu, "&#46;");
 
 function preMarkdown(pre: HTMLElement): string {
   if (pre.classList.contains("post-literal")) {
@@ -38,9 +44,9 @@ function preMarkdown(pre: HTMLElement): string {
 }
 
 format
-  .addRule("published-mention", {
-    filter: (node) => node.hasAttribute("data-quote-mention"),
-    replacement: (_, node) => node.dataset.quoteMention ?? "",
+  .addRule("published-inline-source", {
+    filter: (node) => node.hasAttribute("data-quote-source"),
+    replacement: (_, node) => node.dataset.quoteSource ?? "",
   })
   .addRule("published-heading", {
     filter: ["h1", "h2", "h3", "h4", "h5", "h6"],
@@ -105,10 +111,10 @@ function clippedNode(node: Node, range: Range): Node {
   }
   if (
     copy instanceof HTMLElement &&
-    copy.hasAttribute("data-quote-mention") &&
-    copy.textContent !== node.textContent
+    copy.hasAttribute("data-quote-source") &&
+    (!copy.hasChildNodes() || copy.textContent !== node.textContent)
   )
-    copy.removeAttribute("data-quote-mention");
+    copy.removeAttribute("data-quote-source");
   if (node instanceof HTMLLIElement && copy instanceof HTMLLIElement) {
     const marker = node.querySelector<HTMLInputElement>(taskCheckbox);
     // A range ending at the next label's first character can include its checkbox alone.

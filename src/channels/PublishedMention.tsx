@@ -177,7 +177,7 @@ export function PublishedMention({
         />
       ) : (
         <span
-          className="published-mention"
+          className="published-inline-source"
           data-kind={target.kind}
           data-self={person?.id === scope.userId || undefined}
           ref={retainSource ? rememberSource : undefined}
@@ -203,7 +203,7 @@ export function PublishedMention({
         register={profiles?.register}
         channel={profiles?.groupChannel}
       >
-        <span data-quote-mention={node.text}>
+        <span data-quote-source={node.text}>
           {content}
           {!sourceDenied && mention?.punctuation}
         </span>
@@ -244,7 +244,7 @@ export function PersonReference(props: ComponentProps<"button">) {
   return (
     <button
       type="button"
-      className="published-mention"
+      className="published-inline-source"
       data-kind="person"
       aria-haspopup="dialog"
       onPointerDown={updateMentionPress}

@@ -276,11 +276,11 @@ test("plain text that looks like a mention stays literal through preview and sen
     "@here",
   ]);
   const actual = fragment(
-    '<p><span data-quote-mention="@channel">@channel</span></p>',
+    '<p><span data-quote-source="@channel">@channel</span></p>',
   );
   expect(composerPostMentions(actual).channel).toEqual(["@channel"]);
   const clipped = fragment(
-    '<p><span data-quote-mention="@channels">@channels</span></p>',
+    '<p><span data-quote-source="@channels">@channels</span></p>',
     ["span", 0],
     ["span", 8],
   );
@@ -291,4 +291,41 @@ test("stopping at the next task's label quotes only the task with selected text"
     '<ul><li class="post-task"><label><input type="checkbox" checked><strong>First task</strong></label></li><li class="post-task"><label><input type="checkbox" checked><em>Second task</em></label></li></ul>';
   const quote = fragment(html, ["strong", 0], ["em", 0]);
   expect(quote.replace(/- +/u, "- ")).toBe("> - [x] **First task**\n\n");
+});
+
+test.each([
+  "Read www.example.org now",
+  "Go to https://example.org now",
+  "A :smile: B",
+])("keeps literal autolinks and emoji as text when quoting %s", (text) => {
+  const quote = fragment("<p>" + text + "</p>");
+  expect(publishedPostDocument({ message: quote })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [{ kind: "paragraph", children: [{ kind: "text", text }] }],
+    },
+  ]);
+});
+
+test("keeps a published emoji and whitespace-only inline code inside a selection", () => {
+  const quote = fragment(
+    '<p><span data-quote-source=":party:"><img alt=":party:"></span> before <code>  </code> after</p>',
+  );
+  expect(publishedPostDocument({ message: quote })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "emoji", name: "party" },
+            { kind: "text", text: " before " },
+            { kind: "code", text: "  " },
+            { kind: "text", text: " after" },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect(fragment("<p><code>  </code></p>")).toBe("");
 });
