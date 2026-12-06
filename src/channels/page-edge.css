@@ -52,6 +52,11 @@
   font-weight: 650;
   cursor: pointer;
 }
+.page-edge--list .page-edge__action,
+.page-edge--channel,
+.page-edge--channel:not([data-failed]) .page-edge__action {
+  min-block-size: 44px;
+}
 .page-edge__action:hover:not(:disabled, [aria-disabled="true"]) {
   text-decoration: underline;
 }
@@ -61,11 +66,6 @@
 }
 .page-edge[data-failed] .page-edge__action {
   flex: none;
-}
-.page-edge--list .page-edge__action,
-.page-edge--channel,
-.page-edge--channel:not([data-failed]) .page-edge__action {
-  min-block-size: 44px;
 }
 @media (max-width: 740px), (pointer: coarse) {
   .page-edge__action {
