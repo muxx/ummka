@@ -265,7 +265,7 @@ export function ThreadPane(props: Props) {
   );
   const [opening, setOpening] = useState<{
     retained?: ParkedThreadWindow;
-    provisional?: boolean;
+    canSeekUnread?: boolean;
     lastViewedAt?: number;
   }>();
   const signedAt = read.observedUnreadAt;
@@ -273,7 +273,7 @@ export function ThreadPane(props: Props) {
   // opening may have started at a cached boundary while membership was pending.
   const seekUnread = Boolean(
     signedAt !== undefined &&
-      opening?.provisional &&
+      opening?.canSeekUnread &&
       session &&
       !read.manual &&
       !read.denied &&
@@ -304,8 +304,7 @@ export function ThreadPane(props: Props) {
     setOpening({
       retained,
       lastViewedAt: read.openingLastViewedAt,
-      provisional:
-        read.pending && !retained && !prepared && !post.rootId && !removedRoot,
+      canSeekUnread: !retained && !prepared && !post.rootId && !removedRoot,
     });
   }, [
     opening,
@@ -1027,7 +1026,7 @@ function ThreadContent({
         }
       >
         <ThreadFeed
-          key={openingAt ?? "latest"}
+          openingAt={openingAt}
           ref={feedRef}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1336,6 +1335,7 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  openingAt?: number;
   messages: readonly TimelineMessage[];
   state: WindowState;
   focusedId?: string;
@@ -1350,7 +1350,11 @@ type FeedProps = {
   children: ReactNode;
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
-type FeedSnapshot = { place: FeedPlace; edge?: Direction };
+type FeedSnapshot = {
+  place: FeedPlace | null;
+  edge?: Direction;
+  openingFocus?: Element;
+};
 
 class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
@@ -1586,7 +1590,14 @@ class ThreadFeed extends Component<FeedProps> {
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
-    if (!place || !pane) return null;
+    if (!pane) return null;
+    const openingFocus =
+      previous.openingAt !== this.props.openingAt &&
+      focused &&
+      pane.contains(focused)
+        ? focused
+        : undefined;
+    if (!place) return openingFocus ? { place: null, openingFocus } : null;
     const append =
       previous.state.down.status === "end" &&
       this.props.state.down.status === "end"
@@ -1599,6 +1610,7 @@ class ThreadFeed extends Component<FeedProps> {
         : undefined;
     return {
       place: append ? { ...place, atEnd: append === "end" } : place,
+      openingFocus,
       edge: edge === "up" || edge === "down" ? edge : undefined,
     };
   }
@@ -1739,7 +1751,18 @@ class ThreadFeed extends Component<FeedProps> {
     snapshot: FeedSnapshot | null,
   ) {
     const pane = this.pane.current;
-    if (!pane || !snapshot) return;
+    if (!pane) return;
+    if (previous.openingAt !== this.props.openingAt) {
+      this.positionOpeningReply = true;
+      this.placedUnread = false;
+      if (
+        snapshot?.openingFocus &&
+        !snapshot.openingFocus.isConnected &&
+        pane.ownerDocument.activeElement === pane.ownerDocument.body
+      )
+        pane.focus({ preventScroll: true });
+    }
+    if (!snapshot?.place) return;
     const { place, edge } = snapshot;
     this.watchContent(pane);
     const { state } = this.props;
