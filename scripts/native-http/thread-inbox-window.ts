@@ -499,6 +499,27 @@ export function threadInboxWindowFixture(
           query.unread === "true" ? "unread" : "followed",
         );
       }
+    } else if (path === `users/me/teams/${team}/threads/${root}`) {
+      assert.deepEqual(query, {});
+      if (following)
+        send(
+          {
+            id: root,
+            delete_at: 0,
+            post: original,
+            last_viewed_at: viewed,
+            unread_replies: unread,
+            unread_mentions: unread ? 99 : 0,
+          },
+          "membership",
+        );
+      else
+        send(
+          { message: "Thread membership not found" },
+          "missing-membership",
+          "GET",
+          404,
+        );
     } else if (path === `users/me/teams/${team}/threads/${root}/following`) {
       const method = req.method;
       assert(method === "PUT" || method === "DELETE");
