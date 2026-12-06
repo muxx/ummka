@@ -305,6 +305,7 @@ function observeAccount(
         }
         signal.throwIfAborted();
         let title: string;
+        let waitForSound: Promise<void> | undefined;
         delivered = await updateCenter<Receipt | "verify-read">(
           async () => {
             if (signal.aborted || cleared(content, post.cleared))
@@ -334,6 +335,10 @@ function observeAccount(
                   notice: { ...content, title, sound },
                 }),
             );
+            if (typeof accepted !== "boolean") {
+              waitForSound = accepted.waitForSound;
+              return "verify-read" as const;
+            }
             acceptedByCenter = accepted;
             if (accepted && signal.aborted) {
               await clear(account.serverUrl, account.userId, {
@@ -354,6 +359,8 @@ function observeAccount(
             if (content.sound) playInApp = await macCanPlayAudio();
           },
         );
+        // Release this recipient's queue before waiting for a competing system sound.
+        if (waitForSound) await waitForSound;
       } while (delivered === "verify-read");
       // Check server reads outside the recipient's native write queue.
       while (delivered.status === "success" && !signal.aborted) {
@@ -373,8 +380,13 @@ function observeAccount(
           !signal.aborted &&
           !cleared(content, post.cleared) &&
           (content.force || !reading(content))
-        )
-          audio.play(content.sound);
+        ) {
+          const pendingSound = audio.play(content.sound);
+          if (pendingSound) {
+            await pendingSound;
+            continue;
+          }
+        }
         break;
       }
       return delivered;

@@ -914,6 +914,101 @@ test.each(["submission", "second Focus check"])(
   },
 );
 
+test.each(["rejected", "accepted", "second channel opened"])(
+  "two accounts submitting system sounds when the first is %s",
+  async (outcome) => {
+    let finish!: (accepted: boolean) => void;
+    const holding = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    const presented = vi.fn();
+    const soundPermission = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_posts") return [] as never;
+      if (name === "mac_has_other_login") return false as never;
+      if (name === "mac_can_play_notification_audio") {
+        soundPermission();
+        return false as never;
+      }
+      if (name === "post_mac_notification") {
+        const { rid, notice } = args as {
+          rid: number;
+          notice: { sound?: string };
+        };
+        presented(rid, notice.sound);
+        if (rid === 1) return (await holding) as never;
+      }
+      return true as never;
+    });
+    const post = {
+      kind: "created",
+      channelId: "c",
+      rootId: null,
+      postId: "p",
+      audience: { mentioned: true, following: false },
+      notification: {},
+    } as const;
+    const app = macNotifications("en");
+    function account(rid: number, sound: string) {
+      const connection = {
+        rid,
+        lifetime: new AbortController().signal,
+        subscribeDesktopReads: () => () => {},
+        prepareDesktopPost: async () => ({
+          ...post,
+          title: "Message",
+          clearOnReadAt: 100,
+          sound,
+        }),
+        readDesktopUnread: async () => ({
+          collapsed: true,
+          mentions: 0,
+          unread: false,
+        }),
+      };
+      const login = {
+        serverUrl: `https://server-${rid}.test`,
+        userId: "u",
+        connection,
+      } as unknown as AccountEventSource;
+      app.listener.opened(login);
+      return login;
+    }
+    const first = account(1, "bing"),
+      second = account(2, "crackle");
+    const notify = (login: AccountEventSource) =>
+      app.listener.notice(
+        login,
+        { kind: "posts", changes: [post] },
+        login.connection.lifetime,
+      );
+    try {
+      notify(first);
+      await vi.waitFor(() => expect(presented).toHaveBeenCalledWith(1, "bing"));
+      notify(second);
+      await vi.waitFor(() => expect(soundPermission).toHaveBeenCalledTimes(2));
+      expect(presented).toHaveBeenCalledTimes(1);
+      const reading = vi.fn(() => outcome === "second channel opened");
+      app.registerReading(second.serverUrl, second.userId, reading);
+      finish(outcome === "accepted");
+      await vi.waitFor(() => expect(reading).toHaveBeenCalled());
+      const secondSound = outcome === "accepted" ? undefined : "crackle";
+      expect(presented.mock.calls).toEqual(
+        outcome === "second channel opened"
+          ? [[1, "bing"]]
+          : [
+              [1, "bing"],
+              [2, secondSound],
+            ],
+      );
+    } finally {
+      finish(false);
+      for (const login of [first, second])
+        app.listener.closed(login.serverUrl, login.userId, false);
+    }
+  },
+);
+
 test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
   vi.useFakeTimers();
   try {

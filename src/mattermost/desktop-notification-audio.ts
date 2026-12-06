@@ -7,16 +7,15 @@ import {
 export function desktopNotificationAudio() {
   const player = createNotificationSoundPreview();
   let nextSoundAt = -Infinity;
-  let submittingSystemSound = false;
-  const available = () =>
-    !submittingSystemSound && performance.now() >= nextSoundAt;
+  let pendingSystemSound: Promise<void> | undefined;
 
   const melodyFor = (sound: string | undefined) =>
     notificationSounds.find((name) => name.toLowerCase() === sound);
 
   function play(sound: string | undefined) {
     const melody = melodyFor(sound);
-    if (!melody || !available()) return;
+    if (!melody || performance.now() < nextSoundAt) return;
+    if (pendingSystemSound) return pendingSystemSound;
     nextSoundAt = performance.now() + 3000;
     void player
       .play(melody)
@@ -27,16 +26,21 @@ export function desktopNotificationAudio() {
     systemSound: string | undefined,
     post: (sound?: string) => Promise<boolean>,
   ) {
-    if (!melodyFor(systemSound) || !available()) return post();
-    // The OS plays during submission. Reserve the interval across accounts.
-    submittingSystemSound = true;
-    try {
-      const accepted = await post(systemSound);
-      if (accepted) nextSoundAt = performance.now() + 3000;
-      return accepted;
-    } finally {
-      submittingSystemSound = false;
-    }
+    if (!melodyFor(systemSound) || performance.now() < nextSoundAt)
+      return post();
+    if (pendingSystemSound) return { waitForSound: pendingSystemSound };
+
+    const result = post(systemSound);
+    pendingSystemSound = result.then(
+      (accepted) => {
+        if (accepted) nextSoundAt = performance.now() + 3000;
+        pendingSystemSound = undefined;
+      },
+      () => {
+        pendingSystemSound = undefined;
+      },
+    );
+    return result;
   }
 
   return { play, submit };
