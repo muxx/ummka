@@ -237,6 +237,21 @@ export function useDraftSend(
     }
     try {
       await editor.refresh();
+      if (!signal.aborted && inDraftRow && result) {
+        const state = editor.getSnapshot();
+        const expected =
+          answer?.kind === "answered" && answer.settlement === "saved"
+            ? answer.draft.revision
+            : group;
+        if (
+          state.stored.revision !== expected ||
+          state.conflict ||
+          state.message !== state.stored.message ||
+          (answer?.kind !== "answered" && !state.stored.commandPending)
+        ) {
+          personal?.add(editor.location, result, true, group);
+        }
+      }
     } catch (error) {
       if (signal.aborted) return;
       const issue = workspaceFailure(error, "storage");

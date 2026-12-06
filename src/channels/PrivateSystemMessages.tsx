@@ -242,7 +242,7 @@ export function PrivateSystemMessage({
                     ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
                   ) ??
                   pane?.querySelector<HTMLElement>(
-                    ".channels-pane-head :is(h1,h2)[tabindex], .channels-pane-head button:not(:disabled)",
+                    ".channels-pane-head h1[tabindex], .channels-pane-head h2[tabindex], .channels-pane-head button:not(:disabled)",
                   );
                 notice.dismiss?.();
                 target?.focus({ preventScroll: true });

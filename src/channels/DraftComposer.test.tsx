@@ -2666,3 +2666,34 @@ test.each(["reaction", "unconfirmed"] as const)(
     expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each([true, false])(
+  "a replaced command attempt leaves its uncertainty in the original conversation (historical %s)",
+  async (historical) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      rows.set("A/", { message: "later draft", revision: "later" });
+      return {
+        kind: "command",
+        answer: { kind: "unconfirmed", attemptRevision: "previous" },
+      };
+    });
+    render(<DraftComposer {...props} historical={historical} />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deploy" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    await history.findByText(/command may have run/i);
+    expect(input.value).toBe("later draft");
+    expect(history.queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);

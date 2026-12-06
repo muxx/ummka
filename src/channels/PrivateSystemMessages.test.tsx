@@ -151,3 +151,30 @@ test("scrolling within the live timeline leaves a single copy of each action", (
     ).toBe(top === 0);
   }
 });
+
+test("dismissing a receipt beside a read-only draft returns focus to the conversation header", () => {
+  const account = privateMessages();
+  const place = { channelId: "room" };
+  account.add(place, "Receipt", true);
+  const view = render(
+    <PrivateMessages value={account}>
+      <section className="channels-conversation">
+        <div className="channels-pane-head">
+          <h2 tabIndex={-1}>Channel</h2>
+        </div>
+        <Days place={place} />
+        <div className="draft-box">
+          <textarea readOnly />
+        </div>
+      </section>
+    </PrivateMessages>,
+  );
+  const result = within(view.container);
+  act(() =>
+    result.getByRole("button", { name: "Dismiss private response" }).click(),
+  );
+  expect(result.queryByText("Receipt")).toBeNull();
+  expect(document.activeElement).toBe(
+    result.getByRole("heading", { name: "Channel" }),
+  );
+});
