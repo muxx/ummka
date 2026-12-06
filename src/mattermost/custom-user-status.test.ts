@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { createWarmAuthorProfiles } from "./account-profile-observations.ts";
 import { channelProfile } from "./channel-profiles.ts";
 import { customUserStatus } from "./custom-user-status.ts";
 import { workspaceServerPolicy } from "./workspace-preferences.ts";
@@ -64,6 +65,27 @@ test("supports a lasting emoji and isolates malformed statuses from the profile"
       props: { customStatus: value },
     });
     expect(profile.username).toBe("vera");
-    expect(profile.customStatus).toBeUndefined();
+    expect(profile.customStatus).toBeNull();
   }
+});
+
+test("keeps a clear that arrives during the first signed profile read", () => {
+  const profiles = createWarmAuthorProfiles();
+  const read = profiles.begin([id]);
+  profiles.observeStatus(id, 11, null);
+  const earlier = channelProfile({
+    id,
+    username: "vera",
+    updateAt: 10,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  });
+  read.publish([id], () => earlier, "server");
+  read.stop();
+  expect(profiles.statusFor(earlier)).toBeNull();
+  profiles.observeStatus(id, 12, {
+    emoji: "house",
+    text: "Remote",
+    expiresAt: null,
+  });
+  expect(profiles.statusFor(earlier)?.text).toBe("Remote");
 });

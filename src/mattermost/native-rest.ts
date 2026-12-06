@@ -1468,7 +1468,8 @@ export async function openAccountRestConnection(
               const customStatus = statuses.get(profile.id);
               return [
                 profile.id,
-                profile.nameObservation === observation && customStatus
+                profile.nameObservation === observation &&
+                customStatus !== undefined
                   ? { ...profile, customStatus }
                   : profile,
               ];

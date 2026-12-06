@@ -49,5 +49,5 @@ export async function checkCustomUserStatus(
     await cleared.body?.cancel();
   }
   const [profile] = await read();
-  assert.equal(profile.customStatus, undefined);
+  assert.equal(profile.customStatus, null);
 }

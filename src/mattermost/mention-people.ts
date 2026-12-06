@@ -9,12 +9,13 @@ import {
   type CustomUserStatus,
   profileCustomStatus,
 } from "./custom-user-status.ts";
+import { isMattermostTime } from "./model-fields.ts";
 
 const limit = 25;
 
 export type MentionPerson = ReturnType<typeof profileNames> & {
   lastPictureUpdate?: number;
-  customStatus?: CustomUserStatus;
+  customStatus?: CustomUserStatus | null;
   updateAt?: number;
 };
 
@@ -30,7 +31,8 @@ function mentionPerson(user: User): MentionPerson {
   return {
     ...person,
     ...(lastPictureUpdate !== null && { lastPictureUpdate }),
-    ...(customStatus && { customStatus, updateAt: user.updateAt }),
+    ...(isMattermostTime(user.updateAt, 0) && { updateAt: user.updateAt }),
+    ...(customStatus !== undefined && { customStatus }),
   };
 }
 

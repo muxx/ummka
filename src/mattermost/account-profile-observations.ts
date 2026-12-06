@@ -136,6 +136,10 @@ function eligibleProfiles(ids: readonly string[] | null) {
   };
 }
 
+function statusRevision(person: StatusPerson | null | undefined) {
+  return person?.customStatus === undefined ? -1 : (person.updateAt ?? 0);
+}
+
 export function createWarmAuthorProfiles() {
   const rows = new Map<string, Entry | Refusal>();
   const statusChanges = new Map<
@@ -192,6 +196,16 @@ export function createWarmAuthorProfiles() {
   let observationOrder = 0;
   let closed = false;
 
+  function awaitsStatus(id: string) {
+    for (const read of reads) if (read.server.has(id)) return true;
+    return false;
+  }
+
+  function forgetUnusedStatus(id: string) {
+    if (!rows.get(id)?.profile && !statusViews.has(id) && !awaitsStatus(id))
+      statusChanges.delete(id);
+  }
+
   function changed() {
     revision++;
     for (const listener of listeners) listener();
@@ -207,7 +221,7 @@ export function createWarmAuthorProfiles() {
     if (excess <= 0) return false;
     for (const id of dormant.slice(0, excess)) {
       rows.delete(id);
-      if (!statusViews.has(id)) statusChanges.delete(id);
+      forgetUnusedStatus(id);
     }
     return true;
   }
@@ -411,7 +425,7 @@ export function createWarmAuthorProfiles() {
         if (views && views > 1) statusViews.set(id, views - 1);
         else {
           statusViews.delete(id);
-          if (!rows.has(id)) statusChanges.delete(id);
+          forgetUnusedStatus(id);
         }
       };
     },
@@ -428,17 +442,13 @@ export function createWarmAuthorProfiles() {
       )
         return null;
       const latest =
-        confirmed &&
-        (confirmed.updateAt ?? 0) >= (person.updateAt ?? 0) &&
-        (confirmed.customStatus !== undefined ||
-          !person.customStatus ||
-          (confirmed.updateAt ?? 0) > (person.updateAt ?? 0))
+        statusRevision(confirmed) >= statusRevision(person)
           ? confirmed
           : person;
       const change = statusChanges.get(person.id);
-      return change && change.updateAt >= (latest.updateAt ?? 0)
+      return change && change.updateAt >= statusRevision(latest)
         ? change.status
-        : (latest.customStatus ?? null);
+        : (latest?.customStatus ?? null);
     },
     observeStatus(
       id: string,
@@ -446,10 +456,10 @@ export function createWarmAuthorProfiles() {
       status: CustomUserStatus | null,
     ) {
       const profile = rows.get(id)?.profile;
-      if (closed || profile === null || (!profile && !statusViews.has(id)))
+      if (closed || (!profile && !statusViews.has(id) && !awaitsStatus(id)))
         return;
       const previous = statusChanges.get(id);
-      if (updateAt < Math.max(previous?.updateAt ?? 0, profile?.updateAt ?? 0))
+      if (updateAt < Math.max(previous?.updateAt ?? 0, statusRevision(profile)))
         return;
       if (
         previous?.updateAt === updateAt &&
@@ -1043,7 +1053,8 @@ export function createWarmAuthorProfiles() {
         },
         stop() {
           pending.ownEdits?.clear();
-          reads.delete(pending);
+          if (reads.delete(pending))
+            for (const id of statusChanges.keys()) forgetUnusedStatus(id);
         },
       };
     },

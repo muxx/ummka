@@ -45,9 +45,6 @@ export function customUserStatus(value: unknown): CustomUserStatus | null {
 }
 
 export function profileCustomStatus(props: object | undefined) {
-  return customUserStatus(
-    props && typeof props === "object" && "customStatus" in props
-      ? props.customStatus
-      : undefined,
-  );
+  if (props && typeof props === "object" && "customStatus" in props)
+    return customUserStatus(props.customStatus);
 }

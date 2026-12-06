@@ -12,68 +12,103 @@ import { PublishedInlineEmoji } from "./PublishedInlineEmoji.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import "./custom-user-status.css";
 
-const expiries = new Map<number, Set<() => void>>();
+const wakeTimes = new Map<number, Set<() => void>>();
+const dayMillis = 86_400_000;
 const unsubscribe = () => {};
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function scheduleExpiry() {
+function scheduleWake() {
   clearTimeout(timer);
-  if (!expiries.size) return;
-  const next = Math.min(...expiries.keys());
+  if (!wakeTimes.size) return;
+  const next = Math.min(...wakeTimes.keys());
   timer = setTimeout(
     () => {
       const now = Date.now();
-      for (const [expiry, listeners] of expiries) {
+      for (const [expiry, listeners] of wakeTimes) {
         if (expiry > now) continue;
-        expiries.delete(expiry);
+        wakeTimes.delete(expiry);
         for (const listener of listeners) listener();
       }
-      scheduleExpiry();
+      scheduleWake();
     },
     Math.min(Math.max(0, next - Date.now()), 2_147_483_647),
   );
 }
 
-function watchExpiry(expiry: number, listener: () => void) {
-  let listeners = expiries.get(expiry);
+function watchTime(expiry: number, listener: () => void) {
+  let listeners = wakeTimes.get(expiry);
   if (!listeners) {
     listeners = new Set();
-    expiries.set(expiry, listeners);
-    scheduleExpiry();
+    wakeTimes.set(expiry, listeners);
+    scheduleWake();
   }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    if (!listeners.size && expiries.get(expiry) === listeners) {
-      expiries.delete(expiry);
-      scheduleExpiry();
+    if (!listeners.size && wakeTimes.get(expiry) === listeners) {
+      wakeTimes.delete(expiry);
+      scheduleWake();
     }
   };
 }
 
+type Calendar = {
+  formatter: Intl.DateTimeFormat;
+  day?: { startedAt: number; endsAt: number; checkedAt: number };
+};
+const calendars = new Map<string | undefined, Calendar>();
+
+function statusCalendar(timeZone: string | undefined) {
+  let calendar = calendars.get(timeZone);
+  if (!calendar) {
+    calendar = {
+      formatter: new Intl.DateTimeFormat("en-US", {
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        timeZone,
+      }),
+    };
+    calendars.set(timeZone, calendar);
+  }
+  return calendar;
+}
+
+function dayStart(calendar: Calendar, at: number) {
+  const { year, month, day } = Object.fromEntries(
+    calendar.formatter
+      .formatToParts(at)
+      .map(({ type, value }) => [type, Number(value)]),
+  );
+  return Date.UTC(year, month - 1, day);
+}
+
+function statusDay(calendar: Calendar, now: number) {
+  const cached = calendar.day;
+  if (cached && now >= cached.checkedAt && now < cached.endsAt) return cached;
+  const start = dayStart(calendar, now);
+  let earlier = now;
+  let later = now + 2 * dayMillis;
+  // Find the first instant of the next local date, including skipped midnights.
+  while (later - earlier > 1) {
+    const middle = Math.floor((earlier + later) / 2);
+    if (dayStart(calendar, middle) === start) earlier = middle;
+    else later = middle;
+  }
+  calendar.day = { startedAt: start, endsAt: later, checkedAt: now };
+  return calendar.day;
+}
+
 function statusExpiry(
   expiry: number,
+  today: number,
+  calendar: Calendar,
   language: EntryLanguage,
   timeZone?: string,
   hourCycle?: "h12" | "h23",
 ) {
-  const calendar = new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    timeZone,
-  });
-  function dayInZone(value: number) {
-    const { year, month, day } = Object.fromEntries(
-      calendar
-        .formatToParts(value)
-        .map(({ type, value }) => [type, Number(value)]),
-    );
-    return { year, start: Date.UTC(year, month - 1, day) };
-  }
-  const today = dayInZone(Date.now());
-  const end = dayInZone(expiry);
-  const days = (end.start - today.start) / 86_400_000;
+  const end = dayStart(calendar, expiry);
+  const days = (end - today) / dayMillis;
   const time = new Intl.DateTimeFormat(language, {
     hour:
       hourCycle === "h23" || (hourCycle === undefined && language === "ru")
@@ -92,7 +127,10 @@ function statusExpiry(
       : new Intl.DateTimeFormat(language, {
           month: "long",
           day: "numeric",
-          year: today.year === end.year ? undefined : "numeric",
+          year:
+            new Date(today).getUTCFullYear() === new Date(end).getUTCFullYear()
+              ? undefined
+              : "numeric",
           timeZone,
         }).format(expiry);
   return language === "ru" ? `До ${date}, ${time}` : `Until ${date} at ${time}`;
@@ -115,26 +153,35 @@ export function useCustomUserStatus(
     () => (person && profiles ? profiles.statusFor(person) : null),
   );
   const expiry = status?.expiresAt ?? null;
-  const expired = useSyncExternalStore(
+  const calendar = statusCalendar(readerZone);
+  const now = Date.now();
+  const nextWake =
+    expiry !== null && expiry > now
+      ? Math.min(expiry, statusDay(calendar, now).endsAt)
+      : null;
+  const today = useSyncExternalStore(
     useCallback(
       (listener) =>
-        expiry === null || expiry <= Date.now()
-          ? unsubscribe
-          : watchExpiry(expiry, listener),
-      [expiry],
+        nextWake === null ? unsubscribe : watchTime(nextWake, listener),
+      [nextWake],
     ),
-    () => expiry !== null && expiry <= Date.now(),
+    () => {
+      const current = Date.now();
+      return expiry !== null && expiry > current
+        ? statusDay(calendar, current).startedAt
+        : null;
+    },
   );
   return useMemo(() => {
-    if (!status || expired) return null;
+    if (!status || (expiry !== null && today === null)) return null;
     const until =
-      expiry === null
-        ? undefined
-        : statusExpiry(expiry, language, readerZone, hourCycle);
+      expiry !== null && today !== null
+        ? statusExpiry(expiry, today, calendar, language, readerZone, hourCycle)
+        : undefined;
     const label = status.text || `:${status.emoji}:`;
     const description = until ? `${label}\n${until}` : label;
     return { ...status, until, label, description };
-  }, [status, expired, expiry, language, readerZone, hourCycle]);
+  }, [status, expiry, today, calendar, language, readerZone, hourCycle]);
 }
 
 type VisibleStatus = ReturnType<typeof useCustomUserStatus>;

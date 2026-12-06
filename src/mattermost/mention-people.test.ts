@@ -6,7 +6,8 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { teammateName } from "./channel-profiles.ts";
+import { createWarmAuthorProfiles } from "./account-profile-observations.ts";
+import { channelProfile, teammateName } from "./channel-profiles.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
@@ -548,6 +549,41 @@ test("checks empty, malformed and refused channel search responses through the s
       account.readSearchChannels(team, "refused"),
     ).rejects.toMatchObject({ response: { status: 403 } });
     expect(names).toEqual(["", "invalid", "refused"]);
+  } finally {
+    await account.close();
+  }
+});
+
+test("a signed autocomplete clear wins against a warm status, while an omitted field leaves it known", async () => {
+  const profiles = createWarmAuthorProfiles();
+  const previous = channelProfile({
+    id: inside,
+    username: "vera",
+    updateAt: 10,
+    props: { customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }) },
+  });
+  const read = profiles.begin([inside]);
+  read.publish([inside], () => previous, "server");
+  read.stop();
+  let fields: Record<string, string> = {};
+  fixture(() => ({
+    body: {
+      users: [{ id: inside, username: "vera", update_at: 11, props: fields }],
+      out_of_channel: [],
+    },
+  }));
+  const account = await openAccountRestConnection(base, viewer);
+  const load = () => account.readMentionPeople(team, channel, "ve");
+  try {
+    const omitted = (await load()).users[0];
+    expect(omitted.updateAt).toBe(11);
+    expect(omitted.customStatus).toBeUndefined();
+    expect(profiles.statusFor(omitted)?.text).toBe("On duty");
+    fields = { customStatus: "" };
+    const cleared = (await load()).users[0];
+    expect(cleared.updateAt).toBe(11);
+    expect(cleared.customStatus).toBeNull();
+    expect(profiles.statusFor(cleared)).toBeNull();
   } finally {
     await account.close();
   }

@@ -66,3 +66,38 @@ test("updates the existing name and profile surfaces together and expires withou
   act(() => profiles.observeStatus(id, 9, null));
   expect(screen.queryByText("На связи")).toBeNull();
 });
+
+test("refreshes the relative expiry in the tooltip and card at the reader's midnight", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-06T20:59:59Z"));
+  const profiles = createWarmAuthorProfiles();
+  const person = {
+    ...profile,
+    customStatus: {
+      emoji: "eye",
+      text: "На дежурстве",
+      expiresAt: Date.parse("2026-12-07T06:00:00Z"),
+    },
+  };
+  const { container } = render(
+    <ProfileCardSettings
+      value={{ statusProfiles: profiles, readerZone: "Europe/Moscow" }}
+    >
+      <CustomStatusName person={person} language="ru">
+        Вера
+      </CustomStatusName>
+      <CustomStatusDetail person={person} language="ru" />
+    </ProfileCardSettings>,
+  );
+  const tooltip = () =>
+    container
+      .querySelector(".custom-user-status-mark")
+      ?.getAttribute("data-tooltip");
+  expect(tooltip()).toBe("На дежурстве\nДо завтра, 09:00");
+  expect(
+    screen.getByText("До завтра, 09:00", { selector: "time" }),
+  ).toBeTruthy();
+  act(() => vi.advanceTimersByTime(2000));
+  expect(tooltip()).toBe("На дежурстве\nДо 09:00");
+  expect(screen.getByText("До 09:00", { selector: "time" })).toBeTruthy();
+});
