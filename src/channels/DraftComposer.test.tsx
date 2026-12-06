@@ -2538,3 +2538,35 @@ test.each([true, false])(
     expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each(["Edit text", "Clear field"])(
+  "pending command controls follow the editor into older history after a failed %s",
+  async (label) => {
+    const { connection, rows } = storage();
+    rows.set("A/", {
+      message: "/me test",
+      revision: "pending",
+      commandPending: true,
+    });
+    const props = {
+      ...inputs(connection),
+      online: true,
+      language: "en" as const,
+    };
+    props.sendContext.resolveAttempt.mockRejectedValueOnce(
+      "history_storage_unavailable",
+    );
+    const view = render(<DraftComposer {...props} />);
+    await screen.findByRole("button", { name: label });
+    view.rerender(<DraftComposer {...props} historical />);
+    fireEvent.click(await screen.findByRole("button", { name: label }));
+    await within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    ).findByText("Couldn’t update the draft on this device.");
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: label }).disabled,
+    ).toBe(false);
+    expect(screen.queryByText(/couldn’t confirm the result/i)).toBeNull();
+    expect(props.sendContext.performOther).not.toHaveBeenCalled();
+  },
+);

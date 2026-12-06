@@ -601,7 +601,7 @@
   min-height: var(--private-icon-size);
 }
 .private-system-message[data-dismissible] .timeline-post-body {
-  padding-inline-end: var(--private-dismiss-size);
+  padding-right: var(--private-dismiss-size);
 }
 .private-system-message header small {
   white-space: nowrap;

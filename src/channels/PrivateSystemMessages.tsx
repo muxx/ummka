@@ -109,40 +109,39 @@ export function HistoricalPrivateMessage({
   const messages = usePrivateMessages(place);
   const latest = messages.at(-1);
   const seen = useRef(latest?.id ?? 0);
-  const [shown, setShown] = useState<number>();
+  const [atEnd, setAtEnd] = useState(false);
   useLayoutEffect(() => {
-    if (!latest || latest.id <= seen.current) return;
     const pane = liveFeed?.current?.getScrollPane();
     const update = () => {
-      if (pane && isTimelineAtEnd(pane)) {
-        seen.current = latest.id;
-        setShown(undefined);
-        pane.removeEventListener("scroll", update);
-      } else {
-        setShown(latest.id);
-      }
+      const end = Boolean(pane && isTimelineAtEnd(pane));
+      if (end && latest) seen.current = latest.id;
+      setAtEnd(end);
     };
-    pane?.addEventListener("scroll", update, { passive: true });
     update();
+    pane?.addEventListener("scroll", update, { passive: true });
     return () => pane?.removeEventListener("scroll", update);
   }, [latest, liveFeed]);
-  return latest && latest.id === shown ? (
+  if (atEnd || !latest) return null;
+  const fresh = latest.id > seen.current ? latest : undefined;
+  const active = messages.find((notice) => notice.controls != null);
+  const visible = messages.filter(
+    (notice) =>
+      notice === fresh ||
+      notice === active ||
+      (notice.attemptRevision !== undefined &&
+        (notice.attemptRevision === fresh?.attemptRevision ||
+          notice.attemptRevision === active?.attemptRevision)),
+  );
+  return visible.length ? (
     <div className="historical-private-message">
-      {messages
-        .filter(
-          (notice) =>
-            notice.id === latest.id ||
-            (latest.attemptRevision !== undefined &&
-              notice.attemptRevision === latest.attemptRevision),
-        )
-        .map((notice) => (
-          <PrivateSystemMessage
-            key={notice.id}
-            notice={notice}
-            locale={locale}
-            timeZone={timeZone}
-          />
-        ))}
+      {visible.map((notice) => (
+        <PrivateSystemMessage
+          key={notice.id}
+          notice={notice}
+          locale={locale}
+          timeZone={timeZone}
+        />
+      ))}
     </div>
   ) : null;
 }

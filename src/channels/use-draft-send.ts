@@ -295,7 +295,6 @@ export function useDraftSend(
     active.current = { controller, awaitingDraftWrite: true };
     setBusy(true);
     setRunningCommand(action === "repeat");
-    setFeedback(null);
     announce?.("");
     try {
       const result = await context.resolveAttempt(
@@ -315,7 +314,22 @@ export function useDraftSend(
       if (!signal.aborted) await refreshAfter(result, signal);
       if (!signal.aborted) focus();
     } catch (error) {
-      if (!signal.aborted) report(error, true);
+      if (!signal.aborted) {
+        const issue = workspaceFailure(
+          error,
+          action === "repeat" ? "network" : "storage",
+        );
+        if (issue === "session" || issue === "unauthorized")
+          sessionIssue(issue);
+        else {
+          const message =
+            action === "repeat"
+              ? draftCopy[language].commandFailed
+              : draftCopy[language].saveFailed;
+          personal?.add(editor.location, message, true, revision);
+          announce?.(message);
+        }
+      }
     } finally {
       finish(controller);
     }
