@@ -21,7 +21,7 @@ export function composerMarkdown(options: TurndownService.Options = {}) {
     },
   });
 
-  // Turndown targets CommonMark. Published posts also interpret GFM strike delimiters.
+  // Published posts accept both ordered-list delimiters and GFM strikethrough.
   const escapeText = format.escape.bind(format);
   format.escape = (value) =>
     escapeText(
@@ -29,7 +29,12 @@ export function composerMarkdown(options: TurndownService.Options = {}) {
         .replaceAll("&", "&amp;")
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;"),
-    ).replaceAll("~", "\\~");
+    )
+      // Turndown already escapes the first tilde of a leading fence.
+      .replace(/^\\(?=~~~)/u, "")
+      .replaceAll("~", "\\~")
+      .replace(/^([ \t]*\d+)([.)])(?=\s|$)/u, "$1\\$2")
+      .replace(/^([ \t]*)(\+|#{1,6})(?=\s|$)/u, "$1\\$2");
 
   return format;
 }

@@ -148,3 +148,30 @@ test("literal indentation and repeated spaces survive the Markdown round trip", 
     },
   ]);
 });
+test.each([
+  "1) Begin here",
+  "1. Begin here",
+  "1)",
+  "~~~ tail",
+  "\\~~~ tail",
+  "~~pending~~",
+  "---",
+  "###",
+  "+",
+  "# Heading",
+  "+ Item",
+])("a clipped plain-text fragment stays a paragraph: %s", (text) => {
+  const body = document.createElement("div");
+  const source = document.createTextNode("Before " + text + " after");
+  body.append(source);
+  const range = document.createRange();
+  range.setStart(source, 7);
+  range.setEnd(source, 7 + text.length);
+  const message = quoteSelection(range, body);
+  expect(publishedPostDocument({ message })).toEqual([
+    {
+      kind: "quote",
+      blocks: [{ kind: "paragraph", children: [{ kind: "text", text }] }],
+    },
+  ]);
+});
