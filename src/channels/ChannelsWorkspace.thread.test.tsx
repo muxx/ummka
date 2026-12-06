@@ -15618,6 +15618,42 @@ test.each(["warm inbox", "offline channel"] as const)(
   },
 );
 
+test("retrying a failed opening page confirms the visible thread once", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const account = mount(true);
+  const post = unreadInbox(account);
+  const readPage = account.readThreadPage.getMockImplementation();
+  if (!readPage) throw Error("Missing signed page fixture");
+  let failed = false;
+  account.readThreadPage.mockImplementation((query, signal) => {
+    if (query.direction === "down" && !failed) {
+      failed = true;
+      return Promise.reject(new TypeError("Connection lost"));
+    }
+    return readPage(query, signal);
+  });
+  account.markFollowedThreadRead.mockResolvedValue({
+    id: post.id,
+    lastViewedAt: 202,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Review this build/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const retry = await pane.findByRole("button", { name: /Try again/i });
+  expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+  fireEvent.click(retry);
+  await pane.findByText("Unread proof");
+  await waitFor(() =>
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+  );
+});
+
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({

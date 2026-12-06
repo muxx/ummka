@@ -586,6 +586,7 @@ function ThreadContent({
     confirmView &&
       !review &&
       opened === reader &&
+      reader.hasReadPage() &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
@@ -693,12 +694,10 @@ function ThreadContent({
   const reportOpen = useEffectEvent(() => {
     const opened = reader.getSnapshot();
     if (opened.unavailable) return;
+    setOpened(reader);
     if (opened.up.status === "error" || opened.down.status === "error")
       onUnavailable?.("failed");
-    else {
-      if (reader.hasReadPage()) setOpened(reader);
-      onOpened?.();
-    }
+    else onOpened?.();
   });
   const observeForwardPage = useCallback<ReplyPageObserver>(
     (before, received, latest) =>
