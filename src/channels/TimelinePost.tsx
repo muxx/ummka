@@ -22,6 +22,7 @@ import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { MessageFilesDisclosure } from "./PostImageDisclosure.tsx";
+import { PostTimestamp } from "./PostTimestamp.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedAttachments } from "./PublishedAttachments.tsx";
 import {
@@ -362,15 +363,15 @@ export function TimelinePost({
     !(addressed && search?.postId === post.id)
       ? post
       : undefined;
-  const timestamp = !continuation && stamp && (
-    <time
-      dateTime={stamp.dateTime}
-      aria-description={stampTitle}
-      data-tooltip={stampTitle}
+  const timestamp = stamp && (
+    <PostTimestamp
+      {...stamp}
+      postId={post.outgoing ? undefined : post.id}
+      description={stampTitle}
+      continuation={continuation}
     >
-      {stamp.label}
       {sending}
-    </time>
+    </PostTimestamp>
   );
   const showCount = Boolean(summary && summary.replyCount > 0);
   const knownDiscussion =
@@ -463,7 +464,7 @@ export function TimelinePost({
       {!system && person?.isBot && !continuation && (
         <span className="timeline-bot">{text.bot}</span>
       )}
-      {!eventPost && timestamp}
+      {!continuation && !eventPost && timestamp}
     </>
   );
   return (
@@ -517,17 +518,7 @@ export function TimelinePost({
       {system && !post.outgoing ? (
         <EventIcon type={post.type} />
       ) : continuation ? (
-        sending ||
-        (stamp && (
-          <time
-            className="timeline-continuation-time"
-            dateTime={stamp.dateTime}
-            aria-description={stampTitle}
-            data-tooltip={stampTitle}
-          >
-            {stamp.label}
-          </time>
-        ))
+        sending || timestamp
       ) : (
         <div className="timeline-avatar" aria-hidden="true">
           {avatar}

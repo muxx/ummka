@@ -6129,6 +6129,20 @@ export function ChannelsWorkspace({
                       : channel?.id === panePost?.channelId
                         ? roomTitle
                         : undefined),
+                openChannel:
+                  !threadActionStatus &&
+                  !inbox.slow &&
+                  threadRoom &&
+                  threadLabel &&
+                  selection?.issue !== "forbidden" &&
+                  !channelHistoryAccess.get(threadRoom.id)?.revoked
+                    ? (origin) =>
+                        chooseKnownConversation(
+                          threadRoom.id,
+                          origin,
+                          threadRoom,
+                        )
+                    : undefined,
                 unavailable:
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",

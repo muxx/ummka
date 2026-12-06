@@ -658,6 +658,13 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.thread-heading-context > button {
+  --focus-offset: -2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: inherit;
+}
 .thread-back-icon {
   display: none;
 }

@@ -164,7 +164,7 @@ export function SearchPostResult({
               </CustomStatusName>
             </strong>
             {date && (
-              <time dateTime={date.toISOString()}>
+              <time data-post-timestamp="" dateTime={date.toISOString()}>
                 {shortDate[language].format(date)}
               </time>
             )}
