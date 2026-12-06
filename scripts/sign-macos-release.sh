@@ -42,14 +42,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
+has_hosts=false
 if [[ ${UMMKA_APP_LINK_HOSTS:-} =~ [^[:space:]] ]]; then
+    has_hosts=true
     : "${APPLE_APP_LINKS_PROFILE_BASE64:?Set the APPLE_APP_LINKS_PROFILE_BASE64 secret for App Links}"
+fi
+focus_key=com.apple.developer.usernotifications.communication
+focus=false
+if [[ -n ${APPLE_APP_LINKS_PROFILE_BASE64:-} ]]; then
     printf '%s' "$APPLE_APP_LINKS_PROFILE_BASE64" | base64 --decode > "$profile"
     security cms -D -i "$profile" -o "$scratch/profile.plist"
-    app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$scratch/profile.plist")
-    /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.associated-domains' "$scratch/profile.plist" >/dev/null
-    node scripts/release-app-links.ts macos "$scratch" "$app_id"
-    bundle_args+=(--config "$scratch/app-links.json")
+    if [[ $(/usr/libexec/PlistBuddy -c "Print :Entitlements:$focus_key" "$scratch/profile.plist" 2>/dev/null) == true ]]; then
+        focus=true
+    fi
+    if "$has_hosts"; then
+        /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.associated-domains' "$scratch/profile.plist" >/dev/null
+    fi
+    if "$has_hosts" || "$focus"; then
+        app_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$scratch/profile.plist")
+        node scripts/release-app-links.ts macos "$scratch" "$app_id" "$focus"
+        bundle_args+=(--config "$scratch/app-links.json")
+    fi
 fi
 unset APPLE_APP_LINKS_PROFILE_BASE64
 
@@ -82,11 +95,16 @@ fi
 
 npm run tauri -- bundle "${bundle_args[@]}"
 
-if [[ -f "$profile" ]]; then
+if [[ -f "$scratch/app-links.json" ]]; then
     app=src-tauri/target/release/bundle/macos/Ummka.app
     cmp "$profile" "$app/Contents/embedded.provisionprofile"
     codesign -d --entitlements - --xml "$app" > "$scratch/signed.plist"
-    expected_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/app-links.plist")
-    signed_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/signed.plist")
-    test "$signed_domains" = "$expected_domains"
+    if "$has_hosts"; then
+        expected_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/app-links.plist")
+        signed_domains=$(/usr/libexec/PlistBuddy -x -c 'Print :com.apple.developer.associated-domains' "$scratch/signed.plist")
+        test "$signed_domains" = "$expected_domains"
+    fi
+    if "$focus"; then
+        test "$(/usr/libexec/PlistBuddy -c "Print :$focus_key" "$scratch/signed.plist")" = true
+    fi
 fi

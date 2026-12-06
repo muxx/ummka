@@ -103,6 +103,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::mac_badges_enabled,
             #[cfg(target_os = "macos")]
+            rest_ipc::mac_notifications::mac_can_play_notification_audio,
+            #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::mac_has_other_login,
             #[cfg(target_os = "macos")]
             rest_ipc::mac_notifications::authorize_mac_notifications,

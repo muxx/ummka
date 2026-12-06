@@ -596,90 +596,120 @@ test("a server policy change refreshes the Dock and the delivery context before 
   a.listener.closed(login.serverUrl, login.userId, false);
 });
 
-test("the system bot test can notify an open conversation and each distinct server reminder reapplies the current sound", async () => {
-  const show = vi.fn();
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "delivered_mac_posts") return [] as never;
-    if (name === "mac_has_other_login") return false as never;
-    if (name === "post_mac_notification") show(args);
-    return true as never;
-  });
-  const lifetime = new AbortController().signal;
-  let sound: string | undefined = "crackle";
-  const prepareDesktopPost = vi.fn(async ({ postId }: { postId: string }) => ({
-    postId,
-    channelId: "c",
-    rootId: null,
-    clearOnReadAt: 100,
-    force: postId === "system-test",
-    title: "DM",
-    sound,
-  }));
-  const login = {
-    serverUrl: "https://north.test",
-    userId: "u",
-    connection: {
-      rid: 1,
-      lifetime,
-      subscribeDesktopReads: () => () => {},
-      prepareDesktopPost,
-      readDesktopUnread: async () => ({
-        mentions: 0,
-        unread: false,
-        collapsed: true,
-      }),
-    },
-  } as unknown as AccountEventSource;
-  const app = macNotifications("en");
-  app.listener.opened(login);
-  const reading = vi.fn(() => true);
-  app.registerReading(login.serverUrl, login.userId, reading);
-  const change = (postId: string) =>
-    ({
-      kind: "created",
-      postId,
-      channelId: "c",
-      rootId: null,
-      audience: { mentioned: true, following: false },
-      notification: {},
-    }) as const;
-  const notify = (event: Parameters<typeof app.listener.notice>[1]) =>
-    app.listener.notice(login, event, lifetime);
-  notify({
-    kind: "posts",
-    changes: [change("ordinary"), change("system-test")],
-  });
-  await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
-  expect(show.mock.calls[0][0].notice).toMatchObject({
-    postId: "system-test",
-    sound: "crackle",
-  });
-  expect(reading).toHaveBeenCalledOnce();
-  reading.mockReturnValue(false);
-  const repeat = (eventId: string) =>
-    notify({
-      kind: "persistentNotification",
-      eventId,
-      change: change("ordinary"),
+test.each([true, false])(
+  "test messages and reminders use the selected sound with app playback permission %s",
+  async (appPlayback) => {
+    const play = vi.fn(async () => {});
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        play = play;
+        pause() {}
+        removeAttribute() {}
+        load() {}
+        constructor(src: string) {
+          urls.push(src);
+        }
+      },
+    );
+    const show = vi.fn();
+    vi.mocked(invoke).mockImplementation(async (name, args) => {
+      if (name === "delivered_mac_posts") return [] as never;
+      if (name === "mac_can_play_notification_audio")
+        return appPlayback as never;
+      if (name === "mac_has_other_login") return false as never;
+      if (name === "post_mac_notification") show(args);
+      return true as never;
     });
-  repeat("socket:4");
-  repeat("socket:4");
-  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
-  sound = undefined;
-  repeat("socket:8");
-  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
-  expect(
-    show.mock.calls.slice(1).map(([packet]) => packet.notice.sound),
-  ).toEqual(["crackle", undefined]);
-  expect(prepareDesktopPost).toHaveBeenLastCalledWith(
-    change("ordinary"),
-    "en",
-    "reminder",
-    expect.anything(),
-  );
-  expect(prepareDesktopPost).toHaveBeenCalledTimes(4);
-  app.listener.closed(login.serverUrl, login.userId, false);
-});
+    const lifetime = new AbortController().signal;
+    let sound: string | undefined = "crackle";
+    const prepareDesktopPost = vi.fn(
+      async ({ postId }: { postId: string }) => ({
+        postId,
+        channelId: "c",
+        rootId: null,
+        clearOnReadAt: 100,
+        force: postId === "system-test",
+        title: "DM",
+        sound,
+      }),
+    );
+    const login = {
+      serverUrl: "https://north.test",
+      userId: "u",
+      connection: {
+        rid: 1,
+        lifetime,
+        subscribeDesktopReads: () => () => {},
+        prepareDesktopPost,
+        readDesktopUnread: async () => ({
+          mentions: 0,
+          unread: false,
+          collapsed: true,
+        }),
+      },
+    } as unknown as AccountEventSource;
+    const app = macNotifications("en");
+    app.listener.opened(login);
+    const reading = vi.fn(() => true);
+    app.registerReading(login.serverUrl, login.userId, reading);
+    const change = (postId: string) =>
+      ({
+        kind: "created",
+        postId,
+        channelId: "c",
+        rootId: null,
+        audience: { mentioned: true, following: false },
+        notification: {},
+      }) as const;
+    const notify = (event: Parameters<typeof app.listener.notice>[1]) =>
+      app.listener.notice(login, event, lifetime);
+    notify({
+      kind: "posts",
+      changes: [change("ordinary"), change("system-test")],
+    });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    expect(show.mock.calls[0][0].notice).toMatchObject({
+      postId: "system-test",
+      sound: appPlayback ? undefined : "crackle",
+    });
+    expect(reading).toHaveBeenCalledOnce();
+    reading.mockReturnValue(false);
+    const repeat = (eventId: string) =>
+      notify({
+        kind: "persistentNotification",
+        eventId,
+        change: change("ordinary"),
+      });
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockReturnValue(performance.now() + 3100);
+    repeat("socket:4");
+    repeat("socket:4");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    sound = undefined;
+    repeat("socket:8");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+    expect(
+      show.mock.calls.slice(1).map(([packet]) => packet.notice.sound),
+    ).toEqual([appPlayback ? undefined : "crackle", undefined]);
+    expect(urls).toEqual(
+      appPlayback ? Array(2).fill("/sounds/notifications/crackle.mp3") : [],
+    );
+    expect(play).toHaveBeenCalledTimes(appPlayback ? 2 : 0);
+    expect(prepareDesktopPost).toHaveBeenLastCalledWith(
+      change("ordinary"),
+      "en",
+      "reminder",
+      expect.anything(),
+    );
+    expect(prepareDesktopPost).toHaveBeenCalledTimes(4);
+    clock.mockRestore();
+    vi.unstubAllGlobals();
+    app.listener.closed(login.serverUrl, login.userId, false);
+  },
+);
 
 test("a read during native submission clears the old card, then a confirmed visit clears the later reminder", async () => {
   const submitted = vi.fn();

@@ -22,6 +22,10 @@ gh secret set APPLE_API_KEY --repo muxx/ummka
 gh secret set APPLE_API_PRIVATE_KEY --repo muxx/ummka < "$apple_notary_key"
 ```
 
+## Notification sound and Focus
+
+To enable the desktop audio player for `muxx.ummka`, enable **Communication Notifications** for the App ID, regenerate its Developer ID provisioning profile and update the existing `APPLE_APP_LINKS_PROFILE_BASE64` secret. The signing step includes and verifies `com.apple.developer.usernotifications.communication` when the profile grants it. A release signed with the existing profile continues to use Notification Center for sound. A capable release asks for Focus status after notification authorization. macOS keeps control of sound when Focus information is unavailable or notifications are silenced. [Apple’s Focus status guide](https://developer.apple.com/documentation/usernotifications/handling-communication-notifications-and-focus-status-updates)
+
 ## Verify the published ZIP
 
 Follow the [release guide](releasing.md). After CI publishes the release, download and unpack `ummka-macos-arm64.zip` from GitHub Releases. From the directory containing the unpacked app, verify the signature and stapled ticket, then open the app.

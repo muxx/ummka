@@ -16,6 +16,7 @@ import type {
   AccountEventListener,
   AccountEventSource,
 } from "./account-event-connections.ts";
+import { desktopNotificationAudio } from "./desktop-notification-audio.ts";
 import type { DesktopDeliveryReason } from "./desktop-post.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
@@ -82,6 +83,11 @@ async function macBannerTitle(
   return `${label} · ${title}`;
 }
 
+function macCanPlayAudio() {
+  // If Focus information is unavailable, the system banner owns the sound.
+  return invoke<boolean>("mac_can_play_notification_audio").catch(() => false);
+}
+
 function observeAccount(
   account: AccountEventSource,
   locale: EntryLanguage,
@@ -89,6 +95,7 @@ function observeAccount(
   reading: Reading,
   authorize: () => Promise<boolean>,
   updateCenter: UpdateCenter,
+  audio: ReturnType<typeof desktopNotificationAudio>,
 ) {
   const owner = new AbortController();
   const signal = AbortSignal.any([owner.signal, account.connection.lifetime]);
@@ -297,6 +304,7 @@ function observeAccount(
         }
         signal.throwIfAborted();
         let title: string;
+        let playInApp = false;
         delivered = await updateCenter<Receipt | "verify-read">(
           async () => {
             if (signal.aborted || cleared(content, post.cleared))
@@ -318,13 +326,20 @@ function observeAccount(
                     ? "thread_is_open"
                     : "channel_is_open",
               };
-            const accepted = await invoke<boolean>("post_mac_notification", {
-              rid: account.connection.rid,
-              notice: {
-                ...content,
-                title,
-              },
-            });
+            const accepted = await audio(
+              content.sound,
+              playInApp,
+              (sound) =>
+                invoke<boolean>("post_mac_notification", {
+                  rid: account.connection.rid,
+                  notice: { ...content, title, sound },
+                }),
+              async () =>
+                (await macCanPlayAudio()) &&
+                !signal.aborted &&
+                !cleared(content, post.cleared) &&
+                (content.force || !reading(content)),
+            );
             acceptedByCenter = accepted;
             if (accepted && signal.aborted) {
               await clear(account.serverUrl, account.userId, {
@@ -342,6 +357,7 @@ function observeAccount(
               content.title,
               content.siteName,
             );
+            if (content.sound) playInApp = await macCanPlayAudio();
           },
         );
       } while (delivered === "verify-read");
@@ -605,6 +621,7 @@ function observeAccount(
 }
 
 export function macNotifications(locale: EntryLanguage) {
+  const audio = desktopNotificationAudio();
   const accounts = new Map<string, ReturnType<typeof observeAccount>>();
   // Keep old-login removals ahead of subsequent additions for the same recipient.
   const centerWrites = new Map<string, Promise<void>>();
@@ -681,6 +698,7 @@ export function macNotifications(locale: EntryLanguage) {
         authorize,
         (operation, prepare) =>
           writeCenter(account.serverUrl, account.userId, operation, prepare),
+        audio,
       );
       accounts.set(account.serverUrl, session);
       session.notice({ kind: "reconcile" });

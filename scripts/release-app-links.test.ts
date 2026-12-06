@@ -135,3 +135,14 @@ test("requests the signed macOS identifier and one associated domain per host", 
     /macOS App ID/u,
   );
 });
+
+test("Focus can be signed independently of Associated Domains, only when provisioned", () => {
+  const app = "7HXSBL2C9S.muxx.ummka";
+  const hosts = appLinkSites("chat.example.test");
+  const capability = "com.apple.developer.usernotifications.communication";
+  assert.ok(!macosAppLinkEntitlements(hosts, app).includes(capability));
+  assert.ok(macosAppLinkEntitlements(hosts, app, true).includes(capability));
+  const onlyFocus = macosAppLinkEntitlements([], app, true);
+  assert.ok(onlyFocus.includes(capability));
+  assert.ok(!onlyFocus.includes("associated-domains"));
+});
