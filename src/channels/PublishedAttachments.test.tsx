@@ -567,6 +567,65 @@ test("an Android viewer policy refusal leaves the cached document open", async (
   expect(r.doc.close).not.toHaveBeenCalled();
 });
 
+test("a remounted timeline photo waits for its own URL after the old row releases it", async () => {
+  const attachment = {
+    fileIds: [a],
+    files: [{ id: a, name: "sky.png", hasPreviewImage: true }],
+  };
+  const old = { url: "ummka-image://localhost/old", result: async () => null };
+  const fresh = { ...old, url: "ummka-image://localhost/new" };
+  let cached: typeof old | undefined = old;
+  let registered!: (address: typeof old) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.callback([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  try {
+    const view = setup([message(attachment)], "en", true, {
+      lifetime: new AbortController().signal,
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+      imageSources: {
+        peek: () => cached,
+        acquire: (_source, signal) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              cached = undefined;
+            },
+            { once: true },
+          );
+          return cached
+            ? Promise.resolve(cached)
+            : new Promise((resolve) => {
+                registered = resolve;
+              });
+        },
+      },
+    });
+    const row = () =>
+      screen.getByRole("button", { name: /Open attachment sky.png/ });
+    await waitFor(() => expect(row().querySelector("img")?.src).toBe(old.url));
+    view.change([message(attachment, 1)]);
+    const stale = row().querySelector("img");
+    if (stale?.src === old.url) fireEvent.error(stale);
+    await act(async () => registered(fresh));
+    expect(row().querySelector("img")?.src).toBe(fresh.url);
+    expect(within(row()).queryByRole("status")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test.each([true, false])(
   "image attachments open the selected preview and release it on close (online %s)",
   async (online) => {
@@ -888,6 +947,7 @@ test("a compact image tile shows its icon until decoded and after an image failu
       connection={{
         ...r.connection,
         readPostFiles: vi.fn(),
+        lifetime: new AbortController().signal,
         imageSources: { peek: () => address, acquire: async () => address },
       }}
     />,
