@@ -17,7 +17,9 @@ export function mentionableText(message: string | Token[]): string {
       token.type === "html"
     ) {
       if (token.type === "text" && token.tokens) token.tokens.forEach(visit);
-      else pieces.push(token.text);
+      // Only authored text can introduce a handle. Decoding an entity here
+      // would turn a quoted literal such as &#64;channel into an active mention.
+      else pieces.push(token.type === "text" ? token.raw : token.text);
       return;
     }
     pieces.push(" ");

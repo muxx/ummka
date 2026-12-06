@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { composerPostMentions } from "./composer-mentions.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
 import { quoteSelection } from "./quote-selection.ts";
 
@@ -256,4 +257,38 @@ test("clipping a heading keeps visible hashes that are now at its end", () => {
       ],
     },
   ]);
+});
+test("plain text that looks like a mention stays literal through preview and send preparation", () => {
+  const quote = fragment("<p>Refer to &#64;channel literally</p>");
+  expect(publishedPostDocument({ message: quote })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "paragraph",
+          children: [{ kind: "text", text: "Refer to @channel literally" }],
+        },
+      ],
+    },
+  ]);
+  expect(quote).toBe("> Refer to &#64;channel literally\n\n");
+  expect(composerPostMentions(quote + "Reply to @here").channel).toEqual([
+    "@here",
+  ]);
+  const actual = fragment(
+    '<p><span data-quote-mention="@channel">@channel</span></p>',
+  );
+  expect(composerPostMentions(actual).channel).toEqual(["@channel"]);
+  const clipped = fragment(
+    '<p><span data-quote-mention="@channels">@channels</span></p>',
+    ["span", 0],
+    ["span", 8],
+  );
+  expect(composerPostMentions(clipped).channel).toEqual([]);
+});
+test("stopping at the next task's label quotes only the task with selected text", () => {
+  const html =
+    '<ul><li class="post-task"><label><input type="checkbox" checked><strong>First task</strong></label></li><li class="post-task"><label><input type="checkbox" checked><em>Second task</em></label></li></ul>';
+  const quote = fragment(html, ["strong", 0], ["em", 0]);
+  expect(quote.replace(/- +/u, "- ")).toBe("> - [x] **First task**\n\n");
 });

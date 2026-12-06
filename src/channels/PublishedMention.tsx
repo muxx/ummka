@@ -203,8 +203,10 @@ export function PublishedMention({
         register={profiles?.register}
         channel={profiles?.groupChannel}
       >
-        {content}
-        {!sourceDenied && mention?.punctuation}
+        <span data-quote-mention={node.text}>
+          {content}
+          {!sourceDenied && mention?.punctuation}
+        </span>
       </DisclosureMention>
       {card}
     </>

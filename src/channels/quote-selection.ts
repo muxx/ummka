@@ -15,6 +15,10 @@ const format = composerMarkdown({
   },
 });
 
+// Only semantic mention elements may emit an active @handle in a quoted draft.
+const escapeText = format.escape.bind(format);
+format.escape = (value) => escapeText(value).replaceAll("@", "&#64;");
+
 function preMarkdown(pre: HTMLElement): string {
   if (pre.classList.contains("post-literal")) {
     const lines = (pre.textContent ?? "")
@@ -34,6 +38,10 @@ function preMarkdown(pre: HTMLElement): string {
 }
 
 format
+  .addRule("published-mention", {
+    filter: (node) => node.hasAttribute("data-quote-mention"),
+    replacement: (_, node) => node.dataset.quoteMention ?? "",
+  })
   .addRule("published-heading", {
     filter: ["h1", "h2", "h3", "h4", "h5", "h6"],
     replacement(content, heading) {
@@ -95,8 +103,23 @@ function clippedNode(node: Node, range: Range): Node {
     )
       copy.appendChild(child.cloneNode(false));
   }
+  if (
+    copy instanceof HTMLElement &&
+    copy.hasAttribute("data-quote-mention") &&
+    copy.textContent !== node.textContent
+  )
+    copy.removeAttribute("data-quote-mention");
   if (node instanceof HTMLLIElement && copy instanceof HTMLLIElement) {
     const marker = node.querySelector<HTMLInputElement>(taskCheckbox);
+    // A range ending at the next label's first character can include its checkbox alone.
+    if (
+      marker &&
+      (node.contains(range.endContainer) ||
+        node.contains(range.startContainer)) &&
+      !copy.textContent?.trim() &&
+      !copy.querySelector('img[alt]:not([alt=""]), pre, hr, table')
+    )
+      return document.createDocumentFragment();
     if (marker && !copy.querySelector(taskCheckbox)) {
       const first = copy.firstElementChild;
       (first?.matches("p, label") ? first : copy).prepend(marker.cloneNode());
