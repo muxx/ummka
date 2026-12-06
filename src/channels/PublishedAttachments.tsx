@@ -18,6 +18,7 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
@@ -641,45 +642,42 @@ export function AttachmentPreview({
       </span>
     ) : null;
   if (silentPending) return null;
-  if (!preview || opening === "failed")
-    return (
-      <div
-        ref={setInlineStatus}
-        className="attachment-status"
-        data-file-open-error={waitForContent || undefined}
-        role="status"
-      >
-        <span>
-          {opening === "failed"
-            ? online
-              ? text.previewFailure
-              : text.previewOffline
-            : !displayed
-              ? text[status === "loading" ? "pending" : status]
-              : displayed.archived
-                ? text.archived
-                : !canSave
-                  ? !online
+  if (!preview || opening === "failed") {
+    const message =
+      opening === "failed"
+        ? online
+          ? text.previewFailure
+          : text.previewOffline
+        : !displayed
+          ? waitForContent && status === "failure"
+            ? text.openFailure
+            : text[status === "loading" ? "pending" : status]
+          : displayed.archived
+            ? text.archived
+            : !canSave
+              ? !online
+                ? language === "ru"
+                  ? "Чтобы скачать файл, подключитесь к сети"
+                  : "Connect to download the file"
+                : language === "ru"
+                  ? "Скачивание запрещено сервером"
+                  : "Downloads are disabled by the server"
+              : downloadError
+                ? language === "ru"
+                  ? "Не удалось скачать файл"
+                  : "Couldn’t download the file"
+                : downloadOnly && downloadAttempt === null
+                  ? null
+                  : downloadOnly
                     ? language === "ru"
-                      ? "Чтобы скачать файл, подключитесь к сети"
-                      : "Connect to download the file"
-                    : language === "ru"
-                      ? "Скачивание запрещено сервером"
-                      : "Downloads are disabled by the server"
-                  : downloadError
-                    ? language === "ru"
-                      ? "Не удалось скачать файл"
-                      : "Couldn’t download the file"
-                    : downloadOnly && downloadAttempt === null
-                      ? null
-                      : downloadOnly
-                        ? language === "ru"
-                          ? "Сохраняем файл…"
-                          : "Saving file…"
-                        : text.previewFailure}
-        </span>
+                      ? "Сохраняем файл…"
+                      : "Saving file…"
+                    : text.previewFailure;
+    const actions = (
+      <>
         {opening === "failed" && online && (
           <button
+            className={waitForContent ? "panel-state__action" : undefined}
             type="button"
             onClick={() => {
               selection.button.focus({ preventScroll: true });
@@ -692,6 +690,7 @@ export function AttachmentPreview({
         {!displayed &&
           ["ready", "offline", "failure", "idle"].includes(status) && (
             <button
+              className={waitForContent ? "panel-state__action" : undefined}
               type="button"
               disabled={!online}
               onClick={() => {
@@ -705,6 +704,7 @@ export function AttachmentPreview({
           )}
         {!displayed && status === "loading" && (
           <button
+            className={waitForContent ? "panel-state__action" : undefined}
             type="button"
             onClick={() => {
               setState({ kind: "idle" });
@@ -718,6 +718,7 @@ export function AttachmentPreview({
           canSave &&
           (downloadError || downloadAttempt === null) && (
             <button
+              className={waitForContent ? "panel-state__action" : undefined}
               type="button"
               onClick={() => {
                 if (waitForContent)
@@ -734,16 +735,30 @@ export function AttachmentPreview({
             </button>
           )}
         {jump}
-        <button
-          ref={closeButton}
-          aria-label={text.close}
-          type="button"
-          onClick={() => window.close(selection.row)}
+      </>
+    );
+    const close = () => window.close(selection.row);
+    if (waitForContent)
+      return (
+        <FileOpenError
+          ref={setInlineStatus}
+          message={message}
+          closeLabel={text.close}
+          onClose={close}
         >
-          {waitForContent ? <MediaMark icon="close" /> : text.close}
+          {actions}
+        </FileOpenError>
+      );
+    return (
+      <div ref={setInlineStatus} className="attachment-status" role="status">
+        <span>{message}</span>
+        {actions}
+        <button ref={closeButton} type="button" onClick={close}>
+          {text.close}
         </button>
       </div>
     );
+  }
   return createPortal(
     <WindowDialog
       presentation="screen"

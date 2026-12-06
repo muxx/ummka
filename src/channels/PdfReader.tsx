@@ -13,8 +13,9 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { MediaHeader, MediaMark } from "./MediaViewer.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
+import { FileOpenError } from "./FileOpenError.tsx";
+import { MediaHeader } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
 import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
@@ -138,18 +139,22 @@ export function PdfReader({
     const changed = (observed: ObservedOriginal) => {
       if (!live) return;
       if (observed.status === "receiving") setDownloaded(true);
-      setState(observed);
-      if (observed.status === "checking") return;
       if (
         initial &&
         observed.status === "missing" &&
         onlineAtOpen.current &&
         currentlyOnline.current
-      )
+      ) {
+        initial = false;
         queueMicrotask(() => {
-          if (live && currentlyOnline.current) handle.start(transferLifetime);
+          if (!live) return;
+          if (currentlyOnline.current) handle.start(transferLifetime);
+          else setState(observed);
         });
-      initial = false;
+        return;
+      }
+      setState(observed);
+      if (observed.status !== "checking") initial = false;
     };
     try {
       handle = connection.observeOriginal(fileId, changed);
@@ -243,7 +248,13 @@ export function PdfReader({
     hasAction && (
       <button
         type="button"
-        className={inState ? "pdf-state-action" : "media-action"}
+        className={
+          inState
+            ? inlineErrorAt
+              ? "panel-state__action"
+              : "pdf-state-action"
+            : "media-action"
+        }
         data-pdf-focus={inState || undefined}
         aria-label={action}
         aria-describedby={inState ? stateDetail : undefined}
@@ -331,7 +342,9 @@ export function PdfReader({
     <>
       {canObtain && (
         <button
-          className="pdf-state-action pdf-fetch"
+          className={
+            inlineErrorAt ? "panel-state__action" : "pdf-state-action pdf-fetch"
+          }
           type="button"
           data-pdf-focus
           aria-disabled={!online || undefined}
@@ -351,6 +364,7 @@ export function PdfReader({
           {systemButton(true)}
           {failure === "storage" && (
             <button
+              className={inlineErrorAt ? "panel-state__action" : undefined}
               type="button"
               onClick={() => {
                 inlineErrorAt?.focus({ preventScroll: true });
@@ -364,34 +378,29 @@ export function PdfReader({
       )}
     </>
   );
-  if (
-    inlineErrorAt?.parentElement &&
-    (unreadable || canRetry || (canObtain && (!online || failure)))
-  ) {
+  if (inlineErrorAt?.parentElement && (unreadable || canObtain)) {
     return createPortal(
-      <div
+      <FileOpenError
         ref={inlineStatusRef}
-        role="status"
-        className="attachment-status"
-        data-file-open-error
+        closeLabel={text.close}
+        onClose={() => {
+          inlineErrorAt.focus({ preventScroll: true });
+          close();
+        }}
+        message={
+          <>
+            <span id={stateTitle}>{title}</span>
+            {detail && (
+              <span className="file-open-detail" id={stateDetail}>
+                {detail}
+              </span>
+            )}
+            {notice && <span className="file-open-detail">{text[notice]}</span>}
+          </>
+        }
       >
-        <div>
-          <strong id={stateTitle}>{title}</strong>
-          {detail && <p id={stateDetail}>{detail}</p>}
-        </div>
         {recoveryActions}
-        <button
-          type="button"
-          aria-label={text.close}
-          onClick={() => {
-            inlineErrorAt.focus({ preventScroll: true });
-            close();
-          }}
-        >
-          <MediaMark icon="close" />
-        </button>
-        {notice && <p>{text[notice]}</p>}
-      </div>,
+      </FileOpenError>,
       inlineErrorAt.parentElement,
     );
   }

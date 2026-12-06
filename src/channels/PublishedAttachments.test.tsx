@@ -777,7 +777,9 @@ test("a failed document read offers retry at the file and only opens after the r
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
-  const status = await screen.findByRole("status");
+  const message = await screen.findByRole("alert");
+  const status = message.closest<HTMLElement>("[data-file-open-error]");
+  if (!status) throw Error("Missing file error row");
   expect(status.textContent).toContain("Couldn’t load the preview.");
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(within(status).getByRole("button", { name: "Try again" }));
@@ -802,7 +804,9 @@ test.each(["Escape", "Close"])(
     );
     const trigger = screen.getByRole("button", { name: /Open attachment/ });
     fireEvent.click(trigger);
-    const status = await screen.findByRole("status");
+    const message = await screen.findByRole("alert");
+    const status = message.closest<HTMLElement>("[data-file-open-error]");
+    if (!status) throw Error("Missing file error row");
     expect(status.textContent).toContain("The file is damaged");
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(within(status).getByRole("button", { name: "Save file…" }));
@@ -841,6 +845,34 @@ test("Back cancels the last reader's pending PDF download from a file list", asy
   const signal = r.acquire.mock.calls[0][1].signal;
   fireEvent.keyDown(window, { key: "Escape" });
   await waitFor(() => expect(signal?.aborted).toBe(true));
+});
+
+test("a PDF cache miss while offline keeps its download action on reconnect", async () => {
+  let finishCheck!: (cached: boolean) => void;
+  const r = readerFixture(
+    () =>
+      new Promise((resolve) => {
+        finishCheck = resolve;
+      }),
+  );
+  const file = { id: a, name: "guide.pdf", extension: "pdf" };
+  const connection = { ...r.connection, readPostFiles: vi.fn() };
+  const read = vi.fn(async () => ({ file, postId: b }));
+  const view = (online: boolean) => (
+    <FilesPanel online={online} read={read} connection={connection} />
+  );
+  const ui = render(view(true));
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
+  ui.rerender(view(false));
+  await act(async () => finishCheck(false));
+  await screen.findByText("Reconnect to get the file.");
+  ui.rerender(view(true));
+  const obtain = await screen.findByRole("button", { name: "Get file" });
+  await waitFor(() => expect(obtain.getAttribute("aria-disabled")).toBeNull());
+  expect(r.acquire).not.toHaveBeenCalled();
+  fireEvent.click(obtain);
+  await waitFor(() => expect(r.acquire).toHaveBeenCalledOnce());
 });
 
 test("a compact image tile shows its icon until decoded and after an image failure", async () => {

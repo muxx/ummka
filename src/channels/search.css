@@ -511,7 +511,7 @@
 .search-file-result .search-result-card {
   align-items: center;
 }
-.search-file-result > .attachment-status {
+.search-file-result > [data-file-open-error] {
   grid-column: 1 / -1;
 }
 .search-file-result small {
