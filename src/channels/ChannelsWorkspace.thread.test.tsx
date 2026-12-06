@@ -226,6 +226,7 @@ function mount(
     pending?: PendingPost;
     writable?: boolean;
     directDesign?: boolean;
+    otherTeamDraft?: boolean;
     privateChannel?: boolean;
     leaveRule?: "town-square" | "guest" | "group";
     privateReplies?: ReturnType<typeof privateSystem.privateMessages>;
@@ -264,7 +265,7 @@ function mount(
     teamId: team.id,
     channels: [
       [general, "General"],
-      [design, "Design"],
+      ...(options.otherTeamDraft ? [] : [[design, "Design"]]),
     ].map(([id, name]) => ({
       channel: {
         id,
@@ -17889,6 +17890,7 @@ test.each(["open", "confirm", "cancel", "stale", "switch"] as const)(
         { kind: "channel", id: general, teamId: team.id },
         "leave",
         expect.any(AbortSignal),
+        expect.any(Function),
       ),
     );
   },
@@ -17925,6 +17927,7 @@ test.each(["D", "G"] as const)(
         team.id,
         general,
         expect.any(AbortSignal),
+        expect.any(Function),
       ),
     );
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
@@ -18019,3 +18022,126 @@ test("an offline transition invalidates /leave while its final revision read is 
   ).toBe("/leave ");
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
+
+test("a reconnect during sidebar preparation does not dispatch /leave in a direct conversation", async () => {
+  const account = mount(true, true, {
+    direct: "D",
+    directProfile: channelProfile({ id: "v".repeat(26), username: "vera" }),
+  });
+  const field = await screen.findByRole("textbox");
+  const gate = deferred<void>(),
+    entered = deferred<void>();
+  const read = account.readTeamSidebar.getMockImplementation();
+  expect.assert(read);
+  account.readTeamSidebar.mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await gate.promise;
+    return {
+      ...(await read(...args)),
+      selection: {
+        kind: "channel",
+        channelId: general,
+        version: "2".repeat(32),
+      },
+    };
+  });
+  fireEvent.change(field, { target: { value: "/leave" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+  await entered.promise;
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await act(async () => gate.resolve());
+  expect(account.closeKnownConversation).not.toHaveBeenCalled();
+  expect((await screen.findByRole<HTMLTextAreaElement>("textbox")).value).toBe(
+    "/leave",
+  );
+});
+test.skipIf(!isAndroid && !usesMacOSOverlay).each(["D", "G"] as const)(
+  "/leave from Drafts closes a cross-team %s in its signed catalog",
+  async (kind) => {
+    const catalogTeamId = "x".repeat(26);
+    const channel = projectTeamSidebar({
+      teamId: catalogTeamId,
+      channels: [
+        {
+          channel: {
+            id: design,
+            name: kind === "D" ? [userId, foreign].sort().join("__") : "group",
+            displayName: "Study group",
+            type: kind,
+            deleteAt: 0,
+          },
+          membership: { channelId: design, userId, roles: "writer" },
+        },
+      ],
+      categories: [],
+    }).channels[0];
+    const address = { channelId: design };
+    const row = {
+      ...address,
+      rootId: null,
+      origin: "local" as const,
+      message: "Private draft",
+      editedAt: 200,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    const account = mount(true, true, {
+      otherTeamDraft: true,
+      workingDrafts: {
+        readWorkingDrafts: async () => ({
+          kind: "list",
+          server: { kind: "available" },
+          drafts: [row],
+        }),
+        readWorkingDraft: async () => ({
+          kind: "address",
+          server: { kind: "available" },
+          files: [],
+          personalChannel: { ...channel, catalogTeamId },
+          draft: {
+            origin: "local",
+            local: { message: row.message, revision: "d1" },
+            serverDraft: null,
+            serverVersion: null,
+            serverAdoption: null,
+            serverComparison: "missing",
+          },
+        }),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    account.closeKnownConversation.mockImplementation(
+      async (_team, _id, _signal, check) => {
+        expect.assert(check);
+        await check();
+        return "confirmed";
+      },
+    );
+    await account.saveDraft({
+      ...address,
+      expectedRevision: null,
+      message: row.message,
+    });
+    const drafts = await screen.findByRole("button", { name: /^Drafts/ });
+    await waitFor(() => expect(drafts.textContent).toBe("Drafts1"));
+    fireEvent.click(drafts);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Private draft/ }),
+    );
+    const field = await screen.findByDisplayValue(row.message);
+    fireEvent.change(field, { target: { value: "/leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+    await waitFor(() =>
+      expect(account.closeKnownConversation).toHaveBeenCalledExactlyOnceWith(
+        catalogTeamId,
+        design,
+        expect.any(AbortSignal),
+        expect.any(Function),
+      ),
+    );
+    await waitFor(() => expect(field.isConnected).toBe(false));
+    expect((await account.readDraft(address)).message).toBe("");
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);

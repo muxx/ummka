@@ -325,3 +325,16 @@ test("only a signed catalog stored after a confirmed rejoin retires the matching
   await old(data.channels, readStored);
   expect(readStored).toHaveBeenCalledOnce();
 });
+
+test("a stale composer revision after reserving a departure sends no DELETE and releases the reservation", async () => {
+  ipc.mockResolvedValueOnce(12).mockResolvedValueOnce(true);
+  const { write, fetchApi } = fixture("leave");
+  const gone = new Error("expired before dispatch");
+  await expect(
+    write(target, "leave", undefined, async () => {
+      throw gone;
+    }),
+  ).rejects.toBe(gone);
+  expect(fetchApi).not.toHaveBeenCalled();
+  expect(ipc.mock.calls.map(([name]) => name)).toEqual([begin, release]);
+});

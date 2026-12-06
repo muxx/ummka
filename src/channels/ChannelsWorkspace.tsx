@@ -27,6 +27,7 @@ import { teamChoiceText } from "../entry/team-choice-text.ts";
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
+import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import {
@@ -500,7 +501,7 @@ export function ChannelsWorkspace({
     | {
         kind: "editor";
         address: DraftLocation;
-        personalChannel?: TeamSidebar["data"]["channels"][number];
+        personalChannel?: WorkingPersonalChannel;
         place: CollectionReadingPlace;
       }
     | null
@@ -2119,6 +2120,12 @@ export function ChannelsWorkspace({
       active.current === owner &&
       closeRoute.current === marker &&
       choice.current === userChoice;
+    if (openedDraft?.address.channelId === id && wasSelected) {
+      return async () => {
+        if (current()) returnToDrafts();
+        return true;
+      };
+    }
     const stored =
       wasSelected && owner
         ? await workspace.messages
@@ -2690,6 +2697,7 @@ export function ChannelsWorkspace({
     workspace,
     language,
     snapshot?.data.channels,
+    openedDraft?.personalChannel,
     Boolean(
       roles.state.value?.systemRoles.split(" ").includes("system_guest") ||
         team.roles?.split(" ").includes("team_guest"),

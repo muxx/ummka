@@ -199,6 +199,7 @@ export function accountMembership(
     target: AccountMembershipTarget,
     change: MembershipChange,
     signal?: AbortSignal,
+    beforeWrite?: () => Promise<void>,
   ) =>
     whileOpen(async (active) => {
       active.throwIfAborted();
@@ -236,6 +237,7 @@ export function accountMembership(
                     kind: change === "join" ? "joined" : "left",
                   });
               });
+        if (beforeWrite) await beforeWrite();
         active.throwIfAborted();
         const result = await changeOwnMembership(
           config,

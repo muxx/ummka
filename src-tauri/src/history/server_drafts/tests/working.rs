@@ -1892,7 +1892,9 @@ fn a_working_draft_can_resolve_cross_team_d_and_g_but_not_other_team_o_or_p() {
     cold.read(|tx| {
         for (id, expected_kind) in [(DIRECT, "D"), (GROUP, "G")] {
             assert!(working_address_visible(tx, EMPTY, id)?);
-            let room = SidebarChannel::read_working_personal(tx, EMPTY, id)?.unwrap();
+            let (catalog_team, room) =
+                SidebarChannel::read_working_personal(tx, EMPTY, id)?.unwrap();
+            assert_eq!(catalog_team, if id == GROUP { OTHER } else { TEAM });
             assert_eq!(room.id, id);
             assert_eq!(room.kind, expected_kind);
             assert_eq!(

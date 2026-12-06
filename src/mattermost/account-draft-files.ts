@@ -72,10 +72,14 @@ type DraftPreview = {
   serverVersion?: string;
 };
 
+export type WorkingPersonalChannel = TeamSidebar["data"]["channels"][number] & {
+  catalogTeamId: string;
+};
+
 type WorkingDraftRead = {
   kind: "address";
   server: WorkingServerState;
-  personalChannel?: TeamSidebar["data"]["channels"][number];
+  personalChannel?: WorkingPersonalChannel;
   draft: {
     origin: DraftOrigin;
     local: ComposerDraft;

@@ -391,3 +391,17 @@ test("a standalone GET does not record an open time without an acknowledged PUT"
   expect(f.disk.openedAt).toBeUndefined();
   expect(f.requests).toHaveLength(1);
 });
+
+test("a superseded /leave after acquiring the visibility reservation sends no preference write", async () => {
+  const { create, requests, target } = fixture();
+  const expired = new Error("draft changed");
+  await expect(
+    create().change(team, target, "closed", signal, async () => {
+      throw expired;
+    }),
+  ).rejects.toBe(expired);
+  expect(requests).toHaveLength(0);
+  expect(vi.mocked(invoke).mock.lastCall?.[0]).toBe(
+    "end_conversation_visibility_write",
+  );
+});

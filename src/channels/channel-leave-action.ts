@@ -13,6 +13,7 @@ export function channelLeaveAction(
   id: string,
   sessionIssue: (issue: "unauthorized") => void,
   refused?: (reason: string | null) => void,
+  beforeWrite?: () => Promise<void>,
 ): Parameters<SidebarActions["run"]>[0] {
   let local: LocalPending | undefined;
   let departed = false;
@@ -27,9 +28,10 @@ export function channelLeaveAction(
     }),
     async write(signal) {
       const result = await connection.changeOwnMembership(
-        { kind: "channel", id, teamId: teamId },
+        { kind: "channel", id, teamId },
         "leave",
         signal,
+        ...(beforeWrite ? ([beforeWrite] as const) : []),
       );
       if (result.kind === "unauthorized") sessionIssue("unauthorized");
       if (result.kind === "refused") refused?.(result.refusal.message);

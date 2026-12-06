@@ -171,7 +171,7 @@ const READ_CHANNELS: &str = concat!(
 const WORKING_PERSONAL_CHANNEL: &str = concat!(
     "SELECT ",
     sidebar_channel_columns!(),
-    " FROM sidebar_channel
+    ", team_id AS catalog_team_id FROM sidebar_channel
       LEFT JOIN channel_read_state USING (channel_id)
       JOIN sidebar_team USING (team_id)
       JOIN joined_team USING (team_id)
@@ -244,9 +244,11 @@ impl SidebarChannel {
         tx: &Transaction<'_>,
         team: &str,
         channel: &str,
-    ) -> rusqlite::Result<Option<Self>> {
+    ) -> rusqlite::Result<Option<(String, Self)>> {
         tx.prepare_cached(WORKING_PERSONAL_CHANNEL)?
-            .query_row([team, channel], Self::read_row)
+            .query_row([team, channel], |row| {
+                Ok((row.get("catalog_team_id")?, Self::read_row(row)?))
+            })
             .optional()
     }
 }

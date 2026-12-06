@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
+import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import type { SidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
@@ -266,6 +267,7 @@ function createActions(connection: WorkspaceConnection, teamId: string) {
       }
     } catch (error) {
       if (signal.aborted) return finish(op);
+      if (error instanceof WriteSuperseded) return finish(op);
       if (queued.signal.aborted) return;
       op.projected = false;
       const issue = origin?.failure(error, signal);

@@ -1,6 +1,8 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
+import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { channelLeaveAction } from "./channel-leave-action.ts";
@@ -9,7 +11,9 @@ import { PrivateMessages } from "./PrivateSystemMessages.tsx";
 import type { useCloseConversations } from "./use-close-conversations.ts";
 import type { SidebarActions } from "./use-sidebar-actions.ts";
 
-type Channel = TeamSidebar["data"]["channels"][number];
+type Channel = TeamSidebar["data"]["channels"][number] & {
+  catalogTeamId?: string;
+};
 type Request = {
   revision: string;
   isCurrent: () => boolean;
@@ -27,6 +31,7 @@ export function useComposerLeave(
   workspace: TeamWorkspace,
   language: EntryLanguage,
   channels: readonly Channel[] | undefined,
+  personalChannel: WorkingPersonalChannel | undefined,
   guest: boolean,
   online: boolean,
   actions: SidebarActions,
@@ -39,9 +44,23 @@ export function useComposerLeave(
   useLayoutEffect(() => {
     if (!online) disconnects.current++;
   }, [online]);
-  const current = useRef({ channels, guest, online, actions, closing });
+  const current = useRef({
+    channels,
+    personalChannel,
+    guest,
+    online,
+    actions,
+    closing,
+  });
   useLayoutEffect(() => {
-    current.current = { channels, guest, online, actions, closing };
+    current.current = {
+      channels,
+      personalChannel,
+      guest,
+      online,
+      actions,
+      closing,
+    };
   });
   useLayoutEffect(() => {
     if (prompt && !online) prompt.finish(false);
@@ -51,7 +70,10 @@ export function useComposerLeave(
   const submit: LeaveCommand = async (place, draft, signal) => {
     const started = disconnects.current;
     const getChannel = () =>
-      current.current.channels?.find((room) => room.id === place.channelId);
+      current.current.channels?.find((room) => room.id === place.channelId) ??
+      (current.current.personalChannel?.id === place.channelId
+        ? current.current.personalChannel
+        : undefined);
     const channel = getChannel();
     if (!current.current.online || signal.aborted || !draft.isCurrent()) return;
     const note = (text: string) => {
@@ -116,24 +138,32 @@ export function useComposerLeave(
         return;
       }
     }
-    const saved = await connection.readDraft(place);
-    const active = getChannel();
-    if (
-      signal.aborted ||
-      !current.current.online ||
-      !draft.isCurrent() ||
-      started !== disconnects.current ||
-      saved.revision !== draft.revision ||
-      !active ||
-      active.deleteAt ||
-      active.kind !== channel.kind
-    )
-      return;
-    const restricted = refusal(active);
-    if (restricted) {
-      note(restricted);
-      await clear();
-      return;
+    const stillCurrent = () => {
+      const room = getChannel();
+      return (
+        !signal.aborted &&
+        (!draft.opener || draft.opener.isConnected) &&
+        current.current.online &&
+        started === disconnects.current &&
+        draft.isCurrent() &&
+        room?.kind === channel.kind &&
+        !room.deleteAt &&
+        !refusal(room)
+      );
+    };
+    const beforeWrite = async () => {
+      if (!stillCurrent()) throw new WriteSuperseded();
+      const saved = await connection.readDraft(place);
+      if (saved.revision !== draft.revision || !stillCurrent())
+        throw new WriteSuperseded();
+    };
+    // Check the revision before handing off to an operation that can outlive the editor.
+    // The operation checks again after native preparation, immediately before its write.
+    try {
+      await beforeWrite();
+    } catch (error) {
+      if (error instanceof WriteSuperseded) return;
+      throw error;
     }
     const settled = (accepted: boolean, reason?: string | null) => {
       if (!accepted)
@@ -152,7 +182,12 @@ export function useComposerLeave(
     if (chat) {
       current.current.closing
         .action(channel.id, channel.kind, false)
-        ?.activate(settled);
+        ?.activate({
+          catalogTeamId: channel.catalogTeamId ?? team.id,
+          current: stillCurrent,
+          beforeWrite,
+          settled,
+        });
       return;
     }
     const { actions } = current.current;
@@ -168,6 +203,7 @@ export function useComposerLeave(
         channel.id,
         workspace.sessionIssue,
         (reason) => settled(false, reason),
+        beforeWrite,
       ),
     );
   };
