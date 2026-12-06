@@ -13,6 +13,7 @@ import {
   type ActionFeedback,
   draftActionFeedback,
 } from "./draft-action-feedback.ts";
+import { draftCopy } from "./draft-copy.ts";
 import type { SubmitDraftFiles } from "./draft-editor.ts";
 import type { VisibleDraft } from "./open-visible-draft.ts";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
@@ -20,8 +21,8 @@ import {
   prepareVisiblePost,
   type VisiblePostContext,
 } from "./prepare-visible-post.ts";
-
 import type { PendingCommandAction } from "./resolve-pending-command.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 
 type PreparedDraft = NonNullable<
   Awaited<ReturnType<VisibleDraft["prepareSubmission"]>>
@@ -63,7 +64,7 @@ export function useDraftSend(
   context: DraftSendContext | undefined,
   online: boolean,
   field: RefObject<HTMLTextAreaElement | null>,
-  sessionIssue: (issue: "unauthorized") => void,
+  sessionIssue: (issue: "session" | "unauthorized") => void,
   report: (error: unknown, command?: boolean) => void,
   announce?: (message: string) => void,
   maxPostSize?: number,
@@ -182,7 +183,7 @@ export function useDraftSend(
         );
         if (!signal.aborted) {
           present(answer);
-          await editor.refresh();
+          await refreshAfter(answer, signal);
         }
         return;
       }
@@ -232,8 +233,42 @@ export function useDraftSend(
     }
     const text = draftActionFeedback(feedback, language);
     if (text) {
-      personal?.add(editor.location, text, true);
+      const attempt =
+        feedback.kind === "command" && feedback.answer.kind === "answered"
+          ? feedback.answer.attemptRevision
+          : undefined;
+      personal?.add(editor.location, text, true, attempt);
       announce?.(text);
+    }
+  }
+  async function refreshAfter(feedback: ActionFeedback, signal: AbortSignal) {
+    try {
+      await editor.refresh();
+    } catch (error) {
+      if (signal.aborted) return;
+      const issue = workspaceFailure(error, "storage");
+      if (issue === "session" || issue === "unauthorized") {
+        sessionIssue(issue);
+        return;
+      }
+      const answer = feedback.kind === "command" ? feedback.answer : null;
+      const known = answer?.kind === "answered";
+      const message = known
+        ? draftCopy[language].answeredDraftReadFailed
+        : draftCopy[language].draftReadFailed;
+      const text =
+        known &&
+        answer.result.kind === "unknownCommand" &&
+        answer.settlement === "saved"
+          ? draftCopy[language].unknownCommand + "\n\n" + message
+          : message;
+      personal?.add(
+        editor.location,
+        text,
+        true,
+        known ? answer.attemptRevision : undefined,
+      );
+      announce?.(message);
     }
   }
   async function resolveAttempt(
@@ -277,7 +312,7 @@ export function useDraftSend(
         )
           sessionIssue("unauthorized");
       }
-      await editor.refresh();
+      if (!signal.aborted) await refreshAfter(result, signal);
       if (!signal.aborted) focus();
     } catch (error) {
       if (!signal.aborted) report(error, true);

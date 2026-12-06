@@ -21,6 +21,7 @@ export type PrivateNotice = {
   text: string;
   dismiss?: () => void;
   controls?: ReactNode;
+  attemptRevision?: string;
 };
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
@@ -31,7 +32,12 @@ export function privateMessages() {
   const listeners = new Set<() => void>();
   let id = 0;
   return {
-    add(place: DraftLocation, text: string, dismissible = false) {
+    add(
+      place: DraftLocation,
+      text: string,
+      dismissible = false,
+      attemptRevision?: string,
+    ) {
       const room = key(place);
       const noticeId = ++id;
       const publish = (next: PrivateNotice[]) => {
@@ -50,6 +56,7 @@ export function privateMessages() {
           id: noticeId,
           at: Date.now(),
           text,
+          attemptRevision,
           ...(dismissible && { dismiss: remove }),
         },
       ]);
@@ -121,11 +128,21 @@ export function HistoricalPrivateMessage({
   }, [latest, liveFeed]);
   return latest && latest.id === shown ? (
     <div className="historical-private-message">
-      <PrivateSystemMessage
-        notice={latest}
-        locale={locale}
-        timeZone={timeZone}
-      />
+      {messages
+        .filter(
+          (notice) =>
+            notice.id === latest.id ||
+            (latest.attemptRevision !== undefined &&
+              notice.attemptRevision === latest.attemptRevision),
+        )
+        .map((notice) => (
+          <PrivateSystemMessage
+            key={notice.id}
+            notice={notice}
+            locale={locale}
+            timeZone={timeZone}
+          />
+        ))}
     </div>
   ) : null;
 }
@@ -146,6 +163,7 @@ export function PrivateSystemMessage({
   return (
     <article
       className="timeline-post private-system-message"
+      data-dismissible={notice.dismiss ? true : undefined}
       aria-label={`${system}, ${time}, ${visibility}`}
     >
       <svg

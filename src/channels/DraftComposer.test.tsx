@@ -26,6 +26,7 @@ import {
 } from "./composer-formatting-preferences.ts";
 import { DraftComposer as ComposerField } from "./DraftComposer.tsx";
 import {
+  HistoricalPrivateMessage,
   PrivateMessages,
   PrivateSystemMessage,
   privateMessages,
@@ -37,11 +38,23 @@ import type { ComposerCommandSource } from "./use-composer-suggestions.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
-function DraftComposer(props: ComponentProps<typeof ComposerField>) {
+function DraftComposer({
+  historical,
+  ...props
+}: ComponentProps<typeof ComposerField> & { historical?: boolean }) {
   const [personal] = useState(privateMessages);
   return (
     <PrivateMessages value={personal}>
-      <TestResponses {...props} />
+      {historical ? (
+        <section aria-label="Conversation messages">
+          <HistoricalPrivateMessage
+            place={{ channelId: props.channelId, rootId: props.rootId }}
+            locale={props.language}
+          />
+        </section>
+      ) : (
+        <TestResponses {...props} />
+      )}
       <ComposerField {...props} />
     </PrivateMessages>
   );
@@ -2470,3 +2483,58 @@ test("an unknown command in a thread offers plain text only for its rejected rev
   await waitFor(() => expect(asText.isConnected).toBe(false));
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  "an acknowledged private reply survives draft recovery in anchored history (read failure: %s)",
+  async (readFails) => {
+    const { connection, rows } = storage();
+    const props = {
+      ...inputs(connection),
+      language: "en" as const,
+      online: true,
+    };
+    props.sendContext.route.mockResolvedValue({ kind: "command" });
+    props.sendContext.performOther.mockImplementationOnce(async () => {
+      rows.set("A/", {
+        message: "/deployer",
+        revision: "attempt",
+        commandPending: true,
+      });
+      if (readFails)
+        connection.readDraft.mockRejectedValueOnce(
+          "history_storage_unavailable",
+        );
+      return {
+        kind: "command",
+        answer: {
+          kind: "answered",
+          attemptRevision: "attempt",
+          settlement: "storageUnavailable",
+          result: {
+            kind: "executed",
+            response: { responseType: "ephemeral", text: "Deployment receipt" },
+          },
+        },
+      };
+    });
+    render(<DraftComposer {...props} historical />);
+    const input = await field();
+    fireEvent.change(input, { target: { value: "/deployer" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
+    const history = within(
+      screen.getByRole("region", { name: "Conversation messages" }),
+    );
+    if (readFails) {
+      await history.findByText(
+        "The server responded. Couldn’t read the saved draft on this device.",
+      );
+      expect(history.getByText("Deployment receipt")).toBeTruthy();
+      expect(history.queryByText(/couldn’t confirm the result/i)).toBeNull();
+      fireEvent(window, new Event("focus"));
+    }
+    await history.findByRole("button", { name: "Run again" });
+    expect(history.getByText("Deployment receipt")).toBeTruthy();
+    expect(input.readOnly).toBe(true);
+    expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
+  },
+);

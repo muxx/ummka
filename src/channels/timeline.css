@@ -600,7 +600,7 @@
   align-items: center;
   min-height: var(--private-icon-size);
 }
-.private-system-message .timeline-post-body:has(.private-notice-dismiss) {
+.private-system-message[data-dismissible] .timeline-post-body {
   padding-inline-end: var(--private-dismiss-size);
 }
 .private-system-message header small {
@@ -608,11 +608,8 @@
 }
 .private-notice-dismiss {
   position: absolute;
-  inset-inline-start: 100%;
-  inset-block-start: calc(
-    (var(--private-icon-size) - var(--private-dismiss-size)) /
-    2
-  );
+  left: 100%;
+  top: calc((var(--private-icon-size) - var(--private-dismiss-size)) / 2);
   width: var(--private-dismiss-size);
   height: var(--private-dismiss-size);
   padding: 0;

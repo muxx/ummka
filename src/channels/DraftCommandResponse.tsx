@@ -48,7 +48,12 @@ export function DraftCommandResponse(props: Props) {
   });
   useLayoutEffect(() => {
     if (!personal || !revision) return;
-    const notice = personal.add(place, "", !pending);
+    const notice = personal.add(
+      place,
+      "",
+      !pending,
+      pending ? revision : undefined,
+    );
     setRow(notice);
     return () => {
       notice.remove();

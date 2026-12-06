@@ -1,6 +1,9 @@
 export const draftCopy = {
   en: {
     runningCommand: "Running command…",
+    answeredDraftReadFailed:
+      "The server responded. Couldn’t read the saved draft on this device.",
+    draftReadFailed: "Couldn’t read the saved draft on this device.",
     commandFailed: "Couldn’t confirm the result. Check before trying again.",
     asText: "Send as a message",
     unknownCommand: "The server doesn’t recognize this command.",
@@ -35,6 +38,9 @@ export const draftCopy = {
   },
   ru: {
     runningCommand: "Команда выполняется…",
+    answeredDraftReadFailed:
+      "Сервер ответил. Не удалось прочитать сохранённый черновик на устройстве.",
+    draftReadFailed: "Не удалось прочитать сохранённый черновик на устройстве.",
     commandFailed:
       "Не удалось подтвердить результат. Проверьте его перед повтором.",
     asText: "Отправить текстом",
