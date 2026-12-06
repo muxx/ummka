@@ -121,8 +121,11 @@ export function useThreadPaneRead(
   );
 
   useEffect(() => {
+    if (!online) {
+      if (observation === null) setObservation(undefined);
+      return;
+    }
     if (
-      !online ||
       !visit ||
       listed ||
       observation !== undefined ||
@@ -274,11 +277,15 @@ export function useThreadPaneRead(
     denied,
     manual,
     markFromPost,
+    retryObservation:
+      observation === null && !denied
+        ? () => setObservation(undefined)
+        : undefined,
     pending: Boolean(
       inbox &&
         online &&
         !listed &&
-        observation === undefined &&
+        observation == null &&
         !visit?.getAutoReview() &&
         !denied,
     ),

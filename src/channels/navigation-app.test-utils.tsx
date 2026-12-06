@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { publishFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
@@ -301,6 +302,11 @@ export function fixture({
     readFollowedThreads: vi
       .fn<Account["readFollowedThreads"]>()
       .mockResolvedValue({ items: [], nextBefore: null }),
+    readFollowedThreadState: vi
+      .fn<Account["readFollowedThreadState"]>()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 404 })),
+      ),
     markFollowedThreadRead: vi.fn<Account["markFollowedThreadRead"]>(),
     setThreadFollowing: vi.fn<Account["setThreadFollowing"]>(),
     selectJoinedTeam: vi.fn(async (next: string) => {

@@ -1021,6 +1021,14 @@ export function openThreadReplyWindow(
     },
     getUnreadPosition(boundary = unread) {
       if (!boundary || lifetime.signal.aborted) return null;
+      // A parked slice can start after a mark moved back on another device.
+      if (
+        retained &&
+        state.up.status !== "end" &&
+        (!state.replies.length ||
+          state.replies[0].createAt > boundary.lastViewedAt)
+      )
+        return { kind: "pending" as const };
       const first = state.replies.find(
         (row) =>
           row.createAt > boundary.lastViewedAt &&

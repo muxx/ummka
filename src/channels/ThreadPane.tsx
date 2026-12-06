@@ -36,7 +36,7 @@ import {
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
-import { ReadingPaneLoading } from "./PanelState.tsx";
+import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
   usePrivateMessages,
@@ -289,12 +289,11 @@ export function ThreadPane(props: Props) {
         !post.rootId &&
         !removedRoot,
     );
-    if (needsMark && read.pending) return;
-    // An offline root can show its draft before the first reply page is chosen.
+    // A cold root and its draft can render before the first reply page is chosen.
     setOpening({
       retained,
       lastViewedAt: read.lastViewedAt,
-      waitingForMark: needsMark && !props.online,
+      waitingForMark: needsMark && (!props.online || read.pending),
     });
   }, [
     opening,
@@ -468,6 +467,7 @@ export function ThreadPane(props: Props) {
               }
             : props.inboxWindow
         }
+        retryObservation={read.retryObservation}
         commandAction={read.action}
         manual={read.manual}
         lastViewedAt={read.lastViewedAt}
@@ -513,6 +513,7 @@ function ThreadContent({
   readVisit,
   checkView,
   waitingForMark,
+  retryObservation,
   lastViewedAt,
   manual,
   onUnavailable,
@@ -526,6 +527,7 @@ function ThreadContent({
   composerRef,
 }: Props & {
   waitingForMark: boolean;
+  retryObservation?: () => void;
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
@@ -565,11 +567,21 @@ function ThreadContent({
   );
   const mark = useEffectEvent((signal: AbortSignal) => confirmView?.(signal));
   const [opened, setOpened] = useState<Reader>();
+  const missingMembership = manual?.status === "checked" && !manual.mark;
+  const observed = review?.mark;
+  const boundary = observed?.lastViewedAt ?? lastViewedAt;
+  const position =
+    missingMembership ||
+    boundary === undefined ||
+    (manual?.mark ?? observed)?.unreadReplies === 0
+      ? null
+      : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const canMark = Boolean(
     confirmView &&
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
+      (!retained || post.rootId || position?.kind !== "pending") &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
@@ -791,7 +803,6 @@ function ThreadContent({
           );
     target?.focus({ preventScroll: true });
   }, [wantedFocus]);
-  const missingMembership = manual?.status === "checked" && !manual.mark;
   const manualCheck =
     manual?.status === "unknown" || manual?.status === "checked";
   const needsCheck = Boolean(review || manualCheck);
@@ -818,14 +829,6 @@ function ThreadContent({
             ? text.viewCheckedUnread
             : text.viewCheckedRead;
   }
-  const observed = review?.mark;
-  const boundary = observed?.lastViewedAt ?? lastViewedAt;
-  const position =
-    missingMembership ||
-    boundary === undefined ||
-    (manual?.mark ?? observed)?.unreadReplies === 0
-      ? null
-      : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"
@@ -1078,9 +1081,21 @@ function ThreadContent({
                 {formatReplyCount(replyCount, locale)}
               </p>
             )}
-          {waitingForReplies && (
-            <ReadingPaneLoading message={workspace.loadingHistory} />
-          )}
+          {waitingForReplies &&
+            (waitingForMark && retryObservation ? (
+              <PanelState
+                variant="error"
+                role="alert"
+                message={workspace.network}
+                action={
+                  <PanelRetry onClick={retryObservation}>
+                    {workspace.retry}
+                  </PanelRetry>
+                }
+              />
+            ) : (
+              <ReadingPaneLoading message={workspace.loadingHistory} />
+            ))}
           {!waitingForReplies && (
             <ThreadEdge
               reader={reader}
