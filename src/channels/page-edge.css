@@ -14,19 +14,18 @@
 .page-edge--history::after {
   content: "";
   flex: 1 1 24px;
-  border-block-start: 1px dashed var(--strong-divider);
+  border-top: 1px dashed var(--strong-divider);
 }
 .page-edge__caption {
   display: flex;
   align-items: center;
-  gap: 6px;
   text-align: center;
   text-wrap: balance;
 }
 .page-edge__caption:empty {
   position: absolute;
-  inline-size: 1px;
-  block-size: 1px;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
@@ -35,6 +34,7 @@
   flex: none;
   width: 6px;
   height: 6px;
+  margin-right: 6px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -55,7 +55,7 @@
 .page-edge--list .page-edge__action,
 .page-edge--channel,
 .page-edge--channel:not([data-failed]) .page-edge__action {
-  min-block-size: 44px;
+  min-height: 44px;
 }
 .page-edge__action:hover:not(:disabled, [aria-disabled="true"]) {
   text-decoration: underline;
@@ -69,18 +69,18 @@
 }
 @media (max-width: 740px), (pointer: coarse) {
   .page-edge__action {
-    min-block-size: 44px;
-    padding-inline: 10px;
+    min-height: 44px;
+    padding: 4px 10px;
   }
   .page-edge[data-thread-edge="down"] {
-    min-block-size: 44px;
+    min-height: 44px;
   }
 }
 
 .page-edge--list {
   flex-wrap: wrap;
   justify-content: center;
-  min-block-size: 26px;
+  min-height: 26px;
   margin: 14px 10px 8px;
 }
 .page-edge--inbox {
@@ -93,17 +93,18 @@
   gap: 4px 8px;
 }
 .page-edge--manual .page-edge__caption {
-  min-block-size: 2.8em;
+  min-height: 2.8em;
   text-align: start;
 }
 .page-edge__action[data-waiting] {
   visibility: hidden;
 }
-@media (width <= 740px), (pointer: coarse) {
+@media (max-width: 740px), (pointer: coarse) {
   .page-edge--list {
-    min-block-size: 44px;
+    min-height: 44px;
   }
   .page-edge--inbox {
-    margin-inline: 20px;
+    margin-right: 20px;
+    margin-left: 20px;
   }
 }
