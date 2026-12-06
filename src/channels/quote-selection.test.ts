@@ -175,3 +175,33 @@ test.each([
     },
   ]);
 });
+test("visible pipes in a paragraph stay text even when the middle line looks like a table delimiter", () => {
+  const message = fragment(
+    "<p>Name | Status<br>:--- | ---:<br>Alice | Ready</p>",
+  );
+  const source = ["Name \\| Status", ":--- \\| ---:", "Alice \\| Ready"].join(
+    "\n",
+  );
+  expect(publishedPostDocument({ message })).toEqual([
+    { kind: "quote", blocks: publishedPostDocument({ message: source }) },
+  ]);
+  expect(publishedPostDocument({ message: source })[0].kind).toBe("paragraph");
+});
+test("text and code pipes in actual quoted table cells retain their column", () => {
+  const message = fragment(
+    "<table><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody><tr><td>a|b</td><td><code>x|y</code></td></tr></tbody></table>",
+  );
+  expect(publishedPostDocument({ message })).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        {
+          kind: "table",
+          rows: [
+            [[{ kind: "text", text: "a|b" }], [{ kind: "code", text: "x|y" }]],
+          ],
+        },
+      ],
+    },
+  ]);
+});

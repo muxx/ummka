@@ -33,6 +33,7 @@ export function composerMarkdown(options: TurndownService.Options = {}) {
       // Turndown already escapes the first tilde of a leading fence.
       .replace(/^\\(?=~~~)/u, "")
       .replaceAll("~", "\\~")
+      .replaceAll("|", "\\|")
       .replace(/^([ \t]*\d+)([.)])(?=\s|$)/u, "$1\\$2")
       .replace(/^([ \t]*)(\+|#{1,6})(?=\s|$)/u, "$1\\$2");
 
@@ -80,7 +81,11 @@ export function markdownTable(
       rows[y][x] = format
         .turndown(cell)
         .replace(/\s*\n\s*/gu, " ")
-        .replaceAll("|", "\\|");
+        // Text pipes are already escaped. Code spans and link destinations
+        // still need an odd number of backslashes before a table delimiter.
+        .replace(/(\\*)\|/gu, (match, slashes: string) =>
+          slashes.length % 2 ? match : slashes + "\\|",
+        );
       x += cell.colSpan;
     }
   }

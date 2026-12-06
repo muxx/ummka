@@ -15,14 +15,15 @@ format
     filter: "pre",
     replacement(_, pre) {
       if (pre.classList.contains("post-literal")) {
-        const lines = (pre.textContent ?? "").split("\n").map((line) =>
-          format
-            .escape(line)
-            .replaceAll("|", "\\|")
-            .replace(/^[ \t]+|[ \t]+$/gu, (spaces) =>
-              spaces.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;"),
-            ),
-        );
+        const lines = (pre.textContent ?? "")
+          .split("\n")
+          .map((line) =>
+            format
+              .escape(line)
+              .replace(/^[ \t]+|[ \t]+$/gu, (spaces) =>
+                spaces.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;"),
+              ),
+          );
         return "\n\n" + lines.join("\n") + "\n\n";
       }
       const code = pre.querySelector("code");
