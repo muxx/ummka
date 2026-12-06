@@ -45,6 +45,7 @@ type ClearFilter = {
   post?: string;
   root?: string;
   through?: number;
+  visitedThrough?: number;
   thread?: string;
   threadsOnly?: boolean;
   views?: Record<string, number>;
@@ -116,6 +117,8 @@ function observeAccount(
         (!f.channel || f.channel === card.channelId) &&
         (f.thread === undefined || f.thread === (card.rootId ?? "")) &&
         (!f.threadsOnly || Boolean(card.rootId)) &&
+        (f.visitedThrough === undefined ||
+          (!card.force && card.createAt <= f.visitedThrough)) &&
         (f.through === undefined ||
           (!card.force && card.clearOnReadAt <= f.through)),
     );
@@ -342,14 +345,14 @@ function observeAccount(
           },
         );
       } while (delivered === "verify-read");
+      // Explicit withdrawals already queued their native removal behind the submission.
       if (
         delivered.status === "success" &&
         !signal.aborted &&
-        (cleared(content, post.cleared) ||
-          (post.bulkReads !== checked &&
-            (await readAfterBulk(content, post, checked))))
+        post.bulkReads !== checked &&
+        (await readAfterBulk(content, post, checked))
       ) {
-        dismiss({ post: change.postId });
+        dismiss({ post: change.postId, through: content.clearOnReadAt });
       }
       return delivered;
     } catch (error) {
@@ -450,11 +453,15 @@ function observeAccount(
   function channelReadScope(): ClearFilter {
     return collapsed ? { thread: "" } : {};
   }
-  function channelViewed(id: string, time: number) {
+  function channelViewed(id: string, time: number, local = false) {
     // A snapshot already in flight can contain an older cutoff.
     if (unconfirmedViews)
       unconfirmedViews.set(id, Math.max(time, unconfirmedViews.get(id) ?? 0));
-    dismiss({ channel: id, through: time, ...channelReadScope() });
+    dismiss({
+      channel: id,
+      ...(local ? { visitedThrough: time } : { through: time }),
+      ...channelReadScope(),
+    });
   }
   function invalidatePolicy() {
     policyRevision++;
@@ -579,7 +586,7 @@ function observeAccount(
       if (collapsed && threads) confirmThreadReads();
       if (viewed)
         for (const [id, time] of Object.entries(viewed))
-          channelViewed(id, time);
+          channelViewed(id, time, true);
       schedule();
     },
   );

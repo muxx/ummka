@@ -146,6 +146,7 @@ export async function prepareDesktopPost(
     title,
     body,
     siteName: context.siteName,
+    createAt: post.createAt,
     clearOnReadAt,
     team: context.team,
     teamId: channel.teamId || "",

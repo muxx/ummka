@@ -181,6 +181,7 @@ pub(crate) struct PostNotice {
     title: String,
     body: String,
     sound: Option<String>,
+    create_at: u64,
     clear_on_read_at: u64,
     delivery_team_id: String,
 }
@@ -244,7 +245,7 @@ pub(crate) async fn post_mac_notification<R: Runtime>(
     );
     let id = json!([server, user, notice.post_id]).to_string();
     let group = json!([server, user, notice.channel_id]).to_string();
-    let data = json!({"at":notice.clear_on_read_at,"root":notice.root_id.unwrap_or_default(),"team":notice.delivery_team_id,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":sound});
+    let data = json!({"at":notice.create_at,"readThreshold":notice.clear_on_read_at,"root":notice.root_id.unwrap_or_default(),"team":notice.delivery_team_id,"id":id,"group":group,"server":server,"user":user,"href":href,"channel":notice.channel_id,"post":notice.post_id,"title":notice.title,"body":notice.body,"sound":sound});
     let json = CString::new(data.to_string()).map_err(|_| "invalid_notification")?;
     result(|ctx, reply| unsafe { ummka_post_notification(json.as_ptr(), ctx, reply) }).await
 }
@@ -257,6 +258,7 @@ pub(crate) struct ClearFilter {
     post: Option<String>,
     root: Option<String>,
     through: Option<u64>,
+    visited_through: Option<u64>,
     thread: Option<String>,
     threads_only: Option<bool>,
     views: Option<std::collections::BTreeMap<String, u64>>,
@@ -270,6 +272,7 @@ pub(crate) async fn clear_mac_notifications(filter: ClearFilter) -> Result<bool,
         post,
         root,
         through,
+        visited_through,
         thread,
         threads_only,
         views,
@@ -298,6 +301,9 @@ pub(crate) async fn clear_mac_notifications(filter: ClearFilter) -> Result<bool,
     }
     if let Some(time) = through {
         filter["through"] = Value::from(time);
+    }
+    if let Some(time) = visited_through {
+        filter["visitedThrough"] = Value::from(time);
     }
     let json = CString::new(filter.to_string()).map_err(|_| "invalid_notification")?;
     result(|ctx, reply| unsafe { ummka_clear_notifications(json.as_ptr(), ctx, reply) }).await

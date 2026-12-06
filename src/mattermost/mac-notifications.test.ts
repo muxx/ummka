@@ -681,6 +681,107 @@ test("the system bot test can notify an open conversation and each distinct serv
   app.listener.closed(login.serverUrl, login.userId, false);
 });
 
+test("a read during native submission clears the old card, then a confirmed visit clears the later reminder", async () => {
+  const submitted = vi.fn();
+  const cleared = vi.fn();
+  let release!: () => void;
+  const holding = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return [] as never;
+    if (name === "mac_has_other_login") return false as never;
+    if (name === "clear_mac_notifications") cleared(args);
+    if (name === "post_mac_notification") {
+      submitted(args);
+      if (submitted.mock.calls.length === 1) await holding;
+    }
+    return true as never;
+  });
+  const lifetime = new AbortController().signal;
+  type Reads = Parameters<
+    AccountEventSource["connection"]["subscribeDesktopReads"]
+  >[0];
+  let notifyRead!: Reads;
+  const post = {
+    kind: "created",
+    channelId: "c",
+    postId: "p",
+    rootId: null,
+    audience: { mentioned: true, following: false },
+    notification: {},
+  } as const;
+  const prepareDesktopPost = vi.fn(async (_post, _locale, reason) => ({
+    ...post,
+    title: "Urgent",
+    force: false,
+    createAt: 100,
+    clearOnReadAt: reason === "reminder" ? 201 : 100,
+  }));
+  const login = {
+    serverUrl: "https://north.test",
+    userId: "u",
+    connection: {
+      lifetime,
+      rid: 1,
+      subscribeDesktopReads: (listener: Reads) => {
+        notifyRead = listener;
+        return () => {};
+      },
+      prepareDesktopPost,
+      readDesktopUnread: async () => ({
+        collapsed: true,
+        mentions: 0,
+        unread: false,
+      }),
+    },
+  } as unknown as AccountEventSource;
+  const { listener } = macNotifications("en");
+  listener.opened(login);
+  listener.notice(login, { kind: "posts", changes: [post] }, lifetime);
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+  listener.notice(
+    login,
+    { kind: "ownReadChange", scope: "channelViews", channelTimes: { c: 200 } },
+    lifetime,
+  );
+  listener.notice(
+    login,
+    { kind: "persistentNotification", eventId: "socket:4", change: post },
+    lifetime,
+  );
+  await vi.waitFor(() => expect(prepareDesktopPost).toHaveBeenCalledTimes(2));
+  release();
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(2));
+  expect(submitted.mock.calls[1][0].notice).toMatchObject({
+    postId: "p",
+    createAt: 100,
+    clearOnReadAt: 201,
+  });
+  expect(cleared).toHaveBeenCalledWith({
+    filter: {
+      server: login.serverUrl,
+      user: "u",
+      channel: "c",
+      thread: "",
+      through: 200,
+    },
+  });
+  notifyRead(["c"], false, { c: 200 });
+  await vi.waitFor(() =>
+    expect(cleared).toHaveBeenCalledWith({
+      filter: {
+        server: login.serverUrl,
+        user: "u",
+        channel: "c",
+        thread: "",
+        visitedThrough: 200,
+      },
+    }),
+  );
+  listener.closed(login.serverUrl, login.userId, false);
+});
+
 test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
   vi.useFakeTimers();
   try {
