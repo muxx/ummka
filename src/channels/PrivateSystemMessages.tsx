@@ -122,9 +122,12 @@ export function usePrivateMessageWindow(
   }, [latest, room, liveFeed]);
   if (!latest || (liveFeed && atEnd))
     return { feed: liveFeed ? messages : empty, nearby: empty };
+  const receipt = messages
+    .filter((notice) => notice.text !== "" && notice.controls == null)
+    .at(-1);
   const fresh =
-    seen.current.room === room && latest.id > seen.current.id
-      ? latest
+    receipt && seen.current.room === room && receipt.id > seen.current.id
+      ? receipt
       : undefined;
   const active = messages.find((notice) => notice.controls != null);
   const nearby = messages.filter(

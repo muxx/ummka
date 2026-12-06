@@ -2667,9 +2667,14 @@ test.each(["reaction", "unconfirmed"] as const)(
   },
 );
 
-test.each([true, false])(
-  "a replaced command attempt leaves its uncertainty in the original conversation (historical %s)",
-  async (historical) => {
+test.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  "a replaced command attempt leaves its uncertainty in the original conversation (historical %s, replacement pending %s)",
+  async (historical, replacementPending) => {
     const { connection, rows } = storage();
     const props = {
       ...inputs(connection),
@@ -2678,7 +2683,11 @@ test.each([true, false])(
     };
     props.sendContext.route.mockResolvedValue({ kind: "command" });
     props.sendContext.performOther.mockImplementationOnce(async () => {
-      rows.set("A/", { message: "later draft", revision: "later" });
+      rows.set("A/", {
+        message: "later draft",
+        revision: "later",
+        commandPending: replacementPending ? true : undefined,
+      });
       return {
         kind: "command",
         answer: { kind: "unconfirmed", attemptRevision: "previous" },
@@ -2693,7 +2702,9 @@ test.each([true, false])(
     );
     await history.findByText(/command may have run/i);
     expect(input.value).toBe("later draft");
-    expect(history.queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(!!history.queryByRole("button", { name: "Run again" })).toBe(
+      replacementPending,
+    );
     expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
   },
 );

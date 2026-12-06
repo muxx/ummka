@@ -17783,6 +17783,38 @@ test("the full-screen drawer covers update actions and a running install locks t
   );
 });
 
+test("thread leave preserves its local refusal when the saved draft cannot be cleared", async () => {
+  const personal = privateSystem.privateMessages();
+  const account = mount(true, true, { privateReplies: personal });
+  const save = account.saveDraft.getMockImplementation();
+  if (!save) throw Error("missing fixture writer");
+  account.saveDraft.mockImplementation((change) => {
+    if (change.message === "")
+      return Promise.reject("history_storage_unavailable");
+    return save(change);
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const thread = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const field = await thread.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  fireEvent.change(field, { target: { value: "/leave " } });
+  fireEvent.click(thread.getByRole("button", { name: "Run command" }));
+  await waitFor(() =>
+    expect(
+      personal.read({ channelId: general, rootId: root.id }).map((n) => n.text),
+    ).toEqual([
+      "`/leave` doesn’t work in a thread. Leave from the channel instead.",
+      "Couldn’t clear the draft.",
+    ]),
+  );
+  expect((field as HTMLTextAreaElement).value).toBe("/leave ");
+});
+
 test("the thread /leave response is personal, dismissible, and returns focus to its editor", async () => {
   const personal = privateSystem.privateMessages();
   const account = mount(true, true, { privateReplies: personal });
