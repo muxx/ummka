@@ -12,6 +12,15 @@ test.each([
     expected: undefined,
   },
   {
+    status: 200,
+    reminder: true,
+    forced: false,
+    accountSound: "true",
+    melody: "Crackle",
+    channelSound: "default",
+    expected: "crackle",
+  },
+  {
     status: 503,
     forced: false,
     accountSound: "true",
@@ -45,7 +54,15 @@ test.each([
   },
 ])(
   "a $status sender response uses account $accountSound/$melody and channel $channelSound (forced=$forced)",
-  async ({ status, forced, accountSound, melody, channelSound, expected }) => {
+  async ({
+    status,
+    forced,
+    reminder,
+    accountSound,
+    melody,
+    channelSound,
+    expected,
+  }) => {
     const cancel = vi.fn();
     const postId = "p".repeat(26),
       channelId = "c".repeat(26),
@@ -102,7 +119,7 @@ test.each([
         teamId: "t".repeat(26),
         channel: { id: channelId, type: "O", displayName: "Winter" },
         membership: {
-          lastViewedAt: forced ? 200 : 0,
+          lastViewedAt: forced || reminder ? 200 : 0,
           notifyProps: { desktopSound: channelSound },
         },
         collapsed: false,
@@ -112,11 +129,13 @@ test.each([
         siteName: "North",
         allowPostUsernameOverride: false,
       },
+      reminder ? "reminder" : "post",
       new AbortController().signal,
     );
     expect(result).toMatchObject({
       postId,
       force: forced,
+      clearOnReadAt: reminder || forced ? 201 : 100,
       sound: expected,
       body: status === 200 ? "@writer: Forced" : "@signed-sender: Forced",
     });

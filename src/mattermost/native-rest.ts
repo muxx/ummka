@@ -152,7 +152,10 @@ import {
 } from "./conversation-recipients.ts";
 import { shareCustomEmojiImages } from "./custom-emoji-images.ts";
 import { saveDesktopAttachment } from "./desktop-file-export.ts";
-import { prepareDesktopPost } from "./desktop-post.ts";
+import {
+  type DesktopDeliveryReason,
+  prepareDesktopPost,
+} from "./desktop-post.ts";
 import { accountDesktopUnread } from "./desktop-unread.ts";
 import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
@@ -1897,6 +1900,7 @@ export async function openAccountRestConnection(
     prepareDesktopPost(
       change: Parameters<typeof prepareDesktopPost>[2],
       locale: Parameters<typeof prepareDesktopPost>[3],
+      reason: DesktopDeliveryReason,
       signal: AbortSignal,
     ) {
       return withAbortSignals(
@@ -1908,6 +1912,7 @@ export async function openAccountRestConnection(
             change,
             locale,
             await desktopUnread.context(change.channelId, active),
+            reason,
             active,
           ),
       );

@@ -20,6 +20,8 @@ import { readOwnMentionGroups } from "./mention-group-reads.ts";
 import { isChannelsTeamName, isMattermostId } from "./model-fields.ts";
 import { receiverMentionKeys } from "./receiver-mention-keys.ts";
 
+export type DesktopDeliveryReason = "post" | "reminder";
+
 export async function prepareDesktopPost(
   config: Configuration,
   userId: string,
@@ -28,6 +30,7 @@ export async function prepareDesktopPost(
   context: Awaited<
     ReturnType<ReturnType<typeof accountDesktopUnread>["context"]>
   >,
+  reason: DesktopDeliveryReason,
   signal: AbortSignal,
 ) {
   if (!context || !isChannelsTeamName(context.team))
@@ -59,11 +62,13 @@ export async function prepareDesktopPost(
   )
     return "system_message" as const;
   const force = Boolean(props.force_notification);
-  if (
-    !force &&
-    (!collapsed || !change.rootId) &&
-    post.createAt <= (membership.lastViewedAt ?? 0)
-  )
+  const lastView = membership.lastViewedAt ?? 0;
+  // An earlier channel view must not clear a fresh reminder or a forced test banner.
+  const clearOnReadAt =
+    reason === "reminder" || force
+      ? Math.max(post.createAt, lastView + 1)
+      : post.createAt;
+  if (!force && (!collapsed || !change.rootId) && clearOnReadAt <= lastView)
     return "already_read" as const;
   const oldServer = reply.raw.headers.get("x-version-id")?.startsWith("10.10.");
   if (!force && !oldServer && props.silent_notification === true)
@@ -141,7 +146,7 @@ export async function prepareDesktopPost(
     title,
     body,
     siteName: context.siteName,
-    createAt: post.createAt,
+    clearOnReadAt,
     team: context.team,
     teamId: channel.teamId || "",
     deliveryTeamId: context.teamId,

@@ -172,6 +172,7 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     expect(north.connection.prepareDesktopPost).toHaveBeenCalledWith(
       expect.objectContaining({ postId: "next" }),
       "ru",
+      "post",
       expect.anything(),
     ),
   );
@@ -270,7 +271,7 @@ test.each(["thread", "team", "root deletion", "archive"] as const)(
       ...thread,
       thread: scope === "root deletion" ? "" : "r",
       postId: "p",
-      createAt: 190,
+      clearOnReadAt: 190,
       deliveryTeamId: "t",
       force: false,
       title: "reply",
@@ -557,7 +558,7 @@ test("a server policy change refreshes the Dock and the delivery context before 
             channelId: "c",
             thread: "",
             deliveryTeamId: "t",
-            createAt: 20,
+            clearOnReadAt: 20,
             title: "Winter",
             force: false,
           },
@@ -609,7 +610,7 @@ test("the system bot test can notify an open conversation and each distinct serv
     postId,
     channelId: "c",
     rootId: null,
-    createAt: 100,
+    clearOnReadAt: 100,
     force: postId === "system-test",
     title: "DM",
     sound,
@@ -670,6 +671,12 @@ test("the system bot test can notify an open conversation and each distinct serv
   expect(
     show.mock.calls.slice(1).map(([packet]) => packet.notice.sound),
   ).toEqual(["crackle", undefined]);
+  expect(prepareDesktopPost).toHaveBeenLastCalledWith(
+    change("ordinary"),
+    "en",
+    "reminder",
+    expect.anything(),
+  );
   expect(prepareDesktopPost).toHaveBeenCalledTimes(4);
   app.listener.closed(login.serverUrl, login.userId, false);
 });
@@ -707,7 +714,7 @@ test("live posts are checked once even while the Dock snapshot is unavailable", 
           channelId: "c",
           thread: "",
           force: false,
-          createAt: 100,
+          clearOnReadAt: 100,
           title: postId,
         };
       }),
@@ -896,7 +903,7 @@ test.each([false, true])(
           deliveryTeamId: "t",
           title: "Test",
           force: false,
-          createAt: 190,
+          clearOnReadAt: 190,
         })),
       };
       const login = {
@@ -1036,7 +1043,7 @@ test("the sixth post in a burst skips individual notification even if the first 
               postId,
               channelId: "c",
               title: "Mention",
-              createAt: 1,
+              clearOnReadAt: 1,
               thread: "",
               force: false,
             }
@@ -1138,7 +1145,7 @@ test("flat history clears previously threaded replies through the channel read t
           postId,
           channelId,
           rootId: "r",
-          createAt: postId === "newer" ? 210 : 190,
+          clearOnReadAt: postId === "newer" ? 210 : 190,
           force: postId === "forced",
           title: postId,
         };

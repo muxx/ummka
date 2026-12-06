@@ -16,6 +16,7 @@ import type {
   AccountEventListener,
   AccountEventSource,
 } from "./account-event-connections.ts";
+import type { DesktopDeliveryReason } from "./desktop-post.ts";
 import { type DesktopUnread, dockLabel } from "./desktop-unread.ts";
 
 import { getCurrentAccountId } from "./native-rest.ts";
@@ -108,14 +109,15 @@ function observeAccount(
     return filters.some(
       (f) =>
         (!f.views ||
-          (!card.force && card.createAt <= (f.views[card.channelId] ?? -1))) &&
+          (!card.force &&
+            card.clearOnReadAt <= (f.views[card.channelId] ?? -1))) &&
         (!f.post || f.post === card.postId) &&
         (!f.root || f.root === card.rootId) &&
         (!f.channel || f.channel === card.channelId) &&
         (f.thread === undefined || f.thread === (card.rootId ?? "")) &&
         (!f.threadsOnly || Boolean(card.rootId)) &&
         (f.through === undefined ||
-          (!card.force && card.createAt <= f.through)),
+          (!card.force && card.clearOnReadAt <= f.through)),
     );
   }
   type Thread = Parameters<
@@ -140,7 +142,7 @@ function observeAccount(
         channelId: card.channelId,
       });
       signal.throwIfAborted();
-      if (collapsed && through >= card.createAt) return true;
+      if (collapsed && through >= card.clearOnReadAt) return true;
     }
     return false;
   }
@@ -250,7 +252,10 @@ function observeAccount(
         console.warn("Could not send the notification receipt");
     }
   }
-  async function deliver(change: Created): Promise<Receipt> {
+  async function deliver(
+    change: Created,
+    reason: DesktopDeliveryReason,
+  ): Promise<Receipt> {
     const post: LivePost = { bulkReads: 0, cleared: [] };
     evaluating.add(post);
     let acceptedByCenter = false;
@@ -263,6 +268,7 @@ function observeAccount(
       const content = await account.connection.prepareDesktopPost(
         change,
         locale,
+        reason,
         signal,
       );
       signal.throwIfAborted();
@@ -438,7 +444,7 @@ function observeAccount(
       cutoff !== undefined &&
       card.rootId &&
       !card.force &&
-      card.createAt <= cutoff
+      card.clearOnReadAt <= cutoff
     );
   }
   function channelReadScope(): ClearFilter {
@@ -478,7 +484,7 @@ function observeAccount(
     if (signal.aborted) return;
     switch (notice.kind) {
       case "persistentNotification":
-        if (remember(notice.eventId)) void deliver(notice.change);
+        if (remember(notice.eventId)) void deliver(notice.change, "reminder");
         return;
       case "posts":
         for (const change of notice.changes) {
@@ -492,7 +498,9 @@ function observeAccount(
             burst++;
             if (remember(change.postId)) {
               if (burst <= 5)
-                void deliver(change).then((outcome) => report(change, outcome));
+                void deliver(change, "post").then((outcome) =>
+                  report(change, outcome),
+                );
               else
                 void report(change, {
                   status: "not_sent",
