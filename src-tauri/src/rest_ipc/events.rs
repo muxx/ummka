@@ -18,6 +18,11 @@ use uuid::Uuid;
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Notice {
+    PersistentNotification {
+        change: ChannelPostChange,
+        #[serde(rename = "eventId")]
+        event_id: String,
+    },
     Posts {
         changes: Vec<ChannelPostChange>,
     },
@@ -494,6 +499,7 @@ fn history_event_error(error: ExchangeError) -> EventConnectionError {
 }
 
 enum Address {
+    PersistentNotification(ChannelPostChange, String),
     Post(ChannelPostChange),
     Reaction(PostReactionAddress),
     Membership(OwnChannelMembership),
@@ -634,6 +640,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         &self,
         event: crate::realtime::ServerEvent,
         continuity: Continuity,
+        cursor: &crate::realtime::EventCursor,
     ) -> Result<Option<Address>, EventConnectionError> {
         if continuity == Continuity::ReplacedConnection {
             return Ok(Some(Address::Reconcile));
@@ -727,12 +734,27 @@ impl crate::realtime::EventConsumer for WindowSink {
         }
         event
             .channel_post_change(self.account.user_id())
-            .map(|change| change.map(Address::Post))
+            .map(|change| {
+                change.map(|change| {
+                    if event.name == "persistent_notification_triggered" {
+                        // A replay has the same server queue position. A later reminder for the same post has a new one.
+                        Address::PersistentNotification(
+                            change,
+                            format!("{}:{}", cursor.connection_id(), cursor.next_sequence()),
+                        )
+                    } else {
+                        Address::Post(change)
+                    }
+                })
+            })
     }
     async fn apply(&self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut addresses = addresses.into_iter().peekable();
         while let Some(address) = addresses.next() {
             let notice = match address {
+                Address::PersistentNotification(change, event_id) => {
+                    Notice::PersistentNotification { change, event_id }
+                }
                 Address::Post(post) => {
                     let mut changes = vec![post];
                     while let Some(Address::Post(post)) =

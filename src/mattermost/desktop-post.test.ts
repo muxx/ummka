@@ -3,11 +3,49 @@ import { Configuration } from "../../vendor/mattermost/index.js";
 import { prepareDesktopPost } from "./desktop-post.ts";
 
 test.each([
-  { status: 200, forced: true },
-  { status: 503, forced: false },
+  {
+    status: 200,
+    forced: true,
+    accountSound: "true",
+    melody: "Crackle",
+    channelSound: "off",
+    expected: undefined,
+  },
+  {
+    status: 503,
+    forced: false,
+    accountSound: "true",
+    melody: "Crackle",
+    channelSound: "default",
+    expected: "crackle",
+  },
+  {
+    status: 200,
+    forced: false,
+    accountSound: "true",
+    melody: "Bing",
+    channelSound: "default",
+    expected: "bing",
+  },
+  {
+    status: 200,
+    forced: false,
+    accountSound: "false",
+    melody: "Bing",
+    channelSound: "default",
+    expected: undefined,
+  },
+  {
+    status: 200,
+    forced: false,
+    accountSound: "false",
+    melody: "Ripple",
+    channelSound: "on",
+    expected: "ripple",
+  },
 ])(
-  "an eligible post supplies the sender for a profile response of $status (forced=$forced)",
-  async ({ status, forced }) => {
+  "a $status sender response uses account $accountSound/$melody and channel $channelSound (forced=$forced)",
+  async ({ status, forced, accountSound, melody, channelSound, expected }) => {
     const cancel = vi.fn();
     const postId = "p".repeat(26),
       channelId = "c".repeat(26),
@@ -22,7 +60,8 @@ test.each([
           username: "reader",
           notify_props: {
             desktop: forced ? "none" : "mention",
-            desktop_notification_sound: "Crackle",
+            desktop_notification_sound: melody,
+            desktop_sound: accountSound,
           },
         };
         if (path.endsWith("/posts/" + postId))
@@ -64,7 +103,7 @@ test.each([
         channel: { id: channelId, type: "O", displayName: "Winter" },
         membership: {
           lastViewedAt: forced ? 200 : 0,
-          notifyProps: forced ? { desktopSound: "off" } : {},
+          notifyProps: { desktopSound: channelSound },
         },
         collapsed: false,
         nameFormat: "username",
@@ -78,7 +117,7 @@ test.each([
     expect(result).toMatchObject({
       postId,
       force: forced,
-      sound: forced ? undefined : "crackle",
+      sound: expected,
       body: status === 200 ? "@writer: Forced" : "@signed-sender: Forced",
     });
     expect(cancel).toHaveBeenCalledTimes(status === 503 ? 1 : 0);

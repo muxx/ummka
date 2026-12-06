@@ -595,6 +595,85 @@ test("a server policy change refreshes the Dock and the delivery context before 
   a.listener.closed(login.serverUrl, login.userId, false);
 });
 
+test("the system bot test can notify an open conversation and each distinct server reminder reapplies the current sound", async () => {
+  const show = vi.fn();
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "delivered_mac_posts") return [] as never;
+    if (name === "mac_has_other_login") return false as never;
+    if (name === "post_mac_notification") show(args);
+    return true as never;
+  });
+  const lifetime = new AbortController().signal;
+  let sound: string | undefined = "crackle";
+  const prepareDesktopPost = vi.fn(async ({ postId }: { postId: string }) => ({
+    postId,
+    channelId: "c",
+    rootId: null,
+    createAt: 100,
+    force: postId === "system-test",
+    title: "DM",
+    sound,
+  }));
+  const login = {
+    serverUrl: "https://north.test",
+    userId: "u",
+    connection: {
+      rid: 1,
+      lifetime,
+      subscribeDesktopReads: () => () => {},
+      prepareDesktopPost,
+      readDesktopUnread: async () => ({
+        mentions: 0,
+        unread: false,
+        collapsed: true,
+      }),
+    },
+  } as unknown as AccountEventSource;
+  const app = macNotifications("en");
+  app.listener.opened(login);
+  const reading = vi.fn(() => true);
+  app.registerReading(login.serverUrl, login.userId, reading);
+  const change = (postId: string) =>
+    ({
+      kind: "created",
+      postId,
+      channelId: "c",
+      rootId: null,
+      audience: { mentioned: true, following: false },
+      notification: {},
+    }) as const;
+  const notify = (event: Parameters<typeof app.listener.notice>[1]) =>
+    app.listener.notice(login, event, lifetime);
+  notify({
+    kind: "posts",
+    changes: [change("ordinary"), change("system-test")],
+  });
+  await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+  expect(show.mock.calls[0][0].notice).toMatchObject({
+    postId: "system-test",
+    sound: "crackle",
+  });
+  expect(reading).toHaveBeenCalledOnce();
+  reading.mockReturnValue(false);
+  const repeat = (eventId: string) =>
+    notify({
+      kind: "persistentNotification",
+      eventId,
+      change: change("ordinary"),
+    });
+  repeat("socket:4");
+  repeat("socket:4");
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+  sound = undefined;
+  repeat("socket:8");
+  await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+  expect(
+    show.mock.calls.slice(1).map(([packet]) => packet.notice.sound),
+  ).toEqual(["crackle", undefined]);
+  expect(prepareDesktopPost).toHaveBeenCalledTimes(4);
+  app.listener.closed(login.serverUrl, login.userId, false);
+});
+
 test("live posts are checked once even while the Dock snapshot is unavailable", async () => {
   vi.useFakeTimers();
   try {

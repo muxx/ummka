@@ -301,7 +301,7 @@ function observeAccount(
               checked !== post.bulkReads
             )
               return "verify-read" as const;
-            if (reading(content))
+            if (!content.force && reading(content))
               return {
                 status: "not_sent",
                 reason:
@@ -464,9 +464,22 @@ function observeAccount(
       clear(account.serverUrl, account.userId, filter),
     ).catch(() => console.warn("Could not clear Mac notifications"));
   }
+  // Ordinary posts are unique by post ID. Reminders are unique by the server's event position.
+  function remember(id: string) {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    if (seen.size > 256) {
+      const first = seen.values().next();
+      if (!first.done) seen.delete(first.value);
+    }
+    return true;
+  }
   function notice(notice: ChannelEventNotice) {
     if (signal.aborted) return;
     switch (notice.kind) {
+      case "persistentNotification":
+        if (remember(notice.eventId)) void deliver(notice.change);
+        return;
       case "posts":
         for (const change of notice.changes) {
           pending.channels.add(change.channelId);
@@ -477,12 +490,7 @@ function observeAccount(
             if (now - lastPost >= 100) burst = 0;
             lastPost = now;
             burst++;
-            if (!seen.has(change.postId)) {
-              seen.add(change.postId);
-              if (seen.size > 256) {
-                const first = seen.values().next();
-                if (!first.done) seen.delete(first.value);
-              }
+            if (remember(change.postId)) {
               if (burst <= 5)
                 void deliver(change).then((outcome) => report(change, outcome));
               else

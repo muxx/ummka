@@ -7,6 +7,57 @@ use crate::{
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
+fn test_cursor() -> crate::realtime::EventCursor {
+    let crate::realtime::IncomingFrame::Event { after, .. } = crate::realtime::read_frame(
+        br#"{"event":"hello","seq":0,"broadcast":{},"data":{"connection_id":"cccccccccccccccccccccccccc"}}"#, None,
+    ).unwrap() else { panic!("expected hello"); };
+    after
+}
+
+#[tokio::test]
+async fn recurring_server_notification_has_a_queue_identity_and_no_history_change() {
+    let (sink, _, _) = fixture().await;
+    let user = "u".repeat(26);
+    let channel = "c".repeat(26);
+    let post = "p".repeat(26);
+    let frame = |recipient: &str, seq| {
+        serde_json::to_vec(&json!({
+        "event":"persistent_notification_triggered", "seq":seq,
+        "broadcast":{"user_id":recipient,"channel_id":channel},
+        "data":{"post":json!({"id":post,"channel_id":channel}).to_string(), "mentions":json!([user]).to_string()}
+    })).unwrap()
+    };
+    let mut cursor = test_cursor();
+    let project = |bytes: &[u8], cursor: &crate::realtime::EventCursor| {
+        let crate::realtime::IncomingFrame::Event {
+            event,
+            continuity,
+            after,
+        } = crate::realtime::read_frame(bytes, Some(cursor)).unwrap()
+        else {
+            panic!("expected event")
+        };
+        (sink.project(event, continuity, &after).unwrap(), after)
+    };
+    for other in ["", &"x".repeat(26)] {
+        assert!(project(&frame(other, 1), &cursor).0.is_none());
+    }
+    for seq in [1, 2] {
+        let bytes = frame(&user, seq);
+        let (Some(Address::PersistentNotification(change, id)), after) = project(&bytes, &cursor)
+        else {
+            panic!("expected a notification without a history mutation")
+        };
+        assert_eq!(change.post_id, post);
+        assert_eq!(change.audience.unwrap().mentioned, Some(true));
+        assert_eq!(id, format!("{}:{}", cursor.connection_id(), seq + 1));
+        assert!(
+            matches!(project(&bytes, &cursor).0, Some(Address::PersistentNotification(_, replay)) if replay == id)
+        );
+        cursor = after;
+    }
+}
+
 async fn fixture() -> (WindowSink, TypingSlot, Arc<Mutex<Vec<Value>>>) {
     let user = "u".repeat(26);
     let url = "https://example.test";
@@ -117,7 +168,7 @@ async fn projection_revokes_only_the_pending_write_for_its_audience() {
             },
             || {
                 assert!(
-                    sink.project(change, Continuity::FirstConnection)
+                    sink.project(change, Continuity::FirstConnection, &test_cursor())
                         .unwrap()
                         .is_none()
                 );
@@ -150,7 +201,8 @@ async fn configuration_invalidates_a_blocked_typing_write_before_history_advance
         assert!(
             sink.project(
                 frame("config_changed", data, address),
-                Continuity::Continuing
+                Continuity::Continuing,
+                &test_cursor()
             )
             .unwrap()
             .is_none()
@@ -181,6 +233,7 @@ async fn configuration_invalidates_a_blocked_typing_write_before_history_advance
                         json!({"team_id":"","channel_id":"","user_id":""}),
                     ),
                     Continuity::Continuing,
+                    &test_cursor(),
                 )
                 .unwrap()
                 .is_none()
@@ -285,7 +338,8 @@ async fn typing_requires_the_projected_revision_on_the_current_socket() {
         json!({"user_id":"p".repeat(26),"team_id":"t".repeat(26)}),
         json!({"channel_id":"c".repeat(26)}),
     );
-    sink.project(change, Continuity::FirstConnection).unwrap();
+    sink.project(change, Continuity::FirstConnection, &test_cursor())
+        .unwrap();
     check_blocked_typing(
         &typing,
         || {
@@ -330,7 +384,7 @@ async fn ordinary_team_departure_invalidates_audience_without_reconnecting() {
         json!({"team_id":team}),
     );
     assert!(
-        sink.project(leave, Continuity::FirstConnection)
+        sink.project(leave, Continuity::FirstConnection, &test_cursor())
             .unwrap()
             .is_none()
     );
@@ -361,7 +415,7 @@ async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
         observed_active(),
     ] {
         assert!(
-            sink.project(event, Continuity::Continuing)
+            sink.project(event, Continuity::Continuing, &test_cursor())
                 .unwrap()
                 .is_none()
         );
@@ -410,7 +464,10 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
         typing(&user, &other_root, ""),
     ]
     .into_iter()
-    .filter_map(|event| sink.project(event, Continuity::Continuing).unwrap())
+    .filter_map(|event| {
+        sink.project(event, Continuity::Continuing, &test_cursor())
+            .unwrap()
+    })
     .collect();
     let mut applying = std::pin::pin!(sink.apply(addresses));
     for (index, mut notice) in [
@@ -464,7 +521,7 @@ async fn signed_typing_and_created_posts_keep_the_acknowledged_order() {
         ),
     ] {
         assert!(
-            sink.project(malformed, Continuity::Continuing)
+            sink.project(malformed, Continuity::Continuing, &test_cursor())
                 .unwrap()
                 .is_none()
         );
