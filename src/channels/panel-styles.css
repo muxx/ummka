@@ -117,7 +117,11 @@
 .reading-pane-loading {
   display: flex;
   justify-content: center;
+  margin: auto 0;
   padding: 8px 0;
+}
+.thread-feed > .reading-pane-loading {
+  margin: 0;
 }
 .panel-state {
   display: grid;
