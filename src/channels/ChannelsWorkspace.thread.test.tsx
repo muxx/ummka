@@ -4371,8 +4371,11 @@ test("a reopened mention uses its signed current owner despite duplicate usernam
     await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
   );
   const thread = await screen.findByRole("complementary", { name: "Thread" });
-  const replyRow = thread.querySelector(`article[data-post-id="${reply.id}"]`);
-  if (!(replyRow instanceof HTMLElement)) throw Error("Missing thread reply");
+  const replyRow = await waitFor(() => {
+    const row = thread.querySelector(`article[data-post-id="${reply.id}"]`);
+    if (!(row instanceof HTMLElement)) throw Error("Missing thread reply");
+    return row;
+  });
   fireEvent.click(
     await within(replyRow).findByRole("button", { name: "@vera" }),
   );
@@ -4660,10 +4663,13 @@ test("an omitted shared-DM profile stays linked in the channel and thread until 
   expect(within(row).queryByRole("button", { name: "@unknown" })).toBeNull();
   fireEvent.click(opener);
   const thread = await screen.findByRole("complementary", { name: "Thread" });
-  const mentions = await within(thread).findAllByRole("button", {
-    name: "@fixture-bot",
+  const mentions = await waitFor(() => {
+    const buttons = within(thread).getAllByRole("button", {
+      name: "@fixture-bot",
+    });
+    expect(buttons.length).toBeGreaterThan(1);
+    return buttons;
   });
-  expect(mentions.length).toBeGreaterThan(1);
   expect(within(thread).queryByRole("button", { name: "@unknown" })).toBeNull();
   expect(account.refreshVisiblePerson).not.toHaveBeenCalled();
   expect(account.searchMentionGroups).not.toHaveBeenCalled();
@@ -6497,8 +6503,8 @@ test.each([false, true])(
         if (reader.rootId !== source.id) return reader;
         return {
           ...reader,
-          async open() {
-            await reader.open();
+          async open(...args) {
+            await reader.open(...args);
             await finishOpening.promise;
           },
         };
