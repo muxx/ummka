@@ -113,14 +113,13 @@ async function checkThreadScrollViewport(
   const top = feed.scrollTop;
   let wheeled = false;
   const observeWheel = (event: WheelEvent) => {
-    wheeled ||= event.isTrusted;
+    wheeled ||= event.isTrusted && event.deltaY !== 0;
   };
   const paint = () =>
     new Promise<void>((ready) => {
       requestAnimationFrame(() => requestAnimationFrame(() => ready()));
     });
-  const wheel = async () => {
-    wheeled = false;
+  const sendWheel = async (delta: number, phase = 0, momentum = 0) => {
     const box = feed.getBoundingClientRect();
     // Keep the pointer clear of the pane separator and scrollable message bodies.
     const x = box.left + 12;
@@ -130,7 +129,11 @@ async function checkThreadScrollViewport(
       throw Error(
         `The wheel position hit ${target?.className} outside the thread`,
       );
-    await invoke("check_thread_wheel", { x, y, delta: 180 });
+    await invoke("check_thread_wheel", { x, y, delta, phase, momentum });
+  };
+  const wheel = async () => {
+    wheeled = false;
+    await sendWheel(180);
     await waitFor(
       () => {
         if (!wheeled)
@@ -173,6 +176,24 @@ async function checkThreadScrollViewport(
     await wheel();
     if (feed.scrollTop !== edge || moved)
       throw Error("The wheel moved the workspace or thread at the scroll edge");
+    wheeled = false;
+    const scrollPhase = { began: 1, changed: 2, ended: 4 };
+    const momentumPhase = { began: 1, changed: 2, ended: 3 };
+    for (const [delta, phase, momentum] of [
+      [20, scrollPhase.began, 0],
+      [100, scrollPhase.changed, 0],
+      [0, scrollPhase.ended, 0],
+      [60, 0, momentumPhase.began],
+      [30, 0, momentumPhase.changed],
+      [0, 0, momentumPhase.ended],
+    ]) {
+      await sendWheel(delta, phase, momentum);
+      await new Promise<void>((sampled) => setTimeout(sampled, 25));
+      observeWorkspace();
+    }
+    if (!wheeled)
+      throw Error("The native trackpad gesture did not reach the thread");
+    if (moved) throw Error("The workspace moved during trackpad overscroll");
   } finally {
     feed.removeEventListener("wheel", observeWheel, true);
     window.removeEventListener("scroll", observeWorkspace);
