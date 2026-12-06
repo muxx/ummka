@@ -780,10 +780,20 @@ export function openThreadReplyWindow(
       seen.add(row.id);
     }
     const rows = [...merged.values()].sort(compareReplies);
-    // An interior reconciliation page cannot replace the cursor of a separately
-    // loaded later page.
+    // A refresh of visible replies can advance the forward cursor only if
+    // its page touches the range already loaded from the opening boundary.
+    const hasGap = hasRestoredBodies && state.down.status !== "end";
+    const coveredEnd = hasGap ? cursors.down : last;
+    const startsBeyondGap =
+      hasGap &&
+      cursor &&
+      (!coveredEnd || compareReplies(cursor, coveredEnd) > 0);
     const extendsEnd =
-      !reconcile || !last || !page.next || compareReplies(page.next, last) >= 0;
+      !reconcile ||
+      (!startsBeyondGap &&
+        (!coveredEnd ||
+          !page.next ||
+          compareReplies(page.next, coveredEnd) >= 0));
     if (extendsEnd)
       cursors.down = reconcile ? (page.next ?? undefined) : undefined;
     if (!reconcile && !prior.length) cursors.up = page.next ?? undefined;
