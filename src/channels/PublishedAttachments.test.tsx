@@ -720,6 +720,66 @@ function FilesPanel({
   );
 }
 
+function RefreshingFileList({
+  rows,
+  connection,
+  pending,
+}: {
+  rows: PublishedFile[];
+  connection: Parameters<typeof useAttachmentWindow>[0]["connection"];
+  pending: React.ComponentProps<typeof ChannelFileCard>["read"];
+}) {
+  const window = useAttachmentWindow(
+    { connection, online: true, sessionIssue: vi.fn() },
+    "files",
+    "# General",
+  );
+  return (
+    <AttachmentWindow value={window}>
+      {rows.map((file, index) => (
+        <ChannelFileCard
+          key={file.id}
+          list={{ id: "list", files: rows }}
+          index={index}
+          language="en"
+          file={file}
+          read={file.id === b ? pending : async () => ({ file, postId: null })}
+        />
+      ))}
+    </AttachmentWindow>
+  );
+}
+
+test("removing the pending neighbor keeps the visible file open until its own row disappears", async () => {
+  const first = { id: a, name: "First.md" };
+  const next = { id: b, name: "Next.md" };
+  const connection = {
+    readPostFiles: vi.fn(),
+    readMessageDocument: async () => "# Notes",
+    observeOriginal: vi.fn(),
+    openCachedPdf: vi.fn(),
+  };
+  const pending = vi.fn((_signal: AbortSignal) => new Promise<never>(() => {}));
+  const list = (rows: PublishedFile[]) => (
+    <RefreshingFileList rows={rows} connection={connection} pending={pending} />
+  );
+  const view = render(list([first, next]));
+  fireEvent.click(
+    screen.getByRole("button", { name: /Open attachment First.md/ }),
+  );
+  const current = await screen.findByRole("dialog", { name: "First.md" });
+  fireEvent.click(within(current).getByRole("button", { name: "Next file" }));
+  await waitFor(() => expect(pending).toHaveBeenCalledTimes(1));
+  view.rerender(list([first]));
+  expect(pending.mock.calls[0][0].aborted).toBe(true);
+  expect(screen.getByRole("dialog")).toBe(current);
+  expect(
+    within(current).queryByRole("button", { name: "Next file" }),
+  ).toBeNull();
+  view.rerender(list([]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 async function loadPreparedImage() {
   const img = await waitFor(() => {
     const pending = document.querySelector(

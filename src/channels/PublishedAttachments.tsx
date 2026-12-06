@@ -126,6 +126,13 @@ export function useAttachmentWindow(
       ),
     [],
   );
+  const removeRow = useCallback((row: string) => {
+    setView((current) => {
+      if (!current || current.previous?.row === row) return null;
+      if (current.selected.row !== row) return current;
+      return current.previous ? { selected: current.previous } : null;
+    });
+  }, []);
   const finishStep = useCallback((row: string) => {
     setView((current) =>
       current?.previous && current.selected.row === row
@@ -143,6 +150,7 @@ export function useAttachmentWindow(
       sessionIssue,
       selected,
       previous: view?.previous,
+      removeRow,
       finishStep,
       stepTo(from: Selection, button: HTMLButtonElement, fileId: string) {
         setView((current) =>
@@ -229,6 +237,7 @@ export function useAttachmentWindow(
       sessionIssue,
       selected,
       view?.previous,
+      removeRow,
       finishStep,
       close,
       scope,
@@ -1338,8 +1347,8 @@ export function ChannelFilePreview({
   language: EntryLanguage;
 }) {
   const window = useContext(AttachmentWindow);
-  const close = window?.close;
-  useLayoutEffect(() => () => close?.(row), [close, row]);
+  const removeRow = window?.removeRow;
+  useLayoutEffect(() => () => removeRow?.(row), [removeRow, row]);
   const selected =
     window?.previous?.row === row ? window.previous : window?.selected;
   if (!window || selected?.row !== row || selected.fileId !== file.id)
