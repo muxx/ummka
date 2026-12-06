@@ -407,6 +407,9 @@ function QuickSwitchDialog({
                 ? text.unread
                 : "";
             const category = categoryTitles.get(row.id);
+            const description = `${list}-${row.id}`;
+            const person =
+              row.kind === "D" && !row.archived ? row.profile : undefined;
 
             return (
               <button
@@ -416,10 +419,15 @@ function QuickSwitchDialog({
                 type="button"
                 tabIndex={-1}
                 aria-label={row.title}
-                aria-description={
-                  [detail, category].filter(Boolean).join(" · ") || undefined
+                aria-describedby={
+                  [
+                    detail && `${description}-detail`,
+                    category && `${description}-category`,
+                    person && `${description}-status`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
-                aria-describedby={`${list}-${row.id}-status`}
                 aria-selected={row.id === current?.id}
                 onMouseDown={(event) => event.preventDefault()}
                 onPointerMove={() => setCursor(row.id)}
@@ -452,13 +460,9 @@ function QuickSwitchDialog({
                 <span className="quick-switch-copy">
                   <strong>
                     <CustomStatusName
-                      person={
-                        row.kind === "D" && !row.archived
-                          ? row.profile
-                          : undefined
-                      }
+                      person={person}
                       language={language}
-                      descriptionId={`${list}-${row.id}-status`}
+                      descriptionId={`${description}-status`}
                     >
                       {range ? (
                         <>
@@ -471,10 +475,17 @@ function QuickSwitchDialog({
                       )}
                     </CustomStatusName>
                   </strong>
-                  {detail && <small>{detail}</small>}
+                  {detail && (
+                    <small id={`${description}-detail`}>{detail}</small>
+                  )}
                 </span>
                 {category && (
-                  <span className="quick-switch-meta">{category}</span>
+                  <span
+                    className="quick-switch-meta"
+                    id={`${description}-category`}
+                  >
+                    {category}
+                  </span>
                 )}
               </button>
             );

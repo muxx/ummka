@@ -1330,6 +1330,28 @@ export async function openAccountRestConnection(
     }, signal);
   }
 
+  async function readStatusPeople<T>(
+    read: (confirm: (people: Iterable<{ id: string }>) => void) => Promise<T>,
+    people: (result: T) => Iterable<{ id: string }>,
+    signal?: AbortSignal,
+  ) {
+    const observation = accountProfilesFor(
+      accountLifetime.signal,
+    ).beginPeopleRead();
+    const confirm = (rows: Iterable<{ id: string }>) => {
+      signal?.throwIfAborted();
+      accountLifetime.signal.throwIfAborted();
+      observation.confirm(rows);
+    };
+    try {
+      const result = await read(confirm);
+      confirm(people(result));
+      return result;
+    } finally {
+      observation.stop();
+    }
+  }
+
   async function readSavedProfiles(
     query: VisibleProfileQuery,
   ): Promise<SavedProfiles> {
@@ -2418,7 +2440,12 @@ export async function openAccountRestConnection(
       signal?: AbortSignal,
     ) {
       return readWhileOpen(
-        () => readChannelMemberDirectory(config, channelId, query, signal),
+        () =>
+          readStatusPeople(
+            () => readChannelMemberDirectory(config, channelId, query, signal),
+            ({ members }) => members.map(({ profile }) => profile),
+            signal,
+          ),
         signal,
       );
     },
@@ -2511,11 +2538,16 @@ export async function openAccountRestConnection(
     },
     readSearchAuthors(teamId: string, prefix: string, signal?: AbortSignal) {
       return readSearchSuggestions(teamId, signal, async (active) => {
-        const result = await readMentionPeople(
-          new UsersApi(config),
-          teamId,
-          undefined,
-          prefix,
+        const result = await readStatusPeople(
+          () =>
+            readMentionPeople(
+              new UsersApi(config),
+              teamId,
+              undefined,
+              prefix,
+              active,
+            ),
+          ({ users }) => users,
           active,
         );
         return result.users;
@@ -2548,11 +2580,16 @@ export async function openAccountRestConnection(
       return withAccountLifetime((active) => {
         active.throwIfAborted();
         assertKnownConversationIdentity(teamId, channelId);
-        return readMentionPeople(
-          new UsersApi(config),
-          teamId,
-          channelId,
-          prefix,
+        return readStatusPeople(
+          () =>
+            readMentionPeople(
+              new UsersApi(config),
+              teamId,
+              channelId,
+              prefix,
+              active,
+            ),
+          ({ users, outOfChannel }) => [...users, ...outOfChannel],
           active,
         );
       }, signal);
@@ -2595,12 +2632,25 @@ export async function openAccountRestConnection(
     readPrivateConversationRoster(channelId: string, signal?: AbortSignal) {
       return withAccountLifetime(
         (active) =>
-          readPrivateConversationRoster(config, userId, channelId, active),
+          readStatusPeople(
+            () =>
+              readPrivateConversationRoster(config, userId, channelId, active),
+            ({ profiles }) => profiles,
+            active,
+          ),
         signal,
       );
     },
     readVisibleProfiles(query: VisibleProfileQuery, signal?: AbortSignal) {
-      return readWhileOpen(() => loadVisibleProfiles(config, query, signal));
+      return readWhileOpen(
+        () =>
+          readStatusPeople(
+            () => loadVisibleProfiles(config, query, signal),
+            (profiles) => profiles,
+            signal,
+          ),
+        signal,
+      );
     },
     readCustomEmoji(emojiName: string, signal?: AbortSignal) {
       return readWhileOpen(() => readCustomEmoji(config, emojiName, signal));
@@ -2986,16 +3036,25 @@ export async function openAccountRestConnection(
     ) {
       return withAccountLifetime(
         (active) =>
-          readConversationRecipients(
-            config,
-            userId,
-            teamId,
-            query,
-            async () =>
-              (await readWhileOpen(readWorkspaceSettings, active)).server ??
-              undefined,
+          readStatusPeople(
+            (confirm) =>
+              readConversationRecipients(
+                config,
+                userId,
+                teamId,
+                query,
+                async () =>
+                  (await readWhileOpen(readWorkspaceSettings, active)).server ??
+                  undefined,
+                active,
+                onLocalPage &&
+                  ((page) => {
+                    confirm(page.profiles);
+                    onLocalPage(page);
+                  }),
+              ),
+            ({ profiles }) => profiles,
             active,
-            onLocalPage,
           ),
         signal,
       );

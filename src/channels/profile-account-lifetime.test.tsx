@@ -409,6 +409,29 @@ test("shows one live custom status in the message, DM header and sidebar", async
     homeKind: "D",
     homeName: [user, peer].join("__"),
   });
+  const readSidebar = account.readTeamSidebar.getMockImplementation();
+  if (!readSidebar) throw Error("Missing sidebar fixture");
+  account.readTeamSidebar.mockImplementation(async (...args) => {
+    const sidebar = await readSidebar(...args);
+    if (!sidebar) return null;
+    return {
+      ...sidebar,
+      data: {
+        ...sidebar.data,
+        channels: sidebar.data.channels.map((row) =>
+          row.id !== home
+            ? row
+            : {
+                ...row,
+                totalMsgCount: 4,
+                totalMsgCountRoot: 4,
+                msgCount: 0,
+                msgCountRoot: 0,
+              },
+        ),
+      },
+    };
+  });
   account.readWorkspaceSettings.mockResolvedValue({
     server: workspaceServerPolicy(
       {
@@ -478,4 +501,24 @@ test("shows one live custom status in the message, DM header and sidebar", async
     ),
   );
   expect(marks()).toHaveLength(0);
+  await act(() =>
+    dispatch(
+      {
+        kind: "profileStatus",
+        userId: peer,
+        updateAt: 13,
+        customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+      },
+      signal,
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Find a channel" }),
+  );
+  expect(
+    await screen.findByRole("option", {
+      name: "Cached Name",
+      description: /Unread messages.*Channels.*On duty/u,
+    }),
+  ).toBeTruthy();
 });

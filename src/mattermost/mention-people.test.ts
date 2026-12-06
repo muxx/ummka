@@ -6,7 +6,10 @@ import {
   ResponseError,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { createWarmAuthorProfiles } from "./account-profile-observations.ts";
+import {
+  accountProfilesFor,
+  createWarmAuthorProfiles,
+} from "./account-profile-observations.ts";
 import { channelProfile, teammateName } from "./channel-profiles.ts";
 import { readMentionPeople } from "./mention-people.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -584,6 +587,60 @@ test("a signed autocomplete clear wins against a warm status, while an omitted f
     expect(cleared.updateAt).toBe(11);
     expect(cleared.customStatus).toBeNull();
     expect(profiles.statusFor(cleared)).toBeNull();
+  } finally {
+    await account.close();
+  }
+});
+
+test("keeps a clear delivered before the first signed autocomplete response mounts its result", async () => {
+  let ready!: () => void;
+  let deliver!: () => void;
+  const bodyReady = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const deliverBody = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  fixture(() => ({
+    body: {
+      users: [
+        {
+          id: inside,
+          username: "vera",
+          update_at: 10,
+          props: {
+            customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
+          },
+        },
+      ],
+      out_of_channel: [],
+    },
+  }));
+  const native = ipc.getMockImplementation();
+  if (!native) throw Error("Missing signed autocomplete fixture");
+  ipc.mockImplementation(async (op, args) => {
+    if (op === "read_rest_body") {
+      ready();
+      await deliverBody;
+    }
+    return native(op, args);
+  });
+  const account = await openAccountRestConnection(base, viewer);
+  const profiles = accountProfilesFor(account.lifetime);
+  try {
+    const request = account.readMentionPeople(team, channel, "ve");
+    await bodyReady;
+    profiles.observeStatus(inside, 11, null);
+    deliver();
+    const person = (await request).users[0];
+    expect(person.customStatus?.text).toBe("On duty");
+    expect(profiles.statusFor(person)).toBeNull();
+    profiles.observeStatus(inside, 12, {
+      emoji: "house",
+      text: "Remote",
+      expiresAt: null,
+    });
+    expect(profiles.statusFor(person)?.text).toBe("Remote");
   } finally {
     await account.close();
   }

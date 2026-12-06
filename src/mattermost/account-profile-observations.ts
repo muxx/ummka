@@ -191,18 +191,27 @@ export function createWarmAuthorProfiles() {
     deniedThrough: Map<string, bigint>;
     ownEdits?: Map<string, OwnProfileEdits>;
   }>();
+  const peopleReads = new Set<object>();
+  // A signed list result can resolve before its first row subscribes.
+  const listedPeople = new Set<string>();
   const profileObservers = new Set<ProfileObserver>();
   let revision = 0;
   let observationOrder = 0;
   let closed = false;
 
   function awaitsStatus(id: string) {
+    if (peopleReads.size) return true;
     for (const read of reads) if (read.server.has(id)) return true;
     return false;
   }
 
   function forgetUnusedStatus(id: string) {
-    if (!rows.get(id)?.profile && !statusViews.has(id) && !awaitsStatus(id))
+    if (
+      !rows.get(id)?.profile &&
+      !statusViews.has(id) &&
+      !listedPeople.has(id) &&
+      !awaitsStatus(id)
+    )
       statusChanges.delete(id);
   }
 
@@ -429,6 +438,27 @@ export function createWarmAuthorProfiles() {
         }
       };
     },
+    beginPeopleRead() {
+      const reader = {};
+      if (!closed) peopleReads.add(reader);
+      return {
+        confirm(people: Iterable<{ id: string }>) {
+          if (!peopleReads.has(reader)) return;
+          for (const { id } of people) {
+            listedPeople.delete(id);
+            listedPeople.add(id);
+            if (listedPeople.size <= retainedProfiles) continue;
+            const first = listedPeople.values().next().value;
+            if (first === undefined) continue;
+            listedPeople.delete(first);
+          }
+        },
+        stop() {
+          if (peopleReads.delete(reader))
+            for (const id of statusChanges.keys()) forgetUnusedStatus(id);
+        },
+      };
+    },
     statusFor(person: StatusPerson) {
       const entry = rows.get(person.id);
       const confirmed = entry?.profile;
@@ -456,7 +486,13 @@ export function createWarmAuthorProfiles() {
       status: CustomUserStatus | null,
     ) {
       const profile = rows.get(id)?.profile;
-      if (closed || (!profile && !statusViews.has(id) && !awaitsStatus(id)))
+      if (
+        closed ||
+        (!profile &&
+          !statusViews.has(id) &&
+          !listedPeople.has(id) &&
+          !awaitsStatus(id))
+      )
         return;
       const previous = statusChanges.get(id);
       if (updateAt < Math.max(previous?.updateAt ?? 0, statusRevision(profile)))
@@ -1066,6 +1102,8 @@ export function createWarmAuthorProfiles() {
       rows.clear();
       statusChanges.clear();
       statusViews.clear();
+      peopleReads.clear();
+      listedPeople.clear();
       mentionOwners.clear();
       visibleNames.clear();
       active.clear();
