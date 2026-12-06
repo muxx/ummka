@@ -1,4 +1,4 @@
-:root:has(.channels-frame) {
+:root[data-channels-workspace] {
   overflow: hidden;
   overscroll-behavior-y: none;
 }

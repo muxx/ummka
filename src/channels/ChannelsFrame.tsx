@@ -239,6 +239,11 @@ export function ChannelsFrame({
   const statusDescription = useId();
   const profileDescription = accountDescription ?? labels.account;
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const documentRoot = root.current?.ownerDocument.documentElement;
+    documentRoot?.setAttribute("data-channels-workspace", "");
+    return () => documentRoot?.removeAttribute("data-channels-workspace");
+  }, []);
   const sidebar = useRef<HTMLElement>(null);
   const dismissList = useRef<HTMLButtonElement>(null);
   const team = useRef<HTMLButtonElement>(null);

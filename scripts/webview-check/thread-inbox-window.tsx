@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
@@ -28,7 +29,10 @@ import { checkCreateChannelWindow } from "./create-channel-window.ts";
 import { checkEditChannelWindow } from "./edit-channel-window.ts";
 import { fixtureStep } from "./fixture-step.ts";
 import { openThreadFromMessageMenu } from "./published-post-actions.ts";
-import { waitForNativeMinimize } from "./visible-window.ts";
+import {
+  waitForNativeMinimize,
+  withVisibleTestWindow,
+} from "./visible-window.ts";
 
 // DOM emulators do not implement scroll clamping. Compare against the
 // native viewport at the subpixel sizes used by channels and threads.
@@ -83,10 +87,14 @@ function checkTimelineScrollRange() {
   }
 }
 
-function checkThreadScrollViewport(pane: HTMLElement, overflowing: boolean) {
+async function checkThreadScrollViewport(
+  pane: HTMLElement,
+  overflowing: boolean,
+) {
   const viewport = getComputedStyle(document.documentElement);
   const feed = pane.querySelector<HTMLElement>(".thread-feed");
-  if (!feed || feed.clientHeight <= 0)
+  const workspace = pane.closest(".channels-frame");
+  if (!workspace || !feed || feed.clientHeight <= 0)
     throw Error("Missing the thread scroll viewport");
   if (
     viewport.overflowY !== "hidden" ||
@@ -94,14 +102,80 @@ function checkThreadScrollViewport(pane: HTMLElement, overflowing: boolean) {
   )
     throw Error("Scrolling a thread must not move the workspace viewport");
 
+  const workspaceTop = workspace.getBoundingClientRect().top;
+  let moved = false;
+  const observeWorkspace = () => {
+    moved ||=
+      window.scrollY !== 0 ||
+      workspace.getBoundingClientRect().top !== workspaceTop;
+  };
   const top = feed.scrollTop;
+  let wheeled = false;
+  const observeWheel = (event: WheelEvent) => {
+    wheeled ||= event.isTrusted;
+  };
+  const paint = () =>
+    new Promise<void>((ready) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => ready()));
+    });
+  const wheel = async (requireDelivery: boolean) => {
+    wheeled = false;
+    const box = feed.getBoundingClientRect();
+    // Keep the pointer clear of the pane separator and scrollable message bodies.
+    const x = box.left + 12;
+    const y = box.top + Math.min(box.height / 2, 20);
+    const target = document.elementFromPoint(x, y);
+    if (!feed.contains(target))
+      throw Error(
+        `The wheel position hit ${target?.className} outside the thread`,
+      );
+    await invoke("check_thread_wheel", { x, y, delta: 180 });
+    if (requireDelivery)
+      await waitFor(
+        () => {
+          if (!wheeled)
+            throw Error(
+              `The native wheel did not reach the ${overflowing ? "overflowing" : "short"} thread`,
+            );
+        },
+        { onTimeout: (error) => error },
+      );
+    // Let WKWebView settle native scrolling, including in the hidden fixture window.
+    await new Promise<void>((settled) => setTimeout(settled, 100));
+    observeWorkspace();
+    if (moved) throw Error("The workspace moved during the wheel input");
+  };
+  feed.addEventListener("wheel", observeWheel, {
+    capture: true,
+    passive: true,
+  });
+  window.addEventListener("scroll", observeWorkspace);
   try {
     feed.scrollTop = 0;
-    feed.scrollTop = feed.scrollHeight;
-    const scrolled = feed.scrollTop > 0;
-    if (scrolled !== overflowing || window.scrollY !== 0)
-      throw Error("The thread must scroll within its pane when it overflows");
+    if (overflowing) {
+      await paint();
+      await wheel(true);
+      await waitFor(
+        () => {
+          if (feed.scrollTop <= 0)
+            throw Error(
+              `The native wheel did not scroll the thread (${feed.clientHeight}/${feed.scrollHeight}px)`,
+            );
+        },
+        {
+          onTimeout: (error) => error,
+        },
+      );
+      feed.scrollTop = feed.scrollHeight;
+      await paint();
+    }
+    const edge = feed.scrollTop;
+    await wheel(!overflowing);
+    if (feed.scrollTop !== edge || moved)
+      throw Error("The wheel moved the workspace or thread at the scroll edge");
   } finally {
+    feed.removeEventListener("wheel", observeWheel, true);
+    window.removeEventListener("scroll", observeWorkspace);
     feed.scrollTop = top;
   }
 }
@@ -261,7 +335,7 @@ export async function checkThreadInboxWindow(url: string) {
       { timeout: 10000 },
     );
     await thread.findByText("A new answer from a teammate");
-    if (!android) checkThreadScrollViewport(pane, false);
+    if (!android) await checkThreadScrollViewport(pane, false);
     const field = await thread.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Reply in thread…",
     });
@@ -416,7 +490,13 @@ export async function checkThreadInboxWindow(url: string) {
     const pane = await ui.findByRole("complementary", { name: "Thread" });
     const thread = within(pane);
     await thread.findByText("Reply visible only inside Town’s thread");
-    checkThreadScrollViewport(pane, true);
+    // Keep the discussion overflowing after WebKit measures its attachments.
+    host.style.setProperty("--feedback-viewport-height", "380px");
+    try {
+      await checkThreadScrollViewport(pane, true);
+    } finally {
+      host.style.removeProperty("--feedback-viewport-height");
+    }
     click(thread.getByRole("button", { name: "Close thread" }));
   }
 
@@ -582,7 +662,9 @@ export async function checkThreadInboxWindow(url: string) {
     // The channel checks reuse this signed window, each with its own deadline.
     await fixtureStep("thread-inbox-window", checkInbox);
     if (!android)
-      await fixtureStep("channel-thread-scroll", checkChannelThreadScroll);
+      await fixtureStep("channel-thread-scroll", () =>
+        withVisibleTestWindow(checkChannelThreadScroll),
+      );
     await checkBulkRead();
     await fixtureStep("channel-create-window", checkCreation);
     await fixtureStep("channel-edit-window", checkEditing);

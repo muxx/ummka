@@ -34,10 +34,12 @@ fn main() {
         if std::env::var_os("CARGO_FEATURE_WEBVIEW_CHECK").is_some() {
             cc::Build::new()
                 .file("native/check/FinderDrop.m")
+                .file("native/check/Wheel.m")
                 .flag("-fobjc-arc")
                 .warnings_into_errors(true)
                 .compile("ummka_check_finder_drop");
             println!("cargo:rerun-if-changed=native/check/FinderDrop.m");
+            println!("cargo:rerun-if-changed=native/check/Wheel.m");
         }
         cc::Build::new()
             .file("native/notifications/MacNotifications.m")
@@ -110,6 +112,8 @@ fn main() {
         "prepare_draft_picker_fixture",
         #[cfg(all(feature = "webview-check", target_os = "macos"))]
         "check_system_post_window",
+        #[cfg(all(feature = "webview-check", target_os = "macos"))]
+        "check_thread_wheel",
         "read_composer_draft",
         "save_composer_draft",
         "read_stored_command_catalog",
