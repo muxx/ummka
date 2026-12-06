@@ -18,6 +18,7 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
   type GalleryStep,
@@ -47,6 +48,7 @@ import {
   type PublishedFile,
   textFormat,
 } from "./post-attachment-cards.ts";
+import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./published-attachments.css";
@@ -201,6 +203,7 @@ function FileImage({
   file,
   variant,
   language,
+  onPresent,
   authorized = true,
   compact = false,
   inlinePhoto,
@@ -209,6 +212,7 @@ function FileImage({
   file: PublishedFile;
   variant: "thumbnail" | "preview";
   language: EntryLanguage;
+  onPresent?: (error?: boolean) => void;
   authorized?: boolean;
   compact?: boolean;
   inlinePhoto?: "single" | "grid";
@@ -255,6 +259,7 @@ function FileImage({
     window?.connection.imageSources,
     source,
     window?.connection.lifetime,
+    Boolean(onPresent),
   );
   const [failed, setFailed] = useState<typeof source>();
   // Cache-only and signed requests can issue different URLs for the same file.
@@ -262,10 +267,17 @@ function FileImage({
   const previous = window?.connection.lifetime?.aborted
     ? undefined
     : paintedUrl;
-  const failedRequest = unavailable || failed === source;
+  const failedRequest =
+    unavailable ||
+    failed === source ||
+    Boolean(onPresent && !window?.connection.imageSources);
   const retainOfflineFrame = !obtain && Boolean(previous);
   const failedPreview = failedRequest && !retainOfflineFrame;
+  useLayoutEffect(() => {
+    if (failedPreview) onPresent?.(true);
+  }, [failedPreview, onPresent]);
   const incoming = failedRequest ? undefined : address?.url;
+  const tile = compact && !inlinePhoto && variant === "thumbnail";
   const imageUrls =
     previous && previous !== incoming ? [previous, incoming] : [incoming];
   const text = attachmentCopy[language];
@@ -277,12 +289,16 @@ function FileImage({
     <span
       ref={target}
       className={`file-image-${variant}`}
+      data-tile={tile || undefined}
       style={
         variant === "thumbnail" && !compact
           ? { width: thumbnailWidth, height: (thumbnailWidth * height) / width }
           : undefined
       }
     >
+      {tile && (!incoming || incoming !== paintedUrl) && (
+        <ResultIcon name="image" />
+      )}
       {!failedPreview &&
         imageUrls.map(
           (url) =>
@@ -294,9 +310,10 @@ function FileImage({
                 hidden={Boolean(previous && previous !== url)}
                 src={url}
                 onLoad={() => {
+                  if (url === incoming) onPresent?.();
                   if (
-                    variant === "preview" &&
-                    workspace === undefined &&
+                    (tile ||
+                      (variant === "preview" && workspace === undefined)) &&
                     url === incoming
                   )
                     setPaintedUrl(url);
@@ -335,6 +352,7 @@ function FileImage({
 export function AttachmentPreview({
   postId,
   previewContext,
+  waitForContent = false,
   workspace,
   read,
   showMessage,
@@ -348,6 +366,7 @@ export function AttachmentPreview({
 }: {
   postId?: string | null;
   previewContext?: string;
+  waitForContent?: boolean;
   workspace?: number;
   read: (
     signal: AbortSignal,
@@ -363,7 +382,7 @@ export function AttachmentPreview({
 }) {
   const text = attachmentCopy[language];
   const dialog = useRef<HTMLDialogElement>(null);
-  const inlineStatus = useRef<HTMLDivElement>(null);
+  const [inlineStatus, setInlineStatus] = useState<HTMLDivElement | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const focusNewClose = useCallback((button: HTMLButtonElement | null) => {
     closeButton.current = button;
@@ -473,9 +492,74 @@ export function AttachmentPreview({
     previewContext ??
     (inThread ? `${text.inThread} ${window.roomTitle}` : window.roomTitle);
   const preview = Boolean(pdf || picture || (format && readDocument));
+  const [opening, setOpening] = useState<"pending" | "ready" | "failed">(
+    "pending",
+  );
+  const markPresentable = useCallback((error = false) => {
+    setOpening((state) =>
+      state === "ready" ? state : error ? "failed" : "ready",
+    );
+  }, []);
+  const onPresent = waitForContent ? markPresentable : undefined;
+  const showViewer = preview && (!waitForContent || opening === "ready");
+  const closeSelection = window.close;
   useLayoutEffect(() => {
-    const modal = preview ? dialog.current : null;
-    const surface = modal ?? inlineStatus.current;
+    if (!waitForContent || showViewer) return;
+    function focused(event: FocusEvent) {
+      const owner =
+        event.target instanceof Element
+          ? event.target.closest("dialog[open]")
+          : null;
+      if (
+        owner &&
+        owner !== dialog.current &&
+        !owner.contains(selection.button)
+      ) {
+        closeSelection(selection.row);
+      }
+    }
+    document.addEventListener("focusin", focused);
+    return () => document.removeEventListener("focusin", focused);
+  }, [waitForContent, showViewer, selection, closeSelection]);
+  const canSave = useContext(MediaDownloads);
+  const [downloadError, setDownloadError] = useState(false);
+  const [downloadAttempt, retryDownload] = useState<number | null>(
+    canSave ? 0 : null,
+  );
+  if (!canSave && downloadAttempt !== null) retryDownload(null);
+  const autoSave = useEffectEvent(async (signal: AbortSignal) => {
+    try {
+      if (!canSave || !save || (await save(signal)) === "missing")
+        throw new Error("Missing file");
+      if (!signal.aborted) window.close(selection.row);
+    } catch (error) {
+      if (!signal.aborted) {
+        if (error === "cancelled") window.close(selection.row);
+        else setDownloadError(true);
+      }
+    }
+  });
+  const downloadOnly = Boolean(
+    !preview && displayed && !displayed.archived && save,
+  );
+  useEffect(() => {
+    // A retry starts a new native save after the previous attempt failed.
+    if (!downloadOnly || !canSave || downloadAttempt === null) return;
+    const pending = new AbortController();
+    queueMicrotask(() => {
+      if (!pending.signal.aborted) void autoSave(pending.signal);
+    });
+    return () => pending.abort();
+  }, [canSave, downloadOnly, downloadAttempt]);
+  const silentPending =
+    waitForContent &&
+    !preview &&
+    ((!displayed && status === "loading") ||
+      (downloadOnly && canSave && downloadAttempt !== null && !downloadError));
+  useLayoutEffect(() => {
+    const modal = showViewer ? dialog.current : null;
+    const surface = modal ?? inlineStatus;
+    if (!surface) return;
 
     const button = selection.button;
     const article = button.closest<HTMLElement>("[data-post-id]");
@@ -549,37 +633,7 @@ export function AttachmentPreview({
           target.focus({ preventScroll: true });
       });
     };
-  }, [selection, postId, activeScope, preview]);
-  const canSave = useContext(MediaDownloads);
-  const [downloadError, setDownloadError] = useState(false);
-  const [downloadAttempt, retryDownload] = useState<number | null>(
-    canSave ? 0 : null,
-  );
-  if (!canSave && downloadAttempt !== null) retryDownload(null);
-  const autoSave = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      if (!canSave || !save || (await save(signal)) === "missing")
-        throw new Error("Missing file");
-      if (!signal.aborted) window.close(selection.row);
-    } catch (error) {
-      if (!signal.aborted) {
-        if (error === "cancelled") window.close(selection.row);
-        else setDownloadError(true);
-      }
-    }
-  });
-  const downloadOnly = Boolean(
-    !preview && displayed && !displayed.archived && save,
-  );
-  useEffect(() => {
-    // A retry starts a new native save after the previous attempt failed.
-    if (!downloadOnly || !canSave || downloadAttempt === null) return;
-    const pending = new AbortController();
-    queueMicrotask(() => {
-      if (!pending.signal.aborted) void autoSave(pending.signal);
-    });
-    return () => pending.abort();
-  }, [canSave, downloadOnly, downloadAttempt]);
+  }, [selection, postId, activeScope, showViewer, inlineStatus]);
   const jumpLabel = language === "ru" ? "К сообщению" : "Go to message";
   const jump = state.kind === "ready" && state.postId && showMessage && (
     <button
@@ -606,11 +660,17 @@ export function AttachmentPreview({
         </button>
       </span>
     ) : null;
-  if (!preview)
-    return (
-      <div ref={inlineStatus} className="attachment-status" role="status">
-        {!displayed
-          ? text[status === "loading" ? "pending" : status]
+  if (silentPending) return null;
+  if (!preview || opening === "failed") {
+    const message =
+      opening === "failed"
+        ? online
+          ? text.previewFailure
+          : text.previewOffline
+        : !displayed
+          ? waitForContent && status === "failure"
+            ? text.openFailure
+            : text[status === "loading" ? "pending" : status]
           : displayed.archived
             ? text.archived
             : !canSave
@@ -631,19 +691,39 @@ export function AttachmentPreview({
                     ? language === "ru"
                       ? "Сохраняем файл…"
                       : "Saving file…"
-                    : text.previewFailure}
+                    : text.previewFailure;
+    const actions = (
+      <>
+        {opening === "failed" && online && (
+          <button
+            className={waitForContent ? "panel-state__action" : undefined}
+            type="button"
+            onClick={() => {
+              selection.button.focus({ preventScroll: true });
+              setOpening("pending");
+            }}
+          >
+            {text.retry}
+          </button>
+        )}
         {!displayed &&
           ["ready", "offline", "failure", "idle"].includes(status) && (
             <button
+              className={waitForContent ? "panel-state__action" : undefined}
               type="button"
               disabled={!online}
-              onClick={() => setAttempt((n) => n + 1)}
+              onClick={() => {
+                if (waitForContent)
+                  selection.button.focus({ preventScroll: true });
+                setAttempt((n) => n + 1);
+              }}
             >
               {status === "failure" ? text.retry : text.load}
             </button>
           )}
         {!displayed && status === "loading" && (
           <button
+            className={waitForContent ? "panel-state__action" : undefined}
             type="button"
             onClick={() => {
               setState({ kind: "idle" });
@@ -657,8 +737,11 @@ export function AttachmentPreview({
           canSave &&
           (downloadError || downloadAttempt === null) && (
             <button
+              className={waitForContent ? "panel-state__action" : undefined}
               type="button"
               onClick={() => {
+                if (waitForContent)
+                  selection.button.focus({ preventScroll: true });
                 setDownloadError(false);
                 retryDownload((n) => (n ?? 0) + 1);
               }}
@@ -671,18 +754,35 @@ export function AttachmentPreview({
             </button>
           )}
         {jump}
-        <button
-          ref={closeButton}
-          type="button"
-          onClick={() => window.close(selection.row)}
+      </>
+    );
+    const close = () => window.close(selection.row);
+    if (waitForContent)
+      return (
+        <FileOpenError
+          ref={setInlineStatus}
+          message={message}
+          closeLabel={text.close}
+          onClose={close}
         >
+          {actions}
+        </FileOpenError>
+      );
+    return (
+      <div ref={setInlineStatus} className="attachment-status" role="status">
+        <span>{message}</span>
+        {actions}
+        <button ref={closeButton} type="button" onClick={close}>
           {text.close}
         </button>
       </div>
     );
+  }
   return createPortal(
     <WindowDialog
       presentation="screen"
+      data-preparing={(!showViewer && pdf) || undefined}
+      inert={!showViewer || undefined}
       ref={dialog}
       className={
         pdf
@@ -726,6 +826,7 @@ export function AttachmentPreview({
                 variant="preview"
                 language={language}
                 workspace={workspace}
+                onPresent={onPresent}
                 authorized={!heldDescriptor}
               />
             )}
@@ -767,6 +868,7 @@ export function AttachmentPreview({
             </div>
           </MediaHeader>
           <MediaDocument
+            onPresent={onPresent}
             signedDescriptor={!known}
             workspace={workspace}
             read={readDocument}
@@ -780,6 +882,11 @@ export function AttachmentPreview({
         </>
       ) : pdf ? (
         <PdfReader
+          inlineStatusRef={setInlineStatus}
+          inlineErrorAt={
+            waitForContent && !showViewer ? selection.button : undefined
+          }
+          onPresent={onPresent}
           workspace={workspace}
           headerAction={refreshFailure ?? jump}
           checkingAccess={checkingAccess}
@@ -1017,6 +1124,8 @@ function AttachmentButton({
       type="button"
       disabled={disabled}
       className="post-file"
+      data-tooltip={compact ? name : undefined}
+      data-tooltip-overflow={compact ? ".post-file-name" : undefined}
       data-thumbnail={
         (compact ? isPicture(item) : !item.archived && item.hasPreviewImage) ||
         undefined
@@ -1083,12 +1192,14 @@ function AttachmentButton({
 export function ChannelFileCard({
   file,
   index,
+  beforeOpen,
   language,
   read,
   showMessage,
 }: {
   file: PublishedFile;
   index: number;
+  beforeOpen?: () => void;
   language: EntryLanguage;
   read: (
     signal: AbortSignal,
@@ -1101,10 +1212,14 @@ export function ChannelFileCard({
   return (
     <>
       <AttachmentButton
+        compact
         item={file}
         index={index}
         language={language}
-        open={(button) => window.open(row, file.id, button)}
+        open={(button) => {
+          beforeOpen?.();
+          window.open(row, file.id, button);
+        }}
       />
       <ChannelFilePreview
         row={row}
@@ -1142,6 +1257,7 @@ export function ChannelFilePreview({
     return null;
   return (
     <AttachmentPreview
+      waitForContent
       key={file.id}
       previewContext={previewContext}
       file={file}

@@ -1,4 +1,4 @@
-.window-dialog.media-viewer[open] {
+.window-dialog.media-viewer:is([open], [data-preparing]) {
   box-sizing: border-box;
   position: fixed;
   inset: var(--window-dialog-viewport-top, 0px) 0 auto;
@@ -19,7 +19,7 @@
   color: var(--text);
 }
 @supports (height: 100dvh) {
-  .window-dialog.media-viewer[open] {
+  .window-dialog.media-viewer:is([open], [data-preparing]) {
     height: 100dvh;
   }
 }
@@ -516,4 +516,10 @@
 
 .media-paper .media-front-matter {
   margin-block-end: 1.25em;
+}
+
+/* A PDF needs viewport geometry to rasterize its first frame before opening. */
+.window-dialog.media-viewer[data-preparing] {
+  visibility: hidden;
+  pointer-events: none;
 }

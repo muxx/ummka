@@ -8,11 +8,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { ObservedOriginal } from "../mattermost/observed-original.ts";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
+import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaHeader } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
@@ -27,6 +29,9 @@ export type ReaderConnection = Pick<
   | "openOriginalInViewer"
 >;
 type Props = {
+  inlineErrorAt?: HTMLButtonElement;
+  inlineStatusRef?: Ref<HTMLDivElement>;
+  onPresent?: () => void;
   connection: ReaderConnection;
   download?: (signal: AbortSignal) => Promise<unknown>;
   online: boolean;
@@ -75,6 +80,9 @@ function disabled(error: unknown) {
   );
 }
 export function PdfReader({
+  inlineErrorAt,
+  inlineStatusRef,
+  onPresent,
   connection,
   download,
   online,
@@ -119,6 +127,7 @@ export function PdfReader({
   useEffect(() => {
     currentlyOnline.current = online;
   }, [online]);
+  const transferLifetime = onPresent ? "whileObserved" : "account";
   useEffect(() => {
     if (workspace !== undefined) {
       setState({ status: "ready" });
@@ -130,18 +139,22 @@ export function PdfReader({
     const changed = (observed: ObservedOriginal) => {
       if (!live) return;
       if (observed.status === "receiving") setDownloaded(true);
-      setState(observed);
-      if (observed.status === "checking") return;
       if (
         initial &&
         observed.status === "missing" &&
         onlineAtOpen.current &&
         currentlyOnline.current
-      )
+      ) {
+        initial = false;
         queueMicrotask(() => {
-          if (live && currentlyOnline.current) handle.start();
+          if (!live) return;
+          if (currentlyOnline.current) handle.start(transferLifetime);
+          else setState(observed);
         });
-      initial = false;
+        return;
+      }
+      setState(observed);
+      if (observed.status !== "checking") initial = false;
     };
     try {
       handle = connection.observeOriginal(fileId, changed);
@@ -160,7 +173,7 @@ export function PdfReader({
       controller.current?.abort();
       subscriber.current = null;
     };
-  }, [connection, fileId, workspace]);
+  }, [connection, fileId, workspace, transferLifetime]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry opens a new native document for the same ready file.
   useEffect(() => {
     if (state.status !== "ready") return;
@@ -228,14 +241,20 @@ export function PdfReader({
   function obtain() {
     setFailure(null);
     setNotice(null);
-    subscriber.current?.start();
+    subscriber.current?.start(transferLifetime);
   }
   const action = save ? text.save : text.external;
   const systemButton = (inState: boolean) =>
     hasAction && (
       <button
         type="button"
-        className={inState ? "pdf-state-action" : "media-action"}
+        className={
+          inState
+            ? inlineErrorAt
+              ? "panel-state__action"
+              : "pdf-state-action"
+            : "media-action"
+        }
         data-pdf-focus={inState || undefined}
         aria-label={action}
         aria-describedby={inState ? stateDetail : undefined}
@@ -319,6 +338,72 @@ export function PdfReader({
     else if (title === text.missing)
       detail = online ? text.available : text.offline;
   }
+  const recoveryActions = (
+    <>
+      {canObtain && (
+        <button
+          className={
+            inlineErrorAt ? "panel-state__action" : "pdf-state-action pdf-fetch"
+          }
+          type="button"
+          data-pdf-focus
+          aria-disabled={!online || undefined}
+          aria-describedby={detail ? stateDetail : undefined}
+          onClick={() => {
+            if (online) {
+              inlineErrorAt?.focus({ preventScroll: true });
+              obtain();
+            }
+          }}
+        >
+          {canRetry ? text.retry : text.download}
+        </button>
+      )}
+      {unreadable && (
+        <>
+          {systemButton(true)}
+          {failure === "storage" && (
+            <button
+              className={inlineErrorAt ? "panel-state__action" : undefined}
+              type="button"
+              onClick={() => {
+                inlineErrorAt?.focus({ preventScroll: true });
+                setAttempt((v) => v + 1);
+              }}
+            >
+              {text.retry}
+            </button>
+          )}
+        </>
+      )}
+    </>
+  );
+  if (inlineErrorAt?.parentElement && (unreadable || canObtain)) {
+    return createPortal(
+      <FileOpenError
+        ref={inlineStatusRef}
+        closeLabel={text.close}
+        onClose={() => {
+          inlineErrorAt.focus({ preventScroll: true });
+          close();
+        }}
+        message={
+          <>
+            <span id={stateTitle}>{title}</span>
+            {detail && (
+              <span className="file-open-detail" id={stateDetail}>
+                {detail}
+              </span>
+            )}
+            {notice && <span className="file-open-detail">{text[notice]}</span>}
+          </>
+        }
+      >
+        {recoveryActions}
+      </FileOpenError>,
+      inlineErrorAt.parentElement,
+    );
+  }
   return (
     <>
       <header
@@ -355,6 +440,7 @@ export function PdfReader({
       >
         {visible ? (
           <PdfPages
+            onPresent={onPresent}
             document={opened}
             fileId={fileId}
             name={name}
@@ -402,33 +488,7 @@ export function PdfReader({
                 </button>
               </>
             )}
-            {canObtain && (
-              <button
-                className="pdf-state-action pdf-fetch"
-                type="button"
-                data-pdf-focus
-                aria-disabled={!online || undefined}
-                aria-describedby={detail ? stateDetail : undefined}
-                onClick={() => {
-                  if (online) obtain();
-                }}
-              >
-                {canRetry ? text.retry : text.download}
-              </button>
-            )}
-            {unreadable && (
-              <>
-                {systemButton(true)}
-                {failure === "storage" && (
-                  <button
-                    type="button"
-                    onClick={() => setAttempt((v) => v + 1)}
-                  >
-                    {text.retry}
-                  </button>
-                )}
-              </>
-            )}
+            {recoveryActions}
           </div>
         )}
         <span className="pdf-accessible" role="status">

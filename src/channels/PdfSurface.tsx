@@ -6,6 +6,7 @@ import {
 } from "./pdf-layout.ts";
 
 type Props = {
+  onPresent?: () => void;
   document: PdfDocument;
   layout: PageLayout;
   viewport: { x: number; y: number; width: number; height: number };
@@ -119,6 +120,8 @@ export const PdfSurface = memo(function PdfSurface(props: Props) {
                 tile.top,
               );
             }
+            if (next.current === frame && plan.tiles.length)
+              frame.onPresent?.();
           } catch (error) {
             if (next.current === frame) frame.fail(error);
           }

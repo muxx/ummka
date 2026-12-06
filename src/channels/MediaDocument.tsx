@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 
@@ -191,6 +191,7 @@ function MarkdownDocument({
 
 export function MediaDocument({
   read,
+  onPresent,
   signedDescriptor = false,
   postId,
   workspace,
@@ -200,6 +201,7 @@ export function MediaDocument({
   format,
   raw,
 }: {
+  onPresent?: (error?: boolean) => void;
   signedDescriptor?: boolean;
   read: (
     postId: string | null,
@@ -220,6 +222,9 @@ export function MediaDocument({
   const [result, setResult] = useState<
     { fileId: string; text: string } | { error: true }
   >();
+  useLayoutEffect(() => {
+    if (result) onPresent?.("error" in result);
+  }, [result, onPresent]);
   const confirmed = Boolean(
     signedDescriptor && result && "text" in result && result.fileId === fileId,
   );

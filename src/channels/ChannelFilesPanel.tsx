@@ -1,4 +1,10 @@
-import { useEffectEvent, useId, useLayoutEffect, useRef } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
@@ -6,8 +12,8 @@ import { readChannelFilesPage } from "./channel-files-page.ts";
 import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
-import { ChannelFileCard } from "./PublishedAttachments.tsx";
-import { hasFilePreview } from "./post-attachment-cards.ts";
+import { AttachmentWindow, ChannelFileCard } from "./PublishedAttachments.tsx";
+import { ResultIcon } from "./ResultIcon.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
@@ -68,11 +74,13 @@ type Props = {
   close: () => void;
   channelDenied: () => void;
   sessionIssue: (reason: "session" | "unauthorized") => void;
+  cancelNavigation?: () => void;
   showMessage: (postId: string, button: HTMLButtonElement) => void;
 };
 const fileId = (row: ChannelFile) => row.id;
 
 export function ChannelFilesPanel(props: Props) {
+  const viewer = useContext(AttachmentWindow);
   const {
     account,
     teamId,
@@ -181,10 +189,11 @@ export function ChannelFilesPanel(props: Props) {
           )}
           {controls.top}
           {visible.length > 0 && (
-            <ul className="post-files channel-files-list">
+            <ul className="post-files media-tiles channel-files-list">
               {visible.map((file, i) => (
                 <li key={file.id} data-channel-list-row={file.id}>
                   <ChannelFileCard
+                    beforeOpen={props.cancelNavigation}
                     file={file}
                     index={i}
                     language={language}
@@ -193,16 +202,23 @@ export function ChannelFilesPanel(props: Props) {
                     }
                     showMessage={showMessage}
                   />
-                  {file.postId && !hasFilePreview(file) && (
+                  {file.postId && (
                     <button
-                      className="media-source-message"
+                      className="search-file-jump"
+                      aria-label={
+                        language === "ru" ? "К сообщению" : "Go to message"
+                      }
+                      data-tooltip={searchCopy[language].filePost(
+                        file.name ?? "",
+                      )}
                       type="button"
                       onClick={(e) => {
-                        if (file.postId)
-                          showMessage(file.postId, e.currentTarget);
+                        if (!file.postId) return;
+                        viewer?.backOwner?.close();
+                        showMessage(file.postId, e.currentTarget);
                       }}
                     >
-                      {language === "ru" ? "К сообщению" : "Go to message"}
+                      <ResultIcon name="jump" />
                     </button>
                   )}
                 </li>

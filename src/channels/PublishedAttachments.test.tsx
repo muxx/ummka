@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
@@ -24,6 +25,7 @@ import {
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";
 import type { PdfDocument } from "./pdf-layout.ts";
+import { pdfViewportFixture } from "./pdf-viewport.test-utils.ts";
 import type { PublishedFile } from "./post-attachment-cards.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import "./workspace-dom.test-utils.ts";
@@ -645,6 +647,7 @@ function FilesPanel({
     "files",
     "# General",
   );
+  useWorkspaceBack(files.backOwner ?? false, null);
   return (
     <AttachmentWindow value={files}>
       <ChannelFileCard
@@ -658,7 +661,19 @@ function FilesPanel({
   );
 }
 
-test("opening an offline image in channel Files reads the cached preview", () => {
+async function loadPreparedImage() {
+  const img = await waitFor(() => {
+    const pending = document.querySelector(
+      "dialog:not([open]) .file-image-preview img",
+    );
+    expect(pending).toBeTruthy();
+    return pending as HTMLImageElement;
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.load(img);
+}
+
+test("opening an offline image in channel Files reads the cached preview", async () => {
   const address = {
     url: "ummka-image://localhost/picture",
     result: async () => null,
@@ -683,6 +698,7 @@ test("opening an offline image in channel Files reads the cached preview", () =>
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
+  await loadPreparedImage();
   expect(
     screen.getByRole("dialog", { name: "sky.png" }).querySelector("img")?.src,
   ).toBe(address.url);
@@ -693,6 +709,201 @@ test("opening an offline image in channel Files reads the cached preview", () =>
     expect.any(AbortSignal),
   );
   expect(read).not.toHaveBeenCalled();
+});
+
+test("a file list stays usable until both the signed read and document contents arrive", async () => {
+  const file = { id: a, name: "notes.md", extension: "md" };
+  let releaseDetails!: (value: { file: typeof file; postId: string }) => void;
+  let releaseText!: (text: string) => void;
+  const read = vi.fn(
+    () =>
+      new Promise<{ file: typeof file; postId: string }>((resolve) => {
+        releaseDetails = resolve;
+      }),
+  );
+  const readMessageDocument = vi.fn(
+    () =>
+      new Promise<string>((resolve) => {
+        releaseText = resolve;
+      }),
+  );
+  const fixture = render(
+    <FilesPanel
+      online
+      read={read}
+      connection={{
+        readPostFiles: vi.fn(),
+        openCachedPdf: vi.fn(),
+        observeOriginal: vi.fn(),
+        readMessageDocument,
+      }}
+    />,
+  );
+  const row = screen.getByRole("button", { name: /Open attachment/ });
+  row.focus();
+  fireEvent.click(row);
+  expect(read).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(row);
+  await act(async () => releaseDetails({ file, postId: b }));
+  expect(readMessageDocument).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(document.activeElement).toBe(row);
+  await act(async () => releaseText("Ready to read"));
+  expect(
+    within(screen.getByRole("dialog")).getByText("Ready to read"),
+  ).toBeTruthy();
+  fixture.unmount();
+});
+
+test("a failed document read offers retry at the file and only opens after the retry succeeds", async () => {
+  const file = { id: a, name: "notes.md", extension: "md" };
+  const readMessageDocument = vi
+    .fn()
+    .mockRejectedValueOnce(Error("read interrupted"))
+    .mockResolvedValueOnce("Second read");
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: b })}
+      connection={{
+        readPostFiles: vi.fn(),
+        openCachedPdf: vi.fn(),
+        observeOriginal: vi.fn(),
+        readMessageDocument,
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  const message = await screen.findByRole("alert");
+  const status = message.closest<HTMLElement>("[data-file-open-error]");
+  if (!status) throw Error("Missing file error row");
+  expect(status.textContent).toContain("Couldn’t load the preview.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(within(status).getByRole("button", { name: "Try again" }));
+  expect(
+    await within(await screen.findByRole("dialog")).findByText("Second read"),
+  ).toBeTruthy();
+  expect(readMessageDocument).toHaveBeenCalledTimes(2);
+});
+
+test.each(["Escape", "Close"])(
+  "a damaged PDF keeps its native save action and restores focus after %s",
+  async (action) => {
+    const file = { id: a, name: "guide.pdf", extension: "pdf" };
+    const r = readerFixture(async () => true);
+    r.connection.openCachedPdf.mockRejectedValue(new CachedPdfError("invalid"));
+    render(
+      <FilesPanel
+        online
+        read={async () => ({ file, postId: b })}
+        connection={{ ...r.connection, readPostFiles: vi.fn() }}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Open attachment/ });
+    fireEvent.click(trigger);
+    const message = await screen.findByRole("alert");
+    const status = message.closest<HTMLElement>("[data-file-open-error]");
+    if (!status) throw Error("Missing file error row");
+    expect(status.textContent).toContain("The file is damaged");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(within(status).getByRole("button", { name: "Save file…" }));
+    expect(r.connection.saveCachedAttachment).toHaveBeenCalledOnce();
+    const close = within(status).getByRole("button", { name: "Close" });
+    close.focus();
+    if (action === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+    else fireEvent.click(close);
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  },
+);
+
+test("Back cancels the last reader's pending PDF download from a file list", async () => {
+  const r = readerFixture(async () => false);
+  r.acquire.mockImplementationOnce(
+    (_id, { signal }) =>
+      new Promise((resolve) => {
+        signal?.addEventListener(
+          "abort",
+          () => resolve({ status: "cancelled" }),
+          { once: true },
+        );
+      }),
+  );
+  const file = { id: a, name: "guide.pdf", extension: "pdf" };
+  render(
+    <FilesPanel
+      online
+      read={async () => ({ file, postId: b })}
+      connection={{ ...r.connection, readPostFiles: vi.fn() }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(r.acquire).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const signal = r.acquire.mock.calls[0][1].signal;
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+});
+
+test("a PDF cache miss while offline keeps its download action on reconnect", async () => {
+  let finishCheck!: (cached: boolean) => void;
+  const r = readerFixture(
+    () =>
+      new Promise((resolve) => {
+        finishCheck = resolve;
+      }),
+  );
+  const file = { id: a, name: "guide.pdf", extension: "pdf" };
+  const connection = { ...r.connection, readPostFiles: vi.fn() };
+  const read = vi.fn(async () => ({ file, postId: b }));
+  const view = (online: boolean) => (
+    <FilesPanel online={online} read={read} connection={connection} />
+  );
+  const ui = render(view(true));
+  fireEvent.click(screen.getByRole("button", { name: /Open attachment/ }));
+  await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
+  ui.rerender(view(false));
+  await act(async () => finishCheck(false));
+  await screen.findByText("Reconnect to get the file.");
+  ui.rerender(view(true));
+  const obtain = await screen.findByRole("button", { name: "Get file" });
+  await waitFor(() => expect(obtain.getAttribute("aria-disabled")).toBeNull());
+  expect(r.acquire).not.toHaveBeenCalled();
+  fireEvent.click(obtain);
+  await waitFor(() => expect(r.acquire).toHaveBeenCalledOnce());
+});
+
+test("a compact image tile shows its icon until decoded and after an image failure", async () => {
+  const r = readerFixture(async () => false);
+  const address = {
+    url: "ummka-image://localhost/tile",
+    result: async () => null,
+  };
+  render(
+    <FilesPanel
+      online
+      read={vi.fn()}
+      connection={{
+        ...r.connection,
+        readPostFiles: vi.fn(),
+        imageSources: { peek: () => address, acquire: async () => address },
+      }}
+    />,
+  );
+  const button = screen.getByRole("button", { name: /Open attachment/ });
+  const thumbnail = button.querySelector("[data-tile]");
+  expect(thumbnail?.querySelector("svg")).toBeTruthy();
+  const img = await waitFor(() => {
+    const image = thumbnail?.querySelector("img");
+    if (!image) throw Error("Image has not mounted");
+    return image;
+  });
+  fireEvent.load(img);
+  expect(thumbnail?.querySelector("svg")).toBeNull();
+  fireEvent.error(img);
+  expect(thumbnail?.querySelector("svg")).toBeTruthy();
 });
 
 test("an open Files preview stays cache-only on reconnect until its access is confirmed", async () => {
@@ -723,6 +934,7 @@ test("an open Files preview stays cache-only on reconnect until its access is co
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
+  await loadPreparedImage();
   const dialog = screen.getByRole("dialog", { name: "sky.png" });
   const preview = dialog.querySelector("img");
   expect(preview).toBeTruthy();
@@ -787,6 +999,7 @@ test("a Files gallery opened online rechecks its signed descriptor after disconn
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
+  await loadPreparedImage();
   const dialog = await screen.findByRole("dialog", { name: "sky.png" });
   const image = within(dialog).getByAltText("");
   fireEvent.load(image);
@@ -930,6 +1143,7 @@ test("retrying a failed signed read keeps the same gallery open", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
+  await loadPreparedImage();
   const gallery = screen.getByRole("dialog");
   view.rerender(<FilesPanel connection={connection} read={read} online />);
   const retry = await within(gallery).findByRole("button", {
@@ -1076,6 +1290,7 @@ test("reconnect keeps the offline image until the authorized exact preview arriv
   fireEvent.click(
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
+  await loadPreparedImage();
   const dialog = within(screen.getByRole("dialog", { name: "sky.png" }));
   const image = dialog.getByAltText("");
   fireEvent.load(image);
@@ -1186,6 +1401,7 @@ test("Channel Files rechecks signed PDF access on reconnect and closes the cache
       ),
   };
   const r = readerFixture(async () => true);
+  Object.assign(r.doc, pdfViewportFixture());
   const connection = { ...r.connection, readPostFiles: vi.fn() };
   const fixture = (online: boolean) => (
     <ChannelFileListing
@@ -1257,6 +1473,7 @@ test("channel Files keeps confirmed rows and a cached preview through reconnect"
     />,
   );
   fireEvent.click(screen.getByRole("button", { name }));
+  await loadPreparedImage();
   const dialog = screen.getByRole("dialog", { name: "sky.png" });
   const image = within(dialog).getByAltText("");
   fireEvent.load(image);
@@ -1346,7 +1563,7 @@ test("revoking download permission aborts the picker and a later grant waits for
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
 });
 
-test("retrying a failed save keeps keyboard focus in the attachment status", async () => {
+test("retrying a failed save returns keyboard focus to the file while the picker opens", async () => {
   const file = { id: a, name: "bundle.zip", size: 9 };
   const save = vi
     .fn()
@@ -1368,12 +1585,12 @@ test("retrying a failed save keeps keyboard focus in the attachment status", asy
     screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
   const retry = await screen.findByRole("button", { name: "Try again" });
-  const status = within(retry.closest('[role="status"]') as HTMLElement);
+
   retry.focus();
   fireEvent.click(retry);
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(document.activeElement).toBe(
-    status.getByRole("button", { name: "Close" }),
+    screen.getByRole("button", { name: /Open attachment sky.png/ }),
   );
 });
 
