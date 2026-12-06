@@ -14,6 +14,7 @@ type Request = {
   revision: string;
   isCurrent: () => boolean;
   opener: HTMLElement | null;
+  announce?: (text: string) => void;
 };
 export type LeaveCommand = (
   place: DraftLocation,
@@ -34,6 +35,10 @@ export function useComposerLeave(
 ) {
   const personal = useContext(PrivateMessages);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
+  const disconnects = useRef(0);
+  useLayoutEffect(() => {
+    if (!online) disconnects.current++;
+  }, [online]);
   const current = useRef({ channels, guest, online, actions, closing });
   useLayoutEffect(() => {
     current.current = { channels, guest, online, actions, closing };
@@ -44,13 +49,17 @@ export function useComposerLeave(
   const ru = language === "ru";
   const { connection, team } = workspace;
   const submit: LeaveCommand = async (place, draft, signal) => {
+    const started = disconnects.current;
     const getChannel = () =>
       current.current.channels?.find((room) => room.id === place.channelId);
     const channel = getChannel();
     if (!current.current.online || signal.aborted || !draft.isCurrent()) return;
     const note = (text: string) => {
-      if (personal) personal.add(place, text, draft.opener);
-      else report(text);
+      if (personal) {
+        personal.add(place, text, true);
+        if (!signal.aborted && draft.opener?.isConnected)
+          draft.announce?.(text);
+      } else report(text);
     };
     const clear = async () => {
       await connection.saveDraft({
@@ -113,6 +122,7 @@ export function useComposerLeave(
       signal.aborted ||
       !current.current.online ||
       !draft.isCurrent() ||
+      started !== disconnects.current ||
       saved.revision !== draft.revision ||
       !active ||
       active.deleteAt ||

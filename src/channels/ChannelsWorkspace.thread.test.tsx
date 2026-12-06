@@ -17788,14 +17788,36 @@ test("the thread /leave response is personal, dismissible, and returns focus to 
   });
   fireEvent.change(reply, { target: { value: "/leave " } });
   fireEvent.click(thread.getByRole("button", { name: "Run command" }));
-  const dismiss = await thread.findByRole("button", {
+  await thread.findByRole("button", {
     name: "Dismiss /leave response",
   });
   await waitFor(() => expect((reply as HTMLTextAreaElement).value).toBe(""));
   expect(personal.read({ channelId: general })).toHaveLength(0);
+  expect(
+    thread
+      .getAllByRole("status")
+      .some((status) =>
+        status.textContent?.includes("doesn’t work in a thread"),
+      ),
+  ).toBe(true);
+  fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
+  expect(reply.isConnected).toBe(false);
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const reopened = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  const field = await reopened.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  const dismiss = reopened.getByRole("button", {
+    name: "Dismiss /leave response",
+  });
+  dismiss.focus();
   fireEvent.click(dismiss);
-  expect(thread.queryByText("Only visible to you")).toBeNull();
-  expect(document.activeElement).toBe(reply);
+  expect(reopened.queryByText("Only visible to you")).toBeNull();
+  expect(document.activeElement).toBe(field);
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 test.each(["town-square", "guest", "group"] as const)(
@@ -17959,5 +17981,41 @@ test("going offline while confirming /leave cancels the prompt and reconnecting 
   ).toBeNull();
   await act(async () => account.setOnline(true));
   expect(screen.getByDisplayValue("/leave")).toBeTruthy();
+  expect(account.changeOwnMembership).not.toHaveBeenCalled();
+});
+
+test("an offline transition invalidates /leave while its final revision read is pending", async () => {
+  const account = mount(true, true, { privateChannel: true });
+  const field = await screen.findByRole("textbox", {
+    name: "Message #General…",
+  });
+  fireEvent.change(field, { target: { value: "/leave " } });
+  fireEvent.click(screen.getByRole("button", { name: "Run command" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Leave private channel?",
+  });
+  const gate = deferred<void>(),
+    entered = deferred<void>();
+  const read = account.readDraft.getMockImplementation();
+  expect.assert(read);
+  account.readDraft.mockImplementationOnce(async (place) => {
+    entered.resolve();
+    await gate.promise;
+    return read(place);
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Leave channel" }),
+  );
+  await entered.promise;
+  await act(async () => account.setOnline(false));
+  await act(async () => account.setOnline(true));
+  await act(async () => gate.resolve());
+  expect(
+    (
+      await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Message #General…",
+      })
+    ).value,
+  ).toBe("/leave ");
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });

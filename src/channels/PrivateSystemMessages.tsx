@@ -29,10 +29,9 @@ export function privateMessages() {
   const listeners = new Set<() => void>();
   let id = 0;
   return {
-    add(place: DraftLocation, text: string, opener?: HTMLElement | null) {
+    add(place: DraftLocation, text: string, dismissible = false) {
       const room = key(place);
       const noticeId = ++id;
-      const field = opener ? new WeakRef(opener) : undefined;
       const dismiss = () => {
         conversations.set(
           room,
@@ -41,8 +40,6 @@ export function privateMessages() {
           ),
         );
         for (const notify of listeners) notify();
-        const target = field?.deref();
-        if (target?.isConnected) target.focus({ preventScroll: true });
       };
       conversations.set(room, [
         ...(conversations.get(room) ?? []),
@@ -50,7 +47,7 @@ export function privateMessages() {
           id: noticeId,
           at: Date.now(),
           text,
-          ...(opener !== undefined && { dismiss }),
+          ...(dismissible && { dismiss }),
         },
       ]);
       for (const notify of listeners) notify();
@@ -163,7 +160,20 @@ export function PrivateSystemMessage({
                   ? "Убрать ответ /leave"
                   : "Dismiss /leave response"
               }
-              onClick={notice.dismiss}
+              onClick={(event) => {
+                const pane = event.currentTarget.closest(
+                  ".channels-thread, .channels-conversation",
+                );
+                const target =
+                  pane?.querySelector<HTMLElement>(
+                    ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
+                  ) ??
+                  pane?.querySelector<HTMLElement>(
+                    ".channels-pane-head :is(h1,h2)[tabindex], .channels-pane-head button:not(:disabled)",
+                  );
+                notice.dismiss?.();
+                target?.focus({ preventScroll: true });
+              }}
             >
               ×
             </button>

@@ -43,6 +43,7 @@ export type DraftSendContext = {
     prepared: PreparedDraft & {
       revision: string;
       opener: HTMLTextAreaElement | null;
+      announce?: (text: string) => void;
     },
     signal: AbortSignal,
   ) => Promise<ActionFeedback>;
@@ -169,7 +170,7 @@ export function useDraftSend(
         setRunningCommand(route.kind === "command");
         const answer = await context.performOther(
           route,
-          { ...prepared, revision: prepared.revision, opener },
+          { ...prepared, revision: prepared.revision, opener, announce },
           signal,
         );
         if (!signal.aborted) {
